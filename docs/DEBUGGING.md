@@ -80,7 +80,8 @@ Conditional type instantiation applies both mappers directly to the outer type p
 Set `TSRS_LAZY_COND_MAPPER=0` to allocate the temporary composite mapper for comparison.
 The [lazy-member master switch](../crates/tsrs_core/src/lazymembers.rs) enables lazy inference mappers
 unless `TSRS_LAZY_INFERENCE_MAPPERS=0`. The master switch alone controls the tuple literal-index
-shortcuts and the lazy conditional simplification branches. tsrs's earlier port of microsoft/TypeScript#64475 (lazy
+shortcuts, the lazy conditional simplification branches and skipping the `infer` context of a deferred conditional
+type. tsrs's earlier port of microsoft/TypeScript#64475 (lazy
 member tables of instantiated classes, interfaces and tuples) was retired for the reference's member layouts; its
 switches `TSRS_LAZY_TUPLES`, `TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY`, `TSRS_LAZY_HAS_PROP` and
 `TSRS_LAZY_UNAFFECTED` no longer exist, and `--extendedDiagnostics` no longer prints its lazy member table, lazy tuple

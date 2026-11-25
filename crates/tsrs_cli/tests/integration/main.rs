@@ -60,6 +60,7 @@ mod package_id_load_order;
 mod package_main_directory_stem_match;
 mod parse_command_line_file_names_not_rooted;
 mod peer_dependencies_node_modules_prefix;
+mod pretty_reversed_diagnostic_range;
 mod process_ending_index_directory;
 mod program_path_case_sensitivity;
 mod recycle_checkers;

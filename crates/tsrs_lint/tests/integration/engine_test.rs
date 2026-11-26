@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 use tsrs_core::P;
 use tsrs_lint::engine::{
     ConfigHost, find_tsconfig, is_mapper_written, is_original_text, original_lint_range,
+    verbatim_original_range,
 };
 use tsrs_lint::protocol::Range;
 use tsrs_spanmap::{Kind, Segment};
@@ -363,4 +364,70 @@ fn original_text_is_text_that_verbatim_segments_cover() {
     assert!(!is_original_text(&spliced, Range { pos: 0, end: 6 }));
     // An alias is the user's token in another spelling, not a copy: `onClick` for `@click`.
     assert!(!is_original_text(&[segment(0, 7, 1, 6, Kind::ALIAS)], Range { pos: 0, end: 7 }));
+}
+
+#[test]
+fn the_verbatim_parts_of_a_range_give_its_original_text() {
+    // The Vue mapper: `a + b` at [40, 45) in a template becomes `__VLS_ctx.a + __VLS_ctx.b`. Each `__VLS_ctx.`, at
+    // [0, 10) and [14, 24), is an atom that maps to the name after it. `a + ` at [10, 14) and `b` at [24, 25) are
+    // verbatim.
+    let segments = [
+        segment(0, 10, 40, 41, Kind::ATOM),
+        segment(10, 14, 40, 44, Kind::VERBATIM),
+        segment(14, 24, 44, 45, Kind::ATOM),
+        segment(24, 25, 44, 45, Kind::VERBATIM),
+    ];
+    let original = |pos, end| verbatim_original_range(&segments, Range { pos, end });
+    assert_eq!(original(0, 25), Some(Range { pos: 40, end: 45 }));
+    assert_eq!(original(0, 11), Some(Range { pos: 40, end: 41 }));
+    assert_eq!(original(14, 25), Some(Range { pos: 44, end: 45 }));
+    // Part of a verbatim segment.
+    assert_eq!(original(12, 13), Some(Range { pos: 42, end: 43 }));
+    // No verbatim text, or an empty range.
+    assert_eq!(original(14, 24), None);
+    assert_eq!(original(10, 10), None);
+    // An atom that maps to original text after the verbatim piece: in `a + __VLS_ctx.`, the atom stands for `b`, so the
+    // piece `a + ` is not all of the user's text there.
+    assert_eq!(original(10, 24), None);
+    // The `.value` that the Vue mapper adds to `member` maps to `member`, so `member.value` gives `member`.
+    let added_value = [segment(0, 6, 20, 26, Kind::VERBATIM), segment(7, 12, 20, 26, Kind::ATOM)];
+    assert_eq!(
+        verbatim_original_range(&added_value, Range { pos: 0, end: 12 }),
+        Some(Range { pos: 20, end: 26 })
+    );
+    // Real segments of `@vue/content-mapper` 4.0.0-alpha.0 in misskey, with smaller offsets; 4.0.0-alpha.3 gives the same
+    // messages. The mapper writes wrappers as atoms that map to the attribute name in front of the expression, and the
+    // piece is the user's text.
+    // `:emojiUrl="reactionEmojis[emojiName]"` gives `__VLS_unwrap(emojiName, {} as import('vue').Ref<unknown>)`, with
+    // `emojiUrl` at [10, 18) and `emojiName` at [35, 44).
+    let unwrapped = [
+        segment(0, 13, 10, 18, Kind::ATOM),
+        segment(13, 22, 35, 44, Kind::VERBATIM),
+        segment(22, 57, 10, 18, Kind::ATOM),
+    ];
+    assert_eq!(
+        verbatim_original_range(&unwrapped, Range { pos: 0, end: 57 }),
+        Some(Range { pos: 35, end: 44 })
+    );
+    // `:title="i18n.ts._visibility[note.visibility]"` gives `note.value.visibility`, with `title` at [3, 8) and
+    // `note.visibility` at [30, 45). The `.` of `.value` maps to `title`, and `value` maps to `note`.
+    let added_value_in_attribute = [
+        segment(0, 4, 30, 34, Kind::VERBATIM),
+        segment(4, 5, 3, 8, Kind::ATOM),
+        segment(5, 10, 30, 34, Kind::ATOM),
+        segment(10, 21, 34, 45, Kind::VERBATIM),
+    ];
+    assert_eq!(
+        verbatim_original_range(&added_value_in_attribute, Range { pos: 0, end: 21 }),
+        Some(Range { pos: 30, end: 45 })
+    );
+    // A name that the mapper wrote for other original text: `user.$camel(nick-name)` becomes `user.nickName`.
+    let camelized = [segment(0, 5, 0, 5, Kind::VERBATIM), segment(5, 13, 12, 21, Kind::ALIAS)];
+    assert_eq!(verbatim_original_range(&camelized, Range { pos: 0, end: 13 }), None);
+    // Verbatim parts that are not one piece of the original text: the original text has a token between them that the
+    // mapper replaced, or the mapper wrote them in another order.
+    let replaced = [segment(0, 3, 0, 3, Kind::VERBATIM), segment(3, 6, 5, 8, Kind::VERBATIM)];
+    assert_eq!(verbatim_original_range(&replaced, Range { pos: 0, end: 6 }), None);
+    let reordered = [segment(0, 3, 5, 8, Kind::VERBATIM), segment(3, 6, 0, 3, Kind::VERBATIM)];
+    assert_eq!(verbatim_original_range(&reordered, Range { pos: 0, end: 6 }), None);
 }

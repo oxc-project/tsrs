@@ -96,10 +96,7 @@ impl NoUnsafeMemberAccess {
                 (node.as_element_access_expression().argument_expression, "[", "]")
             };
             let range = trim_node_range(context.source_file, property);
-            let property_name = format!(
-                "{prefix}{}{suffix}",
-                &context.source_file.text()[range.pos as usize..range.end as usize]
-            );
+            let property_name = format!("{prefix}{}{suffix}", context.message_text(range));
             let options = context.program.options();
             if !options.get_strict_option_value(options.no_implicit_this)
                 && let Some(this) = utils::get_this_expression(node)
@@ -160,8 +157,7 @@ impl Rule for NoUnsafeMemberAccess {
                 let ty = context.checker.get_type_at_location(argument);
                 if ty.flags().intersects(TypeFlags::Any) {
                     let range = trim_node_range(context.source_file, argument);
-                    let property_name =
-                        &context.source_file.text()[range.pos as usize..range.end as usize];
+                    let property_name = context.message_text(range);
                     context.report_node(
                         argument,
                         RuleMessage {

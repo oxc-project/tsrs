@@ -486,6 +486,47 @@ fn no_unsafe_member_access_skips_a_property_access_that_the_mapper_added() {
 }
 
 #[test]
+fn messages_show_the_text_that_the_user_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `$ctx.k` becomes `__ctx.k`, with `__ctx.` an atom that maps to `k` and `k` verbatim, as the Vue mapper writes
+    // `__VLS_ctx.k` for `k` in a template. The messages named `__ctx.k`, which the user did not write. If the verbatim
+    // text is not all of the user's text, the message keeps the linted text: `user.$camel(nick-name)` becomes
+    // `user.nickName`, and its verbatim text `user.` would name a different expression.
+    let base = project_with_files(
+        "message-text",
+        WITH_MAPPER,
+        &[(
+            "src/j.cmp",
+            "declare const __ctx: { k: any; name: string; obj: { a: number } };\ndeclare const anyValue: any;\ndeclare const record: Record<string, number>;\ndeclare const user: { nickName: string };\nrecord[$ctx.k];\nanyValue[$ctx.name];\nString($ctx.obj);\nanyValue[user.$camel(nick-name)];\n",
+        )],
+    );
+    let payload = payload_for_rules(
+        &base,
+        &["src/j.cmp"],
+        &["no-unsafe-member-access", "no-base-to-string"],
+        false,
+        true,
+    );
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    let messages: Vec<_> = frames
+        .iter()
+        .map(|(_, value)| string(field(field(value, "message"), "description")))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Computed name [k] resolves to an `any` value.",
+            "Unsafe member access [name] on an `any` value.",
+            "'obj' will use Object's default stringification format ('[object Object]') when stringified.",
+            "Unsafe member access [user.nickName] on an `any` value.",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;

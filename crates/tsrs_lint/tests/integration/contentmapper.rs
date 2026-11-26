@@ -393,6 +393,36 @@ fn a_rule_skips_a_return_that_the_mapper_wrote() {
 }
 
 #[test]
+fn two_copies_of_the_same_original_text_give_one_report() {
+    if !has_node() {
+        return;
+    }
+    // `//!twice box['mode']` becomes the two statements `box['mode'];`, both mapped verbatim to `box['mode']`, as the
+    // Vue mapper copies the value of `v-model="form.flags['mode']"` on a component to a read and a write, and also
+    // repeats it in the supplemental output when `//!supplemental` is present. `dot-notation` reports each copy, and
+    // all copies move to the same original range: only the first is kept. Reports at different original ranges are all
+    // kept.
+    let base = project_with_files(
+        "two-copies",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const box: { mode: number; size: number };\nbox['size'];\n//!twice box['mode']\n//!supplemental\ndeclare const box: { mode: number };\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["dot-notation"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp dot-notation \"'size'\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp dot-notation \"'mode'\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;

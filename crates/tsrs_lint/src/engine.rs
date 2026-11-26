@@ -1008,22 +1008,28 @@ fn run_program(
     if let Some(error) = errors.into_inner().unwrap().into_iter().next() {
         return Err(error);
     }
-    let mut emitted_whole_file = FxHashSet::default();
+    let debug_mapping =
+        std::env::var("TSRS_LINT_DEBUG_MAPPING").is_ok_and(|v| !v.is_empty() && v != "0");
+    // A mapper can copy one piece of the user's text to two places, such as the read and the write of a Vue `v-model`
+    // value, or across outputs of one file. A rule then reports each copy, and both reports move to the same original
+    // range. A moved report has no fixes or suggestions, so equal reports look the same to the user, and only the
+    // first is kept across the outputs of one original file, as the compiler keeps one of two equal type errors
+    // (`sort_and_deduplicate_diagnostics`).
+    let mut emitted = FxHashSet::default();
     for (index, (output, mapped)) in outputs.into_iter().zip(mapped_reports).enumerate() {
         writer.write_all(&output.into_inner().unwrap()).map_err(|error| error.to_string())?;
         if !work[index].0.is_content_mapper_supplemental() {
-            emitted_whole_file.clear();
+            emitted.clear();
         }
         for diagnostic in mapped.into_inner().unwrap() {
-            if diagnostic.range == Some(WHOLE_FILE) && diagnostic.labeled_ranges.is_empty() {
-                if emitted_whole_file.contains(&diagnostic) {
-                    continue;
+            if emitted.contains(&diagnostic) {
+                if debug_mapping {
+                    eprintln!("tsrs-lint mapping: dropped a duplicate of an earlier report");
                 }
-                emit(&diagnostic, writer)?;
-                emitted_whole_file.insert(diagnostic);
-            } else {
-                emit(&diagnostic, writer)?;
+                continue;
             }
+            emit(&diagnostic, writer)?;
+            emitted.insert(diagnostic);
         }
     }
     writer.write_all(&global_output).map_err(|error| error.to_string())?;

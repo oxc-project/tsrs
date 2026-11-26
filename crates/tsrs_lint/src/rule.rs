@@ -66,6 +66,21 @@ impl RuleContext<'_> {
         engine::original_lint_range(self.segments?, range)
     }
 
+    /// The text of `range` of the linted text as the user wrote it, for a message. In a content-mapped file, this is
+    /// the original text that the verbatim parts of the range copy (`engine::verbatim_original_range`), such as `k`
+    /// for the `__VLS_ctx.k` that the Vue mapper writes for `k` in a template. If the range has no verbatim text, or
+    /// its verbatim parts are not all of the user's text there, this is the linted text, as in a file without a
+    /// content mapper. Do not use it for a fix: a fix edits the linted text.
+    pub fn message_text(&self, range: Range) -> &'static str {
+        let original = self
+            .segments
+            .and_then(|segments| engine::verbatim_original_range(segments, range))
+            .and_then(|original| {
+                self.source_file.original_text().get(original.pos as usize..original.end as usize)
+            });
+        original.unwrap_or(&self.source_file.text()[range.pos as usize..range.end as usize])
+    }
+
     /// Whether a content mapper wrote the first token of `node`: the keyword of a statement such as `throw` or
     /// `return`, or a token node such as the `=>` of an arrow function. Leading trivia is skipped, because a mapper
     /// can keep the user's indentation and comments in front of a keyword that it wrote.

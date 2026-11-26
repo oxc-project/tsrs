@@ -1314,6 +1314,50 @@ pub fn is_original_text(segments: &[Segment], range: Range) -> bool {
     false
 }
 
+/// The original range that the verbatim text in the virtual `range` copies, if that text is all of the user's text there.
+///
+/// The verbatim parts of the range, in order, must be copies of one original range without a gap. Text in the range
+/// that is not verbatim is left out, such as the `__VLS_ctx.` that the Vue mapper writes in front of a name in a
+/// template and maps to the name, so the result for `__VLS_ctx.k` is the `k` that the user wrote. `None` if the range
+/// has no verbatim text, if its verbatim parts are not one piece of the original text, or if an atom or an alias in the
+/// range maps to original text after that piece: then the user's text goes on in text that the mapper rewrote, such as
+/// `nickName` that the mapper wrote for `nick-name` in `user.nickName`, and `user.` is not all of it. An atom whose
+/// original text starts before the end of the piece does not count. The Vue mapper writes wrappers, such as
+/// `__VLS_unwrap(` and the `.` of an added `.value`, as atoms that map to the attribute name or the tag name in front
+/// of the expression, or to the whole directive or expression. Each of these starts at or before the expression.
+///
+/// Rules ask this through `RuleContext::message_text`. Public for the integration tests.
+pub fn verbatim_original_range(segments: &[Segment], range: Range) -> Option<Range> {
+    if range.end <= range.pos {
+        return None;
+    }
+    // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
+    let overlapping = segments[segments.partition_point(|s| s.virtual_end <= range.pos)..]
+        .iter()
+        .take_while(|s| s.virtual_start < range.end)
+        .filter(|s| s.virtual_end > s.virtual_start);
+    let mut original: Option<Range> = None;
+    for segment in overlapping.clone() {
+        if segment.kind != SegmentKind::VERBATIM {
+            continue;
+        }
+        let pos =
+            segment.original_start + (segment.virtual_start.max(range.pos) - segment.virtual_start);
+        let end =
+            segment.original_start + (segment.virtual_end.min(range.end) - segment.virtual_start);
+        match &mut original {
+            None => original = Some(Range { pos, end }),
+            Some(original) if original.end == pos => original.end = end,
+            Some(_) => return None,
+        }
+    }
+    let original = original?;
+    overlapping
+        .filter(|s| s.kind != SegmentKind::VERBATIM && s.original_end > s.original_start)
+        .all(|s| s.original_start < original.end)
+        .then_some(original)
+}
+
 /// Whether all of the virtual range of `segment` is in `range`.
 fn contains(range: Range, segment: &Segment) -> bool {
     range.pos <= segment.virtual_start && segment.virtual_end <= range.end

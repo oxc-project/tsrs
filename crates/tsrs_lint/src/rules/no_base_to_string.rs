@@ -356,7 +356,7 @@ impl NoBaseToString {
             return;
         }
         let range = trim_node_range(context.source_file, node);
-        let name = &context.source_file.text()[range.pos as usize..range.end as usize];
+        let name = context.message_text(range);
         let (id, description, help) = if join {
             (
                 "baseArrayJoin",

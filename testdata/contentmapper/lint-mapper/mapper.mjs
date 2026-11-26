@@ -8,7 +8,9 @@
 //   becomes the synthesized `throw` (`throw undefined` before a `;`), which no mapping covers, as astro2tsx replaces a
 //   top-level `return` of the frontmatter, and each `$value` after a name becomes `.value`, with the `.` unmapped and
 //   `value` mapped as one atom to the name, as the Vue mapper adds `.value` to a ref in a template, and each
-//   `$camel(a-b)` becomes `aB`, mapped as one atom to `a-b`, as the Vue mapper camelizes a directive name,
+//   `$camel(a-b)` becomes `aB`, mapped as one atom to `a-b`, as the Vue mapper camelizes a directive name, and each
+//   `$ctx.` before a name becomes `__ctx.`, mapped as one atom to the name, as the Vue mapper writes `__VLS_ctx.` in
+//   front of a name in a template and maps it to the name,
 // - for each line `//!on NAME`, the synthesized statement `__on(() => NAME());`, mapped as one atom to NAME, as a
 //   framework maps an event handler wrapper to its attribute,
 // - for each line `//!handler EXPRESSION`, the synthesized statement `__on(() => { return (EXPRESSION); });`, with
@@ -53,7 +55,7 @@ function transform(params) {
   // [virtualStart, virtualLength, originalStart, originalLength, kind] with kind 0 = verbatim, 1 = atom
   const mappings = []
   for (let at = 0; ; ) {
-    const match = /\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)/.exec(main.slice(at))
+    const match = /\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)|\$ctx\.(?=\w)/.exec(main.slice(at))
     const piece = main.slice(at, match ? at + match.index : main.length)
     if (piece.length) mappings.push([bytes(text), bytes(piece), bytes(main.slice(0, at)), bytes(piece), 0])
     text += piece
@@ -77,7 +79,12 @@ function transform(params) {
       continue
     }
     at += match.index + match[0].length
-    text += match[0] === '$gen' ? '__gen()' : main[at] === ';' ? 'throw undefined' : 'throw'
+    if (match[0] === '$ctx.') {
+      const name = /^\w+/.exec(main.slice(at))[0]
+      mappings.push([bytes(text), bytes('__ctx.'), bytes(main.slice(0, at)), bytes(name), 1])
+      text += '__ctx.'
+    } else if (match[0] === '$gen') text += '__gen()'
+    else text += main[at] === ';' ? 'throw undefined' : 'throw'
   }
   for (const match of main.matchAll(/^\/\/!on (\w+)$/gm)) {
     const name = match[1]

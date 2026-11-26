@@ -6,7 +6,9 @@
 // - the original text up to a line `//!supplemental`, mapped verbatim, except that each `$gen` becomes the synthesized
 //   call `__gen()`, which no mapping covers, as a framework replaces a name with generated code, and each `$return`
 //   becomes the synthesized `throw` (`throw undefined` before a `;`), which no mapping covers, as astro2tsx replaces a
-//   top-level `return` of the frontmatter,
+//   top-level `return` of the frontmatter, and each `$value` after a name becomes `.value`, with the `.` unmapped and
+//   `value` mapped as one atom to the name, as the Vue mapper adds `.value` to a ref in a template, and each
+//   `$camel(a-b)` becomes `aB`, mapped as one atom to `a-b`, as the Vue mapper camelizes a directive name,
 // - for each line `//!on NAME`, the synthesized statement `__on(() => NAME());`, mapped as one atom to NAME, as a
 //   framework maps an event handler wrapper to its attribute,
 // - for each line `//!handler EXPRESSION`, the synthesized statement `__on(() => { return (EXPRESSION); });`, with
@@ -14,6 +16,8 @@
 //   wraps an inline event handler and maps the wrapper to the tag name,
 // - for each line `//!twice EXPRESSION`, the synthesized statements `EXPRESSION;` and `EXPRESSION;`, both mapped
 //   verbatim to EXPRESSION, as the Vue mapper copies the value of a component `v-model` to a read and a write,
+// - for each line `//!slot`, the synthesized statement `__slots['default'];`, with `__slots[`, `'default'` and `]`
+//   mapped as three atoms to `slot`, as the Vue mapper writes the default slot of `<slot />` and maps it to the tag,
 // - for each line `//!call NAME`, the synthesized statement `NAME();`, with `NAME()` mapped as one atom to NAME,
 // - for each line `//!ignored-call NAME`, the same statement and an Ignore directive over it, as a framework marks
 //   generated code without a verified mapping (the Vue mapper does this for the slots of a component).
@@ -49,11 +53,29 @@ function transform(params) {
   // [virtualStart, virtualLength, originalStart, originalLength, kind] with kind 0 = verbatim, 1 = atom
   const mappings = []
   for (let at = 0; ; ) {
-    const match = /\$gen|\$return/.exec(main.slice(at))
+    const match = /\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)/.exec(main.slice(at))
     const piece = main.slice(at, match ? at + match.index : main.length)
     if (piece.length) mappings.push([bytes(text), bytes(piece), bytes(main.slice(0, at)), bytes(piece), 0])
     text += piece
     if (!match) break
+    if (match[1] !== undefined) {
+      const name = match[1]
+      const camel = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+      const nameStart = bytes(main.slice(0, at + match.index + '$camel('.length))
+      mappings.push([bytes(text), bytes(camel), nameStart, bytes(name), 1])
+      text += camel
+      at += match.index + match[0].length
+      continue
+    }
+    if (match[0] === '$value') {
+      const name = /\w+$/.exec(piece)[0]
+      const nameStart = bytes(main.slice(0, at + match.index - name.length))
+      text += '.'
+      mappings.push([bytes(text), bytes('value'), nameStart, bytes(name), 1])
+      text += 'value'
+      at += match.index + match[0].length
+      continue
+    }
     at += match.index + match[0].length
     text += match[0] === '$gen' ? '__gen()' : main[at] === ';' ? 'throw undefined' : 'throw'
   }
@@ -84,6 +106,14 @@ function transform(params) {
       mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
       text += expression + ';\n'
     }
+  }
+  for (const match of main.matchAll(/^\/\/!slot$/gm)) {
+    const tagStart = bytes(main.slice(0, match.index + '//!'.length))
+    for (const part of ['__slots[', "'default'", ']']) {
+      mappings.push([bytes(text), bytes(part), tagStart, bytes('slot'), 1])
+      text += part
+    }
+    text += ';\n'
   }
   // [originalStart, originalLength, virtualStart, virtualEnd, policy] with policy 0 = ignore
   const directives = []

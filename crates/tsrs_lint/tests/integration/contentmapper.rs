@@ -422,6 +422,69 @@ fn two_copies_of_the_same_original_text_give_one_report() {
 }
 
 #[test]
+fn dot_notation_skips_brackets_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!slot` becomes `__slots['default'];`, mapped as atoms to `slot`, as the Vue mapper writes the default slot of
+    // `<slot />` and maps it to the tag. `dot-notation` reported `'default'` at the tag, but the user wrote no
+    // brackets. A key in brackets that the user wrote is still reported, also when the mapper changed its spelling
+    // (`'$camel(on-close)'` becomes `'onClose'`).
+    let base = project_with_files(
+        "mapper-written-key",
+        WITH_MAPPER,
+        &[(
+            "src/h.cmp",
+            "declare const __slots: { default: () => void; header: () => void; onClose: () => void };\n__slots['header'];\n__slots['$camel(on-close)'];\n//!slot\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/h.cmp"], &["dot-notation"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/h.cmp dot-notation \"'header'\" labels=0 fixes=0 suggestions=0",
+            "/src/h.cmp dot-notation \"'$camel(on-close)'\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn no_unsafe_member_access_skips_a_property_access_that_the_mapper_added() {
+    if !has_node() {
+        return;
+    }
+    // `member$value` becomes `member.value`, with `value` mapped as an atom to `member`, as the Vue mapper reads a ref
+    // in a template. For `member.foo` on an `any` ref, the rule reported the `.value` at `member`, and not `.foo`,
+    // because it reports only the first unsafe access of a chain. The added access is not reported now, and the user's
+    // next access is checked as the first one. After an unsafe access that the user wrote (`.x`), the chain stays
+    // unsafe across an added access. A name that the mapper wrote for other original text is the user's access
+    // (`$camel(on-close)` becomes `onClose`), so it is still reported.
+    let base = project_with_files(
+        "mapper-added-access",
+        WITH_MAPPER,
+        &[(
+            "src/i.cmp",
+            "declare const anyValue: any;\nconst member = anyValue;\nmember$value.foo;\nmember$value;\nanyValue.bar;\nanyValue.x$value.y;\nanyValue.$camel(on-close);\n",
+        )],
+    );
+    let payload =
+        payload_for_rules(&base, &["src/i.cmp"], &["no-unsafe-member-access"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/i.cmp no-unsafe-member-access \"foo\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"bar\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"x\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"on-close\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;

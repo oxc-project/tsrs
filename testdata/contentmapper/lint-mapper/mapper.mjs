@@ -12,6 +12,8 @@
 // - for each line `//!handler EXPRESSION`, the synthesized statement `__on(() => { return (EXPRESSION); });`, with
 //   EXPRESSION mapped verbatim and the code before and after it mapped as two atoms to `handler`, as the Vue mapper
 //   wraps an inline event handler and maps the wrapper to the tag name,
+// - for each line `//!twice EXPRESSION`, the synthesized statements `EXPRESSION;` and `EXPRESSION;`, both mapped
+//   verbatim to EXPRESSION, as the Vue mapper copies the value of a component `v-model` to a read and a write,
 // - for each line `//!call NAME`, the synthesized statement `NAME();`, with `NAME()` mapped as one atom to NAME,
 // - for each line `//!ignored-call NAME`, the same statement and an Ignore directive over it, as a framework marks
 //   generated code without a verified mapping (the Vue mapper does this for the slots of a component).
@@ -75,6 +77,14 @@ function transform(params) {
     mappings.push([bytes(text), bytes(after), markerStart, bytes('handler'), 1])
     text += after + '\n'
   }
+  for (const match of main.matchAll(/^\/\/!twice (.+)$/gm)) {
+    const expression = match[1]
+    const expressionStart = bytes(main.slice(0, match.index + '//!twice '.length))
+    for (let copy = 0; copy < 2; copy++) {
+      mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
+      text += expression + ';\n'
+    }
+  }
   // [originalStart, originalLength, virtualStart, virtualEnd, policy] with policy 0 = ignore
   const directives = []
   for (const match of main.matchAll(/^\/\/!(call|ignored-call) (\w+)$/gm)) {
@@ -108,9 +118,15 @@ function transform(params) {
     const rest = content.slice(split + SUPPLEMENTAL_MARKER.length)
     const header = 'export {};\n'
     const originalStart = bytes(content.slice(0, split + SUPPLEMENTAL_MARKER.length))
-    result.supplemental = [
-      { text: header + rest, extension: '.ts', mappings: [[bytes(header), bytes(rest), originalStart, bytes(rest), 0]] },
-    ]
+    let supplementalText = header + rest
+    const supplementalMappings = [[bytes(header), bytes(rest), originalStart, bytes(rest), 0]]
+    for (const match of main.matchAll(/^\/\/!twice (.+)$/gm)) {
+      const expression = match[1]
+      const expressionStart = bytes(main.slice(0, match.index + '//!twice '.length))
+      supplementalMappings.push([bytes(supplementalText), bytes(expression), expressionStart, bytes(expression), 0])
+      supplementalText += expression + ';\n'
+    }
+    result.supplemental = [{ text: supplementalText, extension: '.ts', mappings: supplementalMappings }]
   }
   return result
 }

@@ -1260,8 +1260,8 @@ fn to_original_file(
     Some(diagnostic)
 }
 
-/// The original range that a rule report on the virtual `range` moves to (`to_original_file`). Public for the
-/// integration tests.
+/// The original range that a rule report on the virtual `range` moves to (`to_original_file`). Rules ask this through
+/// `RuleContext::original_range`. Public for the integration tests.
 pub fn original_lint_range(segments: &[Segment], range: Range) -> Option<Range> {
     // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
     if range.end > range.pos
@@ -1320,6 +1320,41 @@ pub fn is_mapper_written(segments: &[Segment], range: Range) -> bool {
                     && (s.kind == SegmentKind::VERBATIM
                         || (s.original_end > s.original_start && contains(range, s)))
             })
+}
+
+/// Whether all of the text in the virtual `range` is a verbatim copy of one piece of the original text.
+///
+/// This is true if the range is not empty, and verbatim segments cover each byte of it without a gap, in the virtual
+/// text and in the original text. An atom or an alias is not a copy, even when it maps to original text: it is a token
+/// that the mapper wrote in place of the user's text, such as the `['default']` that the Vue mapper writes for
+/// `<slot />` and maps to the tag, or the `value` of the `.value` that it adds to a ref and maps to the name of the ref.
+///
+/// Rules ask this through `RuleContext::is_original_text` for a token whose spelling their verdict depends on. Public
+/// for the integration tests.
+pub fn is_original_text(segments: &[Segment], range: Range) -> bool {
+    let mut covered = range.pos;
+    let mut original_end = None;
+    // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
+    for segment in &segments[segments.partition_point(|s| s.virtual_end <= range.pos)..] {
+        if segment.virtual_start > covered {
+            break;
+        }
+        if segment.virtual_end == segment.virtual_start {
+            continue;
+        }
+        let original_pos = segment.original_start + (covered - segment.virtual_start);
+        if segment.kind != SegmentKind::VERBATIM
+            || original_end.is_some_and(|end| end != original_pos)
+        {
+            break;
+        }
+        original_end = Some(segment.original_end);
+        covered = segment.virtual_end;
+        if covered >= range.end {
+            return range.end > range.pos;
+        }
+    }
+    false
 }
 
 /// Whether all of the virtual range of `segment` is in `range`.

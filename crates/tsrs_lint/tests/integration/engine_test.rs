@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 use tsrs_core::P;
-use tsrs_lint::engine::{ConfigHost, find_tsconfig, is_mapper_written, original_lint_range};
+use tsrs_lint::engine::{
+    ConfigHost, find_tsconfig, is_mapper_written, is_original_text, original_lint_range,
+};
 use tsrs_lint::protocol::Range;
 use tsrs_spanmap::{Kind, Segment};
 use tsrs_vfs::{FS, vfstest, wrapvfs};
@@ -325,4 +327,40 @@ fn text_inside_atoms_and_empty_segments_is_mapper_written() {
     assert!(is_mapper_written(&anchors, Range { pos: 4, end: 9 }));
     assert!(!is_mapper_written(&anchors, Range { pos: 4, end: 10 }));
     assert!(!is_mapper_written(&anchors, Range { pos: 3, end: 9 }));
+}
+
+#[test]
+fn original_text_is_text_that_verbatim_segments_cover() {
+    // The Vue mapper: `member.foo` in a template becomes `member.value.foo`. `member` at [0, 6) and `.foo` at [12, 16)
+    // are verbatim, the `.` at [6, 7) is in a gap, and `value` at [7, 12) is an atom that maps to `member`.
+    let segments = [
+        segment(0, 6, 20, 26, Kind::VERBATIM),
+        segment(7, 12, 20, 26, Kind::ATOM),
+        segment(12, 16, 26, 30, Kind::VERBATIM),
+    ];
+    assert!(is_original_text(&segments, Range { pos: 0, end: 6 }));
+    assert!(is_original_text(&segments, Range { pos: 13, end: 16 }));
+    assert!(!is_original_text(&segments, Range { pos: 7, end: 12 }));
+    // A gap or an atom anywhere in the range.
+    assert!(!is_original_text(&segments, Range { pos: 0, end: 7 }));
+    assert!(!is_original_text(&segments, Range { pos: 6, end: 7 }));
+    assert!(!is_original_text(&segments, Range { pos: 11, end: 13 }));
+    // Text after the last segment is generated, and an empty range has no text.
+    assert!(!is_original_text(&segments, Range { pos: 14, end: 18 }));
+    assert!(!is_original_text(&segments, Range { pos: 3, end: 3 }));
+    assert!(!is_original_text(&[], Range { pos: 0, end: 1 }));
+    // Two verbatim segments that meet, with an empty segment (a navigation anchor) between them.
+    let adjacent = [
+        segment(0, 4, 0, 4, Kind::VERBATIM),
+        segment(4, 4, 9, 9, Kind::ATOM),
+        segment(4, 8, 4, 8, Kind::VERBATIM),
+    ];
+    assert!(is_original_text(&adjacent, Range { pos: 2, end: 6 }));
+    // Two verbatim segments that meet in the virtual text but copy two pieces of the original text: `fooBar` from
+    // `foo-Bar` is not a spelling that the user wrote.
+    let spliced = [segment(0, 3, 0, 3, Kind::VERBATIM), segment(3, 6, 4, 7, Kind::VERBATIM)];
+    assert!(is_original_text(&spliced, Range { pos: 3, end: 6 }));
+    assert!(!is_original_text(&spliced, Range { pos: 0, end: 6 }));
+    // An alias is the user's token in another spelling, not a copy: `onClick` for `@click`.
+    assert!(!is_original_text(&[segment(0, 7, 1, 6, Kind::ALIAS)], Range { pos: 0, end: 7 }));
 }

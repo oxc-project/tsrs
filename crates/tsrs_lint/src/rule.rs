@@ -49,6 +49,23 @@ impl RuleContext<'_> {
         self.segments.is_some_and(|segments| engine::is_mapper_written(segments, range))
     }
 
+    /// Whether `range` of the linted text is the user's text as written: each range of a file without a content
+    /// mapper, and a non-empty range of a content-mapped file that is a verbatim copy of one piece of the original
+    /// file (`engine::is_original_text`). A mapper can write a token in place of the user's text and map it there, such
+    /// as the `['default']` that the Vue mapper writes for `<slot />`, or the `.value` that it adds to a ref in a
+    /// template. A rule that judges the user's choice of syntax, such as `dot-notation` for a bracket, asks this before
+    /// it reports the syntax.
+    pub fn is_original_text(&self, range: Range) -> bool {
+        self.segments.is_none_or(|segments| engine::is_original_text(segments, range))
+    }
+
+    /// The range of the original file that a report on `range` of the linted text moves to
+    /// (`engine::original_lint_range`). `None` in a file without a content mapper, and for a range that covers only
+    /// generated code.
+    pub fn original_range(&self, range: Range) -> Option<Range> {
+        engine::original_lint_range(self.segments?, range)
+    }
+
     /// Whether a content mapper wrote the first token of `node`: the keyword of a statement such as `throw` or
     /// `return`, or a token node such as the `=>` of an arrow function. Leading trivia is skipped, because a mapper
     /// can keep the user's indentation and comments in front of a keyword that it wrote.

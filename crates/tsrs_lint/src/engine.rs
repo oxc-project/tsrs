@@ -1015,6 +1015,12 @@ fn lint_one(
     let segments = span_map.segments();
     let ignored = ignored_virtual_ranges(file);
     let debug_mapping = std::env::var_os("TSRS_LINT_DEBUG_MAPPING").is_some();
+    // A mapper can copy one piece of the user's text to two places, such as the read and the write of a Vue `v-model`
+    // value. A rule then reports each copy, and both reports move to the same original range. A moved report has no
+    // fixes or suggestions, so the two reports look the same to the user, and only the first is kept, as the compiler
+    // keeps one of two equal type errors (`sort_and_deduplicate_diagnostics`). This holds for the reports of one
+    // linted file: a supplemental output is linted on its own.
+    let mut emitted = FxHashSet::default();
     for diagnostic in lint_file(program, file, configured, options, checker, timings)? {
         if debug_mapping {
             print_mapping(&diagnostic, file.text(), &segments);
@@ -1032,7 +1038,14 @@ fn lint_one(
             continue;
         }
         if let Some(diagnostic) = to_original_file(diagnostic, &segments, file) {
+            if emitted.contains(&diagnostic) {
+                if debug_mapping {
+                    eprintln!("tsrs-lint mapping: dropped a duplicate of an earlier report");
+                }
+                continue;
+            }
             emit(&diagnostic, output)?;
+            emitted.insert(diagnostic);
         }
     }
     Ok(())

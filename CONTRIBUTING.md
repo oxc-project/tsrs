@@ -42,7 +42,7 @@ oracles, benchmarks, watch checks and maintenance tools. Scripts use Node.js 24 
 cargo build --profile dev -p tsrs_cli -p tsrs_testrunner
 ./target/debug/tsrs -p path/to/project             # like `tsc` (emits; add --noEmit to only type check)
 cargo check                                      # must be 0 errors, 0 warnings (CI sets build.warnings=deny)
-cargo check -p tsrs_wasm --target wasm32-wasip1   # the WebAssembly build still compiles (notes/wasm-build.md)
+cargo check -p tsrs_wasm -p tsrs_lint --lib --target wasm32-wasip1   # the WebAssembly build still compiles (notes/wasm-build.md)
 cargo clippy --all-targets --config 'build.warnings="deny"'
 tools/lint/source.mjs                              # unsafe Send/Sync inventory, comments on weakened atomic orderings
 tools/gen-check.sh                                # generated code matches its generator (change the generator, then --write)

@@ -1,6 +1,11 @@
+use std::fmt::Write as _;
+use std::sync::{Arc, Weak};
+
 use tsrs_lsproto as lsproto;
 
-use crate::lsptestutil::{acknowledge_registrations, new_lsp_client, test_server_options};
+use crate::lsptestutil::{
+    CloseClient, LSPClient, acknowledge_registrations, new_lsp_client, test_server_options,
+};
 
 const CONSUMER: &str = "import \"../a/a\";\nimport \"../b/b\";\nlet value: Shared;\n";
 const FILES: &[(&str, &str)] = &[
@@ -45,9 +50,10 @@ fn rename_includes_late_projects_of_each_merged_declaration() {
     check_merged_declarations(true);
 }
 
-fn check_merged_declarations(rename: bool) {
+// Initializes a server on `files` and opens `/home/projects/<file>` for each of `open`.
+fn start(files: &[(&str, &str)], open: &[&str]) -> (Arc<LSPClient>, CloseClient) {
     let (client, close_client) = new_lsp_client(
-        test_server_options("/home/projects", FILES),
+        test_server_options("/home/projects", files),
         Some(acknowledge_registrations()),
     );
     let init = lsproto::InitializeParams {
@@ -60,23 +66,33 @@ fn check_merged_declarations(rename: bool) {
     assert!(msg.error.is_none(), "{:?}", msg.error);
     client.send_notification(lsproto::INITIALIZED_INFO, lsproto::InitializedParams::default());
     client.server.init_complete().wait();
-    let uri = lsproto::DocumentUri::from("file:///home/projects/p0/index.ts");
-    client.send_notification(
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        lsproto::DidOpenTextDocumentParams {
-            text_document: lsproto::TextDocumentItem {
-                uri: uri.clone(),
-                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
-                version: 1,
-                text: CONSUMER.to_string(),
+    for file in open {
+        let name = format!("/home/projects/{file}");
+        let text = files.iter().find(|(path, _)| *path == name).unwrap().1;
+        client.send_notification(
+            lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: lsproto::TextDocumentItem {
+                    uri: lsproto::DocumentUri::from(format!("file://{name}").as_str()),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    version: 1,
+                    text: text.to_string(),
+                },
             },
-        },
-    );
+        );
+    }
+    (client, close_client)
+}
+
+// The locations a rename (or a references request) of `Shared` in p0/index.ts returns.
+fn find_shared(client: &LSPClient, rename: bool) -> Vec<(String, lsproto::Range)> {
+    let uri = lsproto::DocumentUri::from("file:///home/projects/p0/index.ts");
+    let position = lsproto::Position { line: 2, character: 12 };
     let mut actual = Vec::new();
     if rename {
         let mut params = lsproto::RenameParams::default();
         params.text_document.uri = uri;
-        params.position = lsproto::Position { line: 2, character: 12 };
+        params.position = position;
         params.new_name = "Renamed".to_string();
         let (msg, result) = client.send_request(lsproto::TEXT_DOCUMENT_RENAME_INFO, params);
         assert!(msg.error.is_none(), "{:?}", msg.error);
@@ -89,7 +105,7 @@ fn check_merged_declarations(rename: bool) {
     } else {
         let params = lsproto::ReferenceParams {
             text_document: lsproto::TextDocumentIdentifier { uri },
-            position: lsproto::Position { line: 2, character: 12 },
+            position,
             context: lsproto::ReferenceContext { include_declaration: true },
             ..Default::default()
         };
@@ -99,8 +115,14 @@ fn check_merged_declarations(rename: bool) {
             result.unwrap().locations.unwrap().into_iter().map(|l| (l.uri.to_string(), l.range)),
         );
     }
-    close_client.close().unwrap();
     actual.sort_by(|a, b| a.0.cmp(&b.0));
+    actual
+}
+
+fn check_merged_declarations(rename: bool) {
+    let (client, close_client) = start(FILES, &["p0/index.ts"]);
+    let actual = find_shared(&client, rename);
+    close_client.close().unwrap();
     let expected = [
         ("a/a.ts", 0, 10),
         ("b/b.ts", 0, 10),
@@ -118,4 +140,70 @@ fn check_merged_declarations(rename: bool) {
         )
     });
     assert_eq!(actual, expected);
+}
+
+// #1115: the default project of a file that several projects include directly is found by a breadth-first search,
+// which used to keep a strong reference to every project it visited. A references or rename search looks that up for
+// each location it finds, so the project versions (programs, checkers) each edit replaced were never freed.
+#[test]
+fn searches_between_edits_release_the_project_versions_an_edit_replaces() {
+    // b.ts is also a root of a second project, so its default project takes the search.
+    let mut files = FILES.to_vec();
+    files[0].1 = r#"{"files":[],"references":[{"path":"a"},{"path":"b"},{"path":"bt"},{"path":"p0"},{"path":"p1"},{"path":"q"}]}"#;
+    files.push((
+        "/home/projects/bt/tsconfig.json",
+        r#"{"compilerOptions":{"composite":true,"declaration":true,"noLib":true,"outDir":"dist"},"files":["../b/b.ts"]}"#,
+    ));
+    let (client, close_client) = start(&files, &["p0/index.ts", "b/b.ts"]);
+    let session = Arc::clone(client.server.session());
+    // Loads every project tree, bt's too.
+    let mut params = lsproto::WorkspaceSymbolParams::default();
+    params.query = "Shared".to_string();
+    let (msg, _) = client.send_request(lsproto::WORKSPACE_SYMBOL_INFO, params);
+    assert!(msg.error.is_none(), "{:?}", msg.error);
+    let b_uri = lsproto::DocumentUri::from("file:///home/projects/b/b.ts");
+    let mut b_text = FILES[4].1.to_string();
+    let first = find_shared(&client, false);
+    assert!(first.iter().any(|(uri, _)| uri.ends_with("/b/b.ts")), "{first:?}");
+    let mut replaced: Vec<Weak<tsrs_project::Project>> = Vec::new();
+    for version in 2..5 {
+        assert_eq!(find_shared(&client, false), first);
+        assert_eq!(find_shared(&client, true), first);
+        replaced.extend(
+            session
+                .snapshot()
+                .project_collection
+                .projects()
+                .iter()
+                .map(|p| Arc::downgrade(p.arc())),
+        );
+        writeln!(b_text, "// edit {version}").unwrap();
+        client.send_notification(
+            lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
+            lsproto::DidChangeTextDocumentParams {
+                text_document: lsproto::VersionedTextDocumentIdentifier {
+                    uri: b_uri.clone(),
+                    version,
+                },
+                content_changes: vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                    whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                        text: b_text.clone(),
+                    }),
+                    ..Default::default()
+                }],
+            },
+        );
+    }
+    assert_eq!(find_shared(&client, false), first);
+    session.wait_for_background_tasks();
+
+    let current = session.snapshot().project_collection.projects();
+    let retained: Vec<String> = replaced
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|project| !current.iter().any(|c| Arc::ptr_eq(c.arc(), project)))
+        .map(|project| tsrs_ls::Project::id(&*project))
+        .collect();
+    close_client.close().unwrap();
+    assert!(retained.is_empty(), "replaced project versions still alive: {retained:?}");
 }

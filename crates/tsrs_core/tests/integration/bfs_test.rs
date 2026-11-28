@@ -1,5 +1,7 @@
 use tsrs_core::collections::SyncSet;
 
+use std::sync::Arc;
+
 use rustc_hash::FxHashMap;
 use tsrs_core::bfs::*;
 
@@ -73,4 +75,29 @@ fn test_breadth_first_search_parallel() {
     });
     assert!(result.stopped);
     assert_eq!(result.path, vec!["D", "B", "A"]);
+}
+
+// Nodes can own data (the project system searches projects, which keep their programs alive): a search must not
+// keep the nodes it visited after it returns.
+#[test]
+fn test_breadth_first_search_releases_visited_nodes() {
+    let nodes: FxHashMap<&'static str, Arc<&'static str>> =
+        ["A", "B", "C", "D"].into_iter().map(|n| (n, Arc::new(n))).collect();
+    let g = graph(&[("A", &["B", "C"]), ("B", &["D"]), ("C", &["D"]), ("D", &[])]);
+    let children = |n: &Arc<&'static str>| g[**n].iter().map(|c| Arc::clone(&nodes[c])).collect();
+
+    let result =
+        breadth_first_search_parallel(Arc::clone(&nodes["A"]), children, |n| (**n == "D", true));
+    assert_eq!(result.path.iter().map(|n| **n).collect::<Vec<_>>(), vec!["D", "B", "A"]);
+    drop(result);
+    let result =
+        breadth_first_search_parallel(Arc::clone(&nodes["A"]), children, |_| (false, false));
+    assert!(!result.stopped);
+    for name in ["A", "B", "C", "D"] {
+        assert_eq!(
+            Arc::strong_count(&nodes[name]),
+            1,
+            "{name} is still referenced after the search"
+        );
+    }
 }

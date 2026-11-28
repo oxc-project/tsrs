@@ -1,4 +1,3 @@
-use crate::P;
 use crate::collections::{OrderedMap, SyncSet, new_ordered_map_with_size_hint};
 use std::hash::Hash;
 
@@ -11,26 +10,30 @@ pub struct BreadthFirstSearchResult<N> {
     pub path: Vec<N>,
 }
 
-struct BreadthFirstSearchJob<N: 'static> {
+// Jobs are kept in a `Vec` owned by the search and refer to their parent by index. Arena values (`P::new`) are never
+// dropped outside a region, so nodes that own data (the project system searches `Shared<Project>` values, which keep
+// their programs alive) must not be stored there.
+struct BreadthFirstSearchJob<N> {
     node: N,
-    parent: Option<P<BreadthFirstSearchJob<N>>>,
+    parent: Option<usize>,
 }
 
-pub struct BreadthFirstSearchLevel<'a, K, N: 'static> {
-    jobs: &'a mut OrderedMap<K, P<BreadthFirstSearchJob<N>>>,
+pub struct BreadthFirstSearchLevel<'a, K, N> {
+    level: &'a mut OrderedMap<K, usize>,
+    jobs: &'a [BreadthFirstSearchJob<N>],
 }
 
 impl<K: Hash + Eq, N> BreadthFirstSearchLevel<'_, K, N> {
     pub fn has(&self, key: &K) -> bool {
-        self.jobs.contains_key(key)
+        self.level.contains_key(key)
     }
 
     pub fn delete(&mut self, key: &K) {
-        self.jobs.shift_remove(key);
+        self.level.shift_remove(key);
     }
 
     pub fn range(&self, mut f: impl FnMut(&N) -> bool) {
-        self.jobs.values().all(|job| f(&job.node));
+        self.level.values().all(|&job| f(&self.jobs[job].node));
     }
 }
 
@@ -80,34 +83,35 @@ pub fn breadth_first_search_parallel_ex<K: Hash + Eq + Clone, N: Clone + 'static
     let visited = options.visited.unwrap_or(&own_visited);
     let mut preprocess_level = options.preprocess_level;
 
-    let mut fallback: Option<P<BreadthFirstSearchJob<N>>> = None;
+    let mut fallback: Option<usize> = None;
 
-    let create_path = |job: Option<P<BreadthFirstSearchJob<N>>>| -> Vec<N> {
+    let create_path = |jobs: &[BreadthFirstSearchJob<N>], job: Option<usize>| -> Vec<N> {
         let mut path = Vec::new();
-        path.extend(std::iter::successors(job, |j| j.parent).map(|j| j.node.clone()));
+        path.extend(std::iter::successors(job, |&j| jobs[j].parent).map(|j| jobs[j].node.clone()));
         path
     };
 
-    let mut level: OrderedMap<K, P<BreadthFirstSearchJob<N>>> = new_ordered_map_with_size_hint(1);
-    level.insert(get_key(&start), P::new(BreadthFirstSearchJob { node: start, parent: None }));
+    let mut jobs = vec![BreadthFirstSearchJob { node: start, parent: None }];
+    let mut level: OrderedMap<K, usize> = new_ordered_map_with_size_hint(1);
+    level.insert(get_key(&jobs[0].node), 0);
     while !level.is_empty() {
         // processLevel
         if let Some(pre) = preprocess_level.as_mut() {
-            pre(&mut BreadthFirstSearchLevel { jobs: &mut level });
+            pre(&mut BreadthFirstSearchLevel { level: &mut level, jobs: &jobs });
         }
         let mut lowest_goal: Option<usize> = None;
         let mut lowest_fallback: Option<usize> = None;
-        let mut next: Vec<Vec<P<BreadthFirstSearchJob<N>>>> = Vec::with_capacity(level.len());
+        let mut next: Vec<Vec<usize>> = Vec::with_capacity(level.len());
         for (i, &j) in level.values().enumerate() {
             next.push(Vec::new());
             if lowest_goal.is_some() {
                 break; // Stop processing if we already found a lower result
             }
             // If we have already visited this node, skip it.
-            if !visited.add_if_absent(get_key(&j.node)) {
+            if !visited.add_if_absent(get_key(&jobs[j].node)) {
                 continue;
             }
-            let (is_result, stop) = visit(&j.node);
+            let (is_result, stop) = visit(&jobs[j].node);
             if is_result {
                 // We found a result, so we will stop at this level, but an
                 // earlier job may still find a true result at a lower index.
@@ -120,19 +124,16 @@ pub fn breadth_first_search_parallel_ex<K: Hash + Eq + Clone, N: Clone + 'static
                 }
             }
             // Add the next level jobs
-            let neighbor_nodes = neighbors(&j.node);
-            if !neighbor_nodes.is_empty() {
-                next[i] = neighbor_nodes
-                    .into_iter()
-                    .map(|child| P::new(BreadthFirstSearchJob { node: child, parent: Some(j) }))
-                    .collect();
+            for child in neighbors(&jobs[j].node) {
+                next[i].push(jobs.len());
+                jobs.push(BreadthFirstSearchJob { node: child, parent: Some(j) });
             }
         }
 
         if let Some(index) = lowest_goal {
             // If we found a result, return it immediately.
             let (_, &job) = level.get_index(index).unwrap();
-            return BreadthFirstSearchResult { stopped: true, path: create_path(Some(job)) };
+            return BreadthFirstSearchResult { stopped: true, path: create_path(&jobs, Some(job)) };
         }
         if fallback.is_none()
             && let Some(index) = lowest_fallback
@@ -141,15 +142,12 @@ pub fn breadth_first_search_parallel_ex<K: Hash + Eq + Clone, N: Clone + 'static
         }
 
         let count = next.iter().map(std::vec::Vec::len).sum();
-        let mut next_jobs: OrderedMap<K, P<BreadthFirstSearchJob<N>>> =
-            new_ordered_map_with_size_hint(count);
-        for jobs in next {
-            for j in jobs {
-                let key = get_key(&j.node);
-                next_jobs.entry(key).or_insert(j);
-            }
+        let mut next_jobs: OrderedMap<K, usize> = new_ordered_map_with_size_hint(count);
+        for j in next.into_iter().flatten() {
+            let key = get_key(&jobs[j].node);
+            next_jobs.entry(key).or_insert(j);
         }
         level = next_jobs;
     }
-    BreadthFirstSearchResult { stopped: false, path: create_path(fallback) }
+    BreadthFirstSearchResult { stopped: false, path: create_path(&jobs, fallback) }
 }

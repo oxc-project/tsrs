@@ -33,7 +33,10 @@ impl EmitResolver {
     }
 
     fn node_builder(&self, c: &Checker) -> P<NodeBuilder> {
-        *self.request_node_builder.get_or_init(|| new_node_builder(c, self.emit_context))
+        // Declaration transforms consume the printed nodes, with no reverse identifier lookup.
+        *self.request_node_builder.get_or_init(|| {
+            crate::nodebuilder::new_node_builder_with_symbol_map(c, self.emit_context, None)
+        })
     }
 
     // emitresolver.go:53
@@ -431,11 +434,7 @@ impl EmitResolver {
             let this_container =
                 checker::Checker::get_this_container(first_identifier, false, false).unwrap();
             let sym = c.get_symbol_of_declaration(this_container);
-            if self
-                .is_symbol_accessible(c, sym, enclosing_declaration, meaning, false)
-                .accessibility
-                == SymbolAccessibility::Accessible
-            {
+            if c.symbol_is_visible(sym, enclosing_declaration, meaning, true) {
                 return SymbolAccessibilityResult {
                     accessibility: SymbolAccessibility::Accessible,
                     ..Default::default()

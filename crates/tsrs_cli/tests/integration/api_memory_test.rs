@@ -6,9 +6,7 @@ use tsrs_cli::api::*;
 use tsrs_core::json::{self, Value};
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-unsafe extern "C" {
-    fn malloc_trim(pad: usize) -> i32;
-}
+use libc::malloc_trim;
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn rss_kib() -> u64 {

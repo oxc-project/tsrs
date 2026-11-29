@@ -953,6 +953,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "tsrs_api"
 version = "7.1.0-beta.tsrs6"
 dependencies = [
+ "libc",
  "rustc-hash",
  "serde_json",
  "tsrs_api_codec",

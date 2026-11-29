@@ -423,22 +423,13 @@ fn a_watch_that_cannot_watch_says_so() {
     files.extend((0..200).map(|i| (format!("src/f{i}.ts"), format!("export const f{i} = {i};\n"))));
     let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
     let dir = project("nofds", &files);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+    let mut command = Command::new("/bin/sh");
     command
+        .args(["-c", r#"ulimit -n 64 && exec "$@""#, "sh", env!("CARGO_BIN_EXE_tsrs")])
         .args(["--watch", "-p", ".", "--pretty", "false"])
         .current_dir(&dir)
         .env("TSRS_WATCH_BACKEND", "kqueue")
         .stdout(Stdio::piped());
-    // SAFETY: setrlimit is async-signal-safe; the closure touches nothing else.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
-            let lim = libc::rlimit { rlim_cur: 64, rlim_max: 64 };
-            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     let mut child = command.spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = channel();

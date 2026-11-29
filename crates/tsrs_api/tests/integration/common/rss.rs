@@ -1,6 +1,4 @@
-unsafe extern "C" {
-    fn malloc_trim(pad: usize) -> i32;
-}
+use libc::malloc_trim;
 
 /// Resident memory after returning free heap pages to the OS (test binaries use the system allocator, whose
 /// free lists would otherwise look like growth).

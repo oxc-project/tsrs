@@ -1,5 +1,6 @@
 // tsrs-only: a stale cached subscription descriptor must never close an unrelated file after descriptor reuse.
 
+use std::io::{ErrorKind, PipeWriter, Write, pipe};
 use std::os::fd::IntoRawFd;
 use std::sync::Arc;
 
@@ -10,17 +11,26 @@ use tsrs_fswatch::kqueue::{
 use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::{DirWatch, WatcherImpl};
 
-fn open_fd() -> i32 {
-    std::fs::File::open("/dev/null").unwrap().into_raw_fd()
+fn open_fd() -> (i32, PipeWriter) {
+    let (reader, writer) = pipe().unwrap();
+    (reader.into_raw_fd(), writer)
 }
 
-fn is_open(fd: i32) -> bool {
-    // SAFETY: F_GETFD only queries the descriptor; the isolated child owns every descriptor tested here.
-    unsafe { libc::fcntl(fd, libc::F_GETFD) >= 0 }
+fn reader_is_open(mut writer: &PipeWriter) -> bool {
+    // Only the backend owns the read end. Each probe writes at most one byte.
+    match writer.write_all(&[1]) {
+        Ok(()) => true,
+        Err(err) if err.kind() == ErrorKind::BrokenPipe => false,
+        Err(err) => panic!("probe pipe: {err}"),
+    }
 }
 
-fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesID) -> i32 {
-    let fd = open_fd();
+fn insert_watch(
+    backend: &KqueueBackend,
+    watch: &Arc<DirWatch>,
+    map_id: EntriesID,
+) -> (i32, PipeWriter) {
+    let (fd, writer) = open_fd();
     let path = watch.dir.clone();
     let mut st = backend.mu.lock().unwrap();
     st.entry_maps.insert(
@@ -42,7 +52,7 @@ fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesI
         path,
         entries: map_id,
     });
-    fd
+    (fd, writer)
 }
 
 #[test]
@@ -81,11 +91,11 @@ fn closing_watches_owns_only_current_entry_descriptors() {
     let mut ownership_results = Vec::new();
     for shutdown in [false, true] {
         let backend = new_kqueue_backend();
-        let old_fd = insert_watch(&backend, &watch, 1);
+        let (old_fd, _old_writer) = insert_watch(&backend, &watch, 1);
         backend.mu.lock().unwrap().close_entry_locked(1, &watch.dir);
-        let sentinel = open_fd();
+        let (sentinel, sentinel_writer) = open_fd();
         assert_eq!(sentinel, old_fd, "the unrelated file must reuse the closed descriptor");
-        let replacement = open_fd();
+        let (replacement, replacement_writer) = open_fd();
         {
             let mut st = backend.mu.lock().unwrap();
             st.set_entry_state(1, &watch.dir, Some(replacement));
@@ -96,8 +106,8 @@ fn closing_watches_owns_only_current_entry_descriptors() {
         } else {
             backend.close_watch(&watch).unwrap();
         }
-        let sentinel_open = is_open(sentinel);
-        let replacement_open = is_open(replacement);
+        let sentinel_open = reader_is_open(&sentinel_writer);
+        let replacement_open = reader_is_open(&replacement_writer);
         if sentinel_open {
             tsrs_fswatch::kqueue::close_fd(sentinel);
         }
@@ -116,13 +126,13 @@ fn closing_watches_owns_only_current_entry_descriptors() {
         true,
     );
     let backend = new_kqueue_backend();
-    let first = insert_watch(&backend, &watch, 1);
-    let second = insert_watch(&backend, &overlapping, 2);
+    let (first, first_writer) = insert_watch(&backend, &watch, 1);
+    let (second, second_writer) = insert_watch(&backend, &overlapping, 2);
     backend.close_watch(&watch).unwrap();
-    let first_open = is_open(first);
-    let second_open = is_open(second);
+    let first_open = reader_is_open(&first_writer);
+    let second_open = reader_is_open(&second_writer);
     backend.close_watch(&overlapping).unwrap();
-    let second_leaked = is_open(second);
+    let second_leaked = reader_is_open(&second_writer);
     if first_open {
         tsrs_fswatch::kqueue::close_fd(first);
     }

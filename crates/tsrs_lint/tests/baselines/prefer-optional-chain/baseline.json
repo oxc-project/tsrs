@@ -4958,6 +4958,28 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        export function read(rows: { value?: number }[], i: number) {\n          return rows[i <<= 1] && rows[i <<= 1].value;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        export function read(rows: { value?: number }[], i: number | undefined) {\n          return rows[i ??= 1] && rows[i ??= 1].value;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,

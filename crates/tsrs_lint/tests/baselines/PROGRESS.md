@@ -14,7 +14,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | consistent-type-exports | Updated to Go HEAD | 49 current cases; source overrides and both mixed-export fix modes |
 | dot-notation | Updated to Go HEAD | 75 current cases; Go regex quoting, groups, classes, repetitions, Unicode properties, and octal escapes |
 | no-array-delete | Updated to Go HEAD | 31 current cases; suggestion flags and UTF-8 ranges |
-| no-base-to-string | Updated to Go HEAD | 380 current cases, 1 upstream skips; conversions/joins, recursive types, ignored names, checkUnknown |
+| no-base-to-string | Updated to 7f5c22e5 | 384 current cases, 1 upstream skips; `Symbol.toPrimitive` methods, conversions/joins, recursive types, ignored names, checkUnknown |
 | no-confusing-void-expression | Updated to Go HEAD | 109 current cases, 1 upstream skips; arrow/return fixes, contextual void, option combinations |
 | no-deprecated | Updated to Go HEAD | 242 current cases, 12 upstream skips; aliases, circular alias chains, signatures, contextual properties, destructuring, allow specifiers |
 | no-duplicate-type-constituents | Updated to 840816e9 | 89 current cases, 2 upstream skips; nested unions/intersections, optional parameter fixes, multiline JSDoc ranges and fixes after template literal types |

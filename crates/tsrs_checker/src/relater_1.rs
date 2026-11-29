@@ -168,6 +168,18 @@ impl Checker {
 
     // relater.go:165
     pub(crate) fn are_types_comparable(&mut self, type1: P<Type>, type2: P<Type>) -> bool {
+        const NUMBER_MEMBER: TypeFlags = TypeFlags::NumberLiteral.union(TypeFlags::EnumLiteral);
+        const STRING_MEMBER: TypeFlags = TypeFlags::StringLiteral.union(TypeFlags::EnumLiteral);
+        let flags = type1.flags();
+        if (flags == NUMBER_MEMBER || flags == STRING_MEMBER) && flags == type2.flags() {
+            let literal1 = type1.as_literal_type();
+            let literal2 = type2.as_literal_type();
+            // tsrs-only: unequal enum values are unrelated unless both are the same NaN member.
+            if !literal1.value_equals(literal2) {
+                return literal1.regular_type.get().unwrap()
+                    == literal2.regular_type.get().unwrap();
+            }
+        }
         self.is_type_comparable_to(type1, type2) || self.is_type_comparable_to(type2, type1)
     }
 

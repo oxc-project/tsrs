@@ -3837,6 +3837,69 @@
               ]
             }
           ]
+        },
+        {
+          "Code": "type T = `x${string}y` | number | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = `x${string}y` | number  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 34,
+                "end": 40
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 34,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 32,
+                    "end": 33
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'number' is first declared here.",
+                  "range": {
+                    "pos": 25,
+                    "end": 31
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  number."
+              }
+            }
+          ]
         }
       ]
     }

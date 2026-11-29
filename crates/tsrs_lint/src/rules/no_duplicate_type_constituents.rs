@@ -64,14 +64,18 @@ fn source_range(range: TextRange) -> Range {
 
 fn fixes(context: &RuleContext<'_>, constituent: P<Node>, kind: UnionOrIntersection) -> Vec<Fix> {
     let parent = unwinded_parent_type(constituent, kind.kind()).unwrap();
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-        context.source_file,
-        parent.pos().expect_source("parsed lint node"),
-    );
+    let constituent_pos = constituent.pos().expect_source("parsed lint node");
+    let scan_start = type_nodes(parent)
+        .iter()
+        .map(|sibling| sibling.end().expect_source("parsed lint node"))
+        .take_while(|&end| end <= constituent_pos)
+        .last()
+        .unwrap_or_else(|| parent.pos().expect_source("parsed lint node"));
+    let mut scanner = tsrs_scanner::get_scanner_for_source_file(context.source_file, scan_start);
     let mut found_before = false;
     let mut previous_start = 0;
     let mut bracket_before_tokens = Vec::new();
-    while scanner.token_start() < constituent.pos().expect_source("parsed lint node") {
+    while scanner.token_start() < constituent_pos {
         if matches!(scanner.token(), Kind::AmpersandToken | Kind::BarToken) {
             found_before = true;
             previous_start = scanner.token_start();

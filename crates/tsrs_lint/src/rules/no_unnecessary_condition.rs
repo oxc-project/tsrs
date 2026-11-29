@@ -1037,9 +1037,13 @@ fn has_possibly_non_nullish_indexed_read(context: &mut RuleContext<'_>, node: P<
         return false;
     };
     let flow_type = context.checker.get_flow_type_of_reference(node, read_type);
-    union_type_parts(&flow_type).iter().any(|part| {
-        !part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
-    })
+    union_type_parts(&flow_type).iter().any(|&part| !is_always_nullish_type(part))
+}
+
+fn is_always_nullish_type(t: P<Type>) -> bool {
+    union_type_parts(&t)
+        .iter()
+        .all(|part| part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined))
 }
 
 fn check_node(
@@ -1149,9 +1153,7 @@ fn check_node_for_nullish(context: &mut RuleContext<'_>, node: P<Node>) {
         context.report_node(node, message);
         return;
     }
-    if t.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
-        && !has_possibly_non_nullish_indexed_read(context, node)
-    {
+    if is_always_nullish_type(t) && !has_possibly_non_nullish_indexed_read(context, node) {
         let Some(message) = typed_message(context, t, node, MessageId::AlwaysNullish, false) else {
             return;
         };

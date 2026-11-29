@@ -181,11 +181,9 @@ impl Checker {
                     named_types_count
                 });
             if named_types_count + reduced_types.len() == type_set.len() {
-                reduced_types = named_unions.iter().fold(reduced_types, |mut reduced_types, &t| {
-                    reduced_types = insert_type(self, &reduced_types, t).0;
-
-                    reduced_types
-                });
+                for &t in &named_unions {
+                    insert_type(self, &mut reduced_types, t);
+                }
                 origin = Some(self.new_union_type(ObjectFlags::None, &reduced_types));
             }
         }
@@ -514,7 +512,7 @@ impl Checker {
                     let it = t.as_intersection_type().types();
                     let index = usize::from(!it[0].flags().intersects(TypeFlags::TypeVariable));
                     if it[index] == type_variable {
-                        primitives = insert_type(self, &primitives, it[1 - index]).0;
+                        insert_type(self, &mut primitives, it[1 - index]);
                     }
                 }
             }
@@ -538,7 +536,7 @@ impl Checker {
                         }
                     }
                 }
-                types = insert_type(self, &types, type_variable).0;
+                insert_type(self, &mut types, type_variable);
             }
         }
         types
@@ -1251,12 +1249,19 @@ impl Checker {
         // We have more than one union of primitive types, now intersect them. For each
         // type in each union we check if the type is matched in every union and if so
         // we include it in the result.
+        // tsrs-only: `checked` is a seen-set. Under a total order (`Program::source_files_complete`) only identical types
+        // compare equal, so a hash set answers as the binary search does; otherwise it stays Go's sorted list.
+        let total_order = self.program.source_files_complete();
+        let mut checked_set: FxHashSet<P<Type>> = FxHashSet::default();
         let mut checked: Vec<P<Type>> = Vec::new();
         let mut result: Vec<P<Type>> = Vec::new();
         for &u in &union_types {
             for &t in u.types() {
-                let inserted;
-                (checked, inserted) = insert_type(self, &checked, t);
+                let inserted = if total_order {
+                    checked_set.insert(t)
+                } else {
+                    insert_type(self, &mut checked, t)
+                };
                 if inserted && self.each_union_contains(&union_types, t) {
                     // undefinedType/missingType are always sorted first so we leverage that here
                     if t == self.undefined_type
@@ -1272,7 +1277,7 @@ impl Checker {
                         result[0] = self.missing_type;
                         continue;
                     }
-                    result = insert_type(self, &result, t).0;
+                    insert_type(self, &mut result, t);
                 }
             }
         }
@@ -1819,15 +1824,14 @@ pub(crate) fn is_sorted_subset(source: &[P<Type>], target: &[P<Type>]) -> bool {
 }
 
 // checker.go:27091
-fn insert_type(c: &mut Checker, types: &[P<Type>], t: P<Type>) -> (Vec<P<Type>>, bool) {
+fn insert_type(c: &mut Checker, types: &mut Vec<P<Type>>, t: P<Type>) -> bool {
     if let (i, false) = tsrs_core::goslices::binary_search_func(types, &t, |&probe, &t| {
         compare_types(c, Some(probe), Some(t))
     }) {
-        let mut result = types.to_vec();
-        result.insert(i, t);
-        return (result, true);
+        types.insert(i, t);
+        return true;
     }
-    (types.to_vec(), false)
+    false
 }
 
 // checker.go:27098

@@ -153,6 +153,29 @@
       "project": "pkgs/core",
       "install": "pnpm --pm-on-fail=ignore dlx pnpm@11.22.0 install --frozen-lockfile --ignore-scripts && node_modules/.bin/tsc --build pkgs/tz pkgs/utc pkgs/docs",
       "overlay": "bench/overlays/date-fns"
+    },
+    {
+      "name": "opencode-core",
+      "repo": "https://github.com/anomalyco/opencode.git",
+      "commit": "d1d46b906865e626e0371c26d9d9d0917a65c847",
+      "project": "packages/core",
+      "install": "pnpm --pm-on-fail=ignore dlx bun@1.4.4 install --frozen-lockfile --ignore-scripts",
+      "overlay": "bench/overlays/opencode-core"
+    },
+    {
+      "name": "lobehub",
+      "repo": "https://github.com/lobehub/lobehub.git",
+      "commit": "06fb3c2fe68f912f3c32f3d9a6d69b7d16cb0ea2",
+      "project": "tsconfig.type-check.json",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@12.4.1 install --frozen-lockfile --ignore-scripts --config.lockfile=true",
+      "overlay": "bench/overlays/lobehub"
+    },
+    {
+      "name": "sentry",
+      "repo": "https://github.com/getsentry/sentry.git",
+      "commit": "8dd7ca92a1d8dc717eacb352d04ed38a68d91d42",
+      "project": ".",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@12.10.1 install --frozen-lockfile --ignore-scripts && pnpm --pm-on-fail=ignore dlx --package=typescript@7.1.0-beta tsc --build static/packages/icons static/packages/scraps/tsconfig.test.json static/packages/search-syntax"
     }
   ]
 }

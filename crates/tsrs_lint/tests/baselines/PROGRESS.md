@@ -31,7 +31,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-qualifier | Updated to Go HEAD |
 | no-unnecessary-template-expression | Updated to fc051153 |
 | no-unnecessary-type-conversion | Updated to Go HEAD |
-| no-unnecessary-type-arguments | Updated to 0e3dd5f4 |
+| no-unnecessary-type-arguments | Updated to c03595f3 |
 | no-unnecessary-type-parameters | Updated to Go HEAD |
 | no-unnecessary-type-assertion | Updated to 24dd5a19 |
 | no-useless-default-assignment | Updated to Go HEAD |

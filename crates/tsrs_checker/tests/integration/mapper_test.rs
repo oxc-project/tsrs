@@ -83,11 +83,11 @@ fn inference_mappers_keep_identity_and_context_alive() {
     if tsrs_core::lazymembers::lazy_inference_mappers() {
         assert_eq!(context.own_mappers(), [None, None]);
     }
-    let fixing = context.mapper().unwrap();
-    let non_fixing = context.non_fixing_mapper().unwrap();
+    let fixing = context.get().mapper().unwrap();
+    let non_fixing = context.get().non_fixing_mapper().unwrap();
     assert_ne!(fixing, non_fixing);
-    assert_eq!(context.mapper(), Some(fixing));
-    assert_eq!(context.non_fixing_mapper(), Some(non_fixing));
+    assert_eq!(context.get().mapper(), Some(fixing));
+    assert_eq!(context.get().non_fixing_mapper(), Some(non_fixing));
     assert!(matches!(fixing.data(), TypeMapperData::Inference { n, fixing: true } if n == context));
     assert!(
         matches!(non_fixing.data(), TypeMapperData::Inference { n, fixing: false } if n == context)
@@ -96,7 +96,7 @@ fn inference_mappers_keep_identity_and_context_alive() {
     let clone = Checker::clone_inference_context(Some(context), InferenceFlags::None).unwrap();
     assert_ne!(clone.inferences.get()[0], info);
     assert_eq!(clone.inferences.get()[0].type_parameter.get(), Some(parameter));
-    assert_ne!(clone.mapper().unwrap(), fixing);
+    assert_ne!(clone.get().mapper().unwrap(), fixing);
     escape_mapper(fixing);
     assert!(context.escaped());
     assert!(non_fixing.escaped());

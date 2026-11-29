@@ -323,19 +323,20 @@ pub struct InferenceContext {
     // `non_fixing_mapper()`), see notes/mem-round3.md.
     mapper: Cell<Option<P<TypeMapper>>>,
     non_fixing_mapper: Cell<Option<P<TypeMapper>>>,
-    // The `InferenceContextRare`'s `P::to_bits` with the escaped bit (`RARE_ESCAPED`) in bit 0: set
-    // when one of the context's inference mappers escapes (notes/mem-recycle.md), after which it is never recycled.
-    rare: Cell<usize>,
+    rare: Cell<Option<P<InferenceContextRare>>>,
+    // Set when one of the context's inference mappers escapes (notes/mem-recycle.md), after which it is never
+    // recycled.
+    escaped: Cell<bool>,
 }
 
-const RARE_ESCAPED: usize = 1;
-
+// With compressed pointers the tail handle and the flag fit where the packed word was; plain 64-bit and 32-bit builds
+// grow by one alignment unit.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 64 }
+    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 72 }
 );
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 36);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 
 #[derive(Default)]
 pub(crate) struct InferenceContextRare {
@@ -361,20 +362,19 @@ impl InferenceContext {
         }
     }
 
-    /// The arena handle of this context (contexts are only created in the arena and never moved).
-    fn as_p(&self) -> P<InferenceContext> {
-        // SAFETY: see above.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<InferenceContext>(self)) }
+    /// The arena handle of this context (contexts are only created in the arena; checked by `P::from_static` in
+    /// compressed mode).
+    fn as_p(&'static self) -> P<InferenceContext> {
+        P::from_static(self)
     }
 
     fn rare(&self) -> Option<P<InferenceContextRare>> {
-        // SAFETY: nonzero bits were stored from a live `P<InferenceContextRare>` (`rare_for_write`).
-        unsafe { P::from_bits_opt(self.rare.get() & !RARE_ESCAPED) }
+        self.rare.get()
     }
 
     /// Whether one of the context's inference mappers escaped (it may be used after its creator is done).
     pub fn escaped(&self) -> bool {
-        self.rare.get() & RARE_ESCAPED != 0
+        self.escaped.get()
     }
 
     /// Marks the context escaped, with every mapper it holds (an escaped context's mappers may be used through it).
@@ -383,7 +383,7 @@ impl InferenceContext {
         if self.escaped() || tsrs_core::sharedgraph::frozen(self) {
             return;
         }
-        self.rare.set(self.rare.get() | RARE_ESCAPED);
+        self.escaped.set(true);
         for m in [
             self.mapper.get(),
             self.non_fixing_mapper.get(),
@@ -404,7 +404,7 @@ impl InferenceContext {
 
     /// Go `context.mapper`, the mapper that fixes inferences. Go creates it with the context; here it may be created
     /// on the first call (candidate B2), once, so every caller gets the same mapper.
-    pub fn mapper(&self) -> Option<P<TypeMapper>> {
+    pub fn mapper(&'static self) -> Option<P<TypeMapper>> {
         if self.mapper.get().is_none() {
             let m = new_inference_type_mapper(self.as_p(), true /*fixing*/);
             if self.escaped() {
@@ -416,7 +416,7 @@ impl InferenceContext {
     }
 
     /// Go `context.nonFixingMapper` (created like `mapper()`).
-    pub fn non_fixing_mapper(&self) -> Option<P<TypeMapper>> {
+    pub fn non_fixing_mapper(&'static self) -> Option<P<TypeMapper>> {
         if self.non_fixing_mapper.get().is_none() {
             let m = new_inference_type_mapper(self.as_p(), false /*fixing*/);
             if self.escaped() {
@@ -439,7 +439,7 @@ impl InferenceContext {
             rare
         } else {
             let rare = P::new_recycled(InferenceContextRare::default());
-            self.rare.set(rare.to_bits() | (self.rare.get() & RARE_ESCAPED));
+            self.rare.set(Some(rare));
             rare
         }
     }

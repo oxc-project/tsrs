@@ -2805,7 +2805,7 @@ impl Checker {
                                 && rest_type.flags().intersects(TypeFlags::TypeParameter)
                             {
                                 let non_fixing_mapper =
-                                    inference_context.unwrap().non_fixing_mapper();
+                                    inference_context.unwrap().get().non_fixing_mapper();
                                 instantiated_contextual_signature =
                                     Some(self.instantiate_signature(
                                         contextual_signature,
@@ -2815,7 +2815,7 @@ impl Checker {
                         }
                         if instantiated_contextual_signature.is_none() {
                             if let Some(inference_context) = inference_context {
-                                let mapper = inference_context.mapper();
+                                let mapper = inference_context.get().mapper();
                                 instantiated_contextual_signature =
                                     Some(self.instantiate_signature(contextual_signature, mapper));
                             } else {

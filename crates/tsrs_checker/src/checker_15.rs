@@ -1348,7 +1348,7 @@ impl Checker {
                     // types as well as arguments to the left in a function call.
                     let t = self.instantiate_instantiable_types(
                         contextual_type,
-                        inference_context.non_fixing_mapper().unwrap(),
+                        inference_context.get().non_fixing_mapper().unwrap(),
                     );
                     if !t.flags().intersects(TypeFlags::AnyOrUnknown) {
                         return Some(t);

@@ -250,6 +250,7 @@ impl NoFloatingPromises {
         context: &mut RuleContext<'_>,
         node: P<Node>,
     ) -> Option<UnhandledPromise> {
+        let node = ast::skip_parentheses(node);
         if ast::is_assignment_expression(node, false) {
             return None;
         }

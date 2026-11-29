@@ -2153,17 +2153,6 @@
           "Diagnostics": []
         },
         {
-          "Code": "\ndeclare const nullable: string | null;\nconst satisfying = { value: nullable! } satisfies { value: string | null };\nsatisfying.value.toUpperCase();",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Options": null,
-          "TSConfig": "",
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": []
-        },
-        {
           "Code": "\ndeclare function get<T = unknown>(): T;\nconst value = get() as string;\n",
           "Only": false,
           "Skip": false,
@@ -2230,6 +2219,28 @@
           "FileName": "",
           "Options": null,
           "TSConfig": "tsconfig.lib-dom.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const nullable: string | null;\nconst satisfying = { value: nullable! } satisfies { value: string | null };\nsatisfying.value.toUpperCase();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Frozen {\n  inner: { readonly name: string };\n}\ninterface Mutable {\n  inner: { name: string };\n}\ndeclare const input: Frozen | undefined;\nconst output = input as Mutable | undefined;\nif (output) output.inner.name = 'new';\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "./tsconfig.exactOptionalPropertyTypes.json",
           "Tsx": false,
           "Files": {},
           "Diagnostics": []

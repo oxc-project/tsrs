@@ -172,6 +172,9 @@ fn same_properties(context: &mut RuleContext<'_>, uncast: P<Type>, cast: P<Type>
 fn same_arguments(context: &mut RuleContext<'_>, uncast: P<Type>, cast: P<Type>) -> bool {
     type_arguments(context, uncast) == type_arguments(context, cast)
 }
+fn has_undefined_constituent(ty: P<Type>) -> bool {
+    utils::union_type_parts(&ty).iter().any(|part| part.flags().intersects(TypeFlags::Undefined))
+}
 fn equivalent_ignoring_undefined(uncast: P<Type>, cast: P<Type>) -> bool {
     let uncast_parts: FxHashSet<_> = utils::union_type_parts(&uncast)
         .iter()
@@ -642,8 +645,8 @@ fn type_unchanged(
         return false;
     }
     if context.program.options().exact_optional_property_types.is_true()
-        && uncast.flags().intersects(TypeFlags::Undefined)
-        && cast.flags().intersects(TypeFlags::Undefined)
+        && has_undefined_constituent(uncast)
+        && has_undefined_constituent(cast)
     {
         return equivalent_ignoring_undefined(uncast, cast);
     }

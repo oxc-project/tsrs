@@ -821,7 +821,7 @@ impl ChainProcessor<'_, '_> {
         }
     }
     fn should_skip_by_type(&mut self, node: P<Node>) -> bool {
-        let i = self.get_type_info(get_base_identifier(node));
+        let i = self.get_type_info(node);
         if self.opts.require_nullish && i.has_explicit_nullish() {
             return false;
         }

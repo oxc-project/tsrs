@@ -4749,6 +4749,50 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        export function hasDocument() {\n          return typeof window !== 'undefined' && typeof window.document !== 'undefined';\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "typeof navigator === 'undefined' || navigator.locks == null;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "typeof someUndeclaredGlobal !== 'undefined' && someUndeclaredGlobal.flag;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        export {};\n        declare global {\n          var ambientFlag: { on: boolean } | undefined;\n        }\n        typeof ambientFlag !== 'undefined' && ambientFlag.on;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,
@@ -42044,6 +42088,53 @@
                 }
               ],
               "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "typeof window !== 'undefined' && window.opener && window.opener.closed;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "typeof window !== 'undefined' && window.opener?.closed;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 70
+              },
+              "fixes": [
+                {
+                  "text": "window.opener?.closed",
+                  "range": {
+                    "pos": 33,
+                    "end": 70
+                  }
+                }
+              ]
             }
           ]
         }

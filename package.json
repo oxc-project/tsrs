@@ -1,6 +1,6 @@
 {
   "name": "tsrs-tooling",
-  "version": "7.1.0-beta.tsrs5",
+  "version": "7.1.0-beta.tsrs6",
   "private": true,
   "publishConfig": {
     "tag": "latest"

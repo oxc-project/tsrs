@@ -246,6 +246,20 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nexport function matches(x: 1 | true | undefined): boolean {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

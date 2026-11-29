@@ -1249,9 +1249,20 @@ impl Checker {
         // We have more than one union of primitive types, now intersect them. For each
         // type in each union we check if the type is matched in every union and if so
         // we include it in the result.
+        let total_order = self.program.source_files_complete();
+        if total_order
+            && let Some(result) = self.intersect_primitive_unions_by_membership(&union_types)
+        {
+            types[index] = self.get_union_type_from_sorted_list(
+                &result,
+                ObjectFlags::PrimitiveUnion,
+                AliasArg::None, /*alias*/
+                None,           /*origin*/
+            );
+            return (types, true);
+        }
         // tsrs-only: `checked` is a seen-set. Under a total order (`Program::source_files_complete`) only identical types
         // compare equal, so a hash set answers as the binary search does; otherwise it stays Go's sorted list.
-        let total_order = self.program.source_files_complete();
         let mut checked_set: FxHashSet<P<Type>> = FxHashSet::default();
         let mut checked: Vec<P<Type>> = Vec::new();
         let mut result: Vec<P<Type>> = Vec::new();
@@ -1291,6 +1302,76 @@ impl Checker {
         (types, true)
     }
 
+    /// tsrs-only: the `result` list of `intersect_unions_of_primitive_types` without a binary search per member into
+    /// `checked`, `result` and every union. Requires `compare_types` to be a total order: then `contains_type` finds
+    /// exactly the identical type, so whether union `i` contains a type is bit `i` of a per-type mask, and Go's loop
+    /// keeps a member iff its mask, or'ed with the mask of the type `each_union_contains` also accepts for it, has every
+    /// bit. Each union adds its new kept members in its own (sorted) order, so merging those runs gives the list Go's
+    /// sorted inserts build. Go's loop keeps only `missingType` when both it and `undefinedType` qualify, relying on them
+    /// sorting first; None (run Go's loop) for more than 64 unions or when another undefined, any or unknown type
+    /// could sort before them.
+    fn intersect_primitive_unions_by_membership(
+        &mut self,
+        union_types: &[P<Type>],
+    ) -> Option<Vec<P<Type>>> {
+        let count = union_types.len();
+        if count > 64 {
+            return None;
+        }
+        let all = u64::MAX >> (64 - count);
+        let mut masks: FxHashMap<P<Type>, u64> = FxHashMap::default();
+        for (i, &u) in union_types.iter().enumerate() {
+            for &t in u.types() {
+                if t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Undefined)
+                    && t != self.undefined_type
+                    && t != self.missing_type
+                {
+                    return None;
+                }
+                *masks.entry(t).or_default() |= 1 << i;
+            }
+        }
+        let mask = |t: P<Type>| masks.get(&t).copied().unwrap_or(0);
+        let mut result: Vec<P<Type>> = Vec::new();
+        let mut run_starts: SmallVec<[usize; 4]> = SmallVec::new();
+        for (i, &u) in union_types.iter().enumerate() {
+            let start = result.len();
+            let earlier = (1u64 << i) - 1;
+            for &t in u.types() {
+                let m = mask(t);
+                if m & earlier != 0 {
+                    continue;
+                }
+                let also = if t == self.missing_type {
+                    mask(self.undefined_type)
+                } else if t == self.undefined_type {
+                    mask(self.missing_type)
+                } else {
+                    self.primitive_containing_literal(t, true /*matchSymbol*/).map_or(0, mask)
+                };
+                if m | also == all {
+                    result.push(t);
+                }
+            }
+            if start > 0 && result.len() > start {
+                run_starts.push(start);
+            }
+        }
+        if !run_starts.is_empty() {
+            merge_ascending_runs(self, &mut result, &run_starts);
+        }
+        // Both sort first, by id.
+        let (missing_type, undefined_type) = (self.missing_type, self.undefined_type);
+        if missing_type != undefined_type
+            && result.len() >= 2
+            && result[..2].contains(&missing_type)
+            && result[..2].contains(&undefined_type)
+        {
+            result.remove(usize::from(result[1] == undefined_type));
+        }
+        Some(result)
+    }
+
     // Check that the given type has a match in every union. A given type is matched by
     // an identical type, and a literal type is additionally matched by its corresponding
     // primitive type, and missingType is matched by undefinedType (and vice versa).
@@ -1323,19 +1404,24 @@ impl Checker {
             let missing_type = self.missing_type;
             return contains_type(self, types, missing_type);
         }
-        let mut primitive: Option<P<Type>> = None;
-        if t.flags().intersects(TypeFlags::StringLiteral) {
-            primitive = Some(self.string_type);
-        } else if t.flags().intersects(TypeFlags::Enum | TypeFlags::NumberLiteral) {
-            primitive = Some(self.number_type);
-        } else if t.flags().intersects(TypeFlags::BigIntLiteral) {
-            primitive = Some(self.bigint_type);
-        } else if t.flags().intersects(TypeFlags::UniqueESSymbol) && match_symbol {
-            primitive = Some(self.es_symbol_type);
-        }
-        match primitive {
+        match self.primitive_containing_literal(t, match_symbol) {
             Some(primitive) => contains_type(self, types, primitive),
             None => false,
+        }
+    }
+
+    // The primitive type `union_contains_type` also accepts for a literal type (inline in Go).
+    fn primitive_containing_literal(&self, t: P<Type>, match_symbol: bool) -> Option<P<Type>> {
+        if t.flags().intersects(TypeFlags::StringLiteral) {
+            Some(self.string_type)
+        } else if t.flags().intersects(TypeFlags::Enum | TypeFlags::NumberLiteral) {
+            Some(self.number_type)
+        } else if t.flags().intersects(TypeFlags::BigIntLiteral) {
+            Some(self.bigint_type)
+        } else if t.flags().intersects(TypeFlags::UniqueESSymbol) && match_symbol {
+            Some(self.es_symbol_type)
+        } else {
+            None
         }
     }
 

@@ -38,56 +38,6 @@
   {
     "kind": 0,
     "range": {
-      "pos": 105,
-      "end": 128
-    },
-    "message": {
-      "id": "preferStringIncludes",
-      "description": "Use `String#includes()` method with a string instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-includes",
-    "fixes": [
-      {
-        "text": "",
-        "range": {
-          "pos": 105,
-          "end": 117
-        }
-      },
-      {
-        "text": "",
-        "range": {
-          "pos": 127,
-          "end": 128
-        }
-      },
-      {
-        "text": "(",
-        "range": {
-          "pos": 117,
-          "end": 117
-        }
-      },
-      {
-        "text": ")",
-        "range": {
-          "pos": 127,
-          "end": 127
-        }
-      },
-      {
-        "text": ".includes('café')",
-        "range": {
-          "pos": 127,
-          "end": 127
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
       "pos": 62,
       "end": 78
     },

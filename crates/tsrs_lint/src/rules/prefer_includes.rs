@@ -151,6 +151,11 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
     if argument.kind() != Kind::StringLiteral {
         return "";
     }
+    if node.arguments().get(1).is_some_and(|&flags| {
+        flags.kind() != Kind::StringLiteral || !flags.as_string_literal().text().is_empty()
+    }) {
+        return "";
+    }
     let pattern = argument.as_string_literal().text();
     if !is_valid_simple_literal_pattern(pattern) {
         return "";

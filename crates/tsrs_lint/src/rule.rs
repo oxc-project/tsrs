@@ -118,6 +118,7 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
                     visit(node.expression().expect("spread expression"), true, visitor);
                 }
                 Kind::PropertyAssignment => {
+                    visit(node.name().expect("property name"), false, visitor);
                     visit(node.initializer().expect("property value"), true, visitor);
                 }
                 _ => {

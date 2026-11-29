@@ -181,11 +181,9 @@ impl Checker {
                     named_types_count
                 });
             if named_types_count + reduced_types.len() == type_set.len() {
-                reduced_types = named_unions.iter().fold(reduced_types, |mut reduced_types, &t| {
-                    reduced_types = insert_type(self, &reduced_types, t).0;
-
-                    reduced_types
-                });
+                for &t in &named_unions {
+                    insert_type(self, &mut reduced_types, t);
+                }
                 origin = Some(self.new_union_type(ObjectFlags::None, &reduced_types));
             }
         }
@@ -514,7 +512,7 @@ impl Checker {
                     let it = t.as_intersection_type().types();
                     let index = usize::from(!it[0].flags().intersects(TypeFlags::TypeVariable));
                     if it[index] == type_variable {
-                        primitives = insert_type(self, &primitives, it[1 - index]).0;
+                        insert_type(self, &mut primitives, it[1 - index]);
                     }
                 }
             }
@@ -538,7 +536,7 @@ impl Checker {
                         }
                     }
                 }
-                types = insert_type(self, &types, type_variable).0;
+                insert_type(self, &mut types, type_variable);
             }
         }
         types
@@ -1251,12 +1249,30 @@ impl Checker {
         // We have more than one union of primitive types, now intersect them. For each
         // type in each union we check if the type is matched in every union and if so
         // we include it in the result.
+        let total_order = self.program.source_files_complete();
+        if total_order
+            && let Some(result) = self.intersect_primitive_unions_by_membership(&union_types)
+        {
+            types[index] = self.get_union_type_from_sorted_list(
+                &result,
+                ObjectFlags::PrimitiveUnion,
+                AliasArg::None, /*alias*/
+                None,           /*origin*/
+            );
+            return (types, true);
+        }
+        // tsrs-only: `checked` is a seen-set. Under a total order (`Program::source_files_complete`) only identical types
+        // compare equal, so a hash set answers as the binary search does; otherwise it stays Go's sorted list.
+        let mut checked_set: FxHashSet<P<Type>> = FxHashSet::default();
         let mut checked: Vec<P<Type>> = Vec::new();
         let mut result: Vec<P<Type>> = Vec::new();
         for &u in &union_types {
             for &t in u.types() {
-                let inserted;
-                (checked, inserted) = insert_type(self, &checked, t);
+                let inserted = if total_order {
+                    checked_set.insert(t)
+                } else {
+                    insert_type(self, &mut checked, t)
+                };
                 if inserted && self.each_union_contains(&union_types, t) {
                     // undefinedType/missingType are always sorted first so we leverage that here
                     if t == self.undefined_type
@@ -1272,7 +1288,7 @@ impl Checker {
                         result[0] = self.missing_type;
                         continue;
                     }
-                    result = insert_type(self, &result, t).0;
+                    insert_type(self, &mut result, t);
                 }
             }
         }
@@ -1284,6 +1300,76 @@ impl Checker {
             None,           /*origin*/
         );
         (types, true)
+    }
+
+    /// tsrs-only: the `result` list of `intersect_unions_of_primitive_types` without a binary search per member into
+    /// `checked`, `result` and every union. Requires `compare_types` to be a total order: then `contains_type` finds
+    /// exactly the identical type, so whether union `i` contains a type is bit `i` of a per-type mask, and Go's loop
+    /// keeps a member iff its mask, or'ed with the mask of the type `each_union_contains` also accepts for it, has every
+    /// bit. Each union adds its new kept members in its own (sorted) order, so merging those runs gives the list Go's
+    /// sorted inserts build. Go's loop keeps only `missingType` when both it and `undefinedType` qualify, relying on them
+    /// sorting first; None (run Go's loop) for more than 64 unions or when another undefined, any or unknown type
+    /// could sort before them.
+    fn intersect_primitive_unions_by_membership(
+        &mut self,
+        union_types: &[P<Type>],
+    ) -> Option<Vec<P<Type>>> {
+        let count = union_types.len();
+        if count > 64 {
+            return None;
+        }
+        let all = u64::MAX >> (64 - count);
+        let mut masks: FxHashMap<P<Type>, u64> = FxHashMap::default();
+        for (i, &u) in union_types.iter().enumerate() {
+            for &t in u.types() {
+                if t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Undefined)
+                    && t != self.undefined_type
+                    && t != self.missing_type
+                {
+                    return None;
+                }
+                *masks.entry(t).or_default() |= 1 << i;
+            }
+        }
+        let mask = |t: P<Type>| masks.get(&t).copied().unwrap_or(0);
+        let mut result: Vec<P<Type>> = Vec::new();
+        let mut run_starts: SmallVec<[usize; 4]> = SmallVec::new();
+        for (i, &u) in union_types.iter().enumerate() {
+            let start = result.len();
+            let earlier = (1u64 << i) - 1;
+            for &t in u.types() {
+                let m = mask(t);
+                if m & earlier != 0 {
+                    continue;
+                }
+                let also = if t == self.missing_type {
+                    mask(self.undefined_type)
+                } else if t == self.undefined_type {
+                    mask(self.missing_type)
+                } else {
+                    self.primitive_containing_literal(t, true /*matchSymbol*/).map_or(0, mask)
+                };
+                if m | also == all {
+                    result.push(t);
+                }
+            }
+            if start > 0 && result.len() > start {
+                run_starts.push(start);
+            }
+        }
+        if !run_starts.is_empty() {
+            merge_ascending_runs(self, &mut result, &run_starts);
+        }
+        // Both sort first, by id.
+        let (missing_type, undefined_type) = (self.missing_type, self.undefined_type);
+        if missing_type != undefined_type
+            && result.len() >= 2
+            && result[..2].contains(&missing_type)
+            && result[..2].contains(&undefined_type)
+        {
+            result.remove(usize::from(result[1] == undefined_type));
+        }
+        Some(result)
     }
 
     // Check that the given type has a match in every union. A given type is matched by
@@ -1318,19 +1404,24 @@ impl Checker {
             let missing_type = self.missing_type;
             return contains_type(self, types, missing_type);
         }
-        let mut primitive: Option<P<Type>> = None;
-        if t.flags().intersects(TypeFlags::StringLiteral) {
-            primitive = Some(self.string_type);
-        } else if t.flags().intersects(TypeFlags::Enum | TypeFlags::NumberLiteral) {
-            primitive = Some(self.number_type);
-        } else if t.flags().intersects(TypeFlags::BigIntLiteral) {
-            primitive = Some(self.bigint_type);
-        } else if t.flags().intersects(TypeFlags::UniqueESSymbol) && match_symbol {
-            primitive = Some(self.es_symbol_type);
-        }
-        match primitive {
+        match self.primitive_containing_literal(t, match_symbol) {
             Some(primitive) => contains_type(self, types, primitive),
             None => false,
+        }
+    }
+
+    // The primitive type `union_contains_type` also accepts for a literal type (inline in Go).
+    fn primitive_containing_literal(&self, t: P<Type>, match_symbol: bool) -> Option<P<Type>> {
+        if t.flags().intersects(TypeFlags::StringLiteral) {
+            Some(self.string_type)
+        } else if t.flags().intersects(TypeFlags::Enum | TypeFlags::NumberLiteral) {
+            Some(self.number_type)
+        } else if t.flags().intersects(TypeFlags::BigIntLiteral) {
+            Some(self.bigint_type)
+        } else if t.flags().intersects(TypeFlags::UniqueESSymbol) && match_symbol {
+            Some(self.es_symbol_type)
+        } else {
+            None
         }
     }
 
@@ -1819,15 +1910,14 @@ pub(crate) fn is_sorted_subset(source: &[P<Type>], target: &[P<Type>]) -> bool {
 }
 
 // checker.go:27091
-fn insert_type(c: &mut Checker, types: &[P<Type>], t: P<Type>) -> (Vec<P<Type>>, bool) {
+fn insert_type(c: &mut Checker, types: &mut Vec<P<Type>>, t: P<Type>) -> bool {
     if let (i, false) = tsrs_core::goslices::binary_search_func(types, &t, |&probe, &t| {
         compare_types(c, Some(probe), Some(t))
     }) {
-        let mut result = types.to_vec();
-        result.insert(i, t);
-        return (result, true);
+        types.insert(i, t);
+        return true;
     }
-    (types.to_vec(), false)
+    false
 }
 
 // checker.go:27098

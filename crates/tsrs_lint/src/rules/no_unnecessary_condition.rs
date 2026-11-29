@@ -1281,20 +1281,27 @@ fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>, check_
                 .unwrap_or(return_type);
         }
         let (truthy, falsy) = check_type_condition(return_type);
-        let literal = matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression);
-        let report_node = if literal { node.body().unwrap_or(node) } else { node };
         if truthy || falsy {
-            let id = match (truthy, literal) {
-                (true, true) => MessageId::AlwaysTruthy,
-                (true, false) => MessageId::AlwaysTruthyFunc,
-                (false, true) => MessageId::AlwaysFalsy,
-                (false, false) => MessageId::AlwaysFalsyFunc,
-            };
-            let Some(message) = typed_message(context, return_type, report_node, id, true) else {
+            let id = if truthy { MessageId::AlwaysTruthyFunc } else { MessageId::AlwaysFalsyFunc };
+            let Some(message) = typed_message(context, return_type, node, id, true) else {
                 return;
             };
-            context.report_node(report_node, message);
+            context.report_node(node, message);
         }
+    }
+}
+
+fn inline_predicate_return_expression(node: P<Node>) -> Option<P<Node>> {
+    if !matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression) {
+        return None;
+    }
+    let body = node.body()?;
+    if body.kind() != Kind::Block {
+        return Some(body);
+    }
+    match body.as_block().statements.nodes() {
+        [statement] if statement.kind() == Kind::ReturnStatement => statement.expression(),
+        _ => None,
     }
 }
 
@@ -1489,7 +1496,12 @@ impl Rule for NoUnnecessaryCondition {
                 if utils::is_array_method_call_with_predicate(context.checker, node)
                     && let Some(&argument) = node.as_call_expression().arguments().nodes().first()
                 {
-                    check_predicate_function(context, argument, self.check_type_predicates);
+                    let argument = ast::skip_parentheses(argument);
+                    if let Some(returned) = inline_predicate_return_expression(argument) {
+                        check_node(context, returned, self.check_type_predicates, false, None);
+                    } else {
+                        check_predicate_function(context, argument, self.check_type_predicates);
+                    }
                 }
                 self.check_type_predicate_call_expression(context, node);
             }

@@ -1,12 +1,2 @@
 tsgolint 24dd5a19375e8641cec3b8167dd7b6a7bc93d283
 typescript-go 2bd066d87f5bafd315be9f40889d0a60b9e58e0b
-
-Scoped rule refresh for 24dd5a19375e8641cec3b8167dd7b6a7bc93d283 (#1390), including
-f68cde8c8c7e0d826b4a78ff3862784b0103d5cd (#1333).
-All seven compiler patches; Go 1.26.11; @types/node 24.13.2; undici-types 7.18.2.
-Exported with tools/tsgolint/export.mts --reference 24dd5a19375e8641cec3b8167dd7b6a7bc93d283
-in a disposable checkout. The shared corpus REFERENCE, fixtures and other rules retain
-their existing provenance.
-The headless semantic regression, including empty type-argument lists and a comma
-wrapper, was checked against the 6b043c5f3dd19e3a162b7f0edf587a9ae83bfe81 oracle in all
-four fix modes, with and without semantic reporting, at one and two checkers.

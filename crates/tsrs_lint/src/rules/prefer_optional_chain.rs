@@ -1095,6 +1095,17 @@ impl ChainProcessor<'_, '_> {
         {
             return Operand::invalid(node);
         }
+        if unwrapped.kind() == Kind::BinaryExpression
+            && !matches!(
+                unwrapped.as_binary_expression().operator_token.kind(),
+                Kind::EqualsEqualsToken
+                    | Kind::EqualsEqualsEqualsToken
+                    | Kind::ExclamationEqualsToken
+                    | Kind::ExclamationEqualsEqualsToken
+            )
+        {
+            return Operand::invalid(node);
+        }
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
             let op = bin.operator_token.kind();
@@ -1192,17 +1203,6 @@ impl ChainProcessor<'_, '_> {
         }
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
-            if matches!(
-                bin.operator_token.kind(),
-                Kind::LessThanToken
-                    | Kind::GreaterThanToken
-                    | Kind::LessThanEqualsToken
-                    | Kind::GreaterThanEqualsToken
-                    | Kind::InKeyword
-                    | Kind::InstanceOfKeyword
-            ) {
-                return Operand::invalid(node);
-            }
             let left = ast::skip_parentheses(bin.left);
             let right = ast::skip_parentheses(bin.right());
             if is_access(left) && is_access(right) || !is_access(left) && !is_access(right) {

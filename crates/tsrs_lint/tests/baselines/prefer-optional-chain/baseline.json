@@ -5020,6 +5020,39 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        function f(x: { n: number } | undefined, tick: () => void) {\n          return x != void tick() && x.n != null;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const x: { n: number } | undefined;\n        x !== void 0 && x.n;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const x: { n: number } | undefined;\n        x === void 0 || x.n;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,

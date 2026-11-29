@@ -1055,7 +1055,20 @@ impl ChainProcessor<'_, '_> {
             .skip(1)
             .all(|op| op.compared_expr.is_none_or(|n| self.contains_optional_chain(n)))
     }
-    fn parse_operand(node: P<Node>, operator: Kind) -> Operand {
+    fn is_global_reference(&mut self, node: P<Node>) -> bool {
+        if !ast::is_identifier(node) {
+            return false;
+        }
+        let Some(symbol) = self.ctx.checker.get_symbol_at_location_exported(node) else {
+            return true;
+        };
+        let source_file = self.ctx.source_file;
+        !symbol.declarations().iter().any(|&declaration| {
+            ast::get_source_file_of_node(declaration) == Some(source_file)
+                && ast::find_ancestor(declaration, ast::is_global_scope_augmentation).is_none()
+        })
+    }
+    fn parse_operand(&mut self, node: P<Node>, operator: Kind) -> Operand {
         let and = is_and(operator);
         let unwrapped = unwrap_for_comparison(node);
         if unwrapped.kind() == Kind::ThisKeyword {
@@ -1097,18 +1110,21 @@ impl ChainProcessor<'_, '_> {
                 if expr.kind() == Kind::TypeOfExpression
                     && value.kind() == Kind::StringLiteral
                     && value.text() == "undefined"
-                    && (and
+                {
+                    let typeof_operand = expr.expression().unwrap();
+                    if self.is_global_reference(ast::skip_parentheses(typeof_operand)) {
+                        return Operand::invalid(node);
+                    }
+                    if and
                         && matches!(
                             op,
                             Kind::ExclamationEqualsEqualsToken | Kind::ExclamationEqualsToken
                         )
                         || !and
-                            && matches!(
-                                op,
-                                Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken
-                            ))
-                {
-                    return Operand::new(TypeofCheck, node, expr.expression().unwrap());
+                            && matches!(op, Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken)
+                    {
+                        return Operand::new(TypeofCheck, node, typeof_operand);
+                    }
                 }
                 let null = is_null(value);
                 let undef = is_undefined(value);
@@ -1275,7 +1291,7 @@ impl ChainProcessor<'_, '_> {
             .iter()
             .enumerate()
             .map(|(i, &n)| {
-                let op = Self::parse_operand(n, operator);
+                let op = self.parse_operand(n, operator);
                 let disallow_falsy_literal = is_and(operator) && op.typ == Plain
                     || operator == Kind::BarBarToken && op.typ == Not;
                 if i < operand_nodes.len() - 1

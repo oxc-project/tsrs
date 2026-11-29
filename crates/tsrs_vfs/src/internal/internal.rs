@@ -225,12 +225,8 @@ pub fn decode_bytes(mut s: Vec<u8>) -> String {
 
     // Go strings may hold arbitrary bytes; Rust strings must be UTF-8, so
     // invalid sequences are replaced with U+FFFD.
-    if tsrs_core::utf8::basic::from_utf8(&s).is_ok() {
-        // SAFETY: simdutf8 validated every byte, and s has not been modified since validation.
-        unsafe { String::from_utf8_unchecked(s) }
-    } else {
-        String::from_utf8_lossy(&s).into_owned()
-    }
+    tsrs_core::utf8::into_string(s)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 fn decode_utf16(s: &[u8], big_endian: bool) -> String {

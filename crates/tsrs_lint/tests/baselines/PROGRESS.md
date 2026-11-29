@@ -34,7 +34,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-type-arguments | Updated to c03595f3 |
 | no-unnecessary-type-parameters | Updated to Go HEAD |
 | no-unnecessary-type-assertion | Updated to 24dd5a19 |
-| no-useless-default-assignment | Updated to Go HEAD |
+| no-useless-default-assignment | Updated to 32380555 |
 | no-unsafe-argument | Updated to Go HEAD |
 | no-unsafe-assignment | Updated through `6b043c5f3dd1` |
 | no-unsafe-call | Updated to Go HEAD |

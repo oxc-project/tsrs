@@ -676,6 +676,28 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ninterface Fn {\n  (value: string): void;\n  (): void;\n}\nconst fn: Fn = (value = 'default') => {\n  return value;\n};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Fn {\n  (value: string): void;\n  (value?: string): void;\n}\nconst fn: Fn = (value = 'default') => {\n  return value;\n};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "declare const commands: [string, ...string[]];\nconst [cmd, arg = 'run'] = commands;",
           "Only": false,
           "Skip": false,

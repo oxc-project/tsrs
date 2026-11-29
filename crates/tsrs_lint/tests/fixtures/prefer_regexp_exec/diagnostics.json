@@ -24,6 +24,28 @@
   {
     "kind": 0,
     "range": {
+      "pos": 312,
+      "end": 317
+    },
+    "message": {
+      "id": "regExpExecOverStringMatch",
+      "description": "Use the `RegExp#exec()` method instead."
+    },
+    "file_path": "first.ts",
+    "rule": "prefer-regexp-exec",
+    "fixes": [
+      {
+        "text": "mutable.exec(café)",
+        "range": {
+          "pos": 306,
+          "end": 326
+        }
+      }
+    ]
+  },
+  {
+    "kind": 0,
+    "range": {
       "pos": 355,
       "end": 358
     },

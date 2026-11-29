@@ -98,20 +98,12 @@ fn static_number(node: P<Node>) -> Option<f64> {
     None
 }
 
-fn variable_initializer(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
-    let declaration = checker.get_symbol_at_location_exported(node)?.value_declaration()?;
-    if declaration.kind() != Kind::VariableDeclaration {
-        return None;
-    }
-    declaration.initializer()
-}
-
 fn static_string(checker: &mut Checker, node: P<Node>) -> Option<&'static str> {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => Some(node.text()),
         Kind::Identifier => {
-            let initializer = variable_initializer(checker, node)?;
+            let initializer = utils::get_constant_variable_initializer(checker, node)?;
             static_string(checker, initializer)
         }
         _ => None,
@@ -129,7 +121,7 @@ fn get_nullish_kind(checker: &mut Checker, node: P<Node>) -> NullishKind {
         return NullishKind::Undefined;
     }
     if node.kind() == Kind::Identifier
-        && let Some(initializer) = variable_initializer(checker, node)
+        && let Some(initializer) = utils::get_constant_variable_initializer(checker, node)
     {
         return get_nullish_kind(checker, initializer);
     }
@@ -218,7 +210,7 @@ fn parse_reg_exp(checker: &mut Checker, node: P<Node>) -> Option<ParsedRegExp> {
             (args[0].text(), flags)
         }
         Kind::Identifier => {
-            let initializer = variable_initializer(checker, node)?;
+            let initializer = utils::get_constant_variable_initializer(checker, node)?;
             return parse_reg_exp(checker, initializer);
         }
         _ => return None,

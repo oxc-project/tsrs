@@ -278,6 +278,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nlet pattern = /a/;\npattern = /b/;\n'aa'.match(pattern);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -825,6 +836,53 @@
               ],
               "kind": 0,
               "rule": "prefer-regexp-exec"
+            }
+          ]
+        },
+        {
+          "Code": "\nlet pattern = /a/;\n'aa'.match(pattern);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nlet pattern = /a/;\npattern.exec('aa');\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 3,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 25,
+                "end": 30
+              },
+              "fixes": [
+                {
+                  "text": "pattern.exec('aa')",
+                  "range": {
+                    "pos": 20,
+                    "end": 39
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
             }
           ]
         }

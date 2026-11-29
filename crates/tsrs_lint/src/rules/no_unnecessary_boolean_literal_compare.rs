@@ -65,8 +65,15 @@ fn is_nullable_boolean(t: P<Type>) -> bool {
     if !t.flags().intersects(TypeFlags::Union) {
         return false;
     }
-    let flags = t.types().iter().fold(TypeFlags::None, |flags, part| flags | part.flags());
-    flags.intersects(TypeFlags::Nullable) && flags.intersects(TypeFlags::BooleanLike)
+    let parts = t.types();
+    let is_nullish =
+        |part: &P<Type>| part.flags().intersects(TypeFlags::Undefined | TypeFlags::Null);
+    parts.iter().any(is_nullish)
+        && !parts.iter().all(is_nullish)
+        && parts
+            .iter()
+            .filter(|part| !is_nullish(part))
+            .all(|part| part.flags().intersects(TypeFlags::BooleanLike))
 }
 
 fn get_boolean_comparison(

@@ -4,7 +4,10 @@ use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
-use crate::utils::{get_constrained_type_at_location, get_type_name, quote_single_string_literal};
+use crate::utils::{
+    get_constant_variable_initializer, get_constrained_type_at_location, get_type_name,
+    quote_single_string_literal,
+};
 
 pub struct PreferIncludes;
 
@@ -156,18 +159,7 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
 }
 
 fn resolve_variable_pattern(checker: &mut Checker, node: P<Node>) -> &'static str {
-    if !ast::is_identifier(node) {
-        return "";
-    }
-    let Some(declaration) =
-        checker.get_symbol_at_location_exported(node).and_then(|symbol| symbol.value_declaration())
-    else {
-        return "";
-    };
-    if declaration.kind() != Kind::VariableDeclaration {
-        return "";
-    }
-    let Some(initializer) = declaration.initializer() else {
+    let Some(initializer) = get_constant_variable_initializer(checker, node) else {
         return "";
     };
     let pattern = extract_regex_literal_pattern(initializer);

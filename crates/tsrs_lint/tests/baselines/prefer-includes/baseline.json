@@ -234,6 +234,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n      let re = /abc/;\n      re = /xyz/;\n      export const found = re.test('xyz');\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -4097,6 +4108,67 @@
                   "range": {
                     "pos": 213,
                     "end": 218
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        let re = /abc/;\n        export const found = re.test('xyz');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        let re = /abc/;\n        export const found = 'xyz'.includes('abc');\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 30,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 68
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 54,
+                    "end": 62
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 67,
+                    "end": 68
+                  }
+                },
+                {
+                  "text": ".includes('abc')",
+                  "range": {
+                    "pos": 67,
+                    "end": 67
                   }
                 }
               ]

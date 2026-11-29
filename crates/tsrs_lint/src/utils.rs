@@ -588,6 +588,56 @@ pub fn get_contextual_type(checker: &mut Checker, node: P<Node>) -> Option<P<Typ
     checker.get_contextual_type(node, tsrs_checker::ContextFlags::None)
 }
 
+/// Returns the variable initializer that eslint-utils' `getStaticValue` would follow for `node`.
+///
+/// The variable must have a single declaration in the same file, bind a plain identifier, and be
+/// either `const` or never written after its initializer.
+pub fn get_constant_variable_initializer(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+    if !ast::is_identifier(node) {
+        return None;
+    }
+    let symbol = checker.get_symbol_at_location_exported(node)?;
+    let &[declaration] = symbol.declarations() else {
+        return None;
+    };
+    if declaration.kind() != Kind::VariableDeclaration
+        || !declaration.name().is_some_and(ast::is_identifier)
+    {
+        return None;
+    }
+    let initializer = declaration.initializer()?;
+    let source_file = ast::get_source_file_of_node(declaration)?;
+    if ast::get_source_file_of_node(node) != Some(source_file) {
+        return None;
+    }
+    let name = declaration.name().unwrap().text();
+    (ast::is_var_const(declaration)
+        || !has_write_reference(checker, source_file.as_node(), symbol, name))
+    .then_some(initializer)
+}
+
+fn has_write_reference(
+    checker: &mut Checker,
+    node: P<Node>,
+    symbol: P<Symbol>,
+    name: &str,
+) -> bool {
+    node.for_each_child(&mut |child| {
+        if !ast::is_identifier(child) {
+            return has_write_reference(checker, child, symbol, name);
+        }
+        if child.text() != name || !ast::is_write_access(child) {
+            return false;
+        }
+        if let Some(parent) =
+            child.parent().filter(|&parent| ast::is_shorthand_property_assignment(parent))
+        {
+            return checker.get_shorthand_assignment_value_symbol(Some(parent)) == Some(symbol);
+        }
+        checker.get_symbol_at_location_exported(child) == Some(symbol)
+    })
+}
+
 pub fn get_this_expression(mut node: P<Node>) -> Option<P<Node>> {
     loop {
         node = ast::skip_parentheses(node);

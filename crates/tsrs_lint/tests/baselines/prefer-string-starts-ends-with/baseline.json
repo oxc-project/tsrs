@@ -700,6 +700,39 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n        let pattern = /^a/;\n        pattern = /^b/;\n        export function f(s: string) {\n          return pattern.test(s);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        let prefix = 'a';\n        prefix = 'ab';\n        export function hasPrefix(s: string) {\n          return s.slice(0, 1) === prefix;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        let expected: RegExpMatchArray | null = null;\n        expected = 'a'.match(/a/);\n        export function same(s: string) {\n          return s.match(/^a/) === expected;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -4548,6 +4581,96 @@
               "range": {
                 "pos": 110,
                 "end": 133
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        let pattern = /^a/;\n        export function f(s: string) {\n          return pattern.test(s);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        let pattern = /^a/;\n        export function f(s: string) {\n          return s.startsWith(\"a\");\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStartsWith",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-string-starts-ends-with",
+              "message": {
+                "id": "preferStartsWith",
+                "description": "Use 'String#startsWith' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 85,
+                "end": 100
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 85,
+                    "end": 98
+                  }
+                },
+                {
+                  "text": ".startsWith(\"a\"",
+                  "range": {
+                    "pos": 99,
+                    "end": 99
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        export function starts(s: string, empty: boolean) {\n          let needle = 'a';\n          if (empty) needle = '';\n          return s[0] === needle;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferStartsWith",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-string-starts-ends-with",
+              "message": {
+                "id": "preferStartsWith",
+                "description": "Use 'String#startsWith' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 140,
+                "end": 155
               }
             }
           ]

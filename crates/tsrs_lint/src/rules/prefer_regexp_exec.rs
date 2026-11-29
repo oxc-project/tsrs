@@ -1,11 +1,13 @@
 use rustc_hash::FxHashSet;
-use tsrs_ast::{self as ast, Kind, Node, NodeFlags, Symbol};
+use tsrs_ast::{self as ast, Kind, Node, Symbol};
 use tsrs_checker::{Checker, Type};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, RuleMessage};
 use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
-use crate::utils::{get_type_name, is_strong_precedence_node, union_type_parts};
+use crate::utils::{
+    get_constant_variable_initializer, get_type_name, is_strong_precedence_node, union_type_parts,
+};
 
 pub struct PreferRegexpExec;
 
@@ -141,19 +143,8 @@ fn get_static_argument_value(
             if !visited.insert(symbol) {
                 return StaticArgumentValue::Unknown;
             }
-            let result = symbol.value_declaration().and_then(|declaration| {
-                if declaration.kind() != Kind::VariableDeclaration
-                    || declaration.parent().is_none_or(|parent| {
-                        parent.kind() != Kind::VariableDeclarationList
-                            || !parent.flags().intersects(NodeFlags::Const)
-                    })
-                {
-                    return None;
-                }
-                declaration
-                    .initializer()
-                    .map(|initializer| get_static_argument_value(checker, initializer, visited))
-            });
+            let result = get_constant_variable_initializer(checker, node)
+                .map(|initializer| get_static_argument_value(checker, initializer, visited));
             visited.remove(&symbol);
             return result.unwrap_or_default();
         }

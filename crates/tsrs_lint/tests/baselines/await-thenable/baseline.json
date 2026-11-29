@@ -4055,6 +4055,74 @@
               ]
             }
           ]
+        },
+        {
+          "Code": "\nasync function f() {\n  let x: number;\n  ({ [await 1]: x } = { 1: 0 });\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "await",
+              "Line": 4,
+              "Column": 7,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAwait",
+                  "Output": "\nasync function f() {\n  let x: number;\n  ({ [1]: x } = { 1: 0 });\n}\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "await",
+                "description": "Unexpected `await` of a non-Promise (non-\"Thenable\") value.",
+                "help": "Remove `await` if the value is synchronous, or change the expression to return a Promise or Thenable before awaiting it."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 50
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAwait",
+                    "description": "Remove unnecessary `await`."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 45,
+                        "end": 51
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 51,
+                    "end": 52
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
         }
       ]
     },

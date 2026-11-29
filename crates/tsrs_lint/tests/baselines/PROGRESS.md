@@ -28,7 +28,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-redundant-type-constituents | Updated to Go HEAD |
 | no-unnecessary-boolean-literal-compare | Updated to ada797a9 |
 | no-unnecessary-condition | Updated to 1ddc4e75 |
-| no-unnecessary-qualifier | Updated to Go HEAD |
+| no-unnecessary-qualifier | Updated to db8a0556 |
 | no-unnecessary-template-expression | Updated to fc051153 |
 | no-unnecessary-type-conversion | Updated to Go HEAD |
 | no-unnecessary-type-arguments | Updated to c03595f3 |

@@ -91,6 +91,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nexport namespace N {\n  export const marker = 1;\n  export function f(this: typeof N) {\n    return this.marker;\n  }\n  export const value = N.\\u0066();\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

@@ -18,7 +18,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-confusing-void-expression | Updated to Go HEAD | 109 current cases, 1 upstream skips; arrow/return fixes, contextual void, option combinations |
 | no-deprecated | Updated to Go HEAD | 242 current cases, 12 upstream skips; aliases, circular alias chains, signatures, contextual properties, destructuring, allow specifiers |
 | no-duplicate-type-constituents | Updated to 840816e9 | 89 current cases, 2 upstream skips; nested unions/intersections, optional parameter fixes, multiline JSDoc ranges and fixes after template literal types |
-| no-floating-promises | Updated to Go HEAD | 188 current cases, 1 upstream skips; promises/thenables, rejection handlers, allowlists, await/void suggestions |
+| no-floating-promises | Updated to 1696fe03 | 190 current cases, 1 upstream skips; parenthesized operands, promises/thenables, rejection handlers, allowlists, await/void suggestions |
 | no-for-in-array | Updated to Go HEAD | 24 current cases; structural array-likes and loop-header byte ranges |
 | no-implied-eval | Updated to Go HEAD | 70 current cases; Function constructors, timer handlers, local shadowing |
 | no-meaningless-void-operator | Updated to bcdea900 | 41 current cases; non-call operands, syntax-preserving removals, checkNever and independent fix/suggestion flags |

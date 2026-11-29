@@ -333,6 +333,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nenum Foo {}\nenum Foo {\n  A = 1,\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -1110,6 +1121,78 @@
                 "description": "Mixing number and string enums can be confusing."
               },
               "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nnamespace Bar {\n  export const x = 1;\n}\nenum Bar {\n  A = 1,\n  B = 'b',\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "mixed",
+              "Line": 7,
+              "Column": 7,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "mixed",
+                "description": "Mixing number and string enums can be confusing."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 67,
+                "end": 70
+              },
+              "kind": 0,
+              "rule": "no-mixed-enums"
+            }
+          ]
+        },
+        {
+          "Code": "\nwith ({}) {\n  enum E {\n    A = 0,\n    B = 'b',\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "mixed",
+              "Line": 5,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "mixed",
+                "description": "Mixing number and string enums can be confusing."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 43,
+                "end": 46
+              },
+              "kind": 0,
+              "rule": "no-mixed-enums"
             }
           ]
         }

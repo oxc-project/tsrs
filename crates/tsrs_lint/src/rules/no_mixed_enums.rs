@@ -34,6 +34,23 @@ fn get_member_type(context: &mut RuleContext<'_>, node: P<Node>) -> AllowedType 
     }
 }
 
+fn get_desired_type_for_definition(context: &mut RuleContext<'_>, node: P<Node>) -> AllowedType {
+    let earlier_member = context
+        .checker
+        .get_symbol_at_location_exported(node.name().expect("enum name"))
+        .and_then(|symbol| {
+            symbol
+                .declarations()
+                .iter()
+                .take_while(|&&declaration| declaration != node)
+                .find(|declaration| {
+                    declaration.kind() == Kind::EnumDeclaration && !declaration.members().is_empty()
+                })
+                .map(|declaration| declaration.members()[0])
+        });
+    get_member_type(context, earlier_member.unwrap_or(node.members()[0]))
+}
+
 pub struct NoMixedEnums;
 
 impl Rule for NoMixedEnums {
@@ -45,12 +62,7 @@ impl Rule for NoMixedEnums {
         if node.members().is_empty() {
             return;
         }
-        let symbol = context
-            .checker
-            .get_symbol_at_location_exported(node.name().expect("enum name"))
-            .expect("enum symbol");
-        let declaration = symbol.declarations()[0];
-        let desired_type = get_member_type(context, declaration.members()[0]);
+        let desired_type = get_desired_type_for_definition(context, node);
         if desired_type == AllowedType::Unknown {
             return;
         }

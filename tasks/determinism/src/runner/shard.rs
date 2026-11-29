@@ -24,6 +24,10 @@ const PROJECT_SECONDS: &[(&str, u32)] = &[
     ("drizzle-orm", 18),
     ("typeorm", 16),
     ("date-fns", 8),
+    // Estimated from local runs (2026-11-28), not yet measured on the CI runner.
+    ("opencode-core", 50),
+    ("lobehub", 600),
+    ("sentry", 90),
 ];
 const DEFAULT_PROJECT_SECONDS: u32 = 40;
 const FIXTURE_SECONDS: &[(&str, u32)] = &[

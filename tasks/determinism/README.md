@@ -2,8 +2,8 @@
 
 This Rust task checks that tsrs reports the same ordered errors and exit status as
 the matching npm Go compiler, across checker assignments, checker counts, and
-repeated runs. Every project in `bench/projects.json` is covered: currently 19
-projects and 456 comparisons. Compiler errors are valid results; compiler crashes
+repeated runs. Every project in `bench/projects.json` is covered: currently 22
+projects and 528 comparisons. Compiler errors are valid results; compiler crashes
 and incomplete runs always fail.
 
 These comparisons check parity, stability across configurations, and repeated-run stability separately.

@@ -1403,6 +1403,7 @@ name = "tsrs_parser"
 version = "7.1.0-beta.tsrs6"
 dependencies = [
  "bitflags",
+ "libc",
  "mimalloc-safe",
  "rustc-hash",
  "tsrs_ast",

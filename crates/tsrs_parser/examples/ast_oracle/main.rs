@@ -445,14 +445,25 @@ fn run() {
 /// elsewhere).
 #[cfg(target_os = "macos")]
 fn process_counters() -> (u64, u64) {
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    use libc::rusage_info_v4 as Usage;
+    use std::mem::{align_of, offset_of, size_of};
+
+    // Use initialized words so error returns never leave a partially initialized Rust value.
+    const { assert!(align_of::<Usage>() == align_of::<u64>()) };
+    let mut words = [0u64; size_of::<Usage>() / size_of::<u64>()];
+    // SAFETY: the buffer has the size and alignment of the requested RUSAGE_INFO_V4 record.
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            std::process::id() as i32,
+            libc::RUSAGE_INFO_V4,
+            words.as_mut_ptr().cast(),
+        )
+    };
+    if rc == 0 {
+        (words[offset_of!(Usage, ri_instructions) / 8], words[offset_of!(Usage, ri_cycles) / 8])
+    } else {
+        (0, 0)
     }
-    // struct rusage_info_v4 is 41 u64 words after the 16-byte uuid; ri_instructions and ri_cycles are words 31, 32.
-    let mut buf = [0u64; 64];
-    // SAFETY: the buffer is larger than struct rusage_info_v4 (flavor 4).
-    let rc = unsafe { proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) };
-    if rc == 0 { (buf[31], buf[32]) } else { (0, 0) }
 }
 
 #[cfg(not(target_os = "macos"))]

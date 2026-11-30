@@ -94,8 +94,7 @@ publish or retry a partial release. Releases run serially, and retries skip vers
 
 For the npm `tsrs` package, configure its trusted publisher for repository `oxc-project/tsrs`, workflow
 `release.yml`, no environment, and staged publishing only. Keep direct publishing enabled for the platform and
-WASM packages. Staged publishing records a maintainer approver, addressing pnpm's trust downgrade in
-[#945](https://github.com/oxc-project/tsrs/issues/945).
+WASM packages.
 
 Review and approve `tsrs` on npmjs.com or locally with `pnpm stage list tsrs`, `pnpm stage view <stage-id>` and
 `pnpm stage approve <stage-id>` (with maintainer 2FA). The workflow waits up to 30 minutes for

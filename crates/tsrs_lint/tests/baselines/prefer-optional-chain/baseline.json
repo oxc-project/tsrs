@@ -4015,12 +4015,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4035,12 +4035,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4055,12 +4055,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4075,12 +4075,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4095,12 +4095,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4115,12 +4115,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4135,12 +4135,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4155,12 +4155,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4175,12 +4175,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "TSConfig": "",
@@ -4196,11 +4196,11 @@
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
             "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "TSConfig": "",
@@ -4215,12 +4215,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
+            "checkAny": true,
             "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "TSConfig": "",
@@ -4235,12 +4235,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
+            "checkAny": true,
+            "checkBigInt": true,
             "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "TSConfig": "",
@@ -4255,12 +4255,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
             "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "TSConfig": "",
@@ -4275,12 +4275,12 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
             "checkString": false,
-            "checkUnknown": false,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "TSConfig": "",
@@ -4295,11 +4295,11 @@
           "FileName": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
             "checkUnknown": false,
             "requireNullish": false
           },
@@ -5069,6 +5069,46 @@
           "Skip": false,
           "FileName": "",
           "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        function f(x?: { s: string }) {\n          return x && x.s && x.s.length;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": false,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        function f(x?: { s: string }) {\n          return !x || !x.s || !x.s.length;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": false,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
           "TSConfig": "",
           "Tsx": false,
           "Files": {},
@@ -18042,12 +18082,12 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
@@ -18109,18 +18149,24 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 58,
@@ -18142,13 +18188,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "prefer-optional-chain",
-              "message": {
-                "id": "preferOptionalChain",
-                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-              }
+              ]
             }
           ]
         },
@@ -18176,12 +18216,12 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
@@ -18240,12 +18280,12 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
@@ -18260,8 +18300,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 131,
-                "pos": 95
+                "pos": 95,
+                "end": 131
               },
               "fixes": [
                 {
@@ -18296,18 +18336,20 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
               "message": {
                 "id": "preferOptionalChain",
                 "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
@@ -18325,9 +18367,7 @@
                     "end": 131
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "prefer-optional-chain"
+              ]
             }
           ]
         },
@@ -18355,12 +18395,12 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
@@ -18375,8 +18415,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 75,
-                "pos": 55
+                "pos": 55,
+                "end": 75
               },
               "suggestions": [
                 {
@@ -18422,18 +18462,20 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
               "message": {
                 "id": "preferOptionalChain",
                 "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
@@ -18459,9 +18501,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "prefer-optional-chain"
+              ]
             }
           ]
         },
@@ -18489,18 +18529,29 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
-            "checkString": false,
-            "checkUnknown": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
             "requireNullish": true
           },
           "Tsx": false,
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 88
+              },
               "suggestions": [
                 {
                   "message": {
@@ -18517,18 +18568,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "prefer-optional-chain",
-              "message": {
-                "id": "preferOptionalChain",
-                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 55,
-                "end": 88
-              }
+              ]
             }
           ]
         },
@@ -19216,12 +19256,12 @@
           "TSConfig": "",
           "Options": {
             "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
-            "checkAny": false,
-            "checkBigInt": false,
-            "checkBoolean": false,
-            "checkNumber": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
             "checkString": false,
-            "checkUnknown": false,
+            "checkUnknown": true,
             "requireNullish": false
           },
           "Tsx": false,
@@ -42414,6 +42454,62 @@
                   "range": {
                     "pos": 33,
                     "end": 70
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const x: { s: { t: string } } | undefined;\nx && x.s && x.s.t && x.s.t.length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const x: { s: { t: string } } | undefined;\nx?.s && x.s.t && x.s.t.length;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": false,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 51,
+                "end": 84
+              },
+              "fixes": [
+                {
+                  "text": "x?.s",
+                  "range": {
+                    "pos": 51,
+                    "end": 59
                   }
                 }
               ]

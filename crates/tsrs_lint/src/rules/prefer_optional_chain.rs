@@ -1265,16 +1265,22 @@ impl ChainProcessor<'_, '_> {
             .enumerate()
             .map(|(i, &n)| {
                 let op = self.parse_operand(n, operator);
+                let more_operands = i < operand_nodes.len() - 1;
                 let disallow_falsy_literal = is_and(operator) && op.typ == Plain
                     || operator == Kind::BarBarToken && op.typ == Not;
-                if i < operand_nodes.len() - 1
+                if more_operands
                     && disallow_falsy_literal
                     && self.has_falsy_literal_type(op.compared_expr.unwrap())
                 {
-                    Operand::invalid(n)
-                } else {
-                    op
+                    return Operand::invalid(n);
                 }
+                if more_operands
+                    && matches!(op.typ, Plain | Not)
+                    && self.should_skip_by_type(op.compared_expr.unwrap())
+                {
+                    return Operand::invalid(n);
+                }
+                op
             })
             .collect();
         let chains = if is_and(operator) {
@@ -1604,13 +1610,12 @@ impl ChainProcessor<'_, '_> {
             return Vec::new();
         }
         for (i, op) in chain.iter().enumerate() {
-            if op.typ == Plain && i == 0 {
-                let expr = op.compared_expr.unwrap();
-                if self.should_skip_by_type(expr)
-                    || self.would_change_return_type(expr) && !self.opts.unsafe_fixes
-                {
-                    return Vec::new();
-                }
+            if op.typ == Plain
+                && i == 0
+                && self.would_change_return_type(op.compared_expr.unwrap())
+                && !self.opts.unsafe_fixes
+            {
+                return Vec::new();
             }
             if op.typ == TypeofCheck
                 && op.compared_expr.is_some_and(|n| !self.includes_nullish(n))

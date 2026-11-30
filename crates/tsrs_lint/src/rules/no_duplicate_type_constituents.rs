@@ -384,7 +384,7 @@ impl Rule for NoDuplicateTypeConstituents {
             UnionOrIntersection::Union
         };
         let optional_parameter = kind == UnionOrIntersection::Union
-            && node.parent().is_some_and(|parent| {
+            && ast::walk_up_parenthesized_types(node.parent()).is_some_and(|parent| {
                 parent.kind() == Kind::Parameter
                     && parent.as_parameter_declaration().question_token().is_some()
                     && !parent

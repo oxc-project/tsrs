@@ -4,6 +4,90 @@
     {
       "kind": 0,
       "range": {
+        "pos": 44,
+        "end": 49
+      },
+      "message": {
+        "id": "regExpExecOverStringMatch",
+        "description": "Use the `RegExp#exec()` method instead."
+      },
+      "rule": "prefer-regexp-exec",
+      "fixes": [
+        {
+          "text": "/[[:́:]-0]/.exec(text)",
+          "range": {
+            "pos": 39,
+            "end": 63
+          }
+        }
+      ]
+    },
+    {
+      "kind": 0,
+      "range": {
+        "pos": 70,
+        "end": 75
+      },
+      "message": {
+        "id": "regExpExecOverStringMatch",
+        "description": "Use the `RegExp#exec()` method instead."
+      },
+      "rule": "prefer-regexp-exec",
+      "fixes": [
+        {
+          "text": "/[[:‿:]-0]/.exec(text)",
+          "range": {
+            "pos": 65,
+            "end": 90
+          }
+        }
+      ]
+    },
+    {
+      "kind": 0,
+      "range": {
+        "pos": 97,
+        "end": 102
+      },
+      "message": {
+        "id": "regExpExecOverStringMatch",
+        "description": "Use the `RegExp#exec()` method instead."
+      },
+      "rule": "prefer-regexp-exec",
+      "fixes": [
+        {
+          "text": "/[[:‌:]-0]/.exec(text)",
+          "range": {
+            "pos": 92,
+            "end": 117
+          }
+        }
+      ]
+    },
+    {
+      "kind": 0,
+      "range": {
+        "pos": 124,
+        "end": 129
+      },
+      "message": {
+        "id": "regExpExecOverStringMatch",
+        "description": "Use the `RegExp#exec()` method instead."
+      },
+      "rule": "prefer-regexp-exec",
+      "fixes": [
+        {
+          "text": "/[[:‍:]-0]/.exec(text)",
+          "range": {
+            "pos": 119,
+            "end": 144
+          }
+        }
+      ]
+    },
+    {
+      "kind": 0,
+      "range": {
         "pos": 151,
         "end": 156
       },
@@ -25,8 +109,8 @@
     {
       "kind": 0,
       "range": {
-        "pos": 204,
-        "end": 209
+        "pos": 177,
+        "end": 182
       },
       "message": {
         "id": "regExpExecOverStringMatch",
@@ -35,94 +119,10 @@
       "rule": "prefer-regexp-exec",
       "fixes": [
         {
-          "text": "/(?<Ᲊ>a)/.exec(text)",
+          "text": "/[[:Ᲊ:]-0]/.exec(text)",
           "range": {
-            "pos": 199,
-            "end": 222
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 229,
-        "end": 234
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<𐗀>a)/.exec(text)",
-          "range": {
-            "pos": 224,
-            "end": 248
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 255,
-        "end": 260
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<𐵐>a)/.exec(text)",
-          "range": {
-            "pos": 250,
-            "end": 274
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 281,
-        "end": 286
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<a\\u1c89>a)/.exec(text)",
-          "range": {
-            "pos": 276,
-            "end": 304
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 311,
-        "end": 316
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<\\u1c89>a)/.exec(text)",
-          "range": {
-            "pos": 306,
-            "end": 333
+            "pos": 172,
+            "end": 197
           }
         }
       ]
@@ -144,153 +144,6 @@
           "range": {
             "pos": 335,
             "end": 363
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 425,
-        "end": 430
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?(a\\u0062)b)/.exec(text)",
-          "range": {
-            "pos": 420,
-            "end": 448
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 546,
-        "end": 551
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?(?=a)((?i)b)|c)/.exec(text)",
-          "range": {
-            "pos": 541,
-            "end": 572
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 579,
-        "end": 584
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(a)(?(1)(?i)b|c)/.exec(text)",
-          "range": {
-            "pos": 574,
-            "end": 604
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 611,
-        "end": 616
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<x>a)(?(x)(?i)b|c)/.exec(text)",
-          "range": {
-            "pos": 606,
-            "end": 640
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 647,
-        "end": 652
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?(x)(?i)b|c)(?<x>a)/.exec(text)",
-          "range": {
-            "pos": 642,
-            "end": 676
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 712,
-        "end": 717
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?(x)b|c)/.exec(text)",
-          "range": {
-            "pos": 707,
-            "end": 730
-          }
-        }
-      ]
-    },
-    {
-      "kind": 0,
-      "range": {
-        "pos": 765,
-        "end": 770
-      },
-      "message": {
-        "id": "regExpExecOverStringMatch",
-        "description": "Use the `RegExp#exec()` method instead."
-      },
-      "rule": "prefer-regexp-exec",
-      "fixes": [
-        {
-          "text": "/(?<x>a)(?(x)(?-)b|c)/.exec(text)",
-          "range": {
-            "pos": 760,
-            "end": 794
           }
         }
       ]

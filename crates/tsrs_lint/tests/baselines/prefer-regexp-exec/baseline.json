@@ -289,6 +289,28 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f(s: string) {\n  s.match(new RegExp(/a/g));\n  s.match(new RegExp(/a/g, undefined));\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n'a'.match('(?i)a');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -873,6 +895,190 @@
                   "range": {
                     "pos": 20,
                     "end": 39
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f(s: string) {\n  s.match(new RegExp(/a/g, 'i'));\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f(s: string) {\n  new RegExp(/a/g, 'i').exec(s);\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 3,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 29,
+                "end": 34
+              },
+              "fixes": [
+                {
+                  "text": "new RegExp(/a/g, 'i').exec(s)",
+                  "range": {
+                    "pos": 27,
+                    "end": 57
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n'a'.match('');\n'a'.match('\\n');\n'a'.match('[/]');\n'a'.match('\\\\/');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n/(?:)/.exec('a');\n/\\n/.exec('a');\n/[/]/.exec('a');\n/\\//.exec('a');\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 2,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 3,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 4,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "regExpExecOverStringMatch",
+              "Line": 5,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 5,
+                "end": 10
+              },
+              "fixes": [
+                {
+                  "text": "/(?:)/.exec('a')",
+                  "range": {
+                    "pos": 1,
+                    "end": 14
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 20,
+                "end": 25
+              },
+              "fixes": [
+                {
+                  "text": "/\\n/.exec('a')",
+                  "range": {
+                    "pos": 16,
+                    "end": 31
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 37,
+                "end": 42
+              },
+              "fixes": [
+                {
+                  "text": "/[/]/.exec('a')",
+                  "range": {
+                    "pos": 33,
+                    "end": 49
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-regexp-exec",
+              "message": {
+                "id": "regExpExecOverStringMatch",
+                "description": "Use the `RegExp#exec()` method instead."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 55,
+                "end": 60
+              },
+              "fixes": [
+                {
+                  "text": "/\\//.exec('a')",
+                  "range": {
+                    "pos": 51,
+                    "end": 67
                   }
                 }
               ],

@@ -28,7 +28,7 @@ export async function checkPackage([name, version], verifyTag = false, fetchPack
 
 async function waitForPackage([name, version], verifyTag) {
     const spec = `${name}@${version}`;
-    // Allow slow registry staging, with room for both waits within the release job's 90-minute timeout.
+    // Allow registry propagation during release and after tsrs approval, within finalization's 40-minute timeout.
     const deadline = Date.now() + 30 * 60 * 1000;
 
     console.log(`Waiting for ${spec} to be available.`);

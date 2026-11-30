@@ -1,4 +1,4 @@
-# Builds the tsrs binaries and the WebAssembly module, publishes the npm packages, then creates the GitHub release,
+# Builds the tsrs binaries and WebAssembly module, publishes @tsrs packages and stages tsrs for maintainer approval,
 # using docs/releases/<crate version>.md for its notes. Use cargo-release-oxc to bump Cargo and the private root package.json together;
 # Cargo and npm use the same TypeScript-aligned version. The conformance and fourslash gates run here on the BOLT-optimized
 # GNU binaries (.github/scripts/bolt.sh). The macOS and Windows binaries get the smoke tests below; Windows also
@@ -7,9 +7,11 @@
 #
 # Setup before the first release:
 #   - npm trusted publishers for `tsrs`, `@tsrs/wasm` and every platform package: GitHub Actions,
-#     repository oxc-project/tsrs, workflow release.yml, no environment, with direct publishing allowed.
+#     repository oxc-project/tsrs, workflow release.yml, no environment. Allow only staged publishing for `tsrs`;
+#     allow direct publishing for `@tsrs/wasm` and every platform package.
 #   - Cargo and root package.json versions bumped together with `cargo release-oxc update --release crates --version <version>`.
-# Provenance (`pnpm publish --provenance`) is only possible from a public repository; it is enabled automatically
+# Approve tsrs with 2FA, then run finalize_release.yml with this workflow run ID.
+# Provenance (`npm stage publish --provenance`) is only possible from a public repository; it is enabled automatically
 # when the repository is public and skipped while it is private.
 
 name: Release
@@ -21,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build, test and pack, but run `pnpm publish --dry-run`"
+        description: "Build, test and pack, but dry-run npm publishing and tsrs staging"
         type: boolean
         default: true
 
@@ -660,17 +662,20 @@ jobs:
           name: npm-packages
           path: npm/dist/*.tgz
 
-      - name: Publish (@tsrs platform packages, tsrs, then @tsrs/wasm)
+      - name: Set up npm with staged publishing support
+        run: npm install --global npm@11.19.1
+
+      - name: Publish @tsrs packages and stage tsrs
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           VERSION: ${{ needs.version.outputs.version }}
           DIST_TAG: ${{ needs.version.outputs.dist_tag }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
         run: |
-          flags=(--access public --tag "$DIST_TAG" --no-git-checks)
+          flags=(--access public --tag "$DIST_TAG")
           [ "$PRIVATE_REPO" = false ] && flags+=(--provenance)
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
-          # pnpm authenticates with this job's GitHub Actions OIDC identity and publishes directly.
+          # npm authenticates with this job's GitHub Actions OIDC identity; tsrs approval requires maintainer 2FA.
           # The WebAssembly manifest comes from the wasm job, whose absolute paths are not this runner's: its tarball
           # is looked up next to the manifest. Both manifests must carry the version the skip check below asks for.
           # The list is written first so that a failure here fails the step (the default shell has no pipefail).
@@ -684,22 +689,27 @@ jobs:
           cat "$RUNNER_TEMP/publish.txt"
           while read -r name tarball; do
             # Re-running a partially published release skips what is already on the registry.
-            if [ "$DRY_RUN" != true ] && pnpm view "$name@$VERSION" version > /dev/null 2>&1; then
+            if [ "$DRY_RUN" != true ] && npm view "$name@$VERSION" version > /dev/null 2>&1; then
               echo "$name@$VERSION already published"
               continue
             fi
-            if [ "$DRY_RUN" != true ] && [ "$name" = tsrs ]; then
-              # npm publish can finish before package metadata and tarballs are available.
-              node .github/scripts/wait-for-npm-packages.mjs npm/dist/tsrs/package.json
+            publish=(npm publish)
+            if [ "$name" = tsrs ]; then
+              publish=(npm stage publish)
+              if [ "$DRY_RUN" != true ]; then
+                # Its optional dependencies must be public before tsrs is staged for approval.
+                node .github/scripts/wait-for-npm-packages.mjs npm/dist/tsrs/package.json
+              fi
             fi
-            if pnpm publish "$tarball" "${flags[@]}" > "$RUNNER_TEMP/publish.log" 2>&1; then
+            if "${publish[@]}" "$tarball" "${flags[@]}" > "$RUNNER_TEMP/publish.log" 2>&1; then
               cat "$RUNNER_TEMP/publish.log"
             else
               status=$?
               cat "$RUNNER_TEMP/publish.log"
-              # Staged versions can be absent from `pnpm view` while npm already rejects republishing them.
-              # The availability checks still require their metadata, tarballs and release tags to become visible.
-              if [ "$DRY_RUN" != true ] && grep -Eq 'publish over (previously staged|the previously published) version' "$RUNNER_TEMP/publish.log"; then
+              # Staged versions can be absent from `npm view` while npm already rejects republishing them.
+              # Finalization requires every package and release tag to be public after approval.
+              if [ "$DRY_RUN" != true ] && { grep -Eq 'publish over the previously published version' "$RUNNER_TEMP/publish.log" ||
+                { [ "$name" = tsrs ] && grep -Eq 'publish over (previously staged|the previously staged) version' "$RUNNER_TEMP/publish.log"; }; }; then
                 echo "$name@$VERSION already published or staged"
                 continue
               fi
@@ -707,34 +717,36 @@ jobs:
             fi
           done < "$RUNNER_TEMP/publish.txt"
 
-      - name: Verify every published package and release tag
-        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
-        run: node .github/scripts/wait-for-npm-packages.mjs --release npm/dist/packages.json wasm-dist/packages.json
-
-  github-release:
-    needs: [version, publish]
-    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
-
-      - name: Publish GitHub release
+      - name: Save staged release manifests and approval instructions
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.crate_version }}
-          DIST_TAG: ${{ needs.version.outputs.dist_tag }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
-          flags=(--latest)
-          if [ "$DIST_TAG" = next ]; then flags=(--prerelease --latest=false); fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$VERSION" --notes-file "docs/releases/$VERSION.md" "${flags[@]}"
+          mkdir -p staged-release
+          cp npm/dist/packages.json staged-release/native.json
+          cp wasm-dist/packages.json staged-release/wasm.json
+          node --input-type=module <<'JS'
+          import fs from "node:fs";
+          fs.writeFileSync("staged-release/release.json", JSON.stringify({
+            sha: process.env.GITHUB_SHA,
+            dryRun: process.env.DRY_RUN === "true",
+          }));
+          const manifests = ["native", "wasm"].map(name => JSON.parse(fs.readFileSync(`staged-release/${name}.json`, "utf8")));
+          const version = manifests[0].version;
+          const summary = [
+            `Staged release **${version}** (dry run: ${process.env.DRY_RUN}).`,
+            "",
+            "Review tsrs on npmjs.com or with `npm stage list tsrs` and `npm stage view <stage-id>`.",
+            "Approve tsrs with maintainer 2FA. The @tsrs platform and WASM packages are published directly.",
+            "",
+            ...manifests.flatMap(manifest => manifest.packages.map(pkg => `- ${pkg.name}@${version}`)),
+            "",
+            `After approval, run **Finalize Release** from main with run_id=${process.env.GITHUB_RUN_ID}.`,
+          ];
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");
+          JS
 
-  playground:
-    needs: github-release
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/void-deploy.yml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-release
+          path: staged-release/
+          if-no-files-found: error

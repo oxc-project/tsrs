@@ -1352,7 +1352,21 @@
     "source": "export {}; class C {m(){}}; let a:any; ({nested:{m:a}=new C()}={});",
     "options": null,
     "files": {},
-    "diagnostics": []
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 49,
+          "end": 50
+        },
+        "message": {
+          "id": "unboundWithoutThisAnnotation",
+          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
+          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
+        },
+        "rule": "unbound-method"
+      }
+    ]
   },
   {
     "name": "audit_pattern_with_function_literal",
@@ -1419,6 +1433,20 @@
     "source": "export {}; let x:any; ({nested:{m:x}={m:function(){}}}={});",
     "options": null,
     "files": {},
-    "diagnostics": []
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 32,
+          "end": 33
+        },
+        "message": {
+          "id": "unboundWithoutThisAnnotation",
+          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
+          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
+        },
+        "rule": "unbound-method"
+      }
+    ]
   }
 ]

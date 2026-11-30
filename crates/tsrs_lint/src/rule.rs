@@ -98,6 +98,12 @@ pub fn replace_node(file: P<SourceFile>, node: P<Node>, text: String) -> Fix {
 }
 
 pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, P<Node>)) {
+    fn visit_assignment(node: P<Node>, visitor: &mut impl FnMut(Listener, P<Node>)) {
+        let expression = node.as_binary_expression();
+        visit(expression.left, true, visitor);
+        visit(expression.operator_token, false, visitor);
+        visit(expression.right(), false, visitor);
+    }
     fn visit(node: P<Node>, pattern: bool, visitor: &mut impl FnMut(Listener, P<Node>)) {
         let kind = node.kind();
         visitor(Listener::Enter(kind), node);
@@ -121,6 +127,9 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
                     visit(node.name().expect("property name"), false, visitor);
                     visit(node.initializer().expect("property value"), true, visitor);
                 }
+                _ if tsrs_ast::is_assignment_expression(node, true) => {
+                    visit_assignment(node, visitor);
+                }
                 _ => {
                     node.for_each_child(&mut |child| {
                         visit(child, false, visitor);
@@ -137,10 +146,7 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
             });
             visitor(Listener::ExpressionExit(kind), node);
         } else if tsrs_ast::is_assignment_expression(node, true) {
-            let expression = node.as_binary_expression();
-            visit(expression.left, true, visitor);
-            visit(expression.operator_token, false, visitor);
-            visit(expression.right(), false, visitor);
+            visit_assignment(node, visitor);
         } else {
             node.for_each_child(&mut |child| {
                 visit(child, false, visitor);

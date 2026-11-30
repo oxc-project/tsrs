@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 
 use tsrs_ast::{self as ast, FunctionFlags, Kind, Node, NodeFlags, SourceFile};
-use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
+use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
@@ -62,7 +62,7 @@ fn get_function_name_with_kind(source_file: P<SourceFile>, node: P<Node>) -> Str
     if name_text.is_empty() { prefix.into() } else { format!("{prefix} '{name_text}'") }
 }
 
-fn is_thenable_type_with_void_value(
+fn is_promise_void(
     checker: &mut Checker,
     node: P<Node>,
     t: P<Type>,
@@ -71,25 +71,19 @@ fn is_thenable_type_with_void_value(
     if !visited.insert(t) {
         return false;
     }
-    if t.flags().intersects(TypeFlags::Void) {
-        return true;
-    }
-    if t.flags().intersects(TypeFlags::Union | TypeFlags::Intersection) {
-        return t
-            .types()
-            .iter()
-            .any(|&part| is_thenable_type_with_void_value(checker, node, part, visited));
-    }
-    if !is_thenable_type(checker, node, t) {
+    if !t.flags().intersects(TypeFlags::Object)
+        || !t.object_flags().intersects(ObjectFlags::Reference)
+        || !is_thenable_type(checker, node, t)
+    {
         return false;
     }
-    let Some(awaited) = checker.get_awaited_type(t) else {
+    let Some(&awaited) = checker.get_type_arguments(t).first() else {
         return false;
     };
-    if awaited == t {
-        return false;
+    if union_type_parts(&awaited).iter().any(|part| part.flags().intersects(TypeFlags::Void)) {
+        return true;
     }
-    is_thenable_type_with_void_value(checker, node, awaited, visited)
+    is_promise_void(checker, node, awaited, visited)
 }
 
 fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
@@ -99,12 +93,7 @@ fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>)
     signatures.iter().any(|&signature| {
         let return_type = context.checker.get_return_type_of_signature(signature);
         if is_async {
-            is_thenable_type_with_void_value(
-                context.checker,
-                node,
-                return_type,
-                &mut FxHashSet::default(),
-            )
+            is_promise_void(context.checker, node, return_type, &mut FxHashSet::default())
         } else {
             union_type_parts(&return_type)
                 .iter()

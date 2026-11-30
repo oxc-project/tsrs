@@ -679,6 +679,42 @@
               }
             }
           ]
+        },
+        {
+          "Code": "\n        async function foo(flag: boolean): Promise<Promise<void> | number> {\n          if (flag) {\n            return 1;\n          }\n          return;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingReturnValue",
+              "Line": 6,
+              "Column": 11,
+              "EndLine": 6,
+              "EndColumn": 18,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturnValue",
+                "description": "Async function 'foo' expected a return value."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 144,
+                "end": 151
+              },
+              "kind": 0
+            }
+          ]
         }
       ]
     }

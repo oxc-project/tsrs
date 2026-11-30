@@ -264,25 +264,27 @@ fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
         return;
     };
     let signatures = context.checker.get_signatures_of_type(contextual, SignatureKind::Call);
-    let Some(&signature) =
-        signatures.first().filter(|signature| signature.declaration() != Some(parent))
-    else {
-        return;
-    };
-    let Some(&symbol) = signature.parameters().get(index) else {
-        return;
-    };
-    if symbol.value_declaration().is_some_and(|declaration| {
-        declaration.kind() == Kind::Parameter
-            && declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
-    }) {
+    if signatures.first().is_none_or(|signature| signature.declaration() == Some(parent)) {
         return;
     }
-    if !symbol.flags().intersects(SymbolFlags::Optional) {
-        let ty = context.checker.get_type_of_symbol_exported(symbol);
-        if !ty.flags().intersects(TypeFlags::TypeParameter) && !can_be_undefined(ty) {
-            report_default(context, node, "parameter", ty);
+    let mut report_type = None;
+    let default_can_be_used = signatures.iter().any(|&signature| {
+        let Some(&symbol) = signature.parameters().get(index) else {
+            return true;
+        };
+        if symbol.value_declaration().is_some_and(|declaration| {
+            declaration.kind() == Kind::Parameter
+                && declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
+        }) || symbol.flags().intersects(SymbolFlags::Optional)
+        {
+            return true;
         }
+        let ty = context.checker.get_type_of_symbol_exported(symbol);
+        report_type.get_or_insert(ty);
+        ty.flags().intersects(TypeFlags::TypeParameter) || can_be_undefined(ty)
+    });
+    if !default_can_be_used && let Some(ty) = report_type {
+        report_default(context, node, "parameter", ty);
     }
 }
 

@@ -11,11 +11,9 @@ benchmarks, test helpers, task crates and the WebAssembly crate are excluded.
 2. Review the generated PR. It bumps Cargo and npm versions together, refreshes `Cargo.lock`, packages and builds
    every published crate, and generates `docs/releases/<version>.md` if notes do not already exist.
 3. Merge the PR to trigger [Release Crates](../.github/workflows/release_crates.yml) and
-   [Release](../.github/workflows/release.yml), which publish the crates and npm `@tsrs` packages and stage `tsrs`.
-4. Review and approve the staged `tsrs` package with 2FA, then run
-   [Finalize Release](../.github/workflows/finalize_release.yml) from `main` with the successful Release run ID.
-   It verifies every package, tarball and distribution tag before creating the GitHub release and deploying the
-   playground from the original release commit and WebAssembly artifact.
+   [Release](../.github/workflows/release.yml), which publish the crates and npm packages respectively. The npm
+   workflow stages only `tsrs` for 2FA approval; platform and WASM packages publish directly. Approve `tsrs` on
+   npmjs.com when the workflow requests it. The workflow then creates the GitHub release and deploys the playground.
 
 Published crate manifests, workspace dependency versions, the private root `package.json` and all generated npm
 packages share one version managed by `cargo-release-oxc update`. `[workspace.package] version` supplies the default
@@ -94,45 +92,14 @@ publish or retry a partial release. Releases run serially, and retries skip vers
 
 ## Publishing configuration
 
-### npm
+For the npm `tsrs` package, configure its trusted publisher for repository `oxc-project/tsrs`, workflow
+`release.yml`, no environment, and staged publishing only. Keep direct publishing enabled for the platform and
+WASM packages. Staged publishing records a maintainer approver, addressing pnpm's trust downgrade in
+[#945](https://github.com/oxc-project/tsrs/issues/945).
 
-For `tsrs`, `@tsrs/wasm` and every `@tsrs` platform package, configure a trusted publisher on npmjs.com:
-
-- Repository owner: `oxc-project`
-- Repository name: `tsrs`
-- Workflow filename: `release.yml`
-- Environment: leave empty
-- Allowed actions for `tsrs`: allow `npm stage publish`; disable direct `npm publish` and `npm dist-tag`
-- Allowed actions for `@tsrs/wasm` and platform packages: allow direct `npm publish`
-
-The release job installs npm 11.19.1 (staged publishing requires npm 11.15.0 or newer). It publishes the platform
-packages directly and waits for their metadata and tarballs to be available before staging `tsrs`. It also publishes
-`@tsrs/wasm` directly. Its summary lists the packages and the run ID needed for finalization. Manual **Release** runs
-default to `dry_run`; they neither publish nor stage packages and do not qualify for finalization.
-
-Review `tsrs` in npmjs.com's **Staged Packages** tab, or use these commands while logged in locally with
-an npm account that has publish access and 2FA enabled:
-
-```sh
-npm stage list tsrs
-npm stage view <stage-id>
-npm stage download <stage-id>
-npm stage approve <stage-id>
-```
-
-Approve `tsrs` with maintainer 2FA. The platform and WASM packages are published directly by CI and need no
-approval. To discard a staged `tsrs` version, use `npm stage reject <stage-id>`.
-
-After approval, dispatch **Finalize Release** from `main` with `run_id` set to the successful **Release** run ID.
-Finalization rejects dry runs and waits up to 30 minutes for all versions, tarballs and intended tags to become
-public. It can be rerun after approval or a deployment failure without rebuilding or restaging packages.
-Rerunning **Release** skips already published packages and an already staged `tsrs` version; use `npm stage list tsrs`
-to inspect an existing stage. If `tsrs` was rejected, stage the release again before finalizing.
-
-See npm's [staged publishing](https://docs.npmjs.com/staged-publishing/) and
-[trusted publisher](https://docs.npmjs.com/trusted-publishers/) documentation for account setup and review details.
-
-### crates.io
+Review and approve `tsrs` on npmjs.com or locally with `npm stage list tsrs`, `npm stage view <stage-id>` and
+`npm stage approve <stage-id>` (npm 11.15.0 or newer, with maintainer 2FA). The workflow waits up to 30 minutes for
+approval and registry availability. If it times out, approve `tsrs` and rerun the failed jobs in the same workflow run.
 
 The GitHub `crates` environment permits deployments only from `main`. Crates.io trusted publishing uses OIDC with
 these settings for each crate:

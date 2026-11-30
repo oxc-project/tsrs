@@ -1,20 +1,10 @@
 name: Playground
 
 on:
-  # Called after tsrs approval, package verification and GitHub release publication.
+  # Called by release.yml only after the GitHub release is published.
   workflow_call:
-    inputs:
-      ref:
-        description: "Source commit used to build the staged release"
-        type: string
-        required: true
-      release_run_id:
-        description: "Release run containing the validated npm-wasm artifact"
-        type: string
-        required: true
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -26,10 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
       # Setup actions read the shared event file; keep them sequential.
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
@@ -53,8 +40,6 @@ jobs:
         with:
           name: npm-wasm
           path: ${{ runner.temp }}/npm-wasm
-          run-id: ${{ inputs.release_run_id }}
-          github-token: ${{ github.token }}
 
       - name: Restore validated release WASM
         run: node .github/scripts/restore-release-wasm.mjs "$RUNNER_TEMP/npm-wasm"
@@ -104,10 +89,7 @@ jobs:
       group: playground-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
@@ -136,7 +118,6 @@ jobs:
         working-directory: playground
         env:
           PLAYWRIGHT_BASE_URL: https://tsrs-playground.void.app
-          RELEASE_SHA: ${{ inputs.ref }}
         run: |
           vp run test:browser
-          echo "Playground: $PLAYWRIGHT_BASE_URL (commit $RELEASE_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Playground: $PLAYWRIGHT_BASE_URL (commit $GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"

@@ -267,6 +267,19 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "export * from 'ambient-type-only';",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {
+            "ambient-type-only.d.ts": "\ndeclare module 'ambient-type-only' {\n  export interface T {}\n}\n          "
+          },
+          "Diagnostics": []
         }
       ],
       "Invalid": [

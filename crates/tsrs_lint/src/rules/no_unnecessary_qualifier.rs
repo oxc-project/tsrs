@@ -57,11 +57,16 @@ impl NoUnnecessaryQualifier {
         let Some(accessed) = context.checker.get_symbol_at_location_exported(name) else {
             return false;
         };
+        let name_text = tsrs_scanner::get_source_text_of_node_from_source_file(
+            context.source_file,
+            name,
+            false,
+        );
         let in_scope = context
             .checker
             .get_symbols_in_scope_exported(qualifier, accessed.flags())
             .into_iter()
-            .find(|symbol| symbol.name() == name.text());
+            .find(|symbol| symbol.name() == name_text.as_str());
         in_scope
             .is_some_and(|symbol| accessed == context.checker.get_export_symbol_of_symbol(symbol))
     }
@@ -86,7 +91,7 @@ impl NoUnnecessaryQualifier {
                 id: "unnecessaryQualifier".into(),
                 description: format!(
                     "Qualifier is unnecessary since '{}' is in scope.",
-                    name.text()
+                    tsrs_scanner::get_source_text_of_node_from_source_file(file, name, false)
                 ),
                 ..Default::default()
             },

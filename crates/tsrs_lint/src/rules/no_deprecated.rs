@@ -518,6 +518,7 @@ fn is_declaration(node: P<Node>) -> bool {
         | Kind::PropertyDeclaration
         | Kind::GetAccessor
         | Kind::SetAccessor
+        | Kind::Parameter
         | Kind::ImportEqualsDeclaration => parent.name() == Some(node),
         Kind::PropertyAssignment => {
             parent.initializer() != Some(node)
@@ -534,8 +535,7 @@ fn is_declaration(node: P<Node>) -> bool {
         | Kind::MethodSignature
         | Kind::PropertySignature
         | Kind::TypeAliasDeclaration
-        | Kind::TypeParameter
-        | Kind::Parameter => true,
+        | Kind::TypeParameter => true,
         _ => false,
     }
 }

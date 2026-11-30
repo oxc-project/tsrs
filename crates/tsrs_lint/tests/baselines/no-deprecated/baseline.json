@@ -7622,6 +7622,63 @@
               "rule": "no-deprecated"
             }
           ]
+        },
+        {
+          "Code": "\n/** @deprecated Use replacement. */\nconst old = 1;\nfunction f(x = old) { return x; }\nclass C {\n  constructor(private y = old) {}\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 4,
+              "Column": 16,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 6,
+              "Column": 27,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`old` is deprecated. Use replacement."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 67,
+                "end": 70
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            },
+            {
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`old` is deprecated. Use replacement."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 122,
+                "end": 125
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
         }
       ]
     },

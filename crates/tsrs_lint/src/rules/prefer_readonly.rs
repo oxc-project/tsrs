@@ -1,6 +1,6 @@
 use rustc_hash::FxHashSet;
-use tsrs_ast::{Kind, ModifierFlags, Node, SymbolFlags};
-use tsrs_checker::{Checker, ObjectFlags, Type, TypeFlags};
+use tsrs_ast::{self as ast, Kind, ModifierFlags, Node, SymbolFlags};
+use tsrs_checker::{Checker, LiteralValue, ObjectFlags, Type, TypeFlags};
 use tsrs_core::{P, collections::OrderedMap, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage};
@@ -84,9 +84,17 @@ impl ClassScope {
 
     fn add_variable_modification(&mut self, node: P<Node>, checker: &mut Checker) {
         let access = node.as_property_access_expression();
-        let modifier_type = checker.get_type_at_location(access.expression);
+        self.add_variable_modification_by_name(access.expression, access.name().text(), checker);
+    }
+
+    fn add_variable_modification_by_name(
+        &mut self,
+        receiver: P<Node>,
+        name: &str,
+        checker: &mut Checker,
+    ) {
+        let modifier_type = checker.get_type_at_location(receiver);
         let relation = self.get_type_to_class_relation(modifier_type, checker);
-        let name = access.name().text();
         if relation == TypeToClassRelation::Instance && self.constructor_scope_depth == Some(0) {
             self.member_variable_with_constructor_modifications.insert(name.into());
             return;
@@ -382,6 +390,29 @@ fn handle_property_access_expression(node: P<Node>, scope: &mut ClassScope, chec
     }
 }
 
+fn handle_element_access_expression(node: P<Node>, scope: &mut ClassScope, checker: &mut Checker) {
+    let Some(parent) = node.parent() else {
+        return;
+    };
+    if parent.kind() != Kind::BinaryExpression
+        || parent.as_binary_expression().left != node
+        || !ast::is_assignment_expression(parent, false)
+    {
+        return;
+    }
+    let access = node.as_element_access_expression();
+    let key_type = checker.get_type_at_location(access.argument_expression);
+    if !key_type.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
+        return;
+    }
+    let name = match key_type.as_literal_type().value() {
+        Some(LiteralValue::String(value)) => value.to_string(),
+        Some(LiteralValue::Number(value)) => value.to_string(),
+        _ => return,
+    };
+    scope.add_variable_modification_by_name(access.expression, &name, checker);
+}
+
 impl Rule for PreferReadonly {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
@@ -397,6 +428,7 @@ impl Rule for PreferReadonly {
                     | Kind::GetAccessor
                     | Kind::SetAccessor
                     | Kind::PropertyAccessExpression
+                    | Kind::ElementAccessExpression
             ) | Listener::Exit(
                 Kind::ClassDeclaration
                     | Kind::ClassExpression
@@ -432,6 +464,9 @@ impl Rule for PreferReadonly {
                     Listener::Exit(Kind::Constructor) => scope.constructor_scope_depth = None,
                     Listener::Enter(Kind::PropertyAccessExpression) => {
                         handle_property_access_expression(node, scope, context.checker);
+                    }
+                    Listener::Enter(Kind::ElementAccessExpression) => {
+                        handle_element_access_expression(node, scope, context.checker);
                     }
                     Listener::Enter(_) => scope.enter_non_constructor(),
                     Listener::Exit(_) => scope.exit_non_constructor(),

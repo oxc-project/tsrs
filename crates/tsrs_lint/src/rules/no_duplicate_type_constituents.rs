@@ -85,7 +85,15 @@ fn fixes(context: &RuleContext<'_>, constituent: P<Node>, kind: UnionOrIntersect
         }
         scanner.scan();
     }
-    let mut fixes = vec![remove_range(trim_node_range(context.source_file, constituent))];
+    let inner = ast::skip_type_parentheses(constituent);
+    let mut fixes = vec![remove_range(trim_node_range(context.source_file, inner))];
+    let mut wrapper = constituent;
+    while wrapper != inner {
+        let range = trim_node_range(context.source_file, wrapper);
+        fixes.push(remove_range(Range { pos: range.pos, end: range.pos + 1 }));
+        fixes.push(remove_range(Range { pos: range.end - 1, end: range.end }));
+        wrapper = wrapper.type_node().unwrap();
+    }
     if found_before {
         fixes.push(remove_range(Range { pos: previous_start, end: previous_start + 1 }));
         for &range in &bracket_before_tokens {
@@ -167,8 +175,13 @@ fn report(
     } else {
         Vec::new()
     };
+    let inner = ast::skip_type_parentheses(constituent);
+    let range = Range {
+        pos: trim_node_range(context.source_file, inner).pos,
+        end: trim_node_range(context.source_file, constituent).end,
+    };
     context.report_diagnostic(Diagnostic {
-        range: Some(trim_node_range(context.source_file, constituent)),
+        range: Some(range),
         message,
         labeled_ranges,
         fixes,

@@ -4418,6 +4418,51 @@
               "file_path": "file.ts"
             }
           ]
+        },
+        {
+          "Code": "\nclass C {\n  m(this) {}\n}\nconst f = new C().m;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unbound",
+              "Line": 5,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 20,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.unstrict.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 36,
+                "end": 45
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This reference may be unbound and lose `this` context",
+                  "range": {
+                    "pos": 44,
+                    "end": 45
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "unbound-method",
+              "message": {
+                "id": "unbound",
+                "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`."
+              },
+              "file_path": "file.ts"
+            }
+          ]
         }
       ]
     },

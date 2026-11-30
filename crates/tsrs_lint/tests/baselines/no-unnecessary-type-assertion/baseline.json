@@ -2244,6 +2244,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Present<T> = T & {};\nexport function present<T extends unknown>(value: T) {\n  return value as Present<T>;\n}\nexport const checked: {} = present(null);\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

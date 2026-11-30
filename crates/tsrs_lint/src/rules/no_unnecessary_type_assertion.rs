@@ -696,7 +696,7 @@ fn type_unchanged(
                     && !contains_flags(context, other, TypeFlags::TypeVariable | TypeFlags::Index)
             })
             && let Some(constraint) = context.checker.get_base_constraint_of_type(uncast)
-            && !context.checker.is_nullable_type(constraint)
+            && !has_nullable_type_flags(constraint)
         {
             return true;
         }
@@ -1204,11 +1204,20 @@ fn possibly_used_before_assigned(context: &mut RuleContext<'_>, node: P<Node>) -
     }
     false
 }
+fn has_nullable_type_flags(ty: P<Type>) -> bool {
+    utils::union_type_parts(&ty).iter().any(|part| {
+        part.flags().intersects(
+            TypeFlags::Any
+                | TypeFlags::Unknown
+                | TypeFlags::Null
+                | TypeFlags::Undefined
+                | TypeFlags::Void,
+        )
+    })
+}
+
 fn nullable_for_nonnull(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
-    context.checker.is_nullable_type(ty)
-        || utils::union_type_parts(&ty).iter().any(|part| {
-            part.flags().intersects(TypeFlags::Any | TypeFlags::Unknown | TypeFlags::Void)
-        })
+    context.checker.is_nullable_type(ty) || has_nullable_type_flags(ty)
 }
 
 fn check_nonnull(context: &mut RuleContext<'_>, node: P<Node>) {

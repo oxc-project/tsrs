@@ -225,6 +225,9 @@ impl Rule for NoUnnecessaryTypeArguments {
     fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
         let (arguments, parameters) = match listener {
             Listener::Enter(Kind::ExpressionWithTypeArguments) => {
+                if node.parent().is_none_or(|parent| parent.kind() != Kind::HeritageClause) {
+                    return;
+                }
                 let expression = node.as_expression_with_type_arguments();
                 (
                     expression.type_arguments(),

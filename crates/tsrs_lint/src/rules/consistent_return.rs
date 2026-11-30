@@ -117,6 +117,7 @@ fn get_has_return_value(
     if t.flags() == TypeFlags::Undefined {
         return false;
     }
+    let expression = ast::skip_parentheses(expression);
     !(expression.kind() == Kind::VoidExpression
         || expression.kind() == Kind::Identifier && expression.text() == "undefined")
 }

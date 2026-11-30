@@ -48,7 +48,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | non-nullable-type-assertion-style | Updated to 020d62f7 |
 | only-throw-error | Updated to Go HEAD |
 | prefer-find | Updated to Go HEAD |
-| prefer-includes | Updated to b3c5445e |
+| prefer-includes | Updated to e07b7e73 |
 | prefer-optional-chain | Updated to fe037332 |
 | prefer-nullish-coalescing | Updated to Go HEAD |
 | prefer-promise-reject-errors | Updated to Go HEAD |

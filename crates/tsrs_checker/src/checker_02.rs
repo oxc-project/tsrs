@@ -110,6 +110,7 @@ impl Checker {
         check_unused: bool,
     ) {
         let saved_checking_file = self.checking_file.replace(source_file);
+        self.reset_flow_analysis_for_file(source_file);
         if self.census_on() {
             let span =
                 self.census_begin(crate::workcensus::Cat::File, || crate::workcensus::CKey::None);
@@ -169,6 +170,20 @@ impl Checker {
         self.ctx = None;
     }
 
+    /// tsrs-only, canonical history (`--fast`): a flow depth limit (TS2563) turns flow analysis off until the function or
+    /// module body that hit it ends, and Go never turns it back on at the end of a source file, so every file its checker
+    /// checks next gets the error type from each flow query. Which file follows is a scheduling decision, so flow
+    /// analysis is on again in every file but the one that hit the limit. Go's history keeps the leak, and in both a
+    /// limit that a query hit before the file's check still holds in that file (`flowLoopDepthCheckOrder`).
+    fn reset_flow_analysis_for_file(&mut self, source_file: P<SourceFile>) {
+        if self.flow_analysis_disabled
+            && self.flow_analysis_disabled_file != Some(source_file)
+            && !tsrs_core::compat::go_compatible_history()
+        {
+            self.flow_analysis_disabled = false;
+        }
+    }
+
     /// tsrs-only (notes/perf-next-heavy-files.md): checks `statements` of a declaration file as `check_source_file` would
     /// (the statements, then the nodes they deferred and the deferred diagnostics) without the file-level steps, and
     /// returns this checker's diagnostics and suggestions for the file. The compiler's checker pool splits a heavy
@@ -183,6 +198,7 @@ impl Checker {
         debug_assert!(source_file.is_declaration_file());
         self.check_not_canceled();
         let saved_checking_file = self.checking_file.replace(source_file);
+        self.reset_flow_analysis_for_file(source_file);
         self.ctx = Some(ctx.clone());
         let statements = &source_file.statements.nodes()[range.clone()];
         let span = statements

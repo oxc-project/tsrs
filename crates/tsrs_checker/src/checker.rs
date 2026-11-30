@@ -1525,6 +1525,9 @@ pub struct Checker {
     pub(crate) shared_flows: Vec<SharedFlow>,
     pub(crate) antecedent_types: Vec<P<Type>>,
     pub(crate) flow_analysis_disabled: bool,
+    /// The file being checked, else the one with the reference, when a flow limit set `flow_analysis_disabled`
+    /// (`reset_flow_analysis_for_file`).
+    pub(crate) flow_analysis_disabled_file: Option<P<SourceFile>>,
     pub(crate) flow_invocation_count: u32,
     pub(crate) flow_type_cache: Option<FxHashMap<P<Node>, P<Type>>>, // Go nil map, saved/restored as a whole
     /// The flow memo (flowmemo.rs). Boxed: the checker's hot fields keep their offsets.
@@ -2030,6 +2033,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         shared_flows: Vec::new(),
         antecedent_types: Vec::new(),
         flow_analysis_disabled: false,
+        flow_analysis_disabled_file: None,
         flow_invocation_count: 0,
         flow_type_cache: None,
         flow_memo: Box::new(crate::flowmemo::FlowMemo::new()),
@@ -2607,6 +2611,7 @@ impl Checker {
             shared_flows: Vec::new(),
             antecedent_types: Vec::new(),
             flow_analysis_disabled: base.flow_analysis_disabled,
+            flow_analysis_disabled_file: base.flow_analysis_disabled_file,
             flow_invocation_count: base.flow_invocation_count,
             flow_type_cache: None,
             flow_memo: Box::new(crate::flowmemo::FlowMemo::new()),

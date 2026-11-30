@@ -304,6 +304,8 @@ impl Checker {
             self.flow_memo.taint(0);
             self.shared_track.events |= 8; // sharedresults.rs
             self.flow_analysis_disabled = true;
+            self.flow_analysis_disabled_file =
+                self.checking_file.or_else(|| ast::get_source_file_of_node(f.ref_node()));
             self.report_flow_control_error(f.ref_node());
             return flow_type_of(self.error_type);
         }

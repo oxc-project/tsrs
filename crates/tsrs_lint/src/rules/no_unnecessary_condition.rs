@@ -1247,32 +1247,9 @@ fn check_if_bool_expression_is_necessary_conditional(
     }
 }
 
-fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>, check_guards: bool) {
+fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
     let function_type = context.checker.get_type_at_location(node);
     for &signature in context.checker.get_signatures_of_type(function_type, SignatureKind::Call) {
-        if let Some(predicate) = context.checker.get_type_predicate_of_signature_exported(signature)
-            && check_guards
-            && let Some(index) = predicate.parameter_index()
-            && let Some(&parameter) = signature.parameters().get(index)
-        {
-            let parameter_type = context.checker.get_type_of_symbol_exported(parameter);
-            if matches!(predicate.kind(), TypePredicateKind::Identifier | TypePredicateKind::This)
-                && let Some(predicate_type) = predicate.type_()
-                && context.checker.is_type_assignable_to_exported(parameter_type, predicate_type)
-            {
-                let Some(message) = guard_message(context, parameter_type, predicate_type) else {
-                    return;
-                };
-                let report = parameter
-                    .value_declaration()
-                    .filter(|&declaration| {
-                        ast::get_source_file_of_node(declaration) == Some(context.source_file)
-                    })
-                    .unwrap_or(node);
-                context.report_node(report, message);
-                return;
-            }
-        }
         let mut return_type = context.checker.get_return_type_of_signature(signature);
         if return_type.flags().intersects(TypeFlags::TypeParameter) {
             return_type = context
@@ -1500,7 +1477,7 @@ impl Rule for NoUnnecessaryCondition {
                     if let Some(returned) = inline_predicate_return_expression(argument) {
                         check_node(context, returned, self.check_type_predicates, false, None);
                     } else {
-                        check_predicate_function(context, argument, self.check_type_predicates);
+                        check_predicate_function(context, argument);
                     }
                 }
                 self.check_type_predicate_call_expression(context, node);

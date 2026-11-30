@@ -4980,6 +4980,46 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        export function textSize(obj: { text?: string }) {\n          return obj.text && obj.text.length;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": true,
+            "checkString": false,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        export function fixed(obj: { n?: number }) {\n          return obj.n && obj.n.toFixed();\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": true,
+            "checkNumber": false,
+            "checkString": true,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,

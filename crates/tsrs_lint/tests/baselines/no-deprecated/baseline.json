@@ -1251,6 +1251,17 @@
             "circular-import-b.ts": "import value from './circular-import-a';\nexport default value;"
           },
           "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @deprecated Use a literal key. */\nconst key = 'x';\nconst obj = { x: 1 };\nobj[key];\nobj[(key)];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -7710,6 +7721,42 @@
               "range": {
                 "pos": 122,
                 "end": 125
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\n/** @deprecated Use a literal key. */\nconst key = 'x';\ndeclare const obj: {\n  /** @deprecated */\n  x: number;\n};\nobj[key];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`x` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 118,
+                "end": 121
               },
               "kind": 0,
               "rule": "no-deprecated"

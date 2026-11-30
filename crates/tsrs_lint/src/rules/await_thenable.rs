@@ -243,6 +243,7 @@ impl Rule for AwaitThenable {
                 ) {
                     return;
                 }
+                let argument = ast::skip_parentheses(argument);
                 if self.allow_mixed_promise_arrays
                     && has_maybe_awaitable_value(context.checker, argument)
                 {
@@ -323,6 +324,7 @@ impl Rule for AwaitThenable {
                     let Some(initializer) = declaration.initializer() else {
                         continue;
                     };
+                    let initializer = ast::skip_parentheses(initializer);
                     let t = context.checker.get_type_at_location(initializer);
                     if t.flags().intersects(TypeFlags::Any) {
                         continue;

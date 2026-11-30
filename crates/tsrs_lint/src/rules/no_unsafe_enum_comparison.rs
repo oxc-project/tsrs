@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use rustc_hash::FxHashSet;
-use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, Symbol, SymbolFlags};
 use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::{LanguageVariant, P, jsnum};
 
@@ -97,7 +97,7 @@ fn quote_single(value: &str) -> String {
     output
 }
 
-fn member_suffix(file: P<SourceFile>, member: P<Node>) -> String {
+fn member_suffix(member: P<Node>) -> String {
     let Some(name) = member.name() else {
         return String::new();
     };
@@ -111,6 +111,9 @@ fn member_suffix(file: P<SourceFile>, member: P<Node>) -> String {
             }
         }
         Kind::ComputedPropertyName => {
+            let Some(file) = ast::get_source_file_of_node(member) else {
+                return String::new();
+            };
             let range = trim_node_range(file, name.expression().unwrap());
             format!("[{}]", &file.text()[range.pos as usize..range.end as usize])
         }
@@ -235,7 +238,7 @@ fn enum_key(
         {
             continue;
         }
-        let suffix = member_suffix(context.source_file, member);
+        let suffix = member_suffix(member);
         if suffix.is_empty() {
             continue;
         }

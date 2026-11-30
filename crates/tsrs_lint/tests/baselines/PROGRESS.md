@@ -40,7 +40,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unsafe-call | Updated to Go HEAD |
 | no-unsafe-class-instance-assignment | Added from tsgolint #1372 |
 | no-unsafe-enum-assignment | Updated to Go HEAD |
-| no-unsafe-enum-comparison | Updated to Go HEAD |
+| no-unsafe-enum-comparison | Updated to a3d65118 |
 | no-unsafe-member-access | Updated to Go HEAD |
 | no-unsafe-return | Updated to Go HEAD |
 | no-unsafe-type-assertion | Updated to Go HEAD |

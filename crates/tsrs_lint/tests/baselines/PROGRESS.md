@@ -57,7 +57,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | prefer-readonly | Updated to e4ed9da6 |
 | prefer-reduce-type-parameter | Updated to Go HEAD |
 | prefer-return-this-type | Updated to Go HEAD |
-| prefer-string-starts-ends-with | Updated to b3c5445e |
+| prefer-string-starts-ends-with | Updated to 8f5e7852 |
 | promise-function-async | Updated to Go HEAD |
 | related-getter-setter-pairs | Updated to Go HEAD |
 | require-array-sort-compare | Updated to Go HEAD |

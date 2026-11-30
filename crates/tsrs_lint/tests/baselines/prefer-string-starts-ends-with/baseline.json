@@ -733,6 +733,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n        var re: RegExp = re;\n        var nothing: null = nothing;\n        export function check(s: string) {\n          return [re.test(s), s.match(/^a/) !== nothing];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -4671,6 +4682,42 @@
               "range": {
                 "pos": 140,
                 "end": 155
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        var prefix: string = prefix;\n        export function starts(s: string) {\n          return s[0] === prefix;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferStartsWith",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-string-starts-ends-with",
+              "message": {
+                "id": "preferStartsWith",
+                "description": "Use 'String#startsWith' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 99,
+                "end": 114
               }
             }
           ]

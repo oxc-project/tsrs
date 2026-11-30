@@ -12,7 +12,8 @@ benchmarks, test helpers, task crates and the WebAssembly crate are excluded.
    every published crate, and generates `docs/releases/<version>.md` if notes do not already exist.
 3. Merge the PR to trigger [Release Crates](../.github/workflows/release_crates.yml) and
    [Release](../.github/workflows/release.yml), which publish the crates and npm packages respectively. The npm
-   workflow also creates the GitHub release.
+   workflow stages only `tsrs` for 2FA approval; platform and WASM packages publish directly. Approve `tsrs` on
+   npmjs.com when the workflow requests it. The workflow then creates the GitHub release and deploys the playground.
 
 Published crate manifests, workspace dependency versions, the private root `package.json` and all generated npm
 packages share one version managed by `cargo-release-oxc update`. `[workspace.package] version` supplies the default
@@ -90,6 +91,14 @@ Run **Release Crates** manually from `main` with `dry_run` enabled to validate w
 publish or retry a partial release. Releases run serially, and retries skip versions already on crates.io.
 
 ## Publishing configuration
+
+For the npm `tsrs` package, configure its trusted publisher for repository `oxc-project/tsrs`, workflow
+`release.yml`, no environment, and staged publishing only. Keep direct publishing enabled for the platform and
+WASM packages.
+
+Review and approve `tsrs` on npmjs.com or locally with `pnpm stage list tsrs`, `pnpm stage view <stage-id>` and
+`pnpm stage approve <stage-id>` (with maintainer 2FA). The workflow waits up to 30 minutes for
+approval and registry availability. If it times out, approve `tsrs` and rerun the failed jobs in the same workflow run.
 
 The GitHub `crates` environment permits deployments only from `main`. Crates.io trusted publishing uses OIDC with
 these settings for each crate:

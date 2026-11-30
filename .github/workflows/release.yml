@@ -7,7 +7,8 @@
 #
 # Setup before the first release:
 #   - npm trusted publishers for `tsrs`, `@tsrs/wasm` and every platform package: GitHub Actions,
-#     repository oxc-project/tsrs, workflow release.yml, no environment, with direct publishing allowed.
+#     repository oxc-project/tsrs, workflow release.yml, no environment. Allow staged publishing for `tsrs`
+#     and direct publishing for the platform and WebAssembly packages.
 #   - Cargo and root package.json versions bumped together with `cargo release-oxc update --release crates --version <version>`.
 # Provenance (`pnpm publish --provenance`) is only possible from a public repository; it is enabled automatically
 # when the repository is public and skipped while it is private.
@@ -21,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build, test and pack, but run `pnpm publish --dry-run`"
+        description: "Build, test and pack, but dry-run publishing and tsrs staging"
         type: boolean
         default: true
 
@@ -660,7 +661,7 @@ jobs:
           name: npm-packages
           path: npm/dist/*.tgz
 
-      - name: Publish (@tsrs platform packages, tsrs, then @tsrs/wasm)
+      - name: Publish @tsrs packages and stage tsrs
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -670,7 +671,7 @@ jobs:
           flags=(--access public --tag "$DIST_TAG" --no-git-checks)
           [ "$PRIVATE_REPO" = false ] && flags+=(--provenance)
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
-          # pnpm authenticates with this job's GitHub Actions OIDC identity and publishes directly.
+          # Platform and WASM packages publish directly; tsrs is staged for maintainer approval.
           # The WebAssembly manifest comes from the wasm job, whose absolute paths are not this runner's: its tarball
           # is looked up next to the manifest. Both manifests must carry the version the skip check below asks for.
           # The list is written first so that a failure here fails the step (the default shell has no pipefail).
@@ -692,14 +693,21 @@ jobs:
               # npm publish can finish before package metadata and tarballs are available.
               node .github/scripts/wait-for-npm-packages.mjs npm/dist/tsrs/package.json
             fi
-            if pnpm publish "$tarball" "${flags[@]}" > "$RUNNER_TEMP/publish.log" 2>&1; then
+            publish=(pnpm publish)
+            if [ "$name" = tsrs ]; then
+              publish=(pnpm stage publish)
+              if [ "$DRY_RUN" != true ]; then
+                echo "Approve tsrs@$VERSION on npmjs.com within 30 minutes so this run can finish." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+            if "${publish[@]}" "$tarball" "${flags[@]}" > "$RUNNER_TEMP/publish.log" 2>&1; then
               cat "$RUNNER_TEMP/publish.log"
             else
               status=$?
               cat "$RUNNER_TEMP/publish.log"
               # Staged versions can be absent from `pnpm view` while npm already rejects republishing them.
               # The availability checks still require their metadata, tarballs and release tags to become visible.
-              if [ "$DRY_RUN" != true ] && grep -Eq 'publish over (previously staged|the previously published) version' "$RUNNER_TEMP/publish.log"; then
+              if [ "$DRY_RUN" != true ] && grep -Eq 'publish over (previously staged|the previously (published|staged)) version' "$RUNNER_TEMP/publish.log"; then
                 echo "$name@$VERSION already published or staged"
                 continue
               fi

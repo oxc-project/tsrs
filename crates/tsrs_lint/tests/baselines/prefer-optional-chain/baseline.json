@@ -4793,6 +4793,50 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        declare const x: { n: number } | undefined;\n        x && (x.n = 1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const x: { n: number } | undefined;\n        x && (x.n += 1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const x: { n: number } | undefined;\n        x && x.n + 1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const x: { n: number | null } | undefined;\n        !x || (x.n = null);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,

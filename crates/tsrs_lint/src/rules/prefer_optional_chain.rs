@@ -1077,9 +1077,14 @@ impl ChainProcessor<'_, '_> {
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
             let op = bin.operator_token.kind();
-            let pair = if is_nullish(bin.right()) || bin.right().kind() == Kind::StringLiteral {
+            let is_guard_value = |value: P<Node>| {
+                is_null(value)
+                    || is_undefined_identifier(value)
+                    || value.kind() == Kind::StringLiteral
+            };
+            let pair = if is_guard_value(bin.right()) {
                 Some((bin.left, bin.right()))
-            } else if is_nullish(bin.left) || bin.left.kind() == Kind::StringLiteral {
+            } else if is_guard_value(bin.left) {
                 Some((bin.right(), bin.left))
             } else {
                 None
@@ -1106,7 +1111,7 @@ impl ChainProcessor<'_, '_> {
                     }
                 }
                 let null = is_null(value);
-                let undef = is_undefined(value);
+                let undef = is_undefined_identifier(value);
                 if and {
                     match op {
                         Kind::ExclamationEqualsEqualsToken if null => {

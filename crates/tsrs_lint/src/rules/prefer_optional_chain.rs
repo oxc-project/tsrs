@@ -460,31 +460,6 @@ impl TypeInfo {
     fn has_no_nullable_types(&self) -> bool {
         !self.is_nullish()
     }
-    fn can_be_undefined_like(&self) -> bool {
-        self.parts.is_empty()
-            || self.has_undefined
-            || self.has_void
-            || self.has_any
-            || self.has_unknown
-    }
-    fn can_be_nullish_like(&self) -> bool {
-        self.has_null || self.can_be_undefined_like()
-    }
-    fn is_always_undefined_like(&self) -> bool {
-        !self.parts.is_empty()
-            && !self.is_any_or_unknown()
-            && self
-                .parts
-                .iter()
-                .all(|p| p.flags().intersects(TypeFlags::Undefined | TypeFlags::Void))
-    }
-    fn is_always_nullish_like(&self) -> bool {
-        !self.parts.is_empty()
-            && !self.is_any_or_unknown()
-            && self.parts.iter().all(|p| {
-                p.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
-            })
-    }
 }
 struct Options {
     unsafe_fixes: bool,
@@ -1731,12 +1706,26 @@ impl ChainProcessor<'_, '_> {
         false
     }
     fn is_safe_trailing_comparison_value(&mut self, operator: Kind, value: P<Node>) -> bool {
-        let i = self.get_type_info(value);
+        let ty = crate::utils::get_constrained_type_at_location(self.ctx.checker, value);
+        let parts = crate::utils::union_type_parts(&ty);
+        let maybe_undefined = TypeFlags::Any
+            | TypeFlags::Unknown
+            | TypeFlags::InstantiableNonPrimitive
+            | TypeFlags::Undefined
+            | TypeFlags::Void;
         match operator {
-            Kind::EqualsEqualsToken => !i.can_be_nullish_like(),
-            Kind::EqualsEqualsEqualsToken => !i.can_be_undefined_like(),
-            Kind::ExclamationEqualsToken => i.is_always_nullish_like(),
-            Kind::ExclamationEqualsEqualsToken => i.is_always_undefined_like(),
+            Kind::EqualsEqualsToken => {
+                !parts.iter().any(|p| p.flags().intersects(maybe_undefined | TypeFlags::Null))
+            }
+            Kind::EqualsEqualsEqualsToken => {
+                !parts.iter().any(|p| p.flags().intersects(maybe_undefined))
+            }
+            Kind::ExclamationEqualsToken => {
+                parts.iter().all(|p| p.flags().intersects(TypeFlags::Undefined | TypeFlags::Null))
+            }
+            Kind::ExclamationEqualsEqualsToken => {
+                parts.iter().all(|p| p.flags().intersects(TypeFlags::Undefined))
+            }
             Kind::LessThanToken
             | Kind::GreaterThanToken
             | Kind::LessThanEqualsToken

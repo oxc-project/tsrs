@@ -203,6 +203,127 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T>(v: T) {\n          return foo && foo.bar === v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T>(v: T) {\n          return !foo || foo.bar !== v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        declare const v: void;\n        foo && foo.bar === v;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        declare const v: void;\n        !foo || foo.bar !== v;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T extends number | undefined>(v: T) {\n          return foo && foo.bar === v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T>(v: T) {\n          return foo && foo.bar == v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T>(v: T) {\n          return !foo || foo.bar != v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar?: number } | undefined;\n        function f<T extends number | null>(v: T) {\n          return foo && foo.bar == v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        function f<T, K extends keyof T>(foo: { bar?: number } | undefined, v: T[K]) {\n          return foo && foo.bar === v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        function f<T, K extends keyof T>(foo: { bar?: number } | undefined, v: T[K]) {\n          return !foo || foo.bar !== v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        function f<T>(\n          foo: { bar?: number } | undefined,\n          v: T extends string ? undefined : number,\n        ) {\n          return foo && foo.bar === v;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "foo && foo.bar == undeclaredVar;",
           "Only": false,
           "Skip": false,

@@ -9,7 +9,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 
 | Rule | Status |
 | --- | --- |
-| await-thenable | Updated to e1015111 |
+| await-thenable | Updated to c2b1dc7b |
 | consistent-return | Updated to Go HEAD |
 | consistent-type-exports | Updated to Go HEAD |
 | dot-notation | Updated to 13886a9e |

@@ -4123,6 +4123,165 @@
               "kind": 0
             }
           ]
+        },
+        {
+          "Code": "\nPromise.all(([\n  1,\n  2,\n]));\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 3,
+              "EndColumn": 4,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 4,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 19
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 14,
+                    "end": 27
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 23,
+                "end": 24
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 14,
+                    "end": 27
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const value: Disposable;\nasync function f() {\n  await using d = (\n    value\n  );\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "awaitUsingOfNonAsyncDisposable",
+              "Line": 5,
+              "Column": 5,
+              "EndLine": 5,
+              "EndColumn": 10,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAwait",
+                  "Output": "\ndeclare const value: Disposable;\nasync function f() {\n  using d = (\n    value\n  );\n}\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "awaitUsingOfNonAsyncDisposable",
+                "description": "Unexpected `await using` of a value that is not async disposable.",
+                "help": "Use plain `using` for synchronous disposables, or change the value to implement `Symbol.asyncDispose`."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 79,
+                "end": 84
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAwait",
+                    "description": "Remove unnecessary `await`."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 57,
+                        "end": 63
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This value is not async disposable",
+                  "range": {
+                    "pos": 79,
+                    "end": 84
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
         }
       ]
     },

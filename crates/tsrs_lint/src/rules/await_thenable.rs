@@ -394,7 +394,9 @@ fn get_value_types_of_array_like(checker: &mut Checker, t: P<Type>) -> Vec<P<Typ
     if t.is_tuple_type() {
         return checker.get_type_arguments(t).to_vec();
     }
-    if let Some(index) = checker.get_index_type_of_type(t, checker.number_type) {
+    if checker.is_array_like_type_exported(t)
+        && let Some(index) = checker.get_index_type_of_type(t, checker.number_type)
+    {
         return vec![index];
     }
     if !t.object_flags().intersects(ObjectFlags::Reference) {

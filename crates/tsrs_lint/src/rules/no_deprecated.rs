@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use rustc_hash::FxHashSet;
 
-use tsrs_ast::{Kind, Node, NodeFlags, Symbol, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, NodeFlags, Symbol, SymbolFlags};
 use tsrs_checker::{CheckMode, ContextFlags, LiteralValue, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
@@ -86,12 +86,16 @@ fn search_aliases(
 }
 
 fn is_node_callee_of_parent(node: P<Node>) -> bool {
-    let Some(parent) = node.parent() else {
+    let Some(parent) = ast::walk_up_parenthesized_expressions(node.parent()) else {
         return false;
     };
     match parent.kind() {
-        Kind::NewExpression | Kind::CallExpression => parent.expression() == Some(node),
-        Kind::TaggedTemplateExpression => parent.as_tagged_template_expression().tag == node,
+        Kind::NewExpression | Kind::CallExpression => {
+            parent.expression().map(ast::skip_parentheses) == Some(node)
+        }
+        Kind::TaggedTemplateExpression => {
+            ast::skip_parentheses(parent.as_tagged_template_expression().tag) == node
+        }
         Kind::JsxOpeningElement => parent.as_jsx_opening_element().tag_name == node,
         Kind::JsxSelfClosingElement => parent.as_jsx_self_closing_element().tag_name == node,
         _ => false,
@@ -111,7 +115,7 @@ fn get_call_like_node(mut node: P<Node>) -> Option<P<Node>> {
 }
 
 fn call_like_deprecation(context: &mut RuleContext<'_>, node: P<Node>) -> Option<String> {
-    let parent = node.parent()?;
+    let parent = ast::walk_up_parenthesized_expressions(node.parent())?;
     let signature = context.checker.get_resolved_signature(parent, None, CheckMode::Normal);
     let declaration = signature.declaration();
     if let Some(declaration) = declaration

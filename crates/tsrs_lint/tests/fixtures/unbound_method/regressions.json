@@ -403,52 +403,6 @@
       {
         "kind": 0,
         "range": {
-          "pos": 127,
-          "end": 137
-        },
-        "message": {
-          "id": "unboundWithoutThisAnnotation",
-          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
-          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
-        },
-        "file_path": "safe_wrappers.ts",
-        "labeled_ranges": [
-          {
-            "label": "This reference may be unbound and lose `this` context",
-            "range": {
-              "pos": 131,
-              "end": 137
-            }
-          }
-        ],
-        "rule": "unbound-method"
-      },
-      {
-        "kind": 0,
-        "range": {
-          "pos": 141,
-          "end": 151
-        },
-        "message": {
-          "id": "unboundWithoutThisAnnotation",
-          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
-          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
-        },
-        "file_path": "safe_wrappers.ts",
-        "labeled_ranges": [
-          {
-            "label": "This reference may be unbound and lose `this` context",
-            "range": {
-              "pos": 145,
-              "end": 151
-            }
-          }
-        ],
-        "rule": "unbound-method"
-      },
-      {
-        "kind": 0,
-        "range": {
           "pos": 180,
           "end": 190
         },
@@ -1156,52 +1110,6 @@
     "options": null,
     "files": {},
     "diagnostics": [
-      {
-        "kind": 0,
-        "range": {
-          "pos": 102,
-          "end": 112
-        },
-        "message": {
-          "id": "unboundWithoutThisAnnotation",
-          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
-          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
-        },
-        "file_path": "logical_condition_branches.ts",
-        "labeled_ranges": [
-          {
-            "label": "This reference may be unbound and lose `this` context",
-            "range": {
-              "pos": 106,
-              "end": 112
-            }
-          }
-        ],
-        "rule": "unbound-method"
-      },
-      {
-        "kind": 0,
-        "range": {
-          "pos": 116,
-          "end": 126
-        },
-        "message": {
-          "id": "unboundWithoutThisAnnotation",
-          "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
-          "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
-        },
-        "file_path": "logical_condition_branches.ts",
-        "labeled_ranges": [
-          {
-            "label": "This reference may be unbound and lose `this` context",
-            "range": {
-              "pos": 120,
-              "end": 126
-            }
-          }
-        ],
-        "rule": "unbound-method"
-      },
       {
         "kind": 0,
         "range": {

@@ -1619,6 +1619,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction foo(x: { m?(): void }) {\n  if (x.m ?? false) {\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -4359,6 +4370,52 @@
                 "id": "unbound",
                 "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`."
               }
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction foo(x: { m?(): void }, fallback: () => void) {\n  const f = x.m ?? fallback;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unboundWithoutThisAnnotation",
+              "Line": 3,
+              "Column": 13,
+              "EndLine": 0,
+              "EndColumn": 16,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 69,
+                "end": 72
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This reference may be unbound and lose `this` context",
+                  "range": {
+                    "pos": 71,
+                    "end": 72
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "unbound-method",
+              "message": {
+                "id": "unboundWithoutThisAnnotation",
+                "description": "Avoid referencing unbound methods which may cause unintentional scoping of `this`.",
+                "help": "If your function does not access `this`, you can annotate it with `this: void`, or consider using an arrow function instead."
+              },
+              "file_path": "file.ts"
             }
           ]
         }

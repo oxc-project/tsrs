@@ -68,7 +68,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | strict-boolean-expressions | Updated to Go HEAD |
 | strict-void-return | Updated to Go HEAD |
 | switch-exhaustiveness-check | Updated to Go HEAD |
-| unbound-method | Updated to Go HEAD |
+| unbound-method | Updated to bb35b134 |
 | use-unknown-in-catch-callback-variable | Updated to Go HEAD |
 
 ## Additional Oxlint compatibility rules

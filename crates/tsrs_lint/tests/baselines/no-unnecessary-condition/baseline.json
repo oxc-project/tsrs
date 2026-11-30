@@ -2339,6 +2339,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nconst get: () => void = () => 10;\nconst y = get() ?? 42;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -11236,6 +11247,43 @@
                 "end": 63
               },
               "kind": 0,
+              "rule": "no-unnecessary-condition"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const x: null | undefined;\nconst y = x ?? 42;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysNullish",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 3,
+              "EndColumn": 12,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 46,
+                "end": 47
+              },
+              "message": {
+                "id": "alwaysNullish",
+                "description": "Unnecessary conditional, value is always nullish.",
+                "help": "The checked value has type `null | undefined`."
+              },
+              "file_path": "file.ts",
               "rule": "no-unnecessary-condition"
             }
           ]

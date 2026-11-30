@@ -122,7 +122,7 @@ fn is_safe_use(mut node: P<Node>) -> bool {
                     | Kind::EqualsEqualsEqualsToken
                     | Kind::InstanceOfKeyword => return true,
                     _ => {
-                        if !ast::is_logical_binary_operator(operator) {
+                        if !ast::is_logical_or_coalescing_binary_operator(operator) {
                             if ast::is_assignment_expression(parent, true) {
                                 return node == expression.left
                                     || (ast::is_access_expression(node)

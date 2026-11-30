@@ -145,6 +145,14 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
                 false
             });
             visitor(Listener::ExpressionExit(kind), node);
+        } else if matches!(kind, Kind::ForInStatement | Kind::ForOfStatement) {
+            let statement = node.as_for_in_or_of_statement();
+            if let Some(await_modifier) = statement.await_modifier() {
+                visit(await_modifier, false, visitor);
+            }
+            visit(statement.initializer(), true, visitor);
+            visit(statement.expression(), false, visitor);
+            visit(statement.statement(), false, visitor);
         } else if tsrs_ast::is_assignment_expression(node, true) {
             visit_assignment(node, visitor);
         } else {

@@ -508,6 +508,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nlet tail: any[];\nfor ([...tail] of [[1, 2]]) {\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -3207,6 +3218,43 @@
               "range": {
                 "pos": 88,
                 "end": 97
+              },
+              "message": {
+                "id": "unsafeArraySpread",
+                "description": "Unsafe spread of an any value in an array.",
+                "help": "The spread value has type `any`. Use a safely typed array or narrow the value before spreading it."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unsafe-assignment"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const unsafe: any;\nlet tail: any[];\nfor ([...tail] of [[...unsafe]]) {\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArraySpread",
+              "Line": 4,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 65,
+                "end": 74
               },
               "message": {
                 "id": "unsafeArraySpread",

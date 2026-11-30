@@ -97,8 +97,8 @@ For the npm `tsrs` package, configure its trusted publisher for repository `oxc-
 WASM packages. Staged publishing records a maintainer approver, addressing pnpm's trust downgrade in
 [#945](https://github.com/oxc-project/tsrs/issues/945).
 
-Review and approve `tsrs` on npmjs.com or locally with `npm stage list tsrs`, `npm stage view <stage-id>` and
-`npm stage approve <stage-id>` (npm 11.15.0 or newer, with maintainer 2FA). The workflow waits up to 30 minutes for
+Review and approve `tsrs` on npmjs.com or locally with `pnpm stage list tsrs`, `pnpm stage view <stage-id>` and
+`pnpm stage approve <stage-id>` (with maintainer 2FA). The workflow waits up to 30 minutes for
 approval and registry availability. If it times out, approve `tsrs` and rerun the failed jobs in the same workflow run.
 
 The GitHub `crates` environment permits deployments only from `main`. Crates.io trusted publishing uses OIDC with

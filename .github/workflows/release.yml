@@ -661,9 +661,6 @@ jobs:
           name: npm-packages
           path: npm/dist/*.tgz
 
-      - name: Set up npm with staged publishing support
-        run: npm install --global npm@11.19.1
-
       - name: Publish @tsrs packages and stage tsrs
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -671,7 +668,7 @@ jobs:
           DIST_TAG: ${{ needs.version.outputs.dist_tag }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
         run: |
-          flags=(--access public --tag "$DIST_TAG")
+          flags=(--access public --tag "$DIST_TAG" --no-git-checks)
           [ "$PRIVATE_REPO" = false ] && flags+=(--provenance)
           [ "$DRY_RUN" = true ] && flags+=(--dry-run)
           # Platform and WASM packages publish directly; tsrs is staged for maintainer approval.
@@ -696,9 +693,9 @@ jobs:
               # npm publish can finish before package metadata and tarballs are available.
               node .github/scripts/wait-for-npm-packages.mjs npm/dist/tsrs/package.json
             fi
-            publish=(pnpm publish --no-git-checks)
+            publish=(pnpm publish)
             if [ "$name" = tsrs ]; then
-              publish=(npm stage publish)
+              publish=(pnpm stage publish)
               if [ "$DRY_RUN" != true ]; then
                 echo "Approve tsrs@$VERSION on npmjs.com within 30 minutes so this run can finish." >> "$GITHUB_STEP_SUMMARY"
               fi

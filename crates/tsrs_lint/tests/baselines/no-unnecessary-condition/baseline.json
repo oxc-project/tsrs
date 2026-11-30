@@ -11287,6 +11287,65 @@
               "rule": "no-unnecessary-condition"
             }
           ]
+        },
+        {
+          "Code": "\ndeclare function lookup(k: string): undefined;\ndeclare function lookup(k: number): { x: number };\nlookup('a')?.x;\nlookup(1)?.x;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "neverOptionalChain",
+              "Line": 5,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemoveOptionalChain",
+                  "Output": "\ndeclare function lookup(k: string): undefined;\ndeclare function lookup(k: number): { x: number };\nlookup('a')?.x;\nlookup(1).x;\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 115,
+                "end": 127
+              },
+              "message": {
+                "id": "neverOptionalChain",
+                "description": "Unnecessary optional chain on a non-nullish value.",
+                "help": "The checked value has type `{ x: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unnecessary-condition",
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemoveOptionalChain",
+                    "description": "Remove unnecessary optional chain"
+                  },
+                  "fixes": [
+                    {
+                      "text": ".",
+                      "range": {
+                        "pos": 124,
+                        "end": 126
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },

@@ -769,8 +769,9 @@ fn check_optional_chain(context: &mut RuleContext<'_>, node: P<Node>) {
     if expression.kind() == Kind::CallExpression
         && let Some(function_type) =
             get_resolved_type(context, expression.as_call_expression().expression)
+        && function_type.flags().intersects(TypeFlags::Union)
     {
-        for &part in union_type_parts(&function_type) {
+        for &part in function_type.types() {
             if part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void) {
                 continue;
             }

@@ -662,11 +662,15 @@ impl NoDeprecated {
         let Some(name) = literal_name(t) else {
             return;
         };
-        let property = context.checker.get_property_of_type(object, &name);
-        let Some(reason) = jsdoc_deprecation(context, &mut self.deprecations, property) else {
+        let Some((constituent, reason)) = constituent_deprecation(
+            context,
+            &mut self.deprecations,
+            union_type_parts(&object),
+            &name,
+        ) else {
             return;
         };
-        if type_matches_some_specifier(object, &self.allow, context.program) {
+        if type_matches_some_specifier(constituent, &self.allow, context.program) {
             return;
         }
         report(context, element.argument_expression, &name, &reason);

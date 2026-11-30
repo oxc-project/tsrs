@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use regex::{Regex, RegexBuilder};
 
 use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
+use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
@@ -501,17 +502,14 @@ impl DotNotation {
                 return true;
             }
         }
-        if symbol.is_none_or(|symbol| symbol.declarations().is_empty()) && index_access {
-            if context.program.options().no_property_access_from_index_signature.is_true() {
-                return true;
-            }
+        if symbol.is_none() && index_access {
             let t = context.checker.get_type_at_location(access.expression);
             let object = context.checker.get_non_nullable_type(t);
-            let object = context.checker.get_apparent_type(object);
-            let key = context.checker.get_type_at_location(property);
-            let base_key = context.checker.get_base_type_of_literal_type(key);
-            if context.checker.get_index_type_of_type(object, key).is_some()
-                || context.checker.get_index_type_of_type(object, base_key).is_some()
+            if context
+                .checker
+                .get_index_infos_of_type(object)
+                .iter()
+                .any(|info| info.key_type().flags().intersects(TypeFlags::StringLike))
             {
                 return true;
             }

@@ -663,6 +663,22 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const dict: { [k: `key_${string}`]: number };\ndict['key_item'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowIndexSignaturePropertyAccess": true,
+            "allowKeywords": true,
+            "allowPrivateClassPropertyAccess": false,
+            "allowProtectedClassPropertyAccess": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2321,6 +2337,60 @@
                   "range": {
                     "pos": 48,
                     "end": 58
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const target: any;\ntarget['name'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const target: any;\ntarget.name;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"name\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 35,
+                "end": 41
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 34,
+                    "end": 34
+                  }
+                },
+                {
+                  "text": "name",
+                  "range": {
+                    "pos": 34,
+                    "end": 42
                   }
                 }
               ],

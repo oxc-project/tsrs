@@ -3364,6 +3364,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction format(String: StringConstructor) {\n  return String({ id: 1 });\n}\nfunction outer() {\n  const String = globalThis.String;\n  return () => String({ id: 2 });\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

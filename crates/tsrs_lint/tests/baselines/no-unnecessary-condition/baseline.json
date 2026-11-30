@@ -5127,13 +5127,12 @@
             {
               "kind": 0,
               "range": {
-                "pos": 52,
-                "end": 71
+                "pos": 63,
+                "end": 68
               },
               "message": {
                 "id": "alwaysFalsy",
-                "description": "Unnecessary conditional, value is always falsy.",
-                "help": "The callback returns type `false`."
+                "description": "Unnecessary conditional, value is always falsy."
               },
               "file_path": "file.ts",
               "rule": "no-unnecessary-condition"
@@ -11344,6 +11343,85 @@
                   ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "Code": "\n[1].filter((): boolean => true);\n[1].filter(function (): boolean {\n  return false;\n});\n[1].filter(x => {\n  if (x) {\n  }\n  return true;\n});\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysTruthy",
+              "Line": 2,
+              "Column": 27,
+              "EndLine": 2,
+              "EndColumn": 31,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "alwaysFalsy",
+              "Line": 4,
+              "Column": 10,
+              "EndLine": 4,
+              "EndColumn": 15,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "alwaysTruthyFunc",
+              "Line": 6,
+              "Column": 12,
+              "EndLine": 10,
+              "EndColumn": 2,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 27,
+                "end": 31
+              },
+              "message": {
+                "id": "alwaysTruthy",
+                "description": "Unnecessary conditional, value is always truthy."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unnecessary-condition"
+            },
+            {
+              "kind": 0,
+              "range": {
+                "pos": 77,
+                "end": 82
+              },
+              "message": {
+                "id": "alwaysFalsy",
+                "description": "Unnecessary conditional, value is always falsy."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unnecessary-condition"
+            },
+            {
+              "kind": 0,
+              "range": {
+                "pos": 99,
+                "end": 137
+              },
+              "message": {
+                "id": "alwaysTruthyFunc",
+                "description": "This callback should return a conditional, but return is always truthy.",
+                "help": "The callback returns type `true`."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unnecessary-condition"
             }
           ]
         }

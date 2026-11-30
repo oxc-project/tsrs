@@ -647,6 +647,22 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nclass X {\n  private priv_prop = 123;\n}\n\nconst x = new X();\nx[('priv_prop')] = 123;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowIndexSignaturePropertyAccess": false,
+            "allowKeywords": true,
+            "allowPrivateClassPropertyAccess": true,
+            "allowProtectedClassPropertyAccess": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2218,6 +2234,97 @@
                 "id": "useDot",
                 "description": "[\"prot\"] is better written in dot notation."
               }
+            }
+          ]
+        },
+        {
+          "Code": "const obj = { name: 'ok' };\nobj[((\"name\"))];\nobj[(`name`)];",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "const obj = { name: 'ok' };\nobj.name;\nobj.name;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 2,
+              "Column": 7,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "useDot",
+              "Line": 3,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"name\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 34,
+                "end": 40
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 31,
+                    "end": 31
+                  }
+                },
+                {
+                  "text": "name",
+                  "range": {
+                    "pos": 31,
+                    "end": 43
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[`name`] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 50,
+                "end": 56
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 48,
+                    "end": 48
+                  }
+                },
+                {
+                  "text": "name",
+                  "range": {
+                    "pos": 48,
+                    "end": 58
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         }

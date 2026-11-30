@@ -7148,6 +7148,63 @@
               }
             }
           ]
+        },
+        {
+          "Code": "\n/** @deprecated */\ndeclare function Widget(props: { mode: 'old' }): JSX.Element;\ndeclare function Widget(props: { mode: 'new' }): JSX.Element;\nconst a = <Widget mode=\"new\" />;\nconst b = <Widget mode=\"old\" />;\nconst c = <Widget mode=\"new\"></Widget>;\nconst d = <Widget mode=\"old\"></Widget>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 12,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 12,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": true,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`Widget` is deprecated."
+              },
+              "file_path": "react.tsx",
+              "range": {
+                "pos": 188,
+                "end": 194
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            },
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`Widget` is deprecated."
+              },
+              "file_path": "react.tsx",
+              "range": {
+                "pos": 261,
+                "end": 267
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
         }
       ]
     },

@@ -103,8 +103,8 @@
       {
         "kind": 0,
         "range": {
-          "pos": 180,
-          "end": 201
+          "pos": 156,
+          "end": 163
         },
         "message": {
           "id": "missingAsync",
@@ -116,8 +116,8 @@
           {
             "text": " async ",
             "range": {
-              "pos": 180,
-              "end": 180
+              "pos": 156,
+              "end": 156
             }
           }
         ]

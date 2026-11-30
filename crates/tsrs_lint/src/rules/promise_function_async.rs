@@ -98,14 +98,14 @@ impl PromiseFunctionAsync {
         }
         if t.flags().intersects(TypeFlags::UnionOrIntersection) {
             if match_any_instead {
-                return t.types().iter().all(|&part| {
+                return t.types().iter().any(|&part| {
                     self.contains_all_types_by_name(checker, part, match_any_instead)
                 });
             }
             return t
                 .types()
                 .iter()
-                .any(|&part| self.contains_all_types_by_name(checker, part, match_any_instead));
+                .all(|&part| self.contains_all_types_by_name(checker, part, match_any_instead));
         }
         if !t.object_flags().intersects(ObjectFlags::ClassOrInterface) {
             return false;
@@ -146,7 +146,7 @@ impl PromiseFunctionAsync {
                 && self.contains_all_types_by_name(
                     context.checker,
                     return_type,
-                    has_explicit_return_type,
+                    !has_explicit_return_type,
                 );
         }
         if !every_signature_returns_promise {

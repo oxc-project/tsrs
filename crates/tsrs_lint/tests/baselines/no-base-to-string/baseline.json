@@ -3235,6 +3235,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nconst obj = { id: 1 };\n(obj?.toString)();\n(obj?.toLocaleString)();\n([obj]?.join)();\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -3570,18 +3581,18 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-base-to-string",
               "message": {
                 "id": "baseToString",
-                "description": "'({})' will use Object's default stringification format ('[object Object]') when stringified.",
+                "description": "'{}' will use Object's default stringification format ('[object Object]') when stringified.",
                 "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 0,
-                "end": 4
-              },
-              "kind": 0,
-              "rule": "no-base-to-string"
+                "pos": 1,
+                "end": 3
+              }
             }
           ]
         },
@@ -3611,13 +3622,13 @@
               "rule": "no-base-to-string",
               "message": {
                 "id": "baseToString",
-                "description": "'({})' will use Object's default stringification format ('[object Object]') when stringified.",
+                "description": "'{}' will use Object's default stringification format ('[object Object]') when stringified.",
                 "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 0,
-                "end": 4
+                "pos": 1,
+                "end": 3
               }
             }
           ]
@@ -6770,6 +6781,146 @@
               "range": {
                 "pos": 103,
                 "end": 104
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nconst obj = { id: 1 };\nString(\n  (\n    obj\n  )\n);\n(\n  [obj]\n).join();\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "baseToString",
+              "Line": 5,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "baseArrayJoin",
+              "Line": 9,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'obj' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 40,
+                "end": 43
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseArrayJoin",
+                "description": "Using `join()` for [obj] will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider mapping the values to a meaningful string (e.g. pick a property or call a formatter) before calling `join()`, or implementing a custom `toString()`/`toLocaleString()` on the element type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 60
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nconst obj = { id: 1 };\n(String)(obj);\n(obj.toString)();\n([obj].join)();\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "baseToString",
+              "Line": 3,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "baseToString",
+              "Line": 4,
+              "Column": 2,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "baseArrayJoin",
+              "Line": 5,
+              "Column": 2,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'obj' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 33,
+                "end": 36
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'obj' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 40,
+                "end": 43
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseArrayJoin",
+                "description": "Using `join()` for [obj] will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider mapping the values to a meaningful string (e.g. pick a property or call a formatter) before calling `join()`, or implementing a custom `toString()`/`toLocaleString()` on the element type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 63
               }
             }
           ]

@@ -365,6 +365,7 @@ impl NoBaseToString {
         t: Option<P<Type>>,
         context: &mut RuleContext<'_>,
     ) {
+        let node = ast::skip_parentheses(node);
         if ast::is_literal_expression(node) {
             return;
         }
@@ -407,11 +408,12 @@ impl Rule for NoBaseToString {
             Kind::CallExpression => {
                 let call = node.as_call_expression();
                 let arguments = call.arguments.nodes();
-                if call.expression.kind() == Kind::Identifier
-                    && call.expression.text() == "String"
+                let callee = ast::skip_parentheses(call.expression);
+                if callee.kind() == Kind::Identifier
+                    && callee.text() == "String"
                     && !arguments.is_empty()
                 {
-                    let t = context.checker.get_type_at_location(call.expression);
+                    let t = context.checker.get_type_at_location(callee);
                     if (is_builtin_symbol_like(context.program, context.checker, t, &["String"])
                         || is_builtin_symbol_like(
                             context.program,
@@ -425,8 +427,10 @@ impl Rule for NoBaseToString {
                         return;
                     }
                 }
-                if call.expression.kind() == Kind::PropertyAccessExpression {
-                    let member = call.expression.as_property_access_expression();
+                if callee.kind() == Kind::PropertyAccessExpression
+                    && (callee == call.expression || !ast::is_optional_chain(callee))
+                {
+                    let member = callee.as_property_access_expression();
                     match member.name().text() {
                         "join" => {
                             let t = get_constrained_type_at_location(
@@ -435,7 +439,12 @@ impl Rule for NoBaseToString {
                             );
                             let certainty =
                                 self.collect_join_certainty(context.program, context.checker, t);
-                            Self::report(member.expression, certainty, true, context);
+                            Self::report(
+                                ast::skip_parentheses(member.expression),
+                                certainty,
+                                true,
+                                context,
+                            );
                         }
                         "toLocaleString" | "toString" => {
                             self.check_expression(member.expression, None, context);

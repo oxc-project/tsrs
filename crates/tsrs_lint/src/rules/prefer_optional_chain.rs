@@ -391,14 +391,7 @@ fn has_side_effects(node: P<Node>) -> bool {
             true
         }
         Kind::PostfixUnaryExpression | Kind::YieldExpression => true,
-        Kind::BinaryExpression => matches!(
-            node.as_binary_expression().operator_token.kind(),
-            Kind::EqualsToken
-                | Kind::PlusEqualsToken
-                | Kind::MinusEqualsToken
-                | Kind::AsteriskEqualsToken
-                | Kind::SlashEqualsToken
-        ),
+        Kind::BinaryExpression => ast::is_assignment_expression(node, false),
         Kind::PropertyAccessExpression | Kind::CallExpression | Kind::ParenthesizedExpression => {
             has_side_effects(node.expression().unwrap())
         }

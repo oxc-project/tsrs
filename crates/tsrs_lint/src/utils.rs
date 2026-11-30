@@ -3,8 +3,8 @@
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
 use tsrs_compiler::Program;
-use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
+use tsrs_core::{P, jsnum};
 
 use crate::protocol::Range;
 use crate::rule::trim_node_range;
@@ -636,6 +636,109 @@ fn has_write_reference(
         }
         checker.get_symbol_at_location_exported(child) == Some(symbol)
     })
+}
+
+/// Returns `String(value)` for the value that eslint-utils' `getStaticValue` computes for `node`.
+///
+/// It supports literals, templates, `+`, unary `+`/`-`, type assertions and constant variables,
+/// which covers the forms used as static property keys.
+pub fn get_static_string_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+    get_static_primitive(checker, node, &mut Vec::new()).map(StaticPrimitive::into_string)
+}
+
+/// Ports typescript-eslint's `getStaticMemberAccessValue` for property and element access
+/// expressions.
+pub fn get_static_member_access_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+    match node.kind() {
+        Kind::PropertyAccessExpression => Some(node.name().unwrap().text().to_owned()),
+        Kind::ElementAccessExpression => get_static_string_value(
+            checker,
+            node.as_element_access_expression().argument_expression,
+        ),
+        _ => None,
+    }
+}
+
+enum StaticPrimitive {
+    Text(String),
+    Number(jsnum::Number),
+}
+
+impl StaticPrimitive {
+    fn into_string(self) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::Number(number) => number.to_string(),
+        }
+    }
+
+    fn into_number(self) -> jsnum::Number {
+        match self {
+            Self::Text(text) => jsnum::from_string(&text),
+            Self::Number(number) => number,
+        }
+    }
+}
+
+fn get_static_primitive(
+    checker: &mut Checker,
+    node: P<Node>,
+    seen: &mut Vec<P<Node>>,
+) -> Option<StaticPrimitive> {
+    let node = ast::skip_outer_expressions(node, ast::OuterExpressionKinds::All);
+    match node.kind() {
+        Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
+            Some(StaticPrimitive::Text(node.text().to_owned()))
+        }
+        Kind::NumericLiteral => Some(StaticPrimitive::Number(jsnum::from_string(node.text()))),
+        Kind::PrefixUnaryExpression => {
+            let prefix = node.as_prefix_unary_expression();
+            if !matches!(prefix.operator, Kind::MinusToken | Kind::PlusToken) {
+                return None;
+            }
+            let number = get_static_primitive(checker, prefix.operand, seen)?.into_number();
+            Some(StaticPrimitive::Number(if prefix.operator == Kind::MinusToken {
+                -number
+            } else {
+                number
+            }))
+        }
+        Kind::TemplateExpression => {
+            let template = node.as_template_expression();
+            let mut text = template.head.text().to_owned();
+            for &span in template.template_spans.nodes() {
+                let span = span.as_template_span();
+                text += &get_static_primitive(checker, span.expression, seen)?.into_string();
+                text += span.literal.text();
+            }
+            Some(StaticPrimitive::Text(text))
+        }
+        Kind::BinaryExpression => {
+            let binary = node.as_binary_expression();
+            if binary.operator_token.kind() != Kind::PlusToken {
+                return None;
+            }
+            let left = get_static_primitive(checker, binary.left, seen)?;
+            let right = get_static_primitive(checker, binary.right(), seen)?;
+            Some(match (left, right) {
+                (StaticPrimitive::Number(left), StaticPrimitive::Number(right)) => {
+                    StaticPrimitive::Number(left + right)
+                }
+                (left, right) => StaticPrimitive::Text(left.into_string() + &right.into_string()),
+            })
+        }
+        Kind::Identifier => {
+            let initializer = get_constant_variable_initializer(checker, node)?;
+            if seen.contains(&initializer) {
+                return None;
+            }
+            seen.push(initializer);
+            let value = get_static_primitive(checker, initializer, seen);
+            seen.pop();
+            value
+        }
+        _ => None,
+    }
 }
 
 pub fn get_this_expression(mut node: P<Node>) -> Option<P<Node>> {

@@ -227,8 +227,11 @@ impl Rule for AwaitThenable {
                 if !ast::is_access_expression(callee) {
                     return;
                 }
-                let (name, ok) = context.checker.get_accessed_property_name(callee);
-                if !ok || !["all", "allSettled", "any", "race"].contains(&name.as_ref()) {
+                let Some(name) = utils::get_static_member_access_value(context.checker, callee)
+                else {
+                    return;
+                };
+                if !["all", "allSettled", "any", "race"].contains(&name.as_str()) {
                     return;
                 }
                 let t = utils::get_constrained_type_at_location(

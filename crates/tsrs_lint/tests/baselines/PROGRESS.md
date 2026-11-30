@@ -56,7 +56,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | prefer-regexp-exec | Updated to baaf46bd |
 | prefer-readonly | Updated to e4ed9da6 |
 | prefer-reduce-type-parameter | Updated to Go HEAD |
-| prefer-return-this-type | Updated to Go HEAD |
+| prefer-return-this-type | Updated to ad57e7cc |
 | prefer-string-starts-ends-with | Updated to 8f5e7852 |
 | promise-function-async | Updated to Go HEAD |
 | related-getter-setter-pairs | Updated to Go HEAD |

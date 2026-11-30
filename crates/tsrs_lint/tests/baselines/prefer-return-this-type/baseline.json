@@ -82,6 +82,17 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ndeclare const valueUnion: BaseUnion | string;\n\nclass BaseUnion {\n  f(): BaseUnion | string {\n    if (Math.random()) {\n      return this;\n    }\n\n    return valueUnion;\n  }\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\nconst Foo = class {\n\tbar(): this {\n    return this;\n  }\n};\n    ",
           "Only": false,
           "Skip": false,

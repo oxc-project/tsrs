@@ -11437,6 +11437,43 @@
               "rule": "no-unnecessary-condition"
             }
           ]
+        },
+        {
+          "Code": "\ndeclare function mixed(x: string): false;\ndeclare function mixed(x: number): boolean;\n[1, -1].filter(mixed);\ndeclare function never(x: string): false;\ndeclare function never(x: number): 0;\n[1, -1].filter(never);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysFalsyFunc",
+              "Line": 7,
+              "Column": 16,
+              "EndLine": 7,
+              "EndColumn": 21,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 205,
+                "end": 210
+              },
+              "message": {
+                "id": "alwaysFalsyFunc",
+                "description": "This callback should return a conditional, but return is always falsy.",
+                "help": "The callback returns type `false`."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unnecessary-condition"
+            }
+          ]
         }
       ]
     },

@@ -1249,6 +1249,9 @@ fn check_if_bool_expression_is_necessary_conditional(
 
 fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
     let function_type = context.checker.get_type_at_location(node);
+    let mut report_type = None;
+    let mut has_truthy_return = false;
+    let mut has_falsy_return = false;
     for &signature in context.checker.get_signatures_of_type(function_type, SignatureKind::Call) {
         let mut return_type = context.checker.get_return_type_of_signature(signature);
         if return_type.flags().intersects(TypeFlags::TypeParameter) {
@@ -1257,15 +1260,23 @@ fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
                 .get_constraint_of_type_parameter_exported(return_type)
                 .unwrap_or(return_type);
         }
+        report_type.get_or_insert(return_type);
         let (truthy, falsy) = check_type_condition(return_type);
-        if truthy || falsy {
-            let id = if truthy { MessageId::AlwaysTruthyFunc } else { MessageId::AlwaysFalsyFunc };
-            let Some(message) = typed_message(context, return_type, node, id, true) else {
-                return;
-            };
-            context.report_node(node, message);
+        has_falsy_return |= !truthy;
+        has_truthy_return |= !falsy;
+        if has_truthy_return && has_falsy_return {
+            return;
         }
     }
+    let Some(report_type) = report_type else {
+        return;
+    };
+    let id =
+        if has_falsy_return { MessageId::AlwaysFalsyFunc } else { MessageId::AlwaysTruthyFunc };
+    let Some(message) = typed_message(context, report_type, node, id, true) else {
+        return;
+    };
+    context.report_node(node, message);
 }
 
 fn inline_predicate_return_expression(node: P<Node>) -> Option<P<Node>> {

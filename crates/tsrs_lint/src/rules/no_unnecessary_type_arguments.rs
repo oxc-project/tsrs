@@ -17,9 +17,12 @@ fn is_type_context_declaration(node: P<Node>) -> bool {
 fn is_in_type_context(node: P<Node>) -> bool {
     node.kind() == Kind::TypeReference
         || node.parent().is_some_and(|parent| {
-            matches!(parent.kind(), Kind::InterfaceDeclaration | Kind::TypeReference)
-                || (parent.kind() == Kind::HeritageClause
-                    && parent.as_heritage_clause().token == Kind::ImplementsKeyword)
+            parent.kind() == Kind::TypeReference
+                || parent.kind() == Kind::HeritageClause
+                    && (parent.as_heritage_clause().token == Kind::ImplementsKeyword
+                        || parent.parent().is_some_and(|clause_owner| {
+                            clause_owner.kind() == Kind::InterfaceDeclaration
+                        }))
         })
 }
 

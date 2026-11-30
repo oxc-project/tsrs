@@ -1,12 +1,14 @@
 //! Port of tsgolint's `internal/rules/no_confusing_void_expression/no_confusing_void_expression.go`.
 
 use tsrs_ast::{self as ast, Kind, Node};
-use tsrs_checker::{ContextFlags, SignatureKind, TypeFlags};
+use tsrs_checker::{ContextFlags, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage, Suggestion};
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
-use crate::utils::{get_constrained_type_at_location, union_type_parts};
+use crate::utils::{
+    collect_all_call_signatures, get_constrained_type_at_location, union_type_parts,
+};
 
 pub struct NoConfusingVoidExpression {
     ignore_arrow_shorthand: bool,
@@ -98,7 +100,7 @@ fn is_void_returning_function(context: &mut RuleContext<'_>, node: P<Node>) -> b
         return false;
     };
     union_type_parts(&t).iter().any(|&part| {
-        context.checker.get_signatures_of_type(part, SignatureKind::Call).iter().any(|&signature| {
+        collect_all_call_signatures(context.checker, part).into_iter().any(|signature| {
             let t = context.checker.get_return_type_of_signature(signature);
             union_type_parts(&t).iter().any(|t| t.flags().intersects(TypeFlags::Void))
         })

@@ -15,7 +15,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | dot-notation | Updated to 13886a9e |
 | no-array-delete | Updated to Go HEAD |
 | no-base-to-string | Updated to 7f5c22e5 |
-| no-confusing-void-expression | Updated to Go HEAD |
+| no-confusing-void-expression | Updated to ebed7309 |
 | no-deprecated | Updated to Go HEAD |
 | no-duplicate-type-constituents | Updated to 840816e9 |
 | no-floating-promises | Updated to 1696fe03 |

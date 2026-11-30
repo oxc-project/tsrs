@@ -5053,6 +5053,28 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n        function f(o: { get(): { n: number } | undefined }) {\n          return o.get() || !o.get()?.n;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n        declare const foo: { bar: number } | undefined;\n        foo || !foo.bar;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,

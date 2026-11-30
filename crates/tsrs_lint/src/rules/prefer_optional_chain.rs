@@ -1440,7 +1440,7 @@ impl ChainProcessor<'_, '_> {
         use NodeComparisonResult as C;
         let mut chain: Vec<Operand> = Vec::new();
         let mut last = None;
-        for &op in operands {
+        for (index, &op) in operands.iter().enumerate() {
             if !matches!(
                 op.typ,
                 Not | Comparison
@@ -1452,7 +1452,8 @@ impl ChainProcessor<'_, '_> {
                     | StrictEqualNull
                     | StrictEqualUndef
                     | EqualNull
-            ) {
+            ) || (op.typ == Plain && index + 1 < operands.len())
+            {
                 if chain.len() >= 2 {
                     break;
                 }

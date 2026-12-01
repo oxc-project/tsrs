@@ -4229,6 +4229,114 @@
               }
             }
           ]
+        },
+        {
+          "Code": "function f(x?: (string | undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: (string  )) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 25,
+                "end": 34
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 34
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type fn = (a?: ((undefined | number))) => void;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type fn = (a?: ((  number))) => void;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
+            }
+          ]
         }
       ]
     }

@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_lint::protocol;
 
-fn run(payload: &Value, flags: &[&str]) -> (i32, Vec<(u8, Value)>) {
+pub fn run(payload: &Value, flags: &[&str]) -> (i32, Vec<(u8, Value)>) {
     run_raw(&json::marshal(payload).unwrap(), flags)
 }
 
@@ -1406,6 +1406,46 @@ fn excluded_files_use_inferred_programs_and_node_modules_stops_config_search() {
         assert_eq!(status, 0, "{frames:?}");
         assert_eq!(frames.len(), expected_count, "{frames:?}");
     }
+}
+
+#[test]
+fn a_json_file_outside_any_tsconfig_uses_the_inferred_program() {
+    // Only a file in a foreign format (such as `.vue`) that no tsconfig includes is skipped. A JSON file still gets
+    // its syntactic diagnostics from the inferred program.
+    let base = std::env::current_dir().unwrap().join("target/lint-inferred-json");
+    let file = base.join("data.json").to_string_lossy().into_owned();
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("rules", Value::Array(Vec::new())),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(
+                std::iter::once((file.clone(), Value::String("{ \"a\": }".into()))).collect(),
+            ),
+        ),
+        ("report_syntactic", Value::Bool(true)),
+    ]);
+    let (status, frames) = run(&payload, &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    let ids: Vec<_> = frames
+        .iter()
+        .map(|(_, frame)| {
+            let Value::Object(frame) = frame else { panic!("{frame:?}") };
+            assert_eq!(
+                frame["file_path"],
+                Value::String(tsrs_core::tspath::normalize_slashes(&file))
+            );
+            let Value::Object(ref message) = frame["message"] else { panic!("{frame:?}") };
+            message["id"].clone()
+        })
+        .collect();
+    assert_eq!(ids, [Value::String("TS1328".into()), Value::String("TS1109".into())]);
 }
 
 #[test]
@@ -7317,15 +7357,23 @@ fn run_external_code_lints_content_mapped_projects() {
             .collect::<Vec<_>>()
     };
 
-    // Without the flag the tsconfig is rejected, so index.ts is not linted (a.vue, no longer in the tsconfig, falls back
-    // to the inferred program).
+    // Without the flag TypeScript drops the mappers and reports TS18068. tsrs-lint does not report that error and lints
+    // the program without the mappers: index.ts is checked (it cannot resolve a.vue), and a.vue, which no mapper
+    // transforms, is not linted.
     let without = diagnostics(&[], &[]);
-    let Value::Object(message) = &without[0]["message"] else { panic!("{without:?}") };
-    assert_eq!(message["id"], Value::String("tsconfig-error".into()));
-    let Value::String(help) = &message["help"] else { panic!("{without:?}") };
-    assert!(help.contains("'--runExternalCode'"), "{help}");
     assert!(
-        without.iter().all(|diagnostic| diagnostic["file_path"] != Value::String(files[1].clone())),
+        without.iter().all(|diagnostic| {
+            let Value::Object(message) = &diagnostic["message"] else { panic!("{diagnostic:?}") };
+            message["id"] != Value::String("tsconfig-error".into())
+        }),
+        "{without:?}"
+    );
+    assert!(
+        without.iter().all(|diagnostic| diagnostic["file_path"] != Value::String(files[0].clone())),
+        "{without:?}"
+    );
+    assert!(
+        without.iter().any(|diagnostic| diagnostic["file_path"] == Value::String(files[1].clone())),
         "{without:?}"
     );
 

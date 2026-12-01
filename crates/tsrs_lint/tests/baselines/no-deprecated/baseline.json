@@ -7588,6 +7588,42 @@
           ]
         },
         {
+          "Code": "\ninterface Options {\n  /** @deprecated */\n  a?: string;\n}\ndeclare const o: Options | undefined;\no?.['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 100,
+                "end": 103
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
           "Code": "\ninterface AProps {\n  /** @deprecated Use `c` instead. */\n  b?: string;\n}\n\nfunction A(props: AProps | { c: string }) {\n  return <div />;\n}\n\nconst a = <A b=\"\" />;\n      ",
           "Only": false,
           "Skip": false,

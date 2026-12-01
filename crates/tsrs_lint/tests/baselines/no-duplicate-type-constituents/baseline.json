@@ -438,6 +438,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "type T = (<U extends string>() => U) | (<U = string>() => U);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -759,7 +770,7 @@
         {
           "Code": "type T = { a: string } | { a: string };",
           "Only": false,
-          "Skip": true,
+          "Skip": false,
           "FileName": "",
           "Output": [
             "type T = { a: string }  ;"
@@ -777,12 +788,52 @@
           "TSConfig": "",
           "Options": null,
           "Tsx": false,
-          "Files": {}
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 25,
+                "end": 38
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '{ a: string }' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 22
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  { a: string }."
+              }
+            }
+          ]
         },
         {
           "Code": "type T = { a: string; b: number } | { a: string; b: number };",
           "Only": false,
-          "Skip": true,
+          "Skip": false,
           "FileName": "",
           "Output": [
             "type T = { a: string; b: number }  ;"
@@ -800,7 +851,47 @@
           "TSConfig": "",
           "Options": null,
           "Tsx": false,
-          "Files": {}
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 36,
+                "end": 60
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 36,
+                    "end": 60
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 34,
+                    "end": 35
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '{ a: string; b: number }' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 33
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  { a: string; b: number }."
+              }
+            }
+          ]
         },
         {
           "Code": "type T = Set<string> | Set<string>;",
@@ -4058,6 +4149,83 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  string."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = ((value: string) => void) | ((value: string) => void);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = ((value: string) => void)  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 38,
+                "end": 62
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 38,
+                    "end": 61
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 37,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 62
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 35,
+                    "end": 36
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '((value: string) => void)' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 34
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  ((value: string) => void)."
               }
             }
           ]

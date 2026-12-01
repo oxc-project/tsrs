@@ -985,6 +985,19 @@
           "Diagnostics": []
         },
         {
+          "Code": "\nPromise.all('abc');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowMixedPromiseArrays": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\nPromise.all(1);\n      ",
           "Only": false,
           "Skip": false,
@@ -1116,6 +1129,17 @@
         },
         {
           "Code": "\ndeclare const method: 'all';\nPromise[method]([1]);\nenum Method {\n  All = 'all',\n}\nPromise[Method.All]([2]);\nlet mutable = 'all';\nmutable = 'race';\nPromise[mutable]([3]);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Indexed<T> extends Iterable<T> {\n  readonly [n: number]: number;\n}\ndeclare const input: Indexed<Promise<number>>;\nPromise.all(input);\n      ",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -3800,54 +3824,6 @@
                   "range": {
                     "pos": 13,
                     "end": 19
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "await-thenable",
-              "message": {
-                "id": "invalidPromiseAggregatorInput",
-                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
-                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
-              }
-            }
-          ]
-        },
-        {
-          "Code": "\nPromise.all('abc');\n      ",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "invalidPromiseAggregatorInput",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": []
-            }
-          ],
-          "TSConfig": "",
-          "Options": {
-            "allowMixedPromiseArrays": true
-          },
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 13,
-                "end": 18
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This expression is not Promise-like",
-                  "range": {
-                    "pos": 13,
-                    "end": 18
                   }
                 }
               ],

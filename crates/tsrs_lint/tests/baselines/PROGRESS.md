@@ -11,7 +11,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | --- | --- |
 | await-thenable | Updated to a871e687 |
 | consistent-return | Updated to Go HEAD |
-| consistent-type-exports | Updated to Go HEAD |
+| consistent-type-exports | Updated to 2570759c |
 | dot-notation | Updated to 13886a9e |
 | no-array-delete | Updated to Go HEAD |
 | no-base-to-string | Updated to 7f5c22e5 |

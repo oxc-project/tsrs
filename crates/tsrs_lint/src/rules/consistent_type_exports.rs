@@ -180,7 +180,19 @@ impl ConsistentTypeExports {
         {
             return;
         }
-        let Some(symbol) = context.checker.get_symbol_at_location_exported(module) else {
+        let Some(resolved) =
+            context.program.get_resolved_module_from_module_specifier(context.source_file, module)
+        else {
+            return;
+        };
+        if !resolved.is_resolved() {
+            return;
+        }
+        let Some(module_file) = context.program.get_source_file(resolved.resolved_file_name) else {
+            return;
+        };
+        let Some(symbol) = context.checker.get_symbol_at_location_exported(module_file.as_node())
+        else {
             return;
         };
         let t = context.checker.get_type_of_symbol(symbol);

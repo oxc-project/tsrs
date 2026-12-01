@@ -393,6 +393,43 @@ fn a_rule_skips_a_return_that_the_mapper_wrote() {
 }
 
 #[test]
+fn a_rule_skips_a_logical_operator_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!tags || Comp` becomes `void (Comp || Comp);`, with both `Comp`s mapped verbatim and the `||` in no mapping, as
+    // the Vue mapper writes `<Comp>text</Comp>` as one reference for each tag, joined by `||`. `Comp` is an object, so
+    // `no-unnecessary-condition` and `strict-boolean-expressions` reported the left `Comp` as always truthy, at the
+    // user's tag name, but the user wrote no condition. The verdict depends on the `||`, so the rules ask
+    // `RuleContext::is_first_token_mapper_written` for the operator. The same holds for a `&&` that the mapper wrote.
+    // A `||` that the user wrote is still reported.
+    let base = project_with_files(
+        "mapper-written-logical-operator",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "const Comp = { name: 'Comp' };\nconst user = { a: 1 };\nexport const both = user || 'x';\n//!tags || Comp\n//!tags && Comp\n",
+        )],
+    );
+    let payload = payload_for_rules(
+        &base,
+        &["src/g.cmp"],
+        &["no-unnecessary-condition", "strict-boolean-expressions"],
+        false,
+        true,
+    );
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp no-unnecessary-condition \"user\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp strict-boolean-expressions \"user\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn two_copies_of_the_same_original_text_give_one_report() {
     if !has_node() {
         return;

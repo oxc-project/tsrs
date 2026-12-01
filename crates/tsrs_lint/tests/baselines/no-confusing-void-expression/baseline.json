@@ -765,6 +765,21 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function run(): void;\ntype Callback = (() => void) & { marker?: true };\nconst cb: Callback = () => run();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "ignoreArrowShorthand": false,
+            "ignoreVoidOperator": false,
+            "ignoreVoidReturningFunctions": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -3691,6 +3706,65 @@
                 "help": "Remove the `return` statement."
               },
               "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function run(): void;\ntype Callback = (() => void) & ((x: number) => void);\nconst cb: Callback = () => run();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare function run(): void;\ntype Callback = (() => void) & ((x: number) => void);\nconst cb: Callback = () =>{  run(); };\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "invalidVoidExprArrow",
+              "Line": 4,
+              "Column": 28,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "ignoreArrowShorthand": false,
+            "ignoreVoidOperator": false,
+            "ignoreVoidReturningFunctions": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 117,
+                "pos": 112
+              },
+              "kind": 0,
+              "rule": "no-confusing-void-expression",
+              "message": {
+                "id": "invalidVoidExprArrow",
+                "description": "Returning a void expression from an arrow function shorthand is forbidden.",
+                "help": "Add braces to the arrow function."
+              },
+              "fixes": [
+                {
+                  "text": "{ ",
+                  "range": {
+                    "end": 111,
+                    "pos": 111
+                  }
+                },
+                {
+                  "text": "; }",
+                  "range": {
+                    "end": 117,
+                    "pos": 117
+                  }
+                }
+              ]
             }
           ]
         }

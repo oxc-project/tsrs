@@ -220,6 +220,19 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n        function foo(flag: boolean, undefined: number) {\n          if (flag) {\n            return;\n          }\n          return (undefined);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "treatUndefinedAsUnspecified": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

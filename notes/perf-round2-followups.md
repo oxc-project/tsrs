@@ -46,7 +46,7 @@ is type-checked, CI runs on pull requests, and the workspace is at 0.11.0. The i
 
 - **The 32 GiB reservation outside macOS and GitHub runners: verified.** main ran in a Linux x86-64 dev sandbox
   (gVisor-style microVM, `ulimit -v` unlimited, overcommit 1): check, emit and incremental all work. It still needs
-  a 47-bit address space and no `ulimit -v` below 32 GiB.
+  a 47-bit address space (68-100 GiB on Linux arm64, #1134) and no `ulimit -v` below 32 GiB.
 - **x86-64 cost of compression: 0-1.5% wall, once both builds have huge pages** (notes/linux-x86-round.md). The
   earlier figures (`--release` +6.6% wall, `dist` +4.4% with four checkers and +2.3% with one, Intel Xeon 8259CL)
   compared a compressed build whose arena had silently lost its transparent huge pages (the 32 GiB reservation never

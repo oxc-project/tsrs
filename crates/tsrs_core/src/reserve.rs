@@ -35,15 +35,29 @@ pub const HUGE_CHUNK: usize = GRANULE;
 /// address costs an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
 /// every placement seen on the supported platforms: macOS keeps 4-448 GiB for the binary, the shared cache
 /// and its malloc zones and places other mappings upward from 448 GiB; mimalloc hints from 2 to 30 TiB; Linux
-/// puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit address
-/// space (x86-64, arm64 with 48-bit VA).
+/// x86-64 puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit
+/// address space.
 ///
-/// The value is chosen for arm64 codegen: one `movz` materializes it (a single 16-bit chunk, `0x4001 << 32`),
-/// and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM cannot turn the add into an `orr`;
-/// `add x, base, w, uxtw #3` then folds the zero-extension and the shift of a 32-bit handle into the one
+/// Linux arm64 kernels can give a process 39 bits (512 GiB) or 42 bits (4 TiB) instead of 48, so there the range
+/// is 68-100 GiB (#1134), below every placement at any of these widths: the kernel puts PIE binaries at 2/3 of the
+/// address space (341 GiB with 39 bits, 170 TiB with 48), maps top-down below the stack, and with an unlimited stack
+/// maps bottom-up from 1/4 of it (128 GiB with 39 bits); mimalloc's hints start at 2 TiB.
+///
+/// The value is chosen for arm64 codegen: one `movz` materializes it (a single 16-bit chunk, `0x4001 << 32` or
+/// `0x11 << 32`), and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM cannot turn the add into an
+/// `orr`; `add x, base, w, uxtw #3` then folds the zero-extension and the shift of a 32-bit handle into the one
 /// instruction. A base with disjoint bits (`0x4000_0000_0000`) gave `mov w, w` + `orr` per dereference of a
 /// handle passed in a register.
-pub(crate) const BASE_ADDR: usize = 0x4001_0000_0000;
+pub(crate) const BASE_ADDR: usize = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    0x0011_0000_0000
+} else {
+    0x4001_0000_0000
+};
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const _: () = assert!(
+    BASE_ADDR + RESERVE <= 1 << 37,
+    "the arena must end below 128 GiB, where a 39-bit kernel starts bottom-up mappings"
+);
 
 static RESERVED: AtomicBool = AtomicBool::new(false);
 

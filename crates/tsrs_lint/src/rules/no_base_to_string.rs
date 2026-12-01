@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_base_to_string/no_base_to_string.go`.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{self as checker, Checker, Type, TypeFlags};
 use tsrs_compiler::Program;
@@ -33,24 +33,44 @@ impl Usefulness {
 #[derive(Default)]
 struct CertaintyMemo {
     values: FxHashMap<P<Type>, Usefulness>,
-    resolving: FxHashSet<P<Type>>,
+    depths: FxHashMap<P<Type>, usize>,
+    cycle_depths: Vec<usize>,
 }
 
 impl CertaintyMemo {
+    /// Returns the cached certainty of `t`, or starts computing it. A type that is already being
+    /// computed is treated as always useful, so recursive types terminate. A result that relied on
+    /// this for an enclosing type depends on how `t` was reached, so `finish` doesn't cache it.
     fn start(&mut self, t: P<Type>) -> Option<Usefulness> {
         if let Some(&value) = self.values.get(&t) {
             return Some(value);
         }
-        if !self.resolving.insert(t) {
+        if let Some(&depth) = self.depths.get(&t) {
+            self.reach_cycle(depth);
             return Some(Usefulness::Always);
         }
+        let depth = self.cycle_depths.len();
+        self.depths.insert(t, depth);
+        self.cycle_depths.push(depth);
         None
     }
 
     fn finish(&mut self, t: P<Type>, value: Usefulness) -> Usefulness {
-        self.resolving.remove(&t);
-        self.values.insert(t, value);
+        let depth = self.depths.remove(&t).expect("type is being computed");
+        let cycle_depth = self.cycle_depths[depth];
+        self.cycle_depths.truncate(depth);
+        if cycle_depth < depth {
+            self.reach_cycle(cycle_depth);
+        } else {
+            self.values.insert(t, value);
+        }
         value
+    }
+
+    fn reach_cycle(&mut self, depth: usize) {
+        if let Some(top) = self.cycle_depths.last_mut() {
+            *top = (*top).min(depth);
+        }
     }
 }
 
@@ -127,16 +147,15 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
         join: bool,
     ) -> Usefulness {
         let mut all_never = true;
         let mut all_always = true;
         for &part in t.types() {
             let value = if join {
-                self.collect_join_certainty(program, checker, part, visited)
+                self.collect_join_certainty(program, checker, part)
             } else {
-                self.collect_to_string_certainty(program, checker, part, visited)
+                self.collect_to_string_certainty(program, checker, part)
             };
             all_never &= value == Usefulness::Never;
             all_always &= value == Usefulness::Always;
@@ -155,14 +174,13 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
         join: bool,
     ) -> Usefulness {
         if t.types().iter().any(|&part| {
             let value = if join {
-                self.collect_join_certainty(program, checker, part, visited)
+                self.collect_join_certainty(program, checker, part)
             } else {
-                self.collect_to_string_certainty(program, checker, part, visited)
+                self.collect_to_string_certainty(program, checker, part)
             };
             value == Usefulness::Always
         }) {
@@ -177,12 +195,11 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         let mut never = false;
         let mut sometimes = false;
         for &argument in checker.get_type_arguments(t) {
-            let value = self.collect_to_string_certainty(program, checker, argument, visited);
+            let value = self.collect_to_string_certainty(program, checker, argument);
             never |= value == Usefulness::Never;
             sometimes |= value == Usefulness::Sometimes;
         }
@@ -200,12 +217,11 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         let element = checker
             .get_index_type_of_type(t, checker.number_type)
             .expect("array should have number index type");
-        self.collect_to_string_certainty(program, checker, element, visited)
+        self.collect_to_string_certainty(program, checker, element)
     }
 
     fn collect_join_certainty(
@@ -213,19 +229,18 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         if let Some(value) = self.join_memo.start(t) {
             return value;
         }
         let value = if t.flags().intersects(TypeFlags::Union) {
-            self.collect_union_type_certainty(program, checker, t, visited, true)
+            self.collect_union_type_certainty(program, checker, t, true)
         } else if t.flags().intersects(TypeFlags::Intersection) {
-            self.collect_intersection_type_certainty(program, checker, t, visited, true)
+            self.collect_intersection_type_certainty(program, checker, t, true)
         } else if checker::is_tuple_type_exported(t) {
-            self.collect_tuple_certainty(program, checker, t, visited)
+            self.collect_tuple_certainty(program, checker, t)
         } else if checker.is_array_type(t) {
-            self.collect_array_certainty(program, checker, t, visited)
+            self.collect_array_certainty(program, checker, t)
         } else {
             Usefulness::Always
         };
@@ -237,15 +252,11 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
-        if visited.contains(&t) {
-            return Usefulness::Always;
-        }
         if let Some(value) = self.to_string_memo.start(t) {
             return value;
         }
-        let value = self.compute_to_string_certainty(program, checker, t, visited);
+        let value = self.compute_to_string_certainty(program, checker, t);
         self.to_string_memo.finish(t, value)
     }
 
@@ -254,11 +265,10 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         if t.flags().intersects(TypeFlags::TypeParameter) {
             return if let Some(constraint) = checker.get_base_constraint_of_type(t) {
-                self.collect_to_string_certainty(program, checker, constraint, visited)
+                self.collect_to_string_certainty(program, checker, constraint)
             } else if self.check_unknown {
                 Usefulness::Sometimes
             } else {
@@ -275,19 +285,16 @@ impl NoBaseToString {
             return Usefulness::Always;
         }
         if t.flags().intersects(TypeFlags::Intersection) {
-            return self.collect_intersection_type_certainty(program, checker, t, visited, false);
+            return self.collect_intersection_type_certainty(program, checker, t, false);
         }
         if t.flags().intersects(TypeFlags::Union) {
-            return self.collect_union_type_certainty(program, checker, t, visited, false);
+            return self.collect_union_type_certainty(program, checker, t, false);
         }
-        if checker::is_tuple_type_exported(t) || checker.is_array_type(t) {
-            let mut visited = visited.to_vec();
-            visited.push(t);
-            return if checker::is_tuple_type_exported(t) {
-                self.collect_tuple_certainty(program, checker, t, &visited)
-            } else {
-                self.collect_array_certainty(program, checker, t, &visited)
-            };
+        if checker::is_tuple_type_exported(t) {
+            return self.collect_tuple_certainty(program, checker, t);
+        }
+        if checker.is_array_type(t) {
+            return self.collect_array_certainty(program, checker, t);
         }
         if checker.get_properties_of_type(t).iter().any(|property| {
             property.value_declaration().is_some_and(|declaration| {
@@ -362,7 +369,7 @@ impl NoBaseToString {
             return;
         }
         let t = t.unwrap_or_else(|| context.checker.get_type_at_location(node));
-        let certainty = self.collect_to_string_certainty(context.program, context.checker, t, &[]);
+        let certainty = self.collect_to_string_certainty(context.program, context.checker, t);
         Self::report(node, certainty, false, context);
     }
 }
@@ -426,12 +433,8 @@ impl Rule for NoBaseToString {
                                 context.checker,
                                 member.expression,
                             );
-                            let certainty = self.collect_join_certainty(
-                                context.program,
-                                context.checker,
-                                t,
-                                &[],
-                            );
+                            let certainty =
+                                self.collect_join_certainty(context.program, context.checker, t);
                             Self::report(member.expression, certainty, true, context);
                         }
                         "toLocaleString" | "toString" => {

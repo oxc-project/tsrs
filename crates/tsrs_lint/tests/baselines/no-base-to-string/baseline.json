@@ -6655,6 +6655,124 @@
               "rule": "no-base-to-string"
             }
           ]
+        },
+        {
+          "Code": "\ntype A = [B, { id: number }];\ntype B = [A];\ndeclare const a: A;\ndeclare const b: B;\nString(a);\nString(b);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "baseToString",
+              "Line": 6,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "baseToString",
+              "Line": 7,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'a' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 93
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'b' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 103,
+                "end": 104
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype A = [B, { id: number }];\ntype B = [A];\ndeclare const a: A;\ndeclare const b: B;\nString(b);\nString(a);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "baseToString",
+              "Line": 6,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "baseToString",
+              "Line": 7,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'b' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 93
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-base-to-string",
+              "message": {
+                "id": "baseToString",
+                "description": "'a' will use Object's default stringification format ('[object Object]') when stringified.",
+                "help": "Consider picking a property (e.g. `user.name`), using a formatter (or `JSON.stringify`), or implementing a custom `toString()`/`toLocaleString()` on the type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 103,
+                "end": 104
+              }
+            }
+          ]
         }
       ]
     }

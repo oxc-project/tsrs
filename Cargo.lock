@@ -951,7 +951,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tsrs_api"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_api_codec"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_api_transport"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "base64",
  "rustc-hash",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_ast"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "hashbrown",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_astnav"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_binder"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_checker"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "hashbrown",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_cli"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "libc",
  "mimalloc-safe",
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_compiler"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rayon",
  "rustc-hash",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_contentmapper"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_core"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "dragonbox_ecma",
  "hashbrown",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_declarations"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1205,14 +1205,14 @@ dependencies = [
 
 [[package]]
 name = "tsrs_diagnostics"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
 ]
 
 [[package]]
 name = "tsrs_execute"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "libc",
  "rustc-hash",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_fswatch"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "libc",
  "rustc-hash",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_incremental"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "rayon",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_ipc"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lint"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "mimalloc-safe",
  "regex",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_ls"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "indexmap",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lsp"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_api",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lsproto"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_module"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "hashbrown",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_modulespecifiers"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "regex",
  "rustc-hash",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_parser"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "mimalloc-safe",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_printer"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_project"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_projectutil"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1459,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_pseudochecker"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_scanner"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "memchr",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_sourcemap"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_spanmap"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "tsrs_core",
@@ -1530,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_transformers"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_tsoptions"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_vfs"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.0-beta.tsrs7"
 dependencies = [
  "bitflags",
  "rayon",

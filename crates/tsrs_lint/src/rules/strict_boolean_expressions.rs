@@ -329,6 +329,16 @@ fn traverse_logical_expression(
     is_condition: bool,
 ) {
     let expression = node.as_binary_expression();
+    // A content mapper can join two of the user's expressions with a logical operator that the user did not write: the
+    // Vue mapper writes a component that has a closing tag as `Comp || Comp`, one operand for each tag. The left
+    // operand is the user's tag name, so a report on it maps into the original file. A logical expression inside an
+    // operand is still visited on its own. Limit: the rule also skips an operator that the user wrote if the mapper
+    // maps it inside a larger atom. The Vue mapper can do this in an attribute expression that has an HTML character
+    // reference: `@click="f(obj || 'R&amp;D')"` gives one atom for `|| 'R&D')`, and `v-if="a &amp;&amp; b"` gives
+    // one atom for `&& `.
+    if context.is_first_token_mapper_written(expression.operator_token) {
+        return;
+    }
     traverse_node(context, expression.left, options, traversed, true);
     traverse_node(context, expression.right(), options, traversed, is_condition);
 }

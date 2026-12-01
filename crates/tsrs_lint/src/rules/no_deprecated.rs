@@ -707,6 +707,14 @@ impl Rule for NoDeprecated {
                 ) {
                     return;
                 }
+                if let Some(access) = ast::walk_up_parenthesized_expressions(Some(parent))
+                    && access.kind() == Kind::ElementAccessExpression
+                    && ast::skip_parentheses(
+                        access.as_element_access_expression().argument_expression,
+                    ) == node
+                {
+                    return;
+                }
                 if parent.kind() == Kind::ExportSpecifier {
                     if parent.as_export_specifier().property_name == Some(node) {
                         return;

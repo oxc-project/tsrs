@@ -74,6 +74,23 @@ impl CertaintyMemo {
     }
 }
 
+fn is_ignored_generic_declaration(t: P<Type>, ignored_type_names: &[String]) -> bool {
+    let symbol = if let Some(alias) = t.alias() { alias.symbol() } else { t.symbol() };
+    let Some(symbol) = symbol else {
+        return false;
+    };
+    let Some(&declaration) = symbol.declarations().first() else {
+        return false;
+    };
+    if !ignored_type_names.iter().any(|name| name == symbol.name()) {
+        return false;
+    }
+    matches!(
+        declaration.kind(),
+        Kind::TypeAliasDeclaration | Kind::InterfaceDeclaration | Kind::ClassDeclaration
+    ) && declaration.type_parameter_list().is_some()
+}
+
 fn is_symbol_to_primitive_method(
     program: &Program,
     checker: &mut Checker,
@@ -276,6 +293,9 @@ impl NoBaseToString {
             };
         }
         if t.flags().intersects(TypeFlags::BooleanLike) {
+            return Usefulness::Always;
+        }
+        if is_ignored_generic_declaration(t, &self.ignored_type_names) {
             return Usefulness::Always;
         }
         if matches_type_or_base_type(checker, t, &mut |checker, t| {

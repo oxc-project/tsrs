@@ -2501,6 +2501,124 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ninterface MyError<T> {}\ndeclare const error: MyError<number>;\nerror.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "MyError"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype MyError<T> = {};\ndeclare const error: MyError<number>;\nerror.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "MyError"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass MyError<T> {}\ndeclare const error: MyError<number>;\nerror.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "MyError"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Animal {}\ninterface Serializable {}\ninterface Cat extends Animal, Serializable {}\n\ndeclare const whiskers: Cat;\nwhiskers.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "Animal"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface MyError extends Error {}\n\ndeclare const error: MyError;\nerror.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass BaseError extends Error {\n  code?: string;\n}\n\nclass Boom<T> extends BaseError {\n  details: T;\n}\n\nfunction bar<T>(error: Boom<T>) {\n  console.log(error.toString());\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass UnknownBase {}\nclass CustomError extends UnknownBase {}\n\ndeclare const err: CustomError;\nerr.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "UnknownBase"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Animal {}\ninterface Dog extends Animal {}\ninterface Cat extends Animal {}\n\ndeclare const dog: Dog;\ndeclare const cat: Cat;\ncat.toString();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkUnknown": false,
+            "ignoredTypeNames": [
+              "Animal"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\nfunction String(value) {\n  return value;\n}\ndeclare const myValue: object;\nString(myValue);\n",
           "Only": false,
           "Skip": true,

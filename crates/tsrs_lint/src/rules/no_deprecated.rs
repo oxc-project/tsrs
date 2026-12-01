@@ -14,6 +14,7 @@ use crate::type_matches_specifier::{
     TypeOrValueSpecifier, symbol_matches_specifier_name_and_source, type_matches_some_specifier,
     value_matches_some_specifier,
 };
+use crate::utils::union_type_parts;
 
 pub struct NoDeprecated {
     allow: Vec<TypeOrValueSpecifier>,
@@ -310,6 +311,18 @@ fn call_like_deprecation(
     }
 }
 
+fn constituent_deprecation(
+    context: &mut RuleContext<'_>,
+    deprecations: &mut Deprecations,
+    constituents: &[P<Type>],
+    name: &str,
+) -> Option<(P<Type>, String)> {
+    constituents.iter().find_map(|&constituent| {
+        let property = context.checker.get_property_of_type(constituent, name);
+        jsdoc_deprecation(context, deprecations, property).map(|reason| (constituent, reason))
+    })
+}
+
 fn jsx_attribute_deprecation(
     context: &mut RuleContext<'_>,
     deprecations: &mut Deprecations,
@@ -322,8 +335,8 @@ fn jsx_attribute_deprecation(
         _ => return None,
     };
     let t = context.checker.get_contextual_type(tag, ContextFlags::None)?;
-    let symbol = context.checker.get_property_of_type(t, name);
-    jsdoc_deprecation(context, deprecations, symbol)
+    constituent_deprecation(context, deprecations, union_type_parts(&t), name)
+        .map(|(_, reason)| reason)
 }
 
 fn literal_name(t: P<Type>) -> Option<Cow<'static, str>> {
@@ -601,21 +614,26 @@ impl NoDeprecated {
         let Some(name) = object_literal_property_name(context, name_node) else {
             return;
         };
-        let Some(contextual) =
-            context.checker.get_apparent_type_of_contextual_type(parent, ContextFlags::None)
+        let Some(contextual) = context.checker.get_contextual_type(parent, ContextFlags::None)
         else {
             return;
         };
-        let property = context.checker.get_property_of_type(contextual, &name);
-        if property.is_none_or(|property| !context.checker.is_deprecated_symbol(property)) {
-            return;
-        }
-        let Some(reason) = jsdoc_deprecation(context, &mut self.deprecations, property) else {
+        // An object literal can't satisfy a primitive constituent, whose apparent type can have
+        // unrelated deprecated members such as `String#link`.
+        let constituents: Vec<_> = union_type_parts(&contextual)
+            .iter()
+            .copied()
+            .filter(|t| !t.flags().intersects(TypeFlags::Primitive))
+            .collect();
+        let Some((constituent, reason)) =
+            constituent_deprecation(context, &mut self.deprecations, &constituents, &name)
+        else {
             return;
         };
+        let property = context.checker.get_property_of_type(constituent, &name);
         if !self.allow.is_empty() {
             let name_type = context.checker.get_type_at_location(name_node);
-            if type_matches_some_specifier(contextual, &self.allow, context.program)
+            if type_matches_some_specifier(constituent, &self.allow, context.program)
                 || type_matches_some_specifier(name_type, &self.allow, context.program)
                 || self.allow.iter().any(|specifier| {
                     symbol_matches_specifier_name_and_source(

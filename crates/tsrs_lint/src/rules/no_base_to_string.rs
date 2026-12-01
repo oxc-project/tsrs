@@ -9,8 +9,8 @@ use tsrs_core::{P, json::Value};
 use crate::protocol::RuleMessage;
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 use crate::utils::{
-    get_constrained_type_at_location, get_type_name, is_builtin_symbol_like,
-    is_symbol_from_default_library, matches_type_or_base_type,
+    get_constrained_type_at_location, get_type_name, is_symbol_from_default_library,
+    matches_type_or_base_type,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -432,20 +432,18 @@ impl Rule for NoBaseToString {
                 if callee.kind() == Kind::Identifier
                     && callee.text() == "String"
                     && !arguments.is_empty()
+                    && context.checker.get_symbol_at_location_exported(callee).is_none_or(
+                        |symbol| {
+                            !symbol.declarations().iter().any(|&declaration| {
+                                ast::get_source_file_of_node(declaration)
+                                    == Some(context.source_file)
+                            })
+                        },
+                    )
+                    && arguments[0].kind() != Kind::SpreadElement
                 {
-                    let t = context.checker.get_type_at_location(callee);
-                    if (is_builtin_symbol_like(context.program, context.checker, t, &["String"])
-                        || is_builtin_symbol_like(
-                            context.program,
-                            context.checker,
-                            t,
-                            &["StringConstructor"],
-                        ))
-                        && arguments[0].kind() != Kind::SpreadElement
-                    {
-                        self.check_expression(arguments[0], None, context);
-                        return;
-                    }
+                    self.check_expression(arguments[0], None, context);
+                    return;
                 }
                 if callee.kind() == Kind::PropertyAccessExpression
                     && (callee == call.expression || !ast::is_optional_chain(callee))

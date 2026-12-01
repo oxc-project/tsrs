@@ -16,7 +16,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-array-delete | Updated to Go HEAD |
 | no-base-to-string | Updated to b7a15ffc |
 | no-confusing-void-expression | Updated to ebed7309 |
-| no-deprecated | Updated to Go HEAD |
+| no-deprecated | Updated to b68f1dc9 |
 | no-duplicate-type-constituents | Updated to 840816e9 |
 | no-floating-promises | Updated to 1696fe03 |
 | no-for-in-array | Updated to Go HEAD |

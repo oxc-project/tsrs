@@ -93,6 +93,7 @@ fn is_node_callee_of_parent(node: P<Node>) -> bool {
         Kind::NewExpression | Kind::CallExpression => parent.expression() == Some(node),
         Kind::TaggedTemplateExpression => parent.as_tagged_template_expression().tag == node,
         Kind::JsxOpeningElement => parent.as_jsx_opening_element().tag_name == node,
+        Kind::JsxSelfClosingElement => parent.as_jsx_self_closing_element().tag_name == node,
         _ => false,
     }
 }

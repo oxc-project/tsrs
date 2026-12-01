@@ -233,6 +233,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n        function Factory(flag: boolean) {\n          if (flag) {\n            return {};\n          }\n        }\n        class Foo {\n          constructor(flag: boolean) {\n            if (flag) {\n              return {};\n            }\n          }\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -316,11 +327,11 @@
           "Output": [],
           "Errors": [
             {
-              "MessageId": "missingReturnValue",
+              "MessageId": "missingReturn",
               "Line": 2,
-              "Column": 9,
-              "EndLine": 6,
-              "EndColumn": 10,
+              "Column": 18,
+              "EndLine": 2,
+              "EndColumn": 21,
               "Suggestions": []
             }
           ],
@@ -330,17 +341,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "consistent-return",
               "message": {
-                "id": "missingReturnValue",
-                "description": "Function 'foo' expected a return value."
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'foo'."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 104
-              }
+                "pos": 18,
+                "end": 21
+              },
+              "kind": 0
             }
           ]
         },
@@ -724,6 +735,234 @@
               "range": {
                 "pos": 144,
                 "end": 151
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function foo(a: boolean, b: boolean) {\n          if (a) return 1;\n          if (b) return;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingReturnValue",
+              "Line": 4,
+              "Column": 18,
+              "EndLine": 4,
+              "EndColumn": 25,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "missingReturn",
+              "Line": 2,
+              "Column": 18,
+              "EndLine": 2,
+              "EndColumn": 21,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturnValue",
+                "description": "Function 'foo' expected a return value."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 99
+              },
+              "kind": 0
+            },
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'foo'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 21
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pick = (\n          flag: boolean\n        ) => {\n          if (flag) return 1;\n        };\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingReturn",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 4,
+              "EndColumn": 13,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'pick'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 60
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        class Foo {\n          method(flag: boolean) {\n            if (flag) return 1;\n          }\n          get value() {\n            if (Math.random()) return 1;\n          }\n        }\n        const obj = {\n          get value() {\n            if (Math.random()) return 1;\n          },\n        };\n        export default function (flag: boolean) {\n          if (flag) return 1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingReturn",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 3,
+              "EndColumn": 17,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "missingReturn",
+              "Line": 6,
+              "Column": 15,
+              "EndLine": 6,
+              "EndColumn": 20,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "missingReturn",
+              "Line": 11,
+              "Column": 20,
+              "EndLine": 11,
+              "EndColumn": 21,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "missingReturn",
+              "Line": 15,
+              "Column": 24,
+              "EndLine": 15,
+              "EndColumn": 32,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'method'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 31,
+                "end": 37
+              },
+              "kind": 0
+            },
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'value'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 113,
+                "end": 118
+              },
+              "kind": 0
+            },
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'value'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 227,
+                "end": 228
+              },
+              "kind": 0
+            },
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 320,
+                "end": 328
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function foo(flag?: boolean): number | void {\n          if (flag) {\n            return 42;\n          }\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingReturn",
+              "Line": 2,
+              "Column": 18,
+              "EndLine": 2,
+              "EndColumn": 21,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "consistent-return",
+              "message": {
+                "id": "missingReturn",
+                "description": "Expected to return a value at the end of function 'foo'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 21
               },
               "kind": 0
             }

@@ -7205,6 +7205,63 @@
               "rule": "no-deprecated"
             }
           ]
+        },
+        {
+          "Code": "\nfunction f(value: 'new'): void;\n/** @deprecated Use the new overload. */\nfunction f(value: 'old'): void;\nfunction f(value: string): void {}\n(f)('new');\n(f)('old');\ndeclare const obj: {\n  m(value: 'new'): void;\n  /** @deprecated */\n  m(value: 'old'): void;\n};\n(obj.m)('new');\n(obj.m)('old');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 7,
+              "Column": 2,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 14,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`f` is deprecated. Use the new overload."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 154,
+                "end": 155
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            },
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`m` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 281,
+                "end": 282
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
         }
       ]
     },

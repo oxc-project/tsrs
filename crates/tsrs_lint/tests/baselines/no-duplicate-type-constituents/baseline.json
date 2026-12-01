@@ -2035,21 +2035,30 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  (A | B)."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 48,
+                "pos": 49,
                 "end": 55
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
+                    "pos": 49,
+                    "end": 54
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
                     "pos": 48,
+                    "end": 49
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 54,
                     "end": 55
                   }
                 },
@@ -2070,7 +2079,12 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (A | B)."
+              }
             }
           ]
         },
@@ -2098,31 +2112,30 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'A' is first declared here.",
-                  "range": {
-                    "end": 25,
-                    "pos": 24
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 28,
+                "pos": 29,
                 "end": 35
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
+                    "pos": 29,
+                    "end": 34
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
                     "pos": 28,
+                    "end": 29
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 34,
                     "end": 35
                   }
                 },
@@ -2133,7 +2146,22 @@
                     "end": 27
                   }
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'A' is first declared here.",
+                  "range": {
+                    "pos": 24,
+                    "end": 25
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              }
             }
           ]
         },
@@ -2169,6 +2197,41 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 77,
+                "end": 83
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 77,
+                    "end": 82
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 76,
+                    "end": 77
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 82,
+                    "end": 83
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 74,
+                    "end": 75
+                  }
+                }
+              ],
               "labeled_ranges": [
                 {
                   "label": "Type '(A | B)' is first declared here.",
@@ -2183,45 +2246,33 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  (A | B)."
-              },
+              }
+            },
+            {
               "file_path": "file.ts",
               "range": {
-                "pos": 76,
-                "end": 83
+                "pos": 109,
+                "end": 115
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
-                    "end": 83,
-                    "pos": 76
+                    "pos": 109,
+                    "end": 114
                   }
                 },
                 {
                   "text": "",
                   "range": {
-                    "pos": 74,
-                    "end": 75
+                    "pos": 108,
+                    "end": 109
                   }
-                }
-              ]
-            },
-            {
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  (A | B)."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 115,
-                "pos": 108
-              },
-              "fixes": [
+                },
                 {
                   "text": "",
                   "range": {
-                    "pos": 108,
+                    "pos": 114,
                     "end": 115
                   }
                 },
@@ -2242,7 +2293,12 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (A | B)."
+              }
             }
           ]
         },
@@ -2286,25 +2342,10 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'A' is first declared here.",
-                  "range": {
-                    "pos": 39,
-                    "end": 40
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with A."
-              },
               "file_path": "file.ts",
               "range": {
-                "end": 49,
-                "pos": 48
+                "pos": 48,
+                "end": 49
               },
               "fixes": [
                 {
@@ -2321,14 +2362,24 @@
                     "end": 47
                   }
                 }
-              ]
-            },
-            {
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'A' is first declared here.",
+                  "range": {
+                    "pos": 39,
+                    "end": 40
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
-                "description": "Union type constituent is duplicated with  B."
-              },
+                "description": "Union type constituent is duplicated with A."
+              }
+            },
+            {
               "file_path": "file.ts",
               "range": {
                 "pos": 52,
@@ -2359,19 +2410,38 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  B."
+              }
             },
             {
               "file_path": "file.ts",
               "range": {
-                "pos": 56,
+                "pos": 57,
                 "end": 63
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
+                    "pos": 57,
+                    "end": 62
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
                     "pos": 56,
+                    "end": 57
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 62,
                     "end": 63
                   }
                 },
@@ -2534,6 +2604,41 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 39,
+                "end": 64
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 39,
+                    "end": 63
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 38,
+                    "end": 39
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 63,
+                    "end": 64
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 36,
+                    "end": 37
+                  }
+                }
+              ],
               "labeled_ranges": [
                 {
                   "label": "Type '(number | (string | null))' is first declared here.",
@@ -2548,28 +2653,7 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  (number | (string | null))."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 38,
-                "end": 64
-              },
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 38,
-                    "end": 64
-                  }
-                },
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 36,
-                    "end": 37
-                  }
-                }
-              ]
+              }
             }
           ]
         },
@@ -2689,7 +2773,7 @@
           "FileName": "",
           "Output": [
             "type A = number & string & (  string);",
-            "type A = number & string  ;"
+            "type A = number & string    ;"
           ],
           "Errors": [
             {
@@ -2715,12 +2799,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Intersection type constituent is duplicated with  number."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 28,
@@ -2750,7 +2828,13 @@
                     "end": 15
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  number."
+              }
             },
             {
               "file_path": "file.ts",
@@ -3897,6 +3981,83 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  number."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = string | (\n  /* keep */ string\n);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = string  \n  /* keep */ \n;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 2,
+              "Column": 14,
+              "EndLine": 3,
+              "EndColumn": 2,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 33,
+                "end": 41
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 33,
+                    "end": 39
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 41
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 16,
+                    "end": 17
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 15
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
               }
             }
           ]

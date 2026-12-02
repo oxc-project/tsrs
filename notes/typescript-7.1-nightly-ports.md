@@ -189,3 +189,11 @@ Go at this commit, replay through the tsrs harness and match their reference bas
 `tools/contentmapper-e2e.sh` passes both cases. Gate `c06-98add1bbe` passes: both conformance histories keep
 13,700 diagnostic passes and all twelve pass lists equal `c05-b8657191f`'s (none lost or gained), and the workspace
 runs 1,535 tests (one more: the old single test became Go's two).
+
+### 07. `fe95f01c99` — Add copilot instructions to avoid excessive change summaries
+
+Upstream `fe95f01c99bd3d7f39643f36d6b7852bdb9aaf2b` (#64926) adds three lines to `.github/copilot-instructions.md`
+telling its coding assistant not to summarize changes in repository markdown files. tsrs has no corresponding file
+(its agent rules are in `AGENTS.md`, which does not follow upstream's); this is an evidence-only entry. The upstream
+`tsc/` tree (`05652e053da6`) and `packages/typescript/` tree (`5bacbe1cb2d4`) are identical before and after the
+commit, so gate `c06-98add1bbe` applies unchanged. The published pin is unchanged.

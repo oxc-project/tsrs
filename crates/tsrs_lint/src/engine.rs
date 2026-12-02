@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -47,18 +47,43 @@ struct Shared {
     // By the name asked for, which is absolute: a command line keeps the spelling it was parsed from.
     references: tsrs_core::collections::SyncMap<String, Option<P<ParsedCommandLine>>>,
     files: tsrs_core::collections::SyncMap<SourceFileParseOptions, Option<P<SourceFile>>>,
+    files_in_flight: Mutex<FxHashMap<SourceFileParseOptions, Arc<Mutex<()>>>>,
     extended_configs: tsrs_core::collections::SyncMap<tspath::Path, P<ExtendedConfigCacheEntry>>,
+    package_json_cache: OnceLock<P<tsrs_module::packagejson::InfoCache>>,
     regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
 impl Shared {
     fn keep<T>(&self, first_chunk: usize, make: impl FnOnce() -> T) -> T {
-        let region = tsrs_core::arena::Region::new(first_chunk);
+        // Large slabs keep request-scoped data out of the standard slabs short-lived program regions share.
+        let region = tsrs_core::arena::Region::new_in_large_slabs(first_chunk);
         let _scope = region.enter();
         let value = make();
         region.trim();
         self.regions.lock().unwrap().push(region);
         value
+    }
+
+    fn keep_option<T>(&self, first_chunk: usize, make: impl FnOnce() -> Option<T>) -> Option<T> {
+        let region = tsrs_core::arena::Region::new_in_large_slabs(first_chunk);
+        let value = {
+            let _scope = region.enter();
+            make()
+        }?;
+        region.trim();
+        self.regions.lock().unwrap().push(region);
+        Some(value)
+    }
+
+    fn package_json_cache(&self, cwd: &str, fs: &dyn FS) -> P<tsrs_module::packagejson::InfoCache> {
+        *self.package_json_cache.get_or_init(|| {
+            self.keep(0, || {
+                P::new(tsrs_module::packagejson::new_info_cache(
+                    cwd,
+                    fs.use_case_sensitive_file_names(),
+                ))
+            })
+        })
     }
 }
 
@@ -105,20 +130,38 @@ impl CompilerHost for Host {
         self.host.trace(msg, args);
     }
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
-        let name = &opts.file_name;
-        if !tspath::is_declaration_file_name(name) {
-            return self.host.get_source_file(opts);
+        if let Some(file) = self.shared.files.load(&opts) {
+            return file;
         }
+        // Singleflight per parse key so concurrent programs do not parse, bind, and retain duplicate regions.
+        let slot = {
+            let mut in_flight = self.shared.files_in_flight.lock().unwrap();
+            if let Some(file) = self.shared.files.load(&opts) {
+                return file;
+            }
+            Arc::clone(in_flight.entry(opts.clone()).or_default())
+        };
+        let _guard = slot.lock().unwrap();
         if let Some(file) = self.shared.files.load(&opts) {
             return file;
         }
         // Text, tree and binder data take about 8 times the text (fileregions.rs).
-        let size = self.fs().stat(name).map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-        let file = self.shared.keep(size.saturating_mul(10).min(64 << 20), || {
-            // Bound here, in its region: a program that bound it later would bind it in a region of its own.
-            self.host.get_source_file(opts.clone()).inspect(|&f| tsrs_binder::bind_source_file(f))
-        });
-        self.shared.files.load_or_store(opts, file).0
+        let size = self
+            .fs()
+            .stat(&opts.file_name)
+            .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
+        let file = self.shared.keep_option(
+            size.saturating_mul(10).saturating_add(4 << 10).min(64 << 20),
+            || {
+                // Bound here, in its region: a program that bound it later would bind it in a region of its own.
+                self.host
+                    .get_source_file(opts.clone())
+                    .inspect(|&f| tsrs_binder::bind_source_file(f))
+            },
+        );
+        self.shared.files.store(opts.clone(), file);
+        self.shared.files_in_flight.lock().unwrap().remove(&opts);
+        file
     }
     fn get_content_mapped_source_files(
         &self,
@@ -190,6 +233,10 @@ pub fn run(
                 if let Some(source) = read_overrides.get(path) {
                     return Some(source.clone());
                 }
+                // Source files are cached parsed and bound in `Shared::files`; keep raw reads only for configs/JSON.
+                if !tspath::file_extension_is(path, tspath::EXTENSION_JSON) {
+                    return osvfs::fs().read_file(path);
+                }
                 if let Some(source) = read_cache.load(path) {
                     return source;
                 }
@@ -259,8 +306,7 @@ pub fn run(
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
     // The inferred program's loader regions: each tsconfig program has its own.
     let regions = RequestRegions::default();
-    let _scope = region.enter();
-    run_in_region(payload, options, cwd, writer, fs, &host, &regions)
+    run_in_region(payload, options, cwd, writer, fs, &host, &regions, &region)
 }
 
 struct ProgramOwner {
@@ -318,6 +364,7 @@ impl Drop for ContentMappers {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "request context passed from run")]
 fn run_in_region(
     payload: &Payload,
     options: Options,
@@ -326,6 +373,7 @@ fn run_in_region(
     fs: Arc<dyn FS>,
     host: &ConfigHost,
     regions: &RequestRegions,
+    request_region: &tsrs_core::arena::Region,
 ) -> Result<(), String> {
     let mut programs: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     let mut unmatched = Vec::new();
@@ -342,15 +390,20 @@ fn run_in_region(
         }
     }
     let mut config_cache = FxHashMap::default();
-    for path in file_configs.keys() {
-        let resolved = tspath::get_normalized_absolute_path(path, cwd);
-        match find_tsconfig_match(&resolved, host, &mut config_cache) {
-            Some((config_path, shadowed)) => {
-                programs.entry(config_path).or_default().push((path.clone(), shadowed));
+    // Run discovery inside `worker_pool` so `tsrs_vfs::vfsmatch`'s `rayon::scope` reuses it instead of spawning
+    // rayon's global thread pool alongside it.
+    tsrs_compiler::worker_pool().install(|| {
+        let _scope = request_region.enter();
+        for path in file_configs.keys() {
+            let resolved = tspath::get_normalized_absolute_path(path, cwd);
+            match find_tsconfig_match(&resolved, host, &mut config_cache) {
+                Some((config_path, shadowed)) => {
+                    programs.entry(config_path).or_default().push((path.clone(), shadowed));
+                }
+                None => unmatched.push(path.clone()),
             }
-            None => unmatched.push(path.clone()),
         }
-    }
+    });
     let shared = Arc::clone(&host.shared);
     let programs: Vec<(String, Vec<(String, bool)>)> = programs.into_iter().collect();
     let configs: Vec<Mutex<Option<ParsedCommandLine>>> = programs
@@ -365,13 +418,14 @@ fn run_in_region(
         })
         .collect();
     drop(config_cache);
+    let (workers, order, per_program) = schedule_programs(&programs);
     let next = AtomicUsize::new(0);
     let linted: Vec<Mutex<Option<Linted>>> = programs.iter().map(|_| Mutex::new(None)).collect();
     // What a worker allocates outside its programs' loader regions, such as a tsconfig whose discovery parse it
     // cannot reuse, goes to a scratch region of its own, kept until the request ends as the calling thread's is.
     let scratch = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for i in 0..program_threads(programs.len()) {
+        for i in 0..workers.min(programs.len()) {
             std::thread::Builder::new()
                 .name(format!("lint-program-{i}"))
                 .stack_size(512 << 20)
@@ -381,10 +435,11 @@ fn run_in_region(
                     loop {
                         // Only hands out distinct indices. Results reach the caller through the `linted` mutexes
                         // and the scope's join.
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((config_path, files)) = programs.get(index) else {
+                        let slot = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = order.get(slot) else {
                             break;
                         };
+                        let (config_path, files) = &programs[index];
                         let mut output = Vec::new();
                         let mut program_timings = BTreeMap::new();
                         let mut dropped = Vec::new();
@@ -394,6 +449,7 @@ fn run_in_region(
                             files,
                             payload,
                             options,
+                            per_program[index],
                             &mut output,
                             &fs,
                             host,
@@ -427,6 +483,7 @@ fn run_in_region(
         unmatched.sort();
     }
     if !unmatched.is_empty() {
+        let _scope = request_region.enter();
         let config = tsrs_tsoptions::new_parsed_command_line(
             P::new(CompilerOptions {
                 allow_js: Tristate::True,
@@ -450,7 +507,21 @@ fn run_in_region(
                 use_case_sensitive_file_names: fs.use_case_sensitive_file_names(),
             },
         );
-        let program = create_program(config, fs, cwd, false, Arc::clone(&regions.loaders), &shared);
+        let unmatched_concurrency = ProgramConcurrency {
+            checkers: rayon_num_threads().map(|n| n as i64),
+            single_threaded: Tristate::Unknown,
+            min_parallel_round_files: 2,
+        };
+        let program = create_program(
+            config,
+            fs,
+            cwd,
+            cwd,
+            false,
+            unmatched_concurrency,
+            Arc::clone(&regions.loaders),
+            &shared,
+        );
         run_program(
             program.program,
             &unmatched,
@@ -493,15 +564,70 @@ fn run_in_region(
 /// A program's result, output, rule timings, and any extension-shadowed files that turned out not to be imported.
 type Linted = (Result<(), String>, Vec<u8>, BTreeMap<String, (u64, u64)>, Vec<String>);
 
-/// Programs linted at once. Each checks on its own checker pool, so a few at a time fill the machine without holding
-/// every program in memory: a quarter of the cores. A set `RAYON_NUM_THREADS` gives each program that many checkers
-/// (`checker_count`), so programs then run one at a time.
-fn program_threads(programs: usize) -> usize {
-    if checker_count().is_some() {
-        return 1;
+const SHARED_POOL_MIN_PARALLEL_ROUND: usize = 128;
+const MAX_PROGRAM_THREADS: usize = 32;
+
+#[derive(Clone, Copy)]
+struct ProgramConcurrency {
+    checkers: Option<i64>,
+    single_threaded: Tristate,
+    min_parallel_round_files: usize,
+}
+
+/// Splits the process thread budget (`RAYON_NUM_THREADS`, or available cores) between concurrent programs and
+/// per-program checkers. Single-program requests keep the compiler's own defaults; multi-program requests run
+/// largest-first so heavy programs start early without oversubscribing the machine or serializing on `RAYON_NUM_THREADS`.
+fn schedule_programs(
+    programs: &[(String, Vec<(String, bool)>)],
+) -> (usize, Vec<usize>, Vec<ProgramConcurrency>) {
+    let explicit = rayon_num_threads();
+    if programs.len() <= 1 {
+        let concurrency = ProgramConcurrency {
+            checkers: explicit.map(|n| n as i64),
+            single_threaded: Tristate::Unknown,
+            min_parallel_round_files: 2,
+        };
+        return (1, (0..programs.len()).collect(), vec![concurrency; programs.len()]);
     }
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    (cores / 4).clamp(1, programs.max(1))
+    let budget = explicit
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get));
+    let workers = budget.min(programs.len()).clamp(1, MAX_PROGRAM_THREADS);
+    let base_checkers = (budget / workers).max(1);
+    let total_files: usize = programs.iter().map(|(_, files)| files.len()).sum();
+    let shared_pool_contended = workers >= 4;
+
+    let mut order: Vec<usize> = (0..programs.len()).collect();
+    order.sort_by(|&a, &b| programs[b].1.len().cmp(&programs[a].1.len()).then_with(|| a.cmp(&b)));
+
+    let per_program = programs
+        .iter()
+        .map(|(_, files)| {
+            if budget <= 1 {
+                return ProgramConcurrency {
+                    checkers: Some(1),
+                    single_threaded: Tristate::True,
+                    min_parallel_round_files: 2,
+                };
+            }
+            let file_count = files.len().max(1);
+            let share = (budget * file_count) / total_files.max(1);
+            let checkers = if file_count >= SHARED_POOL_MIN_PARALLEL_ROUND && share >= 2 {
+                share.max(base_checkers).min(budget)
+            } else {
+                base_checkers.min(file_count)
+            };
+            ProgramConcurrency {
+                checkers: Some(checkers as i64),
+                single_threaded: if checkers == 1 { Tristate::True } else { Tristate::Unknown },
+                min_parallel_round_files: if shared_pool_contended {
+                    SHARED_POOL_MIN_PARALLEL_ROUND
+                } else {
+                    2
+                },
+            }
+        })
+        .collect();
+    (workers, order, per_program)
 }
 
 /// Lints one tsconfig program into `writer`: its config errors, or its files.
@@ -512,6 +638,7 @@ fn lint_program(
     files: &[(String, bool)],
     payload: &Payload,
     options: Options,
+    concurrency: ProgramConcurrency,
     writer: &mut dyn Write,
     fs: &Arc<dyn FS>,
     host: &ConfigHost,
@@ -565,7 +692,9 @@ fn lint_program(
         config,
         Arc::clone(fs),
         &tspath::get_directory_path(config_path),
+        &host.cwd,
         true,
+        concurrency,
         Arc::clone(&regions.loaders),
         shared,
     );
@@ -591,15 +720,18 @@ fn lint_program(
     run_program(program_ref, &program_files, payload, options, writer, file_configs, timings)
 }
 
+#[expect(clippy::too_many_arguments, reason = "program construction parameters")]
 fn create_program(
     mut config: ParsedCommandLine,
     fs: Arc<dyn FS>,
     cwd: &str,
+    request_cwd: &str,
     references: bool,
+    concurrency: ProgramConcurrency,
     loader_regions: Arc<tsrs_compiler::ProgramRegions>,
     shared: &Arc<Shared>,
 ) -> ProgramOwner {
-    if let Some(checkers) = checker_count() {
+    if let Some(checkers) = concurrency.checkers {
         config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
             checkers: Some(checkers),
             ..(*config.compiler_options().unwrap()).clone()
@@ -607,6 +739,7 @@ fn create_program(
     }
     let config = P::new(config);
     let content_mappers = ContentMappers::open(config);
+    let package_json_cache = shared.package_json_cache(request_cwd, &*fs);
     // As in the CLI, `TSRS_LIB_PATH` overrides where the default libraries are read from.
     let host = tsrs_compiler::new_compiler_host(
         cwd,
@@ -618,16 +751,21 @@ fn create_program(
     );
     let host = Arc::new(Host { host, shared: Arc::clone(shared) });
     let mut options = ProgramOptions::new(config, host);
+    options.single_threaded = concurrency.single_threaded;
+    options.min_parallel_round_files = concurrency.min_parallel_round_files;
     options.use_source_of_project_reference = references;
     options.regions = Some(loader_regions);
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = true;
+    options.create_module_resolver = Some(Arc::new(move |mut resolver_options| {
+        resolver_options.package_json_cache = Some(package_json_cache);
+        Box::new(tsrs_module::new_resolver(resolver_options))
+    }));
     ProgramOwner { program: tsrs_compiler::new_program(options), _content_mappers: content_mappers }
 }
 
-/// `RAYON_NUM_THREADS` (oxlint's thread count) caps the checkers as well as the loader threads, else the compiler's
-/// default for the machine and program applies.
-fn checker_count() -> Option<i64> {
+/// `RAYON_NUM_THREADS` (oxlint's thread count), when set to a positive integer.
+fn rayon_num_threads() -> Option<usize> {
     std::env::var("RAYON_NUM_THREADS").ok().and_then(|value| value.parse().ok()).filter(|&n| n > 0)
 }
 

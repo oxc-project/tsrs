@@ -296,7 +296,7 @@ pub(crate) fn process_all_program_files(
         (abs_path, looked_up, path)
     };
     let looked_up: Vec<(String, (String, Option<SourceFileFromReferenceDiagnostic>), Path)> =
-        if single_threaded {
+        if single_threaded || root_files.len() < opts.min_parallel_round_files {
             root_files.iter().enumerate().map(lookup).collect()
         } else {
             use rayon::prelude::*;

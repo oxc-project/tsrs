@@ -164,3 +164,28 @@ groups and skips 409 (4,149 and 413 at `c02-28534d760-r3`): the eight gained gro
 baselines (`TestQuickInfoOnJsxIntrinsicDeclaredUsingCatchCallIndexSignature` and `...TemplateLiteralTypeSignatures`)
 keep passing against the updated reference baselines. The capability table's Fourslash count follows the Cargo pin
 and changes when the batch moves it.
+
+### 06. `98add1bbed` — Avoid repeated root scans in no-op builds
+
+Upstream `98add1bbed1c814e97457587c2da407dc3f78330` (#64898) makes the `tsc -b` up-to-date check cheaper: for every
+non-root file in an incremental build info, it decided whether the file is a content mapper's virtual output of a
+root (`<root>.<n>.<ext>`, skipped when it no longer exists) by scanning every root, which made a no-op build of a
+project with many roots quadratic. The renamed `isContentMapperVirtualFilePath` now reads the extension first (a
+supported virtual extension; declaration extensions are not), cuts the index at the last dot and looks the root name
+up with the new `BuildInfoRootInfoReader.HasRoot`; `IsSupportedVirtualExtension` becomes a `switch`. Both forms
+accept exactly the same paths (an integer index has no dot, so the last-dot cut finds the root the scan found), so
+only the cost changes. tsrs follows: `tsrs_execute` `buildtask.rs` replaces
+`is_content_mapper_supplemental_build_info_path` with `is_content_mapper_virtual_file_path`, `tsrs_incremental` adds
+`BuildInfoRootInfoReader::has_root` (taking `&str`, so the root name is looked up without allocating) and
+`tsrs_tsoptions` `is_supported_virtual_extension` becomes a `matches!`. One difference from Go: tsrs has no
+`PathKey` type, so Go's `TryPathKeyFromCanonical` check of the root name has no counterpart; it only rejects names
+that are not normalized rooted paths, and every root key is one, so the result is the same. The published pin is
+unchanged.
+
+Go's two new tests are ported into `buildtask_contentmapper_test.rs` (all 29 path cases, and the resolved-root case:
+only the original root names virtual files); Go's new benchmark is not, as tsrs has no home for Go's package
+benchmarks (its benchmarks are whole-compiler runs). The nine content-mapper `tsc`/`tsbuild` scenarios, dumped from
+Go at this commit, replay through the tsrs harness and match their reference baselines, and
+`tools/contentmapper-e2e.sh` passes both cases. Gate `c06-98add1bbe` passes: both conformance histories keep
+13,700 diagnostic passes and all twelve pass lists equal `c05-b8657191f`'s (none lost or gained), and the workspace
+runs 1,535 tests (one more: the old single test became Go's two).

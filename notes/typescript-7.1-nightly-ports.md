@@ -1652,3 +1652,18 @@ static property name conflicts and duplicate object literal members) pass every 
 and in fast mode (`TSRS_FAST=1`); the `tsrs_checker` integration tests (25), warnings-denied Clippy and rustfmt on
 `tsrs_checker` and the source lint pass. Upstream adds and changes no fixtures or baselines, so the gate should show no
 pass-list change in either history. Gate: `g52-6161772c1`; results in the batch 2 gate table at the end of this file.
+
+### 53. `6f5304d893` — Avoid exponential base type search in `hasBaseType`
+
+Upstream `6f5304d8936229bfdb4fcddfa41cff400fb741ee` (#64737) gives `hasBaseType` a visited set, so a class or interface
+with two or more base types, and an intersection, is searched once. Without it a diamond chain of interfaces reaches
+the root through 2^n paths, and the circularity check in `resolveBaseTypesOfInterface` walks all of them.
+
+This is an evidence-only entry: the port landed on `main` before this batch, through
+https://github.com/oxc-project/tsrs/pull/1229, ahead of the pin move. `has_base_type` (`checker_10.rs`) takes the
+same visited set; `testdata/regressions/shared-interface-base-types` is upstream's test cut to 22 levels with the
+pinned Go compiler's output, and the full 40-level file runs in the `tsrs_cli` integration test
+`shared_interface_base_types` (`testdata/slow-checks/`). Entry 2 of
+[typescript-post-beta-speedups.md](typescript-post-beta-speedups.md) has the details and timings. With `ts-ref` at this
+commit the conformance suite gains upstream's `sharedInterfaceBaseTypes` fixture, which passes in both histories. No
+Rust, test or generated code changes here. The published pin is unchanged.

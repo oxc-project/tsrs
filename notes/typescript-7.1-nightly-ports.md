@@ -320,3 +320,20 @@ mapping, module resolution or wildcard, pass every baseline kind they have in bo
 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should show each
 history's error and `.js` lists gain exactly the three new fixtures (they are `@noEmit`, so the `.js` comparison
 expects no output; `.types` and `.symbols` skip them) and lose nothing. Gate: `c11-49e698302`; results in the batch 1 gate table at the end of this file.
+
+### 12. `1f82f368b6` — Only pre-size the printer buffer when printing a whole file
+
+Upstream `1f82f368b668585fd94bc0fd4512d90c438c2bbb` (#64972) makes `Printer.Write` reserve writer capacity for the
+source file's full text length only when the node being printed is that source file itself. Before, every call that
+passed a source file for context (`Printer.Emit` of a single type or parameter node, as signature help, call
+hierarchy, completions, quick fixes and the `.types` baseline printer do) reserved the whole file's length for a
+short string. Output is unchanged; only allocation size changes. tsrs follows in printer_3.rs `Printer::write` (the
+same `node == source_file.as_node()` identity check before `grow`; `P<Node>` equality is pointer identity, like Go's
+`==`). No deviation from Go. The published pin is unchanged.
+
+No upstream fixture or baseline changes. Locally the 270 compiler and conformance cases whose names match
+`sourceMapValidation`, `declarationEmitDestructuring`, `commentsClass` or `templateString` pass every baseline kind
+they have (errors, types, symbols, JS/declarations, source maps) in both Go history and fast mode; the `tsrs_printer`
+integration tests pass; 166 of the 167 Go fourslash signature help and call hierarchy groups pass (the
+other is skipped by the harness); warnings-denied Clippy on `tsrs_printer` is clean. The gate should show no
+pass-list change in either history. Gate: `c12-1f82f368b`; results in the batch 1 gate table at the end of this file.

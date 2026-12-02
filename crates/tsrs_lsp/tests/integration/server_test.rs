@@ -5,7 +5,9 @@ use tsrs_lsproto as lsproto;
 use tsrs_lsproto::jsonrpc;
 use tsrs_lsproto::{Error, ErrorCode, ErrorTag, Json, Message, ResponseMessage};
 
-use tsrs_lsp::server::{Reader, ServerOptions, Writer, new_server, to_writer};
+use tsrs_lsp::server::{
+    Reader, ServerOptions, Writer, get_initial_workspace_roots, new_server, to_writer,
+};
 
 // server_test.go:16
 struct ShutdownTestReader;
@@ -198,7 +200,47 @@ fn write_loop_recovers_from_unserializable_response() {
     );
 }
 
-// server_test.go:41
+// server_test.go:43
+#[test]
+fn test_get_content_mapper_workspace_roots() {
+    // no workspace
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams::default());
+    assert_eq!(roots, Vec::<String>::new());
+
+    // all file workspace folders (decoded: the generated `name` field is private)
+    let folder = |uri: &str, name: &str| {
+        lsproto::unmarshal::<lsproto::WorkspaceFolder>(
+            format!(r#"{{"uri":"{uri}","name":"{name}"}}"#).as_bytes(),
+        )
+        .unwrap()
+    };
+    let folders = vec![
+        folder("file:///home/first", "first"),
+        folder("untitled:ignored", "ignored"),
+        folder("file:///home/second", "second"),
+    ];
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: lsproto::DocumentUriOrNull {
+            document_uri: Some(lsproto::DocumentUri("file:///fallback".to_string())),
+        },
+        workspace_folders: Some(lsproto::WorkspaceFoldersOrNull {
+            workspace_folders: Some(folders),
+        }),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/first", "/home/second"]);
+
+    // root URI fallback
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: lsproto::DocumentUriOrNull {
+            document_uri: Some(lsproto::DocumentUri("file:///home/root".to_string())),
+        },
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/root"]);
+}
+
+// server_test.go:77
 // TestServerShutdownNoDeadlock verifies that operations after shutdown
 // don't block.
 #[test]

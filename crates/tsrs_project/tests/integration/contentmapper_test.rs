@@ -10,7 +10,8 @@ use tsrs_contentmapper::{Definition, Manifest, Mapper, Spawner};
 use tsrs_contentmappertest as contentmappertest;
 use tsrs_core::Locale;
 use tsrs_core::context::{Context, with_locale};
-use tsrs_core::tspath::Path;
+use tsrs_core::tspath::{self, Path};
+use tsrs_diagnostics as diagnostics;
 use tsrs_ipc::{Closer, ReadWriteCloser};
 use tsrs_lsproto as lsproto;
 use tsrs_project::session::{ContentMapperContributions, Session, SessionOptions, new_session};
@@ -478,6 +479,151 @@ fn content_mapper_in_project_unchanged_content_mapped_file_is_reused_from_the_ca
         "expected the unchanged content-mapped file to be reused from the parse cache, not re-transformed"
     );
     session.close();
+}
+
+// contentmapper_test.go:298
+struct PackageMustBeInWorkspaceCase {
+    name: &'static str,
+    project_directory: &'static str,
+    workspace_roots: &'static [&'static str],
+    mapper_path: &'static str,
+    mapper_target: &'static str,
+    allowed: bool,
+}
+
+// contentmapper_test.go:298
+#[test]
+fn content_mapper_package_must_be_in_workspace() {
+    let tests = [
+        PackageMustBeInWorkspaceCase {
+            name: "trusted workspace",
+            project_directory: "/home/trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_path: "/home/trusted/node_modules/mapper/package.json",
+            mapper_target: "",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "loose file outside workspace",
+            project_directory: "/home/untrusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_path: "/home/untrusted/node_modules/mapper/package.json",
+            mapper_target: "",
+            allowed: false,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "no workspace",
+            project_directory: "/home/project",
+            workspace_roots: &[],
+            mapper_path: "/home/project/node_modules/mapper/package.json",
+            mapper_target: "",
+            allowed: false,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "second multi-root workspace",
+            project_directory: "/home/second",
+            workspace_roots: &["/home/first", "/home/second"],
+            mapper_path: "/home/second/node_modules/mapper/package.json",
+            mapper_target: "",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "trusted node_modules symlinked outside",
+            project_directory: "/home/trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_path: "/home/trusted/node_modules/mapper",
+            mapper_target: "/home/outside/mapper",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "untrusted node_modules symlinked inside",
+            project_directory: "/home/untrusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_path: "/home/untrusted/node_modules/mapper",
+            mapper_target: "/home/trusted/mapper",
+            allowed: false,
+        },
+    ];
+
+    for test in tests {
+        let name = test.name;
+        let config_path = format!("{}/tsconfig.json", test.project_directory);
+        let main_path = format!("{}/main.ts", test.project_directory);
+        let box_path = format!("{}/app.box", test.project_directory);
+        let package_json = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
+        let mut files = vec![
+            (
+                config_path,
+                r#"{
+					"compilerOptions": { "target": "es2020", "module": "esnext", "moduleResolution": "bundler" },
+					"contentMappers": [ { "package": "mapper", "extensions": [".box"] } ]
+				}"#
+                .to_string(),
+            ),
+            (
+                main_path.clone(),
+                "import { version } from \"./app.box\";\nexport { version };\n".to_string(),
+            ),
+            (box_path.clone(), "export const version = #{target};\n".to_string()),
+        ];
+        if test.mapper_target.is_empty() {
+            files.push((test.mapper_path.to_string(), package_json));
+        } else {
+            files.push((test.mapper_path.to_string(), format!("symlink:{}", test.mapper_target)));
+            files.push((format!("{}/package.json", test.mapper_target), package_json));
+        }
+        let files: Vec<(&str, &str)> =
+            files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+
+        let workspace_roots = test
+            .workspace_roots
+            .iter()
+            .map(|root| tspath::rooted_directory_path_from_absolute(root))
+            .collect();
+        let spawner = recording_spawner();
+        let (session, _) = new_mapper_session(
+            &files,
+            SessionOptions {
+                initial_workspace_roots: Some(workspace_roots),
+                ..session_options(test.project_directory, true)
+            },
+            Arc::clone(&spawner) as Arc<dyn Spawner>,
+        );
+
+        let main = uri(&format!("file://{main_path}"));
+        session.did_open_file(
+            &ctx(),
+            main.clone(),
+            1,
+            file(&files, &main_path).to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let language_service = session.get_language_service(&ctx(), &main).unwrap();
+
+        let configured_project = session.snapshot().get_default_project(&main);
+        assert!(configured_project.is_some(), "{name}");
+        let command_line = configured_project.unwrap().command_line.unwrap();
+        let expected_mapper_count = usize::from(test.allowed);
+        assert_eq!(command_line.content_mappers().len(), expected_mapper_count, "{name}");
+        if test.allowed {
+            let box_file = language_service.get_program().get_source_file(&box_path);
+            assert!(box_file.is_some(), "{name}");
+            let text = box_file.unwrap().text();
+            assert!(text.contains("export const version = 7;"), "{name}: {text:?}");
+            assert_eq!(spawner.spawns.load(Ordering::SeqCst), 1, "{name}");
+        } else {
+            assert!(language_service.get_program().get_source_file(&box_path).is_none(), "{name}");
+            assert_eq!(spawner.spawns.load(Ordering::SeqCst), 0, "{name}");
+            assert!(
+                command_line.get_config_file_parsing_diagnostics().iter().any(|diagnostic| {
+                    diagnostic.code()
+                        == diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED.code()
+                }),
+                "{name}"
+            );
+        }
+        session.close();
+    }
 }
 
 // contentmapper_test.go:297

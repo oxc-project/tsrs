@@ -73,3 +73,36 @@ JavaScript-map and 156 source-map passes; all twelve pass lists equal the base g
 with the gate's rule because the box had no accepted run linked yet). The workspace runs 1,531 tests (the three new
 ones included); the upstream and parity Node API suites pass 947 of 950 tests with 3 todo on both the Go server built
 from this commit and tsrs, and the SDK copy matches the commit.
+
+### 02. `28534d7609` — Make LSP server load content mappers only from node_modules inside workspace folders
+
+Upstream `28534d7609062699a68b1b66e2367f8d95dbf290` (#64837) stops the language server from loading a content mapper
+package that is not installed in a `node_modules` directory inside one of the workspace folders it was initialized
+with: such a mapper is dropped with the new error TS18124 ("The content mapper package '{0}' is outside the open
+workspace and will not be loaded."). The server takes its roots from the `file:` workspace folders, else the root URI,
+else an absolute root path, so a client that sends none loads no mappers; the check uses the package's logical path
+(before symlinks), so a workspace `node_modules` entry that links outside is allowed and an outside one that links
+inside is not. Config parsing gains a `ParseConfigHost` (file system plus `IsContentMapperPackageAllowed`); every
+other caller (the compiler and build hosts, `tsc`, watch, the API's config requests, the test harness) passes a
+default host that allows everything, leaving trust to `runExternalCode`, and so do API sessions, whose
+`InitialWorkspaceRoots` stay nil. The Go fourslash harness sends root URI `file:///` for its external-code tests.
+tsrs already had a `ParseConfigHost` trait (file system and current directory); it gains
+`is_content_mapper_package_allowed`, whose provided body is Go's default host. `tsrs_tsoptions`
+`resolve_content_mapper_manifest` asks the host after resolution, `tsrs_project` adds
+`SessionOptions::initial_workspace_roots` (`Option`, as Go distinguishes nil from empty) and the registry builder's
+check, `tsrs_lsp` adds `get_initial_workspace_roots` and passes its result, and the diagnostic is generated. One
+tsrs-only difference: a workspace folder or root URI that names a file URI without a file name adds no root, where Go
+panics (the server already treats such URIs as client errors).
+
+Go's new `TestParseConfigHostContentMapperAuthorization`, `TestContentMapperPackageMustBeInWorkspace` (all six cases,
+symlinks included) and `TestGetContentMapperWorkspaceRoots` are ported; with the check disabled, the project test
+fails on its first denied case. The Go message count test moves to 2,230. The one-line change to
+`server_contentmapper_test.go` (a root URI) has no counterpart: that test was never ported. The published pin is
+unchanged.
+
+Gate `c02-28534d760-r3` passes. Both conformance histories keep their passes and all twelve pass lists equal
+`c01-6b2907c54-r2`'s; the workspace runs 1,534 tests; Go fourslash passes 4,149 groups and skips 413, the same
+passing set as the base. An earlier run (`-r2`) lost the 57 `TestContentMapper*` fourslash groups because the
+fourslash runner extracted the Go harness and tests at the Cargo pin, whose harness does not yet send the
+`file:///` root URI this commit adds; the gate now extracts them at the ported commit, like the conformance stages
+(the first run, `c02-28534d760`, also failed the message count test fixed above).

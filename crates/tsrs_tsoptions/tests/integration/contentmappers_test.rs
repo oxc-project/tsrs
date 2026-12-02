@@ -1,5 +1,7 @@
 // tsoptions/contentmappers_test.go
 
+use std::sync::Mutex;
+
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::tspath::ComparePathsOptions;
 use tsrs_core::tspath::ExtensionRewrite;
@@ -11,7 +13,9 @@ use tsrs_tsoptions::contentmappers::{
 };
 use tsrs_tsoptions::parsedcommandline::{ParsedCommandLine, new_parsed_command_line};
 use tsrs_tsoptions::parsedoptions::ParsedOptions;
-use tsrs_tsoptions::tsoptionstest::new_vfs_parse_config_host;
+use tsrs_tsoptions::tsoptionstest::{VfsParseConfigHost, new_vfs_parse_config_host};
+use tsrs_tsoptions::{ParseConfigHost, get_parsed_command_line_of_config_file};
+use tsrs_vfs::FS;
 
 fn mapper(package: &str, extensions: &[&str]) -> Mapper {
     Mapper {
@@ -210,6 +214,90 @@ fn test_empty_output_extension_map_differs_from_missing_in_mapper_equality() {
     let mut manifest_empty = missing.clone();
     manifest_empty.manifest.default_output_extensions_present = true;
     assert_ne!(missing, manifest_empty);
+}
+
+// contentmappers_test.go:121
+struct ContentMapperTestParseConfigHost {
+    inner: &'static VfsParseConfigHost,
+    allowed: bool,
+    package_directory: Mutex<String>,
+}
+
+impl ParseConfigHost for ContentMapperTestParseConfigHost {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+
+    // contentmappers_test.go:127
+    fn is_content_mapper_package_allowed(&self, package_directory: &str) -> bool {
+        *self.package_directory.lock().unwrap() = package_directory.to_string();
+        self.allowed
+    }
+}
+
+// contentmappers_test.go:132
+#[test]
+fn test_parse_config_host_content_mapper_authorization() {
+    for allowed in [false, true] {
+        let name = if allowed { "allowed" } else { "denied" };
+        let host = ContentMapperTestParseConfigHost {
+            inner: new_vfs_parse_config_host(
+                &[
+                    (
+                        "/project/tsconfig.json",
+                        r#"{
+					"compilerOptions": { "noLib": true },
+					"contentMappers": [{ "package": "mapper", "extensions": [".vue"] }]
+				}"#,
+                    ),
+                    ("/project/index.ts", ""),
+                    (
+                        "/project/node_modules/mapper/package.json",
+                        r#"{
+					"name": "mapper",
+					"typescript": { "contentMapper": { "exec": ["run"] } }
+				}"#,
+                    ),
+                ],
+                "/",
+                true, /*useCaseSensitiveFileNames*/
+            ),
+            allowed,
+            package_directory: Mutex::new(String::new()),
+        };
+        let (command_line, errors) = get_parsed_command_line_of_config_file(
+            "/project/tsconfig.json",
+            Some(&CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
+            None,
+            &host,
+            None,
+        );
+        assert_eq!(errors.len(), 0, "{name}");
+        assert_eq!(
+            *host.package_directory.lock().unwrap(),
+            "/project/node_modules/mapper",
+            "{name}"
+        );
+        let command_line = command_line.unwrap();
+        if allowed {
+            assert_eq!(command_line.content_mappers().len(), 1);
+            assert_eq!(command_line.content_mapper_extensions(), [".vue"]);
+            assert_eq!(command_line.get_config_file_parsing_diagnostics().len(), 0);
+        } else {
+            assert_eq!(command_line.content_mappers().len(), 0);
+            assert_eq!(command_line.content_mapper_extensions().len(), 0);
+            let diagnostics_found = command_line.get_config_file_parsing_diagnostics();
+            assert_eq!(diagnostics_found.len(), 1);
+            assert_eq!(
+                diagnostics_found[0].code(),
+                diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED.code()
+            );
+        }
+    }
 }
 
 // contentmappers_test.go:68

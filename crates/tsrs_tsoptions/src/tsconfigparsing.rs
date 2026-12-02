@@ -1068,9 +1068,17 @@ pub fn parse_config_file_text_to_json(
     (config, errors)
 }
 
+// tsconfigparsing.go:640
 pub trait ParseConfigHost: Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn get_current_directory(&self) -> &str;
+
+    // The provided body is Go's `defaultParseConfigHost` (tsconfigparsing.go:658), which every host except the
+    // project system's config registry builder uses: it leaves external code authorization to the runExternalCode
+    // option.
+    fn is_content_mapper_package_allowed(&self, _package_directory: &str) -> bool {
+        true
+    }
 }
 
 // Adapts a parse host for the module resolver while one `extends` or content-mapper lookup runs; it lives on that

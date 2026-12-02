@@ -65,6 +65,9 @@ mkdir -p ~/.tsrs-tsdk && ln -sf "$PWD/target/debug/tsrs" ~/.tsrs-tsdk/tsgo
 Then set `js/ts.tsdk.path` in user settings to that directory's absolute path, such as `/Users/<you>/.tsrs-tsdk`.
 Run "TypeScript 7: Restart Server" (or reload the window); the output channel names the executable it started.
 Content mappers (`js/ts.contentMappers.enabled`) run in trusted workspaces, as they do for `tsrs -p` and `tsrs -b`.
+The language server loads a mapper package only from a `node_modules` directory inside a workspace folder it was
+started with (the `file:` workspace folders, else the root URI or root path); any other package is reported as
+TS18124 and not loaded.
 
 **Neovim** (0.11+, built-in client):
 

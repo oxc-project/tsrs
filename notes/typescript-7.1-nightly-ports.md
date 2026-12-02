@@ -133,3 +133,12 @@ at this commit. Gate `c03-5733ab05f` passes: both conformance histories keep the
 `c02-28534d760-r3`'s (none lost or gained), the workspace runs 1,534 tests, the SDK copy check matches the commit, and
 the upstream and parity Node API suites pass 947 of 950 tests with 3 todo on both the Go server built from this commit
 and tsrs.
+
+### 04. `538671d3cc` — Handle missing release tags correctly
+
+Upstream `538671d3cc2dc1fa292dbb00185d3cdbef9aa73b` (#64887) changes only the Azure publish pipeline
+(`tools/pipelines/typescript-publish.yml`): its release-tag lookup uses `git/matching-refs` and an exact ref match, so
+a missing tag no longer fails the publish step. tsrs has no corresponding pipeline; this is an evidence-only entry.
+The upstream `tsc/` tree (`715eca7addd2`) and `packages/typescript/` tree (`5bacbe1cb2d4`) are identical before and
+after the commit, so no compiler, SDK, fixture or generated input changes, and gate `c03-5733ab05f` applies
+unchanged. The published pin is unchanged.

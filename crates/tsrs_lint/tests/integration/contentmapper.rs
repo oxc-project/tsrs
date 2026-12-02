@@ -463,6 +463,39 @@ fn unbound_method_skips_a_reference_that_goes_into_a_call_that_the_mapper_wrote(
 }
 
 #[test]
+fn unbound_method_skips_a_binding_pattern_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!take show` becomes `const { show: __take0 } = __slots;`, with only `show` mapped verbatim, as the Vue mapper
+    // writes `<template #show>` in a parent component. `unbound-method` reported the slot name, but the user wrote no
+    // destructuring: the mapper wrote the `{` and the local name. A binding that the user wrote is still reported:
+    // a pattern inside code that the mapper wrote (`//!params { item, open }` becomes
+    // `const [{ item, open }] = __params;`, as the Vue mapper copies the slot props pattern of
+    // `<template #row="{ item, open }">`), and a local name after a `{` that the mapper wrote (`//!let ping` becomes
+    // `const {ping,} = __slots;`, as svelte2tsx writes `<Child let:ping>`).
+    let base = project_with_files(
+        "mapper-written-pattern",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const __slots: { show(): void; hide(): void; ping(): void };\ndeclare const __params: [{ item: string; open(): void }];\nconst { hide } = __slots;\n//!take show\n//!params { item, open }\n//!let ping\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["unbound-method"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp unbound-method \"hide\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"open\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"ping\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn two_copies_of_the_same_original_text_give_one_report() {
     if !has_node() {
         return;

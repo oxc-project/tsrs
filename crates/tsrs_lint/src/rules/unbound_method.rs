@@ -165,6 +165,26 @@ fn is_argument_of_mapper_written_call(access: P<Node>, context: &RuleContext<'_>
         && access.expression().is_some_and(is_mapper_written)
 }
 
+/// Whether a content mapper wrote both the local name of `element` and the `{` of its binding pattern `pattern`, so
+/// that the user wrote neither the destructuring nor the binding. The Vue mapper writes `<template #loading>` in a
+/// parent component as `const { loading: __VLS_7 } = __VLS_nonNull(__VLS_3.slots);` and maps only `loading`, so a slot
+/// that the child declares in method syntax (`defineSlots<{ loading?(): unknown }>()`) was reported at the slot name,
+/// although the user wrote no destructuring, and Vue calls a slot without `this`. A binding that the user wrote is
+/// still reported: the mapper copies the slot props pattern of `<template #row="{ item, open }">` verbatim, and
+/// svelte2tsx writes `<Child let:open>` as `const {open,} = $$_Child0.$$slot_def.default;` with the user's name `open`,
+/// which can hold a method that the child spreads into its slot (`<slot {...api} />`).
+fn is_mapper_written_binding(
+    pattern: P<Node>,
+    element: P<Node>,
+    context: &RuleContext<'_>,
+) -> bool {
+    context.segments.is_some()
+        && element.name().is_some_and(|name| {
+            context.is_mapper_written(trim_node_range(context.source_file, name))
+        })
+        && context.is_first_token_mapper_written(pattern)
+}
+
 fn is_not_imported(symbol: P<Symbol>, current_source_file: P<SourceFile>) -> bool {
     symbol.value_declaration().is_some_and(|declaration| {
         ast::get_source_file_of_node(declaration) != Some(current_source_file)
@@ -427,6 +447,7 @@ impl Rule for UnboundMethod {
                         binding_element.property_name().unwrap_or_else(|| property.name().unwrap());
                     if binding_element.dot_dot_dot_token().is_some()
                         || !ast::is_identifier(property_name)
+                        || is_mapper_written_binding(node, property, context)
                     {
                         continue;
                     }

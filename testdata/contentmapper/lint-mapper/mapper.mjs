@@ -24,6 +24,12 @@
 //   `void (NAME OPERATOR NAME);`, with both NAMEs mapped verbatim to NAME and OPERATOR in no mapping, as the Vue mapper
 //   writes a component that has a closing tag as one reference for each tag, joined by a `||` that the user did not
 //   write,
+// - for each line `//!outlet OBJECT.NAME`, the synthesized statement `__on(OBJECT.NAME);`, with `OBJECT.` mapped as one
+//   atom to `OBJECT.NAME`, NAME mapped verbatim, and `__on(` and `);` in no mapping, as the Vue mapper writes
+//   `<slot name="NAME" />` as `__VLS_asFunctionalSlot(__VLS_slots.NAME)` and maps `__VLS_slots.` to the attribute,
+// - for each line `//!pass EXPRESSION`, the synthesized statement `__on(EXPRESSION);`, with EXPRESSION mapped verbatim
+//   and `__on(` and `);` in no mapping, as svelte2tsx writes `<Child on:close={EXPRESSION} />` as
+//   `$$_Child0.$on("close", EXPRESSION);`,
 // - for each line `//!call NAME`, the synthesized statement `NAME();`, with `NAME()` mapped as one atom to NAME,
 // - for each line `//!ignored-call NAME`, the same statement and an Ignore directive over it, as a framework marks
 //   generated code without a verified mapping (the Vue mapper does this for the slots of a component).
@@ -134,6 +140,22 @@ function transform(params) {
     text += `${name} ${operator} `
     mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
     text += name + ');\n'
+  }
+  for (const match of main.matchAll(/^\/\/!outlet (\w+)\.(\w+)$/gm)) {
+    const [, object, name] = match
+    const accessStart = bytes(main.slice(0, match.index + '//!outlet '.length))
+    text += '__on('
+    mappings.push([bytes(text), bytes(`${object}.`), accessStart, bytes(`${object}.${name}`), 1])
+    text += `${object}.`
+    mappings.push([bytes(text), bytes(name), accessStart + bytes(`${object}.`), bytes(name), 0])
+    text += name + ');\n'
+  }
+  for (const match of main.matchAll(/^\/\/!pass (.+)$/gm)) {
+    const expression = match[1]
+    const expressionStart = bytes(main.slice(0, match.index + '//!pass '.length))
+    text += '__on('
+    mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
+    text += expression + ');\n'
   }
   // [originalStart, originalLength, virtualStart, virtualEnd, policy] with policy 0 = ignore
   const directives = []

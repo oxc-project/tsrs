@@ -144,6 +144,27 @@ fn is_safe_use(mut node: P<Node>) -> bool {
     false
 }
 
+/// Whether the method reference `access` is an argument of a call, and a content mapper wrote both the callee of that
+/// call and the object of `access`, so that the user wrote only the name. The verdict of the rule depends on where the
+/// reference goes, and here the mapper chose that place, not the user. The Vue mapper writes `<slot name="icon" />` as
+/// `__VLS_asFunctionalSlot(__VLS_slots.icon)` and maps `__VLS_slots.` as one atom to the attribute, so a slot declared
+/// in method syntax (`defineSlots<{ icon?(): unknown }>()`) was reported at the slot name, although the user wrote no
+/// reference, and Vue calls a slot without `this`. A reference that the user wrote is still reported: in
+/// `keep(box.close)`, the callee has a verbatim byte, and in `$$_Child0.$on("close", box.close)`, which svelte2tsx
+/// writes for `<Child on:close={box.close} />`, the object `box` has one.
+fn is_argument_of_mapper_written_call(access: P<Node>, context: &RuleContext<'_>) -> bool {
+    if context.segments.is_none() {
+        return false;
+    }
+    let Some(call) = access.parent().filter(|parent| parent.kind() == Kind::CallExpression) else {
+        return false;
+    };
+    let is_mapper_written =
+        |node: P<Node>| context.is_mapper_written(trim_node_range(context.source_file, node));
+    call.expression().is_some_and(|callee| callee != access && is_mapper_written(callee))
+        && access.expression().is_some_and(is_mapper_written)
+}
+
 fn is_not_imported(symbol: P<Symbol>, current_source_file: P<SourceFile>) -> bool {
     symbol.value_declaration().is_some_and(|declaration| {
         ast::get_source_file_of_node(declaration) != Some(current_source_file)
@@ -350,6 +371,7 @@ impl Rule for UnboundMethod {
         match node.kind() {
             Kind::PropertyAccessExpression => {
                 if is_safe_use(node)
+                    || is_argument_of_mapper_written_call(node, context)
                     || Self::is_natively_bound(
                         node.expression().unwrap(),
                         node.name().unwrap(),

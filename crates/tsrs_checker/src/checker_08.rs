@@ -2026,7 +2026,7 @@ impl Checker {
     fn get_exports_of_module_worker(
         &mut self,
         module_symbol: Option<P<Symbol>>,
-    ) -> (P<SymbolTable>, FxHashMap<String, P<Node>>) {
+    ) -> (P<SymbolTable>, FxHashMap<&'static str, P<Node>>) {
         enum VisitTable {
             FileExports(P<SymbolTable>),
             Cached(P<SymbolTable>),
@@ -2088,7 +2088,7 @@ impl Checker {
             min_hit_pos: usize,
             non_type_only_tables: Vec<P<SymbolTable>>,
             non_type_only_cached: Vec<P<Symbol>>,
-            type_only_export_star_map: Option<FxHashMap<String, P<Node>>>,
+            type_only_export_star_map: Option<FxHashMap<&'static str, P<Node>>>,
         }
 
         struct VisitOutcome {
@@ -2147,7 +2147,7 @@ impl Checker {
                 {
                     let m = st.type_only_export_star_map.get_or_insert_with(FxHashMap::default);
                     for i in 0..symbol_exports.len() {
-                        m.insert(symbol_exports.entry(i).0.to_string(), export_star);
+                        m.insert(symbol_exports.entry(i).0, export_star);
                     }
                 }
                 return Some(VisitOutcome {
@@ -2264,7 +2264,7 @@ impl Checker {
             {
                 let m = st.type_only_export_star_map.get_or_insert_with(FxHashMap::default);
                 for i in 0..symbols.len() {
-                    m.insert(symbols.entry(i).0.to_string(), export_star);
+                    m.insert(symbols.entry(i).0, export_star);
                 }
             }
             if c.export_star_cache_enabled

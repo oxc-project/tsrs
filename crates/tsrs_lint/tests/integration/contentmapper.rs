@@ -597,6 +597,51 @@ fn messages_show_the_text_that_the_user_wrote() {
 }
 
 #[test]
+fn messages_show_the_name_of_a_binding_that_the_mapper_wrote_with_value() {
+    if !has_node() {
+        return;
+    }
+    // `//!unref note` makes the mapper write `note.value` as one atom for `note`, as `@vue/content-mapper`
+    // 4.0.0-alpha.5 does. The declarations are in a `.d.ts` file, so that the mapper does not rewrite them. In
+    // `key('R&amp;D')`, the atom `&D')` does not start with its original text `&amp`, so the message keeps the linted
+    // text. The atom ends at `)`, so that all of it is in the reported range and the spelling check decides the
+    // message.
+    let base = project_with_files(
+        "message-text-value",
+        WITH_MAPPER,
+        &[
+            (
+                "src/v.d.ts",
+                "declare const note: { value: any };\ndeclare const list: { value: Record<string, number> };\ndeclare const kind: string;\ndeclare const offset: number;\ndeclare const anyValue: any;\ndeclare const record: Record<string, number>;\ndeclare function key(s: string): any;\n",
+            ),
+            (
+                "src/v.cmp",
+                "//!unref note\n//!unref list\nrecord[note.visibility];\nanyValue[kind as keyof typeof list];\nrecord[offset + note.visibility];\nrecord[key('R&amp;D')];\n",
+            ),
+        ],
+    );
+    let payload =
+        payload_for_rules(&base, &["src/v.cmp"], &["no-unsafe-member-access"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    let messages: Vec<_> = frames
+        .iter()
+        .map(|(_, value)| string(field(field(value, "message"), "description")))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Computed name [note.visibility] resolves to an `any` value.",
+            "Unsafe member access .visibility on an `any` value.",
+            "Unsafe member access [kind as keyof typeof list] on an `any` value.",
+            "Computed name [offset + note.visibility] resolves to an `any` value.",
+            "Unsafe member access .visibility on an `any` value.",
+            "Computed name [key('R&D')] resolves to an `any` value.",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;

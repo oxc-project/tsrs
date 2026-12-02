@@ -1314,48 +1314,130 @@ pub fn is_original_text(segments: &[Segment], range: Range) -> bool {
     false
 }
 
-/// The original range that the verbatim text in the virtual `range` copies, if that text is all of the user's text there.
+/// The original range of the user's text in the virtual `range`, if that text is one piece of the original text.
 ///
-/// The verbatim parts of the range, in order, must be copies of one original range without a gap. Text in the range
-/// that is not verbatim is left out, such as the `__VLS_ctx.` that the Vue mapper writes in front of a name in a
-/// template and maps to the name, so the result for `__VLS_ctx.k` is the `k` that the user wrote. `None` if the range
-/// has no verbatim text, if its verbatim parts are not one piece of the original text, or if an atom or an alias in the
-/// range maps to original text after that piece: then the user's text goes on in text that the mapper rewrote, such as
-/// `nickName` that the mapper wrote for `nick-name` in `user.nickName`, and `user.` is not all of it. An atom whose
-/// original text starts before the end of the piece does not count. The Vue mapper writes wrappers, such as
-/// `__VLS_unwrap(` and the `.` of an added `.value`, as atoms that map to the attribute name or the tag name in front
-/// of the expression, or to the whole directive or expression. Each of these starts at or before the expression.
+/// For `note.value.visibility`, which `@vue/content-mapper` 4.0.0-alpha.5 writes for `note.visibility` with
+/// `note.value` as one atom for `note`, the result is the range of `note.visibility`. For `__VLS_ctx.k`, it is `k`.
+///
+/// The piece starts as the original text that the verbatim parts of the range copy. Empty segments do not count. An
+/// atom or alias with virtual text and original text joins the piece if `starts_with_original` is true for it, and if,
+/// in both texts:
+///
+/// - it fills a gap between two verbatim parts, alone or with the atoms next to it, or
+/// - all of its virtual text is in the range, and it is next to the piece.
+///
+/// `None` if the range has no verbatim text, or if:
+///
+/// - the verbatim parts and the atoms that fill the gaps between them are not one piece of the original text,
+/// - an atom or alias that would join fails `starts_with_original`, so the user's text there is not known, or
+/// - another atom or alias maps to original text that starts after the start of the piece and ends after its end, so
+///   the user's text goes on in text that the mapper rewrote.
 ///
 /// Rules ask this through `RuleContext::message_text`. Public for the integration tests.
-pub fn verbatim_original_range(segments: &[Segment], range: Range) -> Option<Range> {
+pub fn verbatim_original_range(
+    segments: &[Segment],
+    range: Range,
+    starts_with_original: impl Fn(&Segment) -> bool,
+) -> Option<Range> {
     if range.end <= range.pos {
         return None;
     }
     // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
-    let overlapping = segments[segments.partition_point(|s| s.virtual_end <= range.pos)..]
-        .iter()
-        .take_while(|s| s.virtual_start < range.end)
-        .filter(|s| s.virtual_end > s.virtual_start);
-    let mut original: Option<Range> = None;
-    for segment in overlapping.clone() {
-        if segment.kind != SegmentKind::VERBATIM {
+    let overlapping = &segments[segments.partition_point(|s| s.virtual_end <= range.pos)
+        ..segments.partition_point(|s| s.virtual_start < range.end)];
+    // An empty atom or alias, such as a navigation anchor, does not count.
+    let is_atom = |s: &Segment| {
+        s.kind != SegmentKind::VERBATIM
+            && s.virtual_end > s.virtual_start
+            && s.original_end > s.original_start
+    };
+    // The piece in the virtual text and in the original text.
+    let mut piece: Option<(Range, Range)> = None;
+    // The index in `overlapping` after the last verbatim part of the piece.
+    let mut after_piece = 0;
+    for (index, segment) in overlapping.iter().enumerate() {
+        if segment.kind != SegmentKind::VERBATIM || segment.virtual_end == segment.virtual_start {
             continue;
         }
-        let pos =
-            segment.original_start + (segment.virtual_start.max(range.pos) - segment.virtual_start);
-        let end =
-            segment.original_start + (segment.virtual_end.min(range.end) - segment.virtual_start);
-        match &mut original {
-            None => original = Some(Range { pos, end }),
-            Some(original) if original.end == pos => original.end = end,
-            Some(_) => return None,
+        let virtual_pos = segment.virtual_start.max(range.pos);
+        let virtual_end = segment.virtual_end.min(range.end);
+        let pos = segment.original_start + (virtual_pos - segment.virtual_start);
+        let end = segment.original_start + (virtual_end - segment.virtual_start);
+        match &mut piece {
+            None => {
+                piece = Some((Range { pos: virtual_pos, end: virtual_end }, Range { pos, end }));
+            }
+            Some((in_virtual, original)) => {
+                if original.end != pos {
+                    // The atoms between the piece and this part must fill the gap in both texts.
+                    let mut at = (in_virtual.end, original.end);
+                    for atom in overlapping[after_piece..index]
+                        .iter()
+                        .filter(|s| s.virtual_end > s.virtual_start)
+                    {
+                        if !is_atom(atom)
+                            || (atom.virtual_start, atom.original_start) != at
+                            || !starts_with_original(atom)
+                        {
+                            return None;
+                        }
+                        at = (atom.virtual_end, atom.original_end);
+                    }
+                    if at != (virtual_pos, pos) {
+                        return None;
+                    }
+                }
+                in_virtual.end = virtual_end;
+                original.end = end;
+            }
+        }
+        after_piece = index + 1;
+    }
+    let (mut in_virtual, mut original) = piece?;
+    let atoms = || overlapping.iter().filter(|s| is_atom(s));
+    // The nearest atom first, so that two atoms in a row can both join.
+    for segment in atoms().rev() {
+        if segment.virtual_end == in_virtual.pos
+            && segment.original_end == original.pos
+            && contains(range, segment)
+        {
+            if !starts_with_original(segment) {
+                return None;
+            }
+            in_virtual.pos = segment.virtual_start;
+            original.pos = segment.original_start;
         }
     }
-    let original = original?;
-    overlapping
-        .filter(|s| s.kind != SegmentKind::VERBATIM && s.original_end > s.original_start)
-        .all(|s| s.original_start < original.end)
+    for segment in atoms() {
+        if segment.virtual_start == in_virtual.end
+            && segment.original_start == original.end
+            && contains(range, segment)
+        {
+            if !starts_with_original(segment) {
+                return None;
+            }
+            in_virtual.end = segment.virtual_end;
+            original.end = segment.original_end;
+        }
+    }
+    // If another atom maps to original text that starts after the start of the piece and ends after its end, the
+    // user's text goes on in text that the mapper rewrote. Wrappers, such as `__VLS_unwrap(`, map to text in front of
+    // the piece, around it, or in it, so they pass.
+    atoms()
+        .all(|s| s.original_start <= original.pos || s.original_end <= original.end)
         .then_some(original)
+}
+
+/// Whether the virtual text of `segment` in `text` starts with its original text in `original_text`.
+///
+/// It is true for the `note.value` that `@vue/content-mapper` 4.0.0-alpha.5 writes for `note`. It is false if a range
+/// of the segment is out of bounds or splits a character. `RuleContext::message_text` gives this to
+/// `verbatim_original_range`. Public for the integration tests.
+pub fn starts_with_original_text(segment: &Segment, text: &str, original_text: &str) -> bool {
+    let in_virtual = text.get(segment.virtual_start as usize..segment.virtual_end as usize);
+    let original =
+        original_text.get(segment.original_start as usize..segment.original_end as usize);
+    in_virtual.zip(original).is_some_and(|(in_virtual, original)| in_virtual.starts_with(original))
 }
 
 /// Whether all of the virtual range of `segment` is in `range`.

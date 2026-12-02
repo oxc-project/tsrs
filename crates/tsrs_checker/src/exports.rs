@@ -505,7 +505,6 @@ impl Checker {
         let mut sibling_symbols = Vec::new();
         if let Some(parent) = symbol.parent() {
             sibling_symbols = self.get_members_of_symbol(parent).map_or_default(|m| m.values());
-            self.sort_symbols(&mut sibling_symbols);
         }
         self.get_index_infos_of_index_symbol(symbol, &sibling_symbols)
     }

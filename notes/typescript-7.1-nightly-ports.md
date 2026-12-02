@@ -383,3 +383,50 @@ the 9 being content-mapper groups (all 55 content-mapper groups fail on this Mac
 this change); warnings-denied Clippy on `tsrs_ls` and `tsrs_project` and the source lint are clean. The gate should
 show no conformance pass-list change (no fixture or baseline changes upstream), one more workspace test, and an
 unchanged Fourslash pass list. Gate: `c14-4163ca172`; results in the batch 1 gate table at the end of this file.
+
+### 15. `34285337bd` — Optimized insertion-ordered symbol tables
+
+Upstream `34285337bd4cdb9df4d382400381b8105ee455b2` (#64979) makes every iteration over a symbol table deterministic:
+Go's `SymbolTable` changes from a `map[string]*Symbol` (random iteration order) to a `*SymbolMap` that iterates in
+insertion order, like Strada's `Map`. It keeps the entries in one slice, searches up to 16 entries linearly and indexes
+larger tables by hash, stores no key, and stores a key that differs from its symbol's name through a proxy symbol
+with the new flag `SymbolFlagsNameProxy` (`1 << 30`, sharing `GlobalLookup`'s bit; the SDK's `SymbolFlags` enum gains
+`NameProxy`). `Set` of an existing key keeps its position, `Delete` shifts the later entries, and a table must not
+change while it is iterated. The call sites move to `Get`/`Set`/`Lookup`/`Len`/`All`/`Values`/`Clone`;
+`getNamedMembers` now collects the members in table order and moves the container's own members to the front before
+sorting both parts, `GetIndexInfosOfIndexSymbol` stops sorting the sibling symbols, and `reportNonExportedMember`
+loops over the exports instead of `findInMap`. Seventeen new compiler fixtures (`noFlaky*Order`,
+`exportStarSkipsNamedDefaultExport`, `namespaceMembersResolutionOrderExportStar`,
+`declarationEmitExternalModuleContainerIndexDeclarationOrder`) and three `--generateTrace` tsc scenarios pin
+diagnostics, declaration emit, types and type ids that used to vary from run to run.
+
+tsrs's `SymbolTable` (crates/tsrs_ast symbol.rs) has been insertion-ordered with the same representation for a while
+(entries in insertion order, linear search up to `SYMBOL_TABLE_LINEAR_MAX` = 16, a hash index past it, no stored key,
+a name proxy for a renamed key, `set` keeping the position, `delete` shifting), and every converted call site already
+iterated it in insertion order. Its iteration takes a snapshot, which differs from Go only for a table changed while it
+is iterated, which Go now forbids. So the representation is unchanged; tsrs follows the observable and call-site
+changes: `symbolflags.rs` is regenerated with `NameProxy` and name proxies now carry it (`Symbol::new_name_proxy`;
+the table still recognizes a proxy by its entry bit), `get_named_members` (checker_11.rs) is restructured as Go's,
+`get_index_infos_of_index_symbol_exported` (exports.rs, used by hover) no longer sorts the siblings, and a stale
+"random order" comment in `report_non_exported_member` is gone. `npm/tsrs` is synced to the commit (the two
+`symbolFlags` enum files); no patch changed. The three single-threaded fixtures (`namespaceMembersResolutionOrderExportStar`,
+`noFlakyDiagnosticsNamespaceMembersResolutionOrder` and its `ReexportedTypes` variant, all `@singleThreaded`) exposed
+an older difference: Go's single-threaded work group runs queued tasks last first (`singleThreadedWorkGroup.pop`), so
+a single-threaded `Program.Emit` transforms the files in reverse program order, which decides which module's
+circular `module.exports` type the emit resolver resolves first; tsrs emitted in program order, so the post-emit program
+typed the cycle differently and lost a TS2339. `emit_each_file_with_map_data` (program_emit.rs) now emits in reverse
+order when single-threaded (both the checker-pool and the external-pool paths), keeping results in file order as Go's
+emitter list does; the parallel path is unchanged. (Single-threaded `get_declaration_diagnostics` still visits the
+files in program order where Go's work group goes last first; no fixture depends on it.) The published pin is unchanged.
+
+Locally the 17 new fixtures pass every baseline kind they have (errors, `.types`, `.symbols`, `.js`) in Go history
+and fast mode; before the emit order change the three single-threaded ones failed their error, `.types`, `.symbols`
+and `.js` baselines in both modes. The full compiler and conformance suites with all baselines pass with no failures
+in both modes (13,729 passes each, after rerunning four timeouts of a loaded laptop with a longer limit); all 88
+regressions, the `tsrs_ast`, `tsrs_checker`, `tsrs_compiler`, `tsrs_incremental` and `tsrs_execute` integration tests,
+the full Go Fourslash suite at this commit (4,157 pass, 409 skip, as at entry 14), `sync-upstream.mjs --check`, the
+source lint and warnings-denied Clippy on `tsrs_ast`, `tsrs_checker` and `tsrs_compiler` pass. The three new
+`--generateTrace` scenarios were not run locally: tsrs does not port tracing, so they fail like the existing
+`generateTrace` scenarios. The gate should show each history's error, `.types`, `.symbols` and `.js` lists gain the 17
+new fixtures and lose nothing, tsctests at 553 scenarios with the 3 new ones failing (pass list unchanged), unchanged
+Fourslash pass list, and a passing Node API stage. Gate: `c15-34285337b`; results in the batch 1 gate table at the end of this file.

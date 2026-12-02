@@ -3575,7 +3575,6 @@ impl Checker {
                     );
                 }
             } else {
-                // Go's findInMap over the exports map (iteration order is unspecified in Go).
                 let mut exported_symbol: Option<P<Symbol>> = None;
                 if let Some(exports) = exports
                     && let Some(symbol) = exports.entries().into_iter().find_map(|(_, symbol)| {

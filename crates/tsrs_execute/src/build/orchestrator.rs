@@ -1,8 +1,8 @@
 // Port of execute/build/orchestrator.go, including watch mode (`tsc -b --watch`: `Watch` / `DoCycle`).
 //
-// Like Go, the build tasks run on `--builders` threads (default 4, 1 with --singleThreaded; `rangeTasks`) that take
-// projects from ScheduleOrder() by an atomic index and block on their upstream tasks' `done` signals, while the
-// calling thread
+// Like Go, the build tasks run on `--builders` threads (default 4, 1 with --singleThreaded; `rangeTasks`; tsrs-only:
+// `--fast` picks the default from the machine) that take projects from ScheduleOrder() by an atomic index and block
+// on their upstream tasks' `done` signals, while the calling thread
 // (Go: a reporter goroutine) waits on each task's `built` signal in Order() and prints its buffered output. The
 // signals are Mutex + Condvar stand-ins for Go's closed channels (buildtask.rs closeSignal). Each task's state is
 // Mutex/atomic; the shared host caches are Mutex-guarded.
@@ -29,6 +29,13 @@ use crate::tsc::{
     create_diagnostic_reporter_with_writer, create_report_error_summary,
 };
 use crate::watchmanager::{self, DirWatchSet, WatchManager};
+
+// tsrs-only (`CheckerBudget`): the checker threads per core that the projects of a `-b --fast` build may have at once.
+// Small projects never reach it: the default builders times a small project's checkers is the core count. With 24
+// projects of 250 files (7 checkers each) on 8 cores it builds 2 at a time instead of 8: 3% more wall time than without
+// it, and 30% less peak memory than Go's 4 x 4 instead of 53% more. On 16 cores, -13% wall time for +4% peak memory
+// against Go's 4 x 4, instead of -17% for +48% (notes/perf-build-fast-defaults.md).
+const FAST_BUILD_CHECKERS_PER_CORE: i64 = 2;
 
 pub struct Options {
     pub sys: &'static dyn System,
@@ -136,6 +143,47 @@ pub struct Orchestrator {
     wanted_watch_dirs: Mutex<FxHashSet<Path>>,
     // tsrs-only (`cached_realpath`): the real paths of the build info's files, kept across cycles.
     realpaths: Mutex<FxHashMap<String, String>>,
+    // tsrs-only (`reserve_checkers`): decided at the first build, after the API has set `api_mode`.
+    checker_budget: OnceLock<Option<CheckerBudget>>,
+}
+
+/// tsrs-only: how many checker threads the projects being built may have at once, under `-b --fast` with neither
+/// `--builders` nor `--checkers`. A builder reserves its project's checkers before compiling it and returns them when
+/// the project is done. Small projects never wait: the default builders times a small project's checkers is the core
+/// count. A graph of large projects, each of which gets the checkers a single program would
+/// (checkerpool.rs `fast_build_checkers`), builds fewer of them at once instead of putting a machine-sized pool on every
+/// builder. The budget only decides when a project starts; its checker count, and so its output, comes from its size.
+struct CheckerBudget {
+    parallelism: i64,
+    free: Mutex<usize>,
+    returned: std::sync::Condvar,
+    capacity: usize,
+}
+
+/// Checkers reserved from a `CheckerBudget`, returned on drop (also when the build unwinds).
+pub(crate) struct CheckerReservation<'a> {
+    budget: &'a CheckerBudget,
+    checkers: usize,
+}
+
+impl CheckerBudget {
+    fn reserve(&self, checkers: usize) -> CheckerReservation<'_> {
+        let checkers = checkers.clamp(1, self.capacity);
+        let mut free = self.free.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *free < checkers {
+            free = self.returned.wait(free).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *free -= checkers;
+        CheckerReservation { budget: self, checkers }
+    }
+}
+
+impl Drop for CheckerReservation<'_> {
+    fn drop(&mut self) {
+        *self.budget.free.lock().unwrap_or_else(std::sync::PoisonError::into_inner) +=
+            self.checkers;
+        self.budget.returned.notify_all();
+    }
 }
 
 impl Orchestrator {
@@ -737,8 +785,21 @@ impl Orchestrator {
         build_result
     }
 
-    /// How many projects build at once (`rangeTasks`): `--builders`, default 4, one with `--singleThreaded`.
-    pub(crate) fn builder_count(&self) -> usize {
+    /// tsrs-only: whether this build sizes its builders, each project's checkers and the `CheckerBudget` from the
+    /// machine: `--fast` without `--builders`, `--checkers` or `--singleThreaded`, outside the API. Giving either count
+    /// turns all three off, so the other keeps Go's 4 and no budget applies.
+    pub(crate) fn fast_build_sizing(&self) -> bool {
+        let options = &self.opts.command;
+        tsrs_core::fast::enabled()
+            && !self.api_mode.load(Ordering::SeqCst)
+            && !options.compiler_options.single_threaded.is_true()
+            && options.compiler_options.checkers.is_none()
+            && options.build_options.builders.is_none()
+    }
+
+    /// How many projects build at once (`rangeTasks`): `--builders`, default 4 (`fast_build_sizing`: from the
+    /// machine, `checkerpool::fast_build_builders`), one with `--singleThreaded`.
+    pub fn builder_count(&self) -> usize {
         if self.api_mode.load(Ordering::SeqCst) {
             // API builds: one task region is entered at a time. Concurrent tasks could each wait to enter the
             // other's region (`arena::enter_owner` for lazily filled data of a shared source file), so the API
@@ -746,9 +807,45 @@ impl Orchestrator {
             1
         } else if self.opts.command.compiler_options.single_threaded.is_true() {
             1
+        } else if let Some(builders) = self.opts.command.build_options.builders {
+            builders as usize
+        } else if self.fast_build_sizing() {
+            let parallelism =
+                std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+            tsrs_compiler::checkerpool::fast_build_builders(parallelism as i64) as usize
         } else {
-            self.opts.command.build_options.builders.map_or(4, |builders| builders as usize)
+            4
         }
+    }
+
+    /// tsrs-only (`CheckerBudget`): waits until the checkers `project` will get fit in the build's budget, if it has one,
+    /// and reserves them. `root_files` stands in for its type-checked files, which are known only once its program is.
+    pub(crate) fn reserve_checkers(
+        &self,
+        project: &tsrs_core::CompilerOptions,
+        root_files: usize,
+    ) -> Option<CheckerReservation<'_>> {
+        let budget = self
+            .checker_budget
+            .get_or_init(|| {
+                self.fast_build_sizing().then(|| {
+                    let parallelism = std::thread::available_parallelism()
+                        .map_or(1, std::num::NonZero::get)
+                        as i64;
+                    let capacity = (FAST_BUILD_CHECKERS_PER_CORE * parallelism) as usize;
+                    CheckerBudget {
+                        parallelism,
+                        free: Mutex::new(capacity),
+                        returned: std::sync::Condvar::new(),
+                        capacity,
+                    }
+                })
+            })
+            .as_ref()?;
+        let checkers = project.checkers.unwrap_or_else(|| {
+            tsrs_compiler::checkerpool::fast_build_checkers(budget.parallelism, root_files as i64)
+        });
+        Some(budget.reserve(checkers.max(1) as usize))
     }
 
     // orchestrator.go:925
@@ -1704,7 +1801,7 @@ pub unsafe fn free_api_orchestrator(o: &'static Orchestrator) {
 
 // orchestrator.go:921
 pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
-    // Several projects build at once; each project's pool keeps Go's checker count.
+    // Several projects build at once: no pool sizes itself for the whole machine (the build task sizes each project's).
     tsrs_compiler::use_go_default_checker_count();
     let sys = opts.sys;
     let compare_paths_options = ComparePathsOptions {
@@ -1745,6 +1842,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         schedule_order: Mutex::new(Vec::new()),
         wanted_watch_dirs: Mutex::new(FxHashSet::default()),
         realpaths: Mutex::new(FxHashMap::default()),
+        checker_budget: OnceLock::new(),
         regions: Mutex::new(Vec::new()),
         api_mode: AtomicBool::new(false),
         api_clean_exists: Mutex::new(FxHashMap::default()),

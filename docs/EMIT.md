@@ -190,6 +190,11 @@ transformed file is then printed and written on the rayon worker pool, at most 4
 ### Build concurrency
 
 `--builders N` sets the builder count: four by default, one under `--singleThreaded`, with a minimum of one.
+With `--fast` the default comes from the machine and each project's checker count from the cores and its size
+(`fast_build_builders`, `fast_build_checkers` in `crates/tsrs_compiler/src/checkerpool.rs`); a builder then waits
+to start a project until the checkers estimated for the projects being built fit in twice the core count
+([measurements](../notes/perf-build-fast-defaults.md)). An explicit `--builders` or `--checkers` turns this sizing off:
+the other count stays at four and no project waits.
 Builders take projects from Go's `Order()`, wait for upstream tasks and buffer their output. The reporter
 prints those buffers in the same order. Completion signals use a mutex and condition variable; task state,
 host caches and reporter types preserve the cross-thread ownership contract. A panicking builder releases

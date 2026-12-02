@@ -15,7 +15,8 @@ unsupported commands and API behavior are listed below.
 
 The computed compiler defaults follow `core/compileroptions.go`: target, module kind and resolution, strictness,
 JavaScript checking, class fields and declaration emit. CLI builds default to four builders, or one with
-`--singleThreaded`. Library selection follows the target. Ordinary language-server formatting defaults remain
+`--singleThreaded`; `--fast` picks the builder count from the machine (table below). Library selection follows
+the target. Ordinary language-server formatting defaults remain
 four spaces and `"\n"`; the limits below apply to explicit client settings.
 
 TypeScript's checker caches make some diagnostics depend on checker count and file order. Default mode
@@ -32,7 +33,8 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 
 | setting | tsgo | tsrs |
 | --- | --- | --- |
-| Checker count without `--checkers` | 4 | 4. `--fast` uses every core up to 16, then the greater of 16 and half the cores, capped at 32 and one checker per 32 checked files (floor 4). `--build` keeps 4 per project in either mode. Both compilers finally clamp to 1–256 and the file count |
+| Checker count without `--checkers` | 4 | 4. `--fast` uses every core up to 16, then the greater of 16 and half the cores, capped at 32 and one checker per 32 checked files (floor 4). `--build --fast` gives each project one checker per 32 checked files, at least one per 8 cores (1–4) and at most the count above, and starts a project only when the checkers estimated for the projects being built stay within twice the core count; `--build` without `--fast`, or with `--builders`, keeps 4 per project. Both compilers finally clamp to 1–256 and the file count |
+| Builder count without `--builders` (`--build`) | 4 | 4. `--fast` uses the greater of the core count up to 8 and a quarter of the cores, from 4 to 16 (8 on 8–35 cores); with `--checkers` it keeps 4. `--singleThreaded` uses 1 in both compilers |
 | How files are split across checkers | FENNEL association | The same by default. `--fast` uses directory-subtree groups with work stealing, file splitting and module affinity when eligible. Explicit `--checkerAssignment` / `TSRS_CHECKER_ASSIGNMENT` overrides the preset and disables stealing |
 | Checker history | tsgo's: which file reports some diagnostics depends on check order | The same by default. `--fast` enables canonical history and tsrs-only checker caches (inference-walk, union-front and indexed-access). `go` assignment restores tsgo's history ([details](../notes/fix-history-dependent-diagnostics.md)) |
 | Lazy checker members | Eager member instantiation | Eager by default. `--fast` or `--lazyMembers` enables lazy members; `--noLazyMembers` / `TSRS_LAZY_MEMBERS=0` overrides the preset. Reduced instantiation can change diagnostics near a depth limit ([known exceptions](../notes/open-history-dependence.md)) |

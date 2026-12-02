@@ -400,6 +400,11 @@ impl BuildTask {
                     self.set_exit_status(ExitStatus::DiagnosticsPresentOutputsSkipped);
                 }
             } else {
+                let resolved = self.resolved();
+                let _checkers = orchestrator.reserve_checkers(
+                    &resolved.compiler_options().unwrap(),
+                    resolved.file_names().len(),
+                );
                 self.compile_and_emit(orchestrator, path);
                 self.update_downstream(orchestrator, path);
             }
@@ -814,6 +819,8 @@ impl BuildTask {
             if orchestrator.builder_count() > 1 {
                 program_options.min_parallel_round_files = SHARED_POOL_MIN_PARALLEL_ROUND;
             }
+            // With --fast, each project's checkers are sized for a machine that several projects share.
+            program_options.build_checkers = orchestrator.fast_build_sizing();
             new_program(program_options)
         });
         self.built_program.store(true, Ordering::SeqCst);

@@ -40,7 +40,8 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 
 | Setting | Default | Fast preset |
 | --- | --- | --- |
-| Checker count | 4, capped by file count | Adapts to CPU and project size, up to 32; `--build` keeps 4 per project |
+| Checker count | 4, capped by file count | Adapts to CPU and project size, up to 32; `--build` gives each project one checker per 32 checked files, at least one per 8 cores (1–4) |
+| `--build` builders | 4 | The core count up to 8 or a quarter of the cores, whichever is greater, from 4 to 16 |
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
 | Additional checker caches | Union-front, indexed-access and inference-walk caches off | Those three caches on |

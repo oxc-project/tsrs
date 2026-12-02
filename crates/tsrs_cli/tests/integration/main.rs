@@ -9,6 +9,7 @@ mod api_test;
 mod async_generator_missing_yield_type;
 mod base_type_cycle_entry;
 mod broken_pipe;
+mod build_checker_defaults;
 mod build_free_programs;
 mod build_info_caret_directory;
 mod build_mem_split;

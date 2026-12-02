@@ -337,3 +337,25 @@ they have (errors, types, symbols, JS/declarations, source maps) in both Go hist
 integration tests pass; 166 of the 167 Go fourslash signature help and call hierarchy groups pass (the
 other is skipped by the harness); warnings-denied Clippy on `tsrs_printer` is clean. The gate should show no
 pass-list change in either history. Gate: `c12-1f82f368b`; results in the batch 1 gate table at the end of this file.
+
+### 13. `ab8f714008` — Report implicit any errors in function type binding patterns during checking
+
+Upstream `ab8f7140088efc49f8bea22f00f43ae87b885b20` (#64856) makes checking report TS7031 ("Binding element 'x'
+implicitly has an 'any' type") for a renamed binding element in a function type's parameter (`({ a: boolean }) =>
+void`), where `checkVariableLikeDeclaration` records the TS2842 renaming and returns early. Before, that early return
+skipped resolving the element's type, so whether TS7031 appeared depended on whether something else (declaration
+emit, a type argument check, an editor query) asked for it later; now the early return first calls
+`getTypeOfSymbol(getSymbolOfDeclaration(node))`, as the end of the function does for every other declaration. tsrs
+follows in checker_03.rs `check_variable_like_declaration` (the same call before the same `return`). No deviation from
+Go. The published pin is unchanged.
+
+Locally the two new upstream fixtures (`noFlakyDiagnosticsBindingPatternInFunctionType1`, a class extending a base
+with a function type argument, and `noFlakyDiagnosticsBindingPatternInFunctionType2`, the JSDoc `@extends` form in a
+checked JS file; both with `@declaration`) and the three `parametersSyntaxErrorNoCrash` fixtures whose error baselines
+gain TS7031 pass every baseline kind they have in Go history and fast mode; without the change all five fail their
+error baselines in both modes. The 515 compiler and conformance cases whose names match binding pattern, binding
+element, destructuring, implicit any or function type pass every baseline kind they have in both modes; all 88
+regressions, `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should show
+each history's error, `.types`, `.symbols` and `.js` lists gain exactly the two new fixtures and lose nothing (the
+`parametersSyntaxErrorNoCrash` cases keep passing against their updated baselines). Gate: `c13-ab8f71400`; results in
+the batch 1 gate table at the end of this file.

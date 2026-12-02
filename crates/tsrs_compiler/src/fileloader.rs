@@ -234,6 +234,7 @@ pub(crate) fn process_all_program_files(
         project_name: opts.project_name.clone(),
         extra_extensions: content_mapper_extensions.clone(),
         package_json_cache: None,
+        shared_module_resolution_cache: None,
     };
     let resolver: Box<dyn Resolver> = match &opts.create_module_resolver {
         Some(create) => create(resolver_options),

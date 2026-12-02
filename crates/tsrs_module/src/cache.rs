@@ -1,4 +1,5 @@
 use std::ops::Deref;
+use std::sync::OnceLock;
 
 use hashbrown::{Equivalent, HashMap};
 use rustc_hash::FxBuildHasher;
@@ -9,7 +10,7 @@ use tsrs_core::{CompilerOptions, P, ResolutionMode};
 use crate::packagejson::{self, InfoCache, InfoCacheEntry};
 use crate::resolver::{DefaultResolver, ParsedPatterns, ResolverOptions, try_parse_patterns};
 use crate::types::{
-    ModeAwareCacheKey, ResolutionHost, ResolvedModule, ResolvedProjectReference,
+    ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule, ResolvedProjectReference,
     ResolvedTypeReferenceDirective,
 };
 
@@ -121,6 +122,121 @@ impl ModuleResolutionCache {
     pub(crate) fn set(&self, key: ModuleResolutionCacheKey, value: P<ResolvedModule>) {
         self.cache.load_or_store(key, value);
     }
+}
+
+/// Module resolutions shared by the programs of one request whose resolution inputs match.
+///
+/// Programs match when their `module_resolution_inputs_key`s do, as in a lint request over many tsconfigs. A
+/// program's own cache lives in its loader regions and goes with it; entries here are copied into a region of this
+/// cache's own, so they outlive the program that resolved them and are freed with the cache.
+#[derive(Default)]
+pub struct SharedModuleResolutionCache {
+    cache: ModuleResolutionCache,
+    entries_region: OnceLock<tsrs_core::arena::Region>,
+}
+
+impl SharedModuleResolutionCache {
+    pub fn size(&self) -> usize {
+        self.cache.size()
+    }
+
+    pub(crate) fn get_parts(
+        &self,
+        containing_directory: &str,
+        module_name: &str,
+        resolution_mode: ResolutionMode,
+        redirect_config_name: &str,
+    ) -> Option<P<ResolvedModule>> {
+        self.cache.get_parts(
+            containing_directory,
+            module_name,
+            resolution_mode,
+            redirect_config_name,
+        )
+    }
+
+    /// Stores a copy of `resolved` in this cache's region. A resolution with diagnostics is not shared: its
+    /// diagnostics point into the resolving program's regions.
+    pub(crate) fn store(&self, key: ModuleResolutionCacheKey, resolved: &ResolvedModule) {
+        if !resolved.resolution_diagnostics.is_empty() {
+            return;
+        }
+        let region = self
+            .entries_region
+            .get_or_init(|| tsrs_core::arena::Region::new_in_large_slabs(16 << 10));
+        // Entered only to copy the entry, never while resolving or reading files.
+        let _scope = region.enter();
+        let copy = |s: &'static str| if s.is_empty() { "" } else { tsrs_core::alloc_str(s) };
+        let entry = P::new(ResolvedModule {
+            resolution_diagnostics: &[],
+            resolved_file_name: copy(resolved.resolved_file_name),
+            original_path: copy(resolved.original_path),
+            extension: copy(resolved.extension),
+            resolved_using_ts_extension: resolved.resolved_using_ts_extension,
+            resolved_using_extra_extensions: resolved.resolved_using_extra_extensions,
+            package_id: PackageId {
+                name: copy(resolved.package_id.name),
+                sub_module_name: copy(resolved.package_id.sub_module_name),
+                version: copy(resolved.package_id.version),
+                peer_dependencies: copy(resolved.package_id.peer_dependencies),
+            },
+            is_external_library_import: resolved.is_external_library_import,
+            is_custom_resolution: resolved.is_custom_resolution,
+            alternate_result: copy(resolved.alternate_result),
+        });
+        self.cache.set(key, entry);
+    }
+}
+
+/// What a module resolution depends on besides its cache key and the file system.
+///
+/// Two resolvers with equal keys resolve every `ModuleResolutionCacheKey` the same way, so they can share a
+/// `SharedModuleResolutionCache`. Covers the compiler options module resolution reads and those TypeScript marks
+/// `affectsModuleResolution`, and the resolver's own settings, except the config file and output directories: only
+/// `exports` and `imports` targets outside `node_modules` depend on those (outDir can map them back to the sources),
+/// and such a resolution is not shared (`read_project_layout`). Project references are not covered (their redirects
+/// change the host): the caller keys them, with `disableSourceOfProjectReferenceRedirect`. The host's current directory
+/// counts only through the `paths` base it can supply: resolution otherwise uses it to make an absolute containing
+/// directory absolute again and to compare absolute paths.
+pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
+    let o = &*opts.compiler_options;
+    let current_directory = opts.host.get_current_directory();
+    format!(
+        "{:?}",
+        (
+            (
+                o.get_module_resolution_kind(),
+                o.module,
+                o.target,
+                o.module_detection,
+                o.module_suffixes.as_deref(),
+                o.custom_conditions.as_deref(),
+            ),
+            (
+                o.base_url.as_str(),
+                o.paths.as_deref(),
+                o.get_paths_base_path(current_directory),
+                o.root_dirs.as_deref(),
+                o.type_roots.as_deref(),
+            ),
+            (
+                o.resolve_package_json_exports,
+                o.resolve_package_json_imports,
+                o.resolve_json_module,
+                o.allow_js,
+                o.check_js,
+                o.allow_arbitrary_extensions,
+                o.allow_importing_ts_extensions,
+                o.rewrite_relative_import_extensions,
+                o.preserve_symlinks,
+                o.no_dts_resolution,
+                o.no_resolve,
+                o.force_consistent_casing_in_file_names,
+            ),
+            (o.max_node_module_js_depth, o.jsx, o.jsx_import_source.as_str()),
+            (&opts.typings_location, &opts.project_name, &opts.extra_extensions),
+        )
+    )
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

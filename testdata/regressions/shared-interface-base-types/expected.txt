@@ -1,0 +1,3 @@
+a.ts(181,11): error TS2310: Type 'Cycle1' recursively references itself as a base type.
+a.ts(182,11): error TS2310: Type 'Cycle2' recursively references itself as a base type.
+a.ts(183,11): error TS2310: Type 'Self' recursively references itself as a base type.

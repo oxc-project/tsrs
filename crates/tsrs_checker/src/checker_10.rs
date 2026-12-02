@@ -469,21 +469,33 @@ impl Checker {
     // TODO: GH#18217 If `checkBase` is undefined, we should not call this because this will always return false.
     // checker.go:19892
     pub(crate) fn has_base_type(&mut self, t: P<Type>, check_base: Option<P<Type>>) -> bool {
-        has_base_type_check(self, t, check_base)
+        // Paths through base types only branch at types with several base types and at
+        // intersections. Searching each of those once keeps shared base types from making
+        // the search exponential, and single inheritance allocates nothing.
+        let mut visited = collections::Set::<P<Type>>::new();
+        has_base_type_check(self, t, check_base, &mut visited)
     }
 }
 
-fn has_base_type_check(c: &mut Checker, t: P<Type>, check_base: Option<P<Type>>) -> bool {
+fn has_base_type_check(
+    c: &mut Checker,
+    t: P<Type>,
+    check_base: Option<P<Type>>,
+    visited: &mut collections::Set<P<Type>>,
+) -> bool {
     if t.object_flags().intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Reference) {
         let target = get_target_type(t);
         if target == check_base {
             return true;
         }
-        let base_types = c.get_base_types(target.unwrap());
-        return base_types.iter().any(|b| has_base_type_check(c, *b, check_base));
+        let target = target.unwrap();
+        let base_types = c.get_base_types(target);
+        return (base_types.len() < 2 || visited.add_if_absent(target))
+            && base_types.iter().any(|b| has_base_type_check(c, *b, check_base, visited));
     }
     if t.flags().intersects(TypeFlags::Intersection) {
-        return t.types().iter().any(|t| has_base_type_check(c, *t, check_base));
+        return visited.add_if_absent(t)
+            && t.types().iter().any(|t| has_base_type_check(c, *t, check_base, visited));
     }
     false
 }

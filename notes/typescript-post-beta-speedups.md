@@ -43,3 +43,26 @@ a second map:
 
 Instructions fell on all 22 projects. The catalog-wide wall change is within this setup's noise; mui-docs (-3.4%) and
 cal-diy (-1.2% ±0.3%) are not.
+
+## 2. `6f5304d893` — Avoid exponential base type search in `hasBaseType`
+
+Upstream `6f5304d8936229bfdb4fcddfa41cff400fb741ee` (microsoft/TypeScript#64737) gives `hasBaseType` a visited set:
+a class or interface with two or more base types, and an intersection, is searched once. Without it, a diamond chain
+(`I(n)` extends `A(n)` and `B(n)`, both extending `I(n-1)`) reaches the root through 2^n paths, and the circularity
+check in `resolveBaseTypesOfInterface` walks all of them for every interface. The Rust `has_base_type` takes the
+same set (`collections::Set`, which allocates on the first insert, so single inheritance allocates nothing).
+
+Upstream's test, `sharedInterfaceBaseTypes.ts`, has 40 levels through interfaces and through intersections, then
+three real cycles. The pinned Go compiler does not finish it, so `testdata/regressions/shared-interface-base-types`
+is the same file with both chains cut to 22 levels, and its `expected.txt` is the pinned compiler's output for that
+file. The 22-level file does not catch the slowdown (the old code checks it in about a second), so the full 40-level
+file is `testdata/slow-checks/shared-interface-base-types`, checked by the `tsrs_cli` integration test
+`shared_interface_base_types`: it fails if tsrs takes more than 60 s, and expects upstream's baseline for the file at
+this commit (the same three TS2310 errors, at lines 304 to 306).
+
+Release builds on an m8g.4xlarge, single-threaded CPU seconds before and after: the diamond chain at 20, 24, 26 and
+28 levels took 0.27, 3.1, 12.3 and 48.4 s and now takes 0.08 to 0.10 s; the 40-level file did not finish in 120 s
+and now takes 0.14 s. The conformance case `intersectionConstructorReductionCrash` (mixin classes whose interfaces
+extend every earlier mixin) has the same shape: it took 12.5 s and hit the test runner's 20 s timeout in the full
+suite, and now takes 0.08 s and passes (13,733 passing instead of 13,732 at this pin). On the benchmark catalog, which has no
+such chain, instructions moved +0.004% (geomean; -0.008% to +0.036%).

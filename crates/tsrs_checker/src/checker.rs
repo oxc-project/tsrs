@@ -1584,6 +1584,10 @@ pub struct Checker {
     /// tsrs-only: self-contained `export *` barrel results reused across parent barrels when their subtrees are
     /// disjoint from the current traversal's visited set.
     pub(crate) export_star_cache: FxHashMap<P<Symbol>, ExportStarCacheEntry>,
+    /// tsrs-only: `export_star_cache` is neither read nor written until `initialize_checker` has merged the module
+    /// augmentations: merging one walks its target's `export *` chain, and a later augmentation can still add exports
+    /// to a module in that chain.
+    pub(crate) export_star_cache_enabled: bool,
     /// tsrs-only: the caches above are bypassed while this is nonzero: one per `resolve_alias` and module export
     /// table computation in progress, plus one until `initialize_checker` has merged the global and augmentation
     /// symbol tables.
@@ -2005,6 +2009,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         exports_by_target_index: FxHashMap::default(),
         module_export_index: ModuleExportIndex::default(),
         export_star_cache: FxHashMap::default(),
+        export_star_cache_enabled: false,
         alias_cache_blockers: 1,
         unassigned_type: dummy_type,
         type_to_string_nodebuilder: None,
@@ -2166,6 +2171,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     c.initialize_iteration_resolvers();
     c.initialize_checker();
     c.alias_cache_blockers -= 1;
+    c.export_star_cache_enabled = true;
     c
 }
 
@@ -2581,6 +2587,7 @@ impl Checker {
             exports_by_target_index: FxHashMap::default(),
             module_export_index: ModuleExportIndex::default(),
             export_star_cache: FxHashMap::default(),
+            export_star_cache_enabled: base.export_star_cache_enabled,
             alias_cache_blockers: base.alias_cache_blockers,
             unassigned_type: base.unassigned_type,
             type_to_string_nodebuilder: None,

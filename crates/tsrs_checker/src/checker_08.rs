@@ -2108,7 +2108,8 @@ impl Checker {
             export_star: Option<P<Node>>,
             is_type_only: bool,
         ) -> Option<VisitOutcome> {
-            if !is_type_only
+            if c.export_star_cache_enabled
+                && !is_type_only
                 && let Some(symbol) = symbol
                 && let Some(entry) = c.export_star_cache.get(&symbol)
                 && entry.subtree.iter().all(|&m| !st.visited.contains(m))
@@ -2266,7 +2267,8 @@ impl Checker {
                     m.insert(symbols.entry(i).0.to_string(), export_star);
                 }
             }
-            if !is_type_only
+            if c.export_star_cache_enabled
+                && !is_type_only
                 && !had_type_only
                 && !had_unresolved
                 && c.diagnostic_adds == diag_before

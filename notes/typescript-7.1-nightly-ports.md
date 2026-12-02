@@ -275,3 +275,27 @@ passing in both histories against its changed baseline, so fast mode now gives t
 there. Workspace tests 1,544 passed; Go's tsc/tsbuild/watch scenarios 523 of 550, the same list as before; Go
 Fourslash 4,157 pass and 409 skip, the same pass list as `c05-b8657191f`. Locally the regressions all pass and the
 LS and API integration tests (including the semantic-token case recorded from tsgo) pass unchanged.
+
+### 10. `8a62bbe746` — Don't resolve mapped type members to find their signatures
+
+Upstream `8a62bbe746909624b69b6e671026b454da2f02cf` (#64873) makes `getSignaturesOfStructuredType` answer "no
+signatures" for mapped and reverse mapped types without resolving their members (neither kind ever has call or
+construct signatures). Resolution order changes as a result: a mapped type that used to be resolved early by a
+signature query is now resolved later, so a recursive mapped type can come out differently (in
+testdata/regressions/lazy-mapped-pending-members, the inferred insert model prints as `{ [x: string]: any; }` instead
+of `{}`). No upstream baseline changes. tsrs follows in checker_09.rs `signatures_of_structured_type` (the resolved
+fast path skips mapped and reverse mapped types; the unresolved path returns no signatures for them). This
+supersedes tsrs's fast-only early return for mapped types from its #64526 port, so it, the `mapped_types_resolving`
+guard added for issue #649 (which existed only to keep that early return from bypassing Go's then-eager resolution)
+and the fast-mode `--extendedDiagnostics` row "Mapped signature early returns" are removed; default and fast mode now
+both run Go's check (notes/lazy-members.md). No deviation from Go. The published pin is unchanged.
+
+The regression fixture's `expected.txt` is re-recorded from Go built at this commit (Go at the parent commit printed
+the old output; across all 88 regression fixtures it is the only one whose Go output changes), and tsrs prints Go's
+new output in both modes. Locally: all 88 regressions pass (fast mode, as `tools/regressions.sh` runs them), and
+tsrs's default mode matches Go at this commit on every fixture where Go's single-threaded output matches
+`expected.txt`; of the 1,613 compiler and conformance cases whose names match mapped, homomorphic, isomorphic,
+`keyof`, reverse, infer, generic, constraint, conditional, contextual, partial, readonly, record, circular or
+recursive, none fails any baseline kind in either Go history or fast mode; `tsrs_checker` integration tests pass; warnings-denied Clippy on
+`tsrs_checker` and `tsrs_core` is clean. The gate should show no pass-list change in either history (no fixture is
+added or removed upstream). Gate: `c10-8a62bbe74`; results in the batch 1 gate table at the end of this file.

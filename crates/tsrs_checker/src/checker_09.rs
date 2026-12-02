@@ -3029,8 +3029,8 @@ impl Checker {
     }
 
     // Go's getSignaturesOfStructuredType returns the stored slice; this is it without the copy.
-    /// A type with resolved members answers with its resolved signatures (a mapped type's early return aside);
-    /// that path makes no call and saves no registers.
+    /// A type with resolved members that is not a mapped or reverse mapped type answers with its resolved
+    /// signatures; that path makes no call and saves no registers.
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn signatures_of_structured_type(
         &mut self,
@@ -3039,7 +3039,7 @@ impl Checker {
     ) -> &'static [P<Signature>] {
         if t.flags().intersects(TypeFlags::StructuredType)
             && t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
-            && !(self.lazy_members && t.object_flags().intersects(ObjectFlags::Mapped))
+            && !t.object_flags().intersects(ObjectFlags::Mapped | ObjectFlags::ReverseMapped)
         {
             let resolved = t.as_structured_type();
             return if kind == SignatureKind::Call {
@@ -3058,17 +3058,9 @@ impl Checker {
         t: P<Type>,
         kind: SignatureKind,
     ) -> &'static [P<Signature>] {
-        if !t.flags().intersects(TypeFlags::StructuredType) {
-            return &[];
-        }
-        if self.lazy_members
-            && self.mapped_types_resolving == 0
-            && t.object_flags().intersects(ObjectFlags::Mapped)
+        if !t.flags().intersects(TypeFlags::StructuredType)
+            || t.object_flags().intersects(ObjectFlags::Mapped | ObjectFlags::ReverseMapped)
         {
-            if !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-                self.lazy_member_stats.mapped_signature_early_returns += 1;
-            }
-            // Mapped types have no signatures.
             return &[];
         }
         let resolved = self.resolve_structured_type_members(t);

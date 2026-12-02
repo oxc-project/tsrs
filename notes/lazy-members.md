@@ -14,9 +14,8 @@ signature and index-info queries, `getSingleSignature`, `isWeakType`, `isStringI
 `instantiate_symbol` split is folded back into Go's function.
 
 What stays under `--fast`, `--lazyMembers` and `TSRS_LAZY_MEMBERS`: the #64526 lazy `keyof` mapped types
-(`LazyMappedTable`, the mapped-type early return in `signatures_of_structured_type`, and the unresolved mapped
-constituent that `some_property_reduces_to_never` looks up by name instead of listing; the other constituents now
-use upstream's layout properties), L5 (`TSRS_LAZY_COND_MAPPER`), L6 (`TSRS_LAZY_PROP_CACHE`), B2
+(`LazyMappedTable` and the unresolved mapped constituent that `some_property_reduces_to_never` looks up by name
+instead of listing; the other constituents now use upstream's layout properties), L5 (`TSRS_LAZY_COND_MAPPER`), L6 (`TSRS_LAZY_PROP_CACHE`), B2
 (`TSRS_LAZY_INFERENCE_MAPPERS`), and the master switch's own tuple literal-index shortcuts and lazy conditional
 simplification branches (the tuple shortcuts were gated by `TSRS_LAZY_TUPLES` and now follow the master switch).
 
@@ -31,6 +30,14 @@ lazy tables). The Node API no longer patches `MembersResolved` into `objectFlags
 semantic tokens and completions read properties through upstream's `Properties()` again. No test exercised only the
 retired tables, so none was removed. No replacement fast-only shortcut was added; whether one is worth having is
 a separate decision after the release benchmark.
+
+Upstream microsoft/TypeScript#64873 (`8a62bbe74`, entry 10) then made #64526's other shortcut Go's own: in every
+mode, `getSignaturesOfStructuredType` answers "no signatures" for mapped and reverse mapped types without resolving
+them. tsrs's fast-only early return for mapped types in `signatures_of_structured_type` became that check, and the
+`mapped_types_resolving` guard (issue #649: under lazy members, signature queries made while a mapped type's members
+were being resolved still resolved mapped types, as Go then did) went with it, as did the `--extendedDiagnostics` row
+"Mapped signature early returns". testdata/regressions/lazy-mapped-pending-members now expects Go's new output in
+both modes.
 
 The record of the original port follows, unchanged.
 

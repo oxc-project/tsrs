@@ -89,7 +89,6 @@ lazy_member_stats! {
     mapped_members_created: "Lazy mapped members created",
     mapped_member_lookups: "Lazy mapped member lookups",
     mapped_index_info_queries: "Lazy mapped index info queries",
-    mapped_signature_early_returns: "Mapped signature early returns",
     some_property_skipped_constituents: "somePropertyReducesToNever skips",
     cond_mappers_avoided: "Conditional composite mappers avoided",
     prop_cache_copies_avoided: "Augmented property cache copies avoided",

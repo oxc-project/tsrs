@@ -1,6 +1,7 @@
 mod background {
     mod queue_test;
 }
+mod bulkcache_test;
 mod checkerpool_test;
 mod contentmapper_test;
 mod overlayfs_test;

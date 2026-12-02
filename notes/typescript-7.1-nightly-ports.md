@@ -197,3 +197,40 @@ telling its coding assistant not to summarize changes in repository markdown fil
 (its agent rules are in `AGENTS.md`, which does not follow upstream's); this is an evidence-only entry. The upstream
 `tsc/` tree (`05652e053da6`) and `packages/typescript/` tree (`5bacbe1cb2d4`) are identical before and after the
 commit, so gate `c06-98add1bbe` applies unchanged. The published pin is unchanged.
+
+### 08. `a91e93821f` — Reload cached files for `Created` watch events
+
+Upstream `a91e93821feafd081641f9f5d161eba626d0b2ce` (#64909) makes the language server pick up a file that an editor
+saves atomically (write a temporary file, rename it over the target), which file watchers report as `Created`: a
+`Created` event for a closed file the server had already read used to leave the old content cached, so the program
+kept the stale text. `markDirtyFiles` now filters `Created` like `Changed` (a cached path is reloaded and kept only
+when its content changed; a path with an open overlay is dropped), the new `expandCreatedCacheEntries` expands a
+`Created` directory into the cached files under it, `expandRealpathAliases` expands `Created` too (including a
+created ancestor directory of a symlinked package's realpath), `watchChangesOverlapCache` also looks at `Created`,
+and the excessive-events path runs both expansions after it has classified the batch. In `processChanges`, any watch
+event or save on an open file now recomputes whether the overlay matches the disk (a save no longer marks it as
+matching without reading the file). tsrs follows without deviation: `tsrs_project` `overlayfs.rs`
+(`process_changes`, `FileEvents::watch_observed`), `snapshotfs.rs` (`watch_changes_overlap_cache`, new
+`expand_created_cache_entries`, `mark_dirty_files`, `expand_realpath_aliases`) and `snapshot.rs`
+(`process_file_changes`). Nothing tsrs-specific needed reconciling: its snapshot file cache, realpath aliases and
+overlay handling are Go's, and no other tsrs code reads `Created` or relied on a save marking an overlay as matching
+the disk. The published pin is unchanged.
+
+Ported tests: Go's two updated overlay tests (they now write the saved text to disk first) and its new save/watch
+create test (both orders) in `overlayfs_test.rs`; the three new session tests (a `Created` event on an open file in
+either order with a save, an atomic save of a closed program file, and VS Code's temp-file sequence) in
+`session_test.rs`; and the new `TestBulkCacheInvalidation` subtest (three cases, one through the excessive-events
+path) in a new `bulkcache_test.rs`, the first of that Go file's subtests tsrs ports. All nine new tests fail
+without the source change. Go's four new `snapshotfs_test.go` subtests are not ported: tsrs has no home for that file (none of
+its tests are ported), they drive the crate-private snapshot file-system builder directly, and two build a bare
+`Snapshot` from parts, which tsrs cannot construct outside the crate. Locally the 40 Go Fourslash file-rename groups
+(`willRenameFiles` sends `Deleted` and `Created` watch events) pass 39 and skip 1.
+
+Gate `c08-a91e93821-r2` passes its conformance, workspace and fourslash stages: both conformance histories keep
+13,700 diagnostic passes and all twelve pass lists equal `c06-98add1bbe`'s (none lost or gained); the workspace runs
+1,544 tests (nine more: the ported tests); Go Fourslash passes 4,157 groups and skips 409, the same pass list as
+`c05-b8657191f`. Its new Go scenario stage (Go's tsc, tsbuild and watch scenario tables, dumped from ts-ref and
+replayed by `tsrs_execute`'s `tsctests` harness) aborted before any scenario because all 550 ran in one process
+and exhausted the 32 GiB compressed-pointer arena range; the gate now runs one process per scenario group. With that,
+the baseline (`base-5ba55790-ts2`, the code before this catch-up) passes 523 of the 550 scenarios and fails 27, and
+this commit passes the same 523.

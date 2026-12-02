@@ -668,6 +668,53 @@ fn did_save_file_watch_event_first() {
     did_save_file(false);
 }
 
+fn created_watch_event_compares_overlay_with_disk(save_first: bool) {
+    let (session, utils) = setup(DEFAULT_FILES);
+    let index_uri = uri("file:///home/projects/TS/p1/src/index.ts");
+    let overlay_content = file(DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+    session.did_open_file(
+        &ctx(),
+        index_uri.clone(),
+        1,
+        overlay_content.clone(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    utils.fs().write_file(&index_uri.file_name(), "const disk = true;").unwrap();
+
+    let watch = || {
+        watch_changed(
+            &session,
+            "/home/projects/TS/p1/src/index.ts",
+            lsproto::FileChangeType::CREATED,
+        );
+    };
+    if save_first {
+        session.did_save_file(&ctx(), index_uri.clone());
+        watch();
+    } else {
+        watch();
+        session.did_save_file(&ctx(), index_uri.clone());
+    }
+
+    session.wait_for_background_tasks();
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/x.ts");
+    let file = session.snapshot().get_file(&index_uri.file_name()).unwrap();
+    assert_eq!(file.content(), overlay_content);
+    assert!(!file.matches_disk_text());
+}
+
+// session_test.go:533 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/save event first
+#[test]
+fn did_save_file_created_watch_event_compares_overlay_with_disk_save_event_first() {
+    created_watch_event_compares_overlay_with_disk(true);
+}
+
+// session_test.go:533 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/watch event first
+#[test]
+fn did_save_file_created_watch_event_compares_overlay_with_disk_watch_event_first() {
+    created_watch_event_compares_overlay_with_disk(false);
+}
+
 // session_test.go:534 TestSession/Source file sharing/projects with similar options share source files
 #[test]
 fn source_file_sharing_similar_options() {
@@ -771,6 +818,62 @@ fn did_change_watched_files_change_closed_program_file() {
         program_before,
         ls_program(&session, "/home/projects/TS/p1/src/index.ts")
     ));
+}
+
+// session_test.go:699 TestSession/DidChangeWatchedFiles/create closed program file reloads content (atomic save)
+#[test]
+fn did_change_watched_files_create_closed_program_file_reloads_content() {
+    let (session, utils) = setup(DEFAULT_FILES);
+
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+
+    let program_before = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+
+    utils.fs().write_file("/home/projects/TS/p1/src/x.ts", "export const x = 2;").unwrap();
+
+    // Simulate atomic save / rename where watcher reports Created (type 1)
+    watch_changed(&session, "/home/projects/TS/p1/src/x.ts", lsproto::FileChangeType::CREATED);
+
+    let program_after = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+    assert!(!std::ptr::eq(program_before, program_after));
+    let src_x = program_after.get_source_file("/home/projects/TS/p1/src/x.ts").unwrap();
+    assert_eq!(src_x.text(), "export const x = 2;");
+}
+
+// session_test.go:729 TestSession/DidChangeWatchedFiles/atomic save sequence with temp file reloads content
+#[test]
+fn did_change_watched_files_atomic_save_sequence_with_temp_file_reloads_content() {
+    let (session, utils) = setup(DEFAULT_FILES);
+
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+
+    let program_before = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+
+    utils.fs().write_file("/home/projects/TS/p1/src/x.ts", "export const x = 42;").unwrap();
+
+    // Sequence sent by editors like VS Code on atomic save: tmp create -> target create -> tmp delete
+    session.did_change_watched_files(
+        &ctx(),
+        &[
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CREATED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts.tmp"),
+            },
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CREATED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts"),
+            },
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::DELETED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts.tmp"),
+            },
+        ],
+    );
+
+    let program_after = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+    assert!(!std::ptr::eq(program_before, program_after));
+    let src_x = program_after.get_source_file("/home/projects/TS/p1/src/x.ts").unwrap();
+    assert_eq!(src_x.text(), "export const x = 42;");
 }
 
 // projecttestutil.go:281 WithRequestID(t.Context())

@@ -1156,6 +1156,9 @@ impl Program {
     pub fn bind_source_files(&self) {
         let unbound: Vec<P<SourceFile>> =
             self.files.iter().copied().filter(|f| !f.is_bound()).collect();
+        if unbound.is_empty() {
+            return;
+        }
         if self.single_threaded() {
             let _regions = crate::programregions::enter(self.opts.regions.as_deref());
             // Go's single-threaded work group runs queued functions last-queued first, so files bind in reverse

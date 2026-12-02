@@ -225,10 +225,7 @@ pub struct InfoCache {
     entries_region: Arc<OnceLock<tsrs_core::arena::Region>>,
 }
 
-pub(crate) fn new_info_cache(
-    current_directory: &str,
-    use_case_sensitive_file_names: bool,
-) -> InfoCache {
+pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
     InfoCache {
         cache: SyncMap::default(),
         current_directory: current_directory.to_string(),
@@ -243,7 +240,9 @@ impl InfoCache {
         package_json_path: &str,
         create: impl FnOnce() -> InfoCacheEntry,
     ) -> P<InfoCacheEntry> {
-        let region = self.entries_region.get_or_init(|| tsrs_core::arena::Region::new(4 << 10));
+        let region = self
+            .entries_region
+            .get_or_init(|| tsrs_core::arena::Region::new_in_large_slabs(4 << 10));
         let _scope = region.enter();
         // The file was read and parsed before taking the region lock. Another worker may have filled the cache;
         // discard that worker's losing parsed value before allocating it in the arena.

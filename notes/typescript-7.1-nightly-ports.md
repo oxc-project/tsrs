@@ -430,3 +430,24 @@ source lint and warnings-denied Clippy on `tsrs_ast`, `tsrs_checker` and `tsrs_c
 `generateTrace` scenarios. The gate should show each history's error, `.types`, `.symbols` and `.js` lists gain the 17
 new fixtures and lose nothing, tsctests at 553 scenarios with the 3 new ones failing (pass list unchanged), unchanged
 Fourslash pass list, and a passing Node API stage. Gate: `c15-34285337b`; results in the batch 1 gate table at the end of this file.
+
+### 16. `1b3e3f465d` — Fix crash in formatter on comment lookalikes in JSX closing tags
+
+Upstream `1b3e3f465d7d860e60974b2961b3d32c2c98a889` (#64644) stops the formatter from crashing on a JSX closing tag
+or fragment whose `</` is followed by `*` (`<a>{x}</* */a>`, `<></* */>`): the parser scans `</` as one
+`LessThanSlashToken`, but the formatting scanner scanned `<` and then a `/* */` comment, so its token ran past the
+child's end and an assertion failed ("Token end is child end"). The formatting scanner gains a scan action that, inside
+a `JsxClosingElement` or `JsxClosingFragment`, rescans a `<` token as a JSX token. tsrs follows in `tsrs_ls`
+format/scanner.rs (`should_rescan_less_than_slash_token`, `ScanAction::RescanLessThanSlashToken`, the new branch in
+`read_token_info` after the JSX attribute value check, and the new `get_next_token` arm, which rescans with
+`re_scan_jsx_token(false)` only when the token is `<`); the file's Go line references after the insertion are
+renumbered. No deviation from Go. The published pin is unchanged.
+
+Upstream adds five Go Fourslash tests and no compiler fixtures or baselines. Locally, run at this commit, all five pass
+(`TestFormatJsxClosingTagFollowedByAsterisk`, its `AfterExpression` and `AfterText` variants, and the guard tests
+`TestFormatNestedJSDocNullableType` and `TestFormatTypeArgumentStartingWithLessThan`); without the change the three
+JSX ones fail with the same "Token end is child end" panic and the two guards pass. The 256 Go Fourslash tests
+matching format, JSX, TSX or indent give 248 pass and 8 skip; the 81 `tsrs_ls` integration tests, the source lint and
+warnings-denied Clippy on `tsrs_ls` pass. The gate should show no conformance pass-list change, unchanged workspace
+tests, and the Fourslash pass list gaining exactly the five new tests and losing nothing. Gate: `c16-1b3e3f465`;
+results in the batch 1 gate table at the end of this file.

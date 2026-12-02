@@ -1581,6 +1581,13 @@ pub struct Checker {
     pub(crate) exports_by_target_index: FxHashMap<P<SymbolTable>, crate::printer::ExportsByTarget>,
     /// tsrs-only: the external modules by what they export, for `get_alternative_containing_modules` (printer.rs).
     pub(crate) module_export_index: crate::printer::ModuleExportIndex,
+    /// tsrs-only: self-contained `export *` barrel results reused across parent barrels when their subtrees are
+    /// disjoint from the current traversal's visited set.
+    pub(crate) export_star_cache: FxHashMap<P<Symbol>, ExportStarCacheEntry>,
+    /// tsrs-only: `export_star_cache` is neither read nor written until `initialize_checker` has merged the module
+    /// augmentations: merging one walks its target's `export *` chain, and a later augmentation can still add exports
+    /// to a module in that chain.
+    pub(crate) export_star_cache_enabled: bool,
     /// tsrs-only: the caches above are bypassed while this is nonzero: one per `resolve_alias` and module export
     /// table computation in progress, plus one until `initialize_checker` has merged the global and augmentation
     /// symbol tables.
@@ -2001,6 +2008,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         deferred_diagnostic_callbacks: Vec::new(),
         exports_by_target_index: FxHashMap::default(),
         module_export_index: ModuleExportIndex::default(),
+        export_star_cache: FxHashMap::default(),
+        export_star_cache_enabled: false,
         alias_cache_blockers: 1,
         unassigned_type: dummy_type,
         type_to_string_nodebuilder: None,
@@ -2162,6 +2171,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     c.initialize_iteration_resolvers();
     c.initialize_checker();
     c.alias_cache_blockers -= 1;
+    c.export_star_cache_enabled = true;
     c
 }
 
@@ -2576,6 +2586,8 @@ impl Checker {
             deferred_diagnostic_callbacks: Vec::new(),
             exports_by_target_index: FxHashMap::default(),
             module_export_index: ModuleExportIndex::default(),
+            export_star_cache: FxHashMap::default(),
+            export_star_cache_enabled: base.export_star_cache_enabled,
             alias_cache_blockers: base.alias_cache_blockers,
             unassigned_type: base.unassigned_type,
             type_to_string_nodebuilder: None,
@@ -3366,17 +3378,12 @@ bitflags! {
     }
 }
 
-/// Go `*ExportCollision` in `ExportCollisionTable`: owned by the table here.
-///
-/// The table is local to one `getExportsOfModuleWorker` visit and nothing keeps a record past it, so an arena
-/// record (never freed) would only leak; owned records and their strings are dropped with the table
-/// (notes/mem-export-star-scratch.md).
-pub(crate) struct ExportCollision {
-    pub(crate) specifier_text: String,
-    pub(crate) exports_with_duplicate: Vec<P<Node>>,
+/// Cached resolved exports of a self-contained `export *` barrel (no `export type *`, no diagnostics, and no
+/// dependency on symbols already visited outside its own traversal).
+pub(crate) struct ExportStarCacheEntry {
+    pub(crate) exports: P<SymbolTable>,
+    pub(crate) subtree: Box<[P<Symbol>]>,
 }
-
-pub(crate) type ExportCollisionTable = FxHashMap<String, ExportCollision>;
 
 /// Go `type CacheHashKey xxh3.Uint128`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]

@@ -215,3 +215,22 @@ fn index_finds_every_key_through_growth_and_deletes() {
         assert_eq!(table.entries(), expected);
     }
 }
+
+#[test]
+fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
+    let table = SymbolTable::with_capacity_value(2);
+    let mut expected = Vec::new();
+    for batch in 0..4 {
+        table.reserve(20);
+        for i in 0..20 {
+            let id = batch * 20 + i;
+            let name: &'static str = Box::leak(format!("sym_{id}").into_boxed_str());
+            let sym = Symbol::new(SymbolFlags::Property, name);
+            assert_eq!(table.insert_if_absent(name, sym), Ok(id));
+            expected.push((name, sym));
+            let dup = Symbol::new(SymbolFlags::Property, name);
+            assert_eq!(table.insert_if_absent(name, dup), Err((id, sym)));
+        }
+    }
+    assert_eq!(table.entries(), expected);
+}

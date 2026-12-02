@@ -520,7 +520,7 @@ pub struct AliasSymbolLinks {
 #[derive(Default)]
 pub struct ModuleSymbolLinks {
     pub(crate) resolved_exports: Cell<Option<P<SymbolTable>>>, // Resolved exports of module or combined early- and late-bound static members of a class.
-    pub(crate) type_only_export_star_map: GoMap<String, P<Node>>, // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
+    pub(crate) type_only_export_star_map: GoMap<&'static str, P<Node>>, // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
     pub(crate) exports_checked: Cell<bool>,
 }
 

@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 
+use tsrs_core::json::{self, Value};
 use tsrs_lint::engine::{self, Options};
 use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
 
@@ -161,16 +162,40 @@ fn multi_program_request_shares_ts_and_package_json_with_deterministic_output() 
             engine::run(&payload, Options::default(), &cwd, &mut second).unwrap();
             assert_eq!(first, second, "multi-program output must be deterministic");
 
-            // 8 programs * 1 await-thenable + 4 strictNullChecks programs * 1 TS2345 = 12 diagnostics.
-            let mut count = 0;
+            // Every program reports its await-thenable; only the strictNullChecks programs report the
+            // `string | null` argument (TS2345), so the shared util.ts and package.json must not carry one program's
+            // options into another's diagnostics.
+            let mut found = Vec::new();
             let mut bytes = first.as_slice();
             while !bytes.is_empty() {
                 let length = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
                 assert_eq!(bytes[4], 1);
+                let frame = json::unmarshal(std::str::from_utf8(&bytes[5..5 + length]).unwrap()).unwrap();
+                let Value::Object(diagnostic) = frame else { panic!() };
+                let Value::String(file) = &diagnostic["file_path"] else { panic!() };
+                let program = file.strip_prefix(&format!("{base}/")).unwrap_or_else(|| panic!("{file}")).to_owned();
+                let Value::Object(message) = &diagnostic["message"] else { panic!() };
+                let Value::String(id) = &message["id"] else { panic!() };
+                let Value::String(description) = &message["description"] else { panic!() };
+                let what = if let Some(Value::String(rule)) = diagnostic.get("rule") {
+                    rule.clone()
+                } else {
+                    assert!(description.contains("'string | null'"), "{description}");
+                    id.clone()
+                };
+                found.push((program, what));
                 bytes = &bytes[length + 5..];
-                count += 1;
             }
-            assert_eq!(count, 12);
+            found.sort();
+            let mut expected = Vec::new();
+            for i in 0..8 {
+                expected.push((format!("p{i}/index.ts"), "await-thenable".to_owned()));
+                if i % 2 == 0 {
+                    expected.push((format!("p{i}/index.ts"), "TS2345".to_owned()));
+                }
+            }
+            expected.sort();
+            assert_eq!(found, expected);
         })
         .unwrap()
         .join()

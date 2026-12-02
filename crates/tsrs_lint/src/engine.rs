@@ -114,6 +114,7 @@ impl ExtendedConfigCache for Shared {
 struct Host {
     host: Arc<dyn CompilerHost>,
     shared: Arc<Shared>,
+    config: P<ParsedCommandLine>,
 }
 
 impl CompilerHost for Host {
@@ -130,6 +131,14 @@ impl CompilerHost for Host {
         self.host.trace(msg, args);
     }
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+        // A program's own source files go to its loader regions and are freed with it, so a request over many
+        // disjoint projects never holds all of their trees at once. Only what a program reaches outside its roots
+        // (declarations, other projects' sources) is kept for the request.
+        if !tspath::is_declaration_file_name(&opts.file_name)
+            && self.config.file_names_by_path().contains_key(&opts.path)
+        {
+            return self.host.get_source_file(opts);
+        }
         if let Some(file) = self.shared.files.load(&opts) {
             return file;
         }
@@ -749,7 +758,9 @@ fn create_program(
         None,
         content_mappers.as_ref().and_then(|mappers| mappers.project.clone()),
     );
-    let host = Arc::new(Host { host, shared: Arc::clone(shared) });
+    // Built here, not lazily inside a shared file's region.
+    config.file_names_by_path();
+    let host = Arc::new(Host { host, shared: Arc::clone(shared), config });
     let mut options = ProgramOptions::new(config, host);
     options.single_threaded = concurrency.single_threaded;
     options.min_parallel_round_files = concurrency.min_parallel_round_files;

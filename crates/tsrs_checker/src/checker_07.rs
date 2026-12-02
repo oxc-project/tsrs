@@ -997,7 +997,9 @@ impl Checker {
         let left_len = if left.flags().intersects(TypeFlags::Object)
             && left.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
         {
-            left.as_structured_type().properties().len()
+            get_lazy_state(left).map_or(left.as_structured_type().properties().len(), |lazy| {
+                lazy.layout.member_infos.get().len()
+            })
         } else {
             0
         };

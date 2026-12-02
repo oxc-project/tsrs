@@ -589,11 +589,10 @@ impl Checker {
         self.compare_symbols(s1, s2)
     }
 
-    // Not in Go: Go's language service reads `objType.Properties()` of types whose members it has just resolved
-    // (semantictokens.go:450). With lazy member tables an instantiated class or interface reference answers those
-    // queries from its table and its resolved property list stays empty, so ask through the table.
-    pub fn has_properties_of_structured_type_exported(&mut self, t: P<Type>) -> bool {
-        self.has_properties_of_structured_type(t)
+    // Go's exported `StructuredType.Properties()` (types.go:1243), which instantiates the members of a type with a
+    // member layout through `t.checker`.
+    pub fn get_structured_type_properties_exported(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
+        self.get_properties(t)
     }
 }
 

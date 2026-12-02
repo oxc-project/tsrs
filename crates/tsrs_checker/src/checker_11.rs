@@ -769,16 +769,14 @@ impl Checker {
         let types = t.types();
         let skipped = if self.lazy_members {
             types.iter().position(|&t| {
-                if t.object_flags_lazy() & (ObjectFlags::Mapped | ObjectFlags::MembersResolved)
+                // Mapped types with an `as` clause are not given lazy tables and are resolved
+                // in full on lookup; skipping them only reorders resolution (issue #649).
+                t.object_flags_lazy() & (ObjectFlags::Mapped | ObjectFlags::MembersResolved)
                     == ObjectFlags::Mapped
-                {
-                    // Mapped types with an `as` clause are not given lazy tables and are resolved
-                    // in full on lookup; skipping them only reorders resolution (issue #649).
-                    let mapped_type = t.as_mapped_type().target.get().unwrap_or(t);
-                    self.get_name_type_from_mapped_type(mapped_type).is_none()
-                } else {
-                    may_have_lazy_members(t) && t.flags().intersects(TypeFlags::Object)
-                }
+                    && {
+                        let mapped_type = t.as_mapped_type().target.get().unwrap_or(t);
+                        self.get_name_type_from_mapped_type(mapped_type).is_none()
+                    }
             })
         } else {
             None
@@ -790,7 +788,7 @@ impl Checker {
         let mut total = 0;
         for (i, &t) in types.iter().enumerate() {
             if Some(i) != skipped {
-                let props = self.get_properties_of_type(t);
+                let props = self.get_layout_properties_of_type(t);
                 total += props.len();
                 counts.lists.push(props);
             }
@@ -1408,7 +1406,7 @@ fn active_mapper_cache_key(t: P<Type>, alias: Option<P<TypeAlias>>) -> CacheHash
 
 impl Checker {
     /// `T[keyof T & K]` with `T` a tuple of required elements and `K` a literal: the element type, without building
-    /// `keyof <tuple>` and intersecting it (tsgo-opt). Fast preset only (`lazy_tuples`): the skipped instantiations
+    /// `keyof <tuple>` and intersecting it (tsgo-opt). Fast preset only (`lazy_members`): the skipped instantiations
     /// would lower the instantiation counter the default mode keeps equal to Go's.
     fn try_fast_tuple_keyof_indexed_access(
         &mut self,
@@ -1675,7 +1673,7 @@ impl Checker {
             let alias = AliasArg::given_or_pending(alias, pending.as_ref());
             let d = t.as_indexed_access_type();
             let object_type = self.instantiate_type(d.object_type().unwrap(), Some(m));
-            if self.lazy_tuples
+            if self.lazy_members
                 && let Some(fast) = self.try_fast_tuple_keyof_indexed_access(t, object_type, m)
             {
                 crate::sitecount::hit("tuple literal index", "keyof T & K");

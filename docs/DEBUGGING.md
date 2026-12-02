@@ -57,29 +57,35 @@ understand, read both versions and the Go source; do not blindly take one side.
 
 ## Fast mode and reference defaults
 
-tsrs ports microsoft/TypeScript#64475 + #64526 (lazy member tables, `tsrs_core::lazymembers`, notes/lazy-members.md)
-and enables them with **`--fast`, `TSRS_FAST=1` or `--lazyMembers`**. Compilation defaults to eager members, as in the pinned
-reference. The linter enables the fast preset by default; `TSRS_FAST=0` disables it.
+Class, interface and tuple members use the reference's lazy member layouts (microsoft/TypeScript#64915) in every mode.
+On top of that, tsrs ports microsoft/TypeScript#64526 (lazy members of `keyof` mapped types, `tsrs_core::lazymembers`,
+notes/lazy-members.md) and a few fast-only shortcuts, and enables them with **`--fast`, `TSRS_FAST=1` or
+`--lazyMembers`**. Compilation defaults to the pinned reference's behavior without them. The linter enables the fast
+preset by default; `TSRS_FAST=0` disables it.
 `--noLazyMembers` / `TSRS_LAZY_MEMBERS=0` overrides the fast preset. An explicit `--fast false` disables
 the environment preset but leaves per-feature overrides in effect. See [performance options](USAGE.md#performance-options)
 for the full preset and its diagnostic, memory, counter and cache-reuse effects.
 
-The lazy-member master switch also enables `TSRS_LAZY_TUPLES`, `TSRS_LAZY_COND_MAPPER`,
-`TSRS_LAZY_PROP_CACHE`, `TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY` and `TSRS_LAZY_INFERENCE_MAPPERS` by default.
-Each accepts `0` to disable it; all require the master switch. `TSRS_LAZY_HAS_PROP` remains off unless explicitly
-set to `1` with lazy members enabled ([implementation](../crates/tsrs_core/src/lazymembers.rs)).
+The lazy-member master switch also enables `TSRS_LAZY_COND_MAPPER`, `TSRS_LAZY_PROP_CACHE` and
+`TSRS_LAZY_INFERENCE_MAPPERS` by default. Each accepts `0` to disable it; all require the master switch
+([implementation](../crates/tsrs_core/src/lazymembers.rs)). The master switch alone controls the tuple literal-index
+shortcuts and the lazy conditional simplification branches. tsrs's earlier port of microsoft/TypeScript#64475 (lazy
+member tables of instantiated classes, interfaces and tuples) was retired for the reference's member layouts; its
+switches `TSRS_LAZY_TUPLES`, `TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY`, `TSRS_LAZY_HAS_PROP` and
+`TSRS_LAZY_UNAFFECTED` no longer exist, and `--extendedDiagnostics` no longer prints its lazy member table, lazy tuple
+table, existence-only query, property-order and empty-object counters.
 The experimental shared type graph also remains off: it requires both a build with
 `--features tsrs_core/shared-graph` and `TSRS_SHARED_GRAPH=1`
 ([implementation](../crates/tsrs_compiler/src/sharedgraph.rs)).
 
-The conformance gate runs Go history with eager members (`TSRS_FAST=0`) and canonical history with lazy members
+The conformance gate runs Go history without the lazy-member shortcuts (`TSRS_FAST=0`) and canonical history with them
 (`TSRS_FAST=1`); neither may lose passes. The raw harness retains single-threaded programs unless
 `TS_TEST_PROGRAM_SINGLE_THREADED=false` or `tsrs-test --checkers N` enables parallel checking. It still accepts
 `TSRS_HISTORY=canonical` as a legacy way to select the optimized mode. Explicit Go history/assignment overrides the
 fast preset's history without disabling its lazy members.
 
 For counter comparisons against `tsgo-ref`, leave experiment variables unset, disable the fast preset, and match
-checker counts. Lazy members create fewer symbols, types and instantiations. Matching checker settings does not
+checker counts. The lazy-member shortcuts create fewer symbols, types and instantiations. Matching checker settings does not
 promise identical runtime or allocation statistics; [DEFAULTS.md](DEFAULTS.md#command-line) explains the differences.
 Older experiment notes may call the optimized mode "default"; read their measurements against the recorded commit.
 

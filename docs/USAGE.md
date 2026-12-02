@@ -45,14 +45,14 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
 | Additional checker caches | Union-front, indexed-access and inference-walk caches off | Those three caches on |
-| Type members | Eager | Lazy resolution and instantiation, including tuples, conditional/inference mappers and property-cache optimizations |
+| Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers, property caches and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |
 
 The preset keeps compiler options such as `strict`, `skipLibCheck` and `noCheck` as configured. Lazy declaration
 parsing requires `skipLibCheck` or `noCheck`; in build mode every built project must qualify. Memory targets and
-persistent cost caches require their own size or path. Experimental shared type graphs and the
-`TSRS_LAZY_HAS_PROP` optimization remain off; see [internal switches](DEBUGGING.md#fast-mode-and-reference-defaults).
+persistent cost caches require their own size or path. Experimental shared type graphs remain off; see
+[internal switches](DEBUGGING.md#fast-mode-and-reference-defaults).
 
 Leaf freeing requires a Unix build with compressed pointers, canonical history, and a non-incremental,
 non-watch `--noEmit` run without declaration output or `--explainFiles`. By default, the checker upper bound
@@ -90,7 +90,7 @@ enabled. Individual feature environment overrides still apply.
 ```sh
 TSRS_FAST=1 pnpm exec tsrs -p .                 # enable the preset
 TSRS_FAST=1 pnpm exec tsrs -p . --fast false    # disable the environment preset
-pnpm exec tsrs -p . --fast --noLazyMembers     # fast preset with eager type members
+pnpm exec tsrs -p . --fast --noLazyMembers     # fast preset without its lazy-member shortcuts
 ```
 
 Individual feature flags and their environment overrides take precedence over the preset, regardless of where
@@ -113,8 +113,10 @@ Alongside the supported `tsc` flags, tsrs offers these controls:
   tsrs replaces its largest checker with a fresh one, trading CPU for memory. The diagnostics are the same.
 - `--checkerAssignment go` selects the default tsgo file assignment and checker history; `locality` opts into static
   locality assignment and canonical history. Explicit assignments disable work stealing.
-- `--lazyMembers` opts into lazy checker optimizations alone; `--noLazyMembers` disables them even in fast mode.
-  `TSRS_LAZY_MEMBERS=1` / `0` provides the environment equivalent; the explicit CLI flags win.
+- `--lazyMembers` opts into the fast preset's lazy-member shortcuts alone (lazy `keyof` mapped-type members and the
+  conditional-mapper, inference-mapper, property-cache and tuple literal-index shortcuts); `--noLazyMembers` disables
+  them even in fast mode. `TSRS_LAZY_MEMBERS=1` / `0` provides the environment equivalent; the explicit CLI flags win.
+  Class, interface and tuple members use the reference's lazy member layouts with either setting.
 - `TSRS_LAZY_DTS=1` enables lazy declaration parsing in eligible modes; `TSRS_LAZY_DTS=0` disables it even in fast
   mode. This is separate from lazy checker members.
 

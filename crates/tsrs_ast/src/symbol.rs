@@ -1112,6 +1112,12 @@ impl SymbolTable {
         m.position_hashed(key.name, key.hash).map(|i| m.entries[i].symbol())
     }
 
+    /// The position of `key`'s entry, the index `entry` takes (entries keep their insertion order).
+    #[inline]
+    pub fn index_of_hashed(&self, key: HashedName<'_>) -> Option<usize> {
+        self.0.borrow().position_hashed(key.name, key.hash)
+    }
+
     /// Go `make(ast.SymbolTable)`.
     pub fn new() -> P<SymbolTable> {
         P::new(SymbolTable::default())

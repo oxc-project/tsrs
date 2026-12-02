@@ -39,11 +39,10 @@
 //! restricts the flow memo), so the flow memo sees what it would have seen or more. Types are never freed while their checker lives, so a
 //! handle in a key or an outcome never names another type.
 //!
-//! One kind of creation is not stable: lazy members (notes/mem-lazy.md) instantiate a declared member symbol when a
-//! path first needs it, and a relation's path can depend on whether the other side's members are resolved yet, so a
-//! walk made later may instantiate member symbols the stored walk did not need (any later caller would instantiate
-//! them as well; when they are created is already history-dependent under lazy members, and with
-//! `TSRS_LAZY_MEMBERS=0` the difference does not exist).
+//! One kind of creation is not stable: member layouts (`resolve_object_type_members`) instantiate a declared member
+//! symbol when a path first needs it, and a relation's path can depend on whether the other side's members are
+//! resolved yet, so a walk made later may instantiate member symbols the stored walk did not need (any later caller
+//! would instantiate them as well; when they are created is already history-dependent).
 //!
 //! `TSRS_INFER_MEMO=shadow` also walks every hit (from the same starting state) and panics unless that walk creates
 //! nothing but such member symbols, has no other effects and ends in the stored outcome. `TSRS_INFER_MEMO=0` turns the memo off, `=1` forces it on under
@@ -374,17 +373,16 @@ impl Checker {
     ) {
         n.cleared_inferences.set(false);
         let before = self.infer_memo_effects();
-        let lazy_before = self.lazy_member_stats.member_table_declared_instantiated;
+        let lazy_before = self.layout_member_symbols_created;
         let frame = self.flow_frame_begin();
         self.infer_from_types(n, source, target);
         let (taint, height, flags) = self.flow_memo.end_transparent(frame);
         let after = self.infer_memo_effects();
-        // Lazy members (notes/mem-lazy.md) instantiate a declared member symbol when a path first needs it, and which
-        // path a relation takes can depend on whether the other side's members are resolved yet: the walk made again
-        // may instantiate member symbols the stored walk did not need, as any later caller could. Those are the only
-        // creations it may make.
-        let lazy_created =
-            (self.lazy_member_stats.member_table_declared_instantiated - lazy_before) as u32;
+        // Member layouts instantiate a declared member symbol when a path first needs it, and which path a relation
+        // takes can depend on whether the other side's members are resolved yet: the walk made again may instantiate
+        // member symbols the stored walk did not need, as any later caller could. Those are the only creations it may
+        // make.
+        let lazy_created = (self.layout_member_symbols_created - lazy_before) as u32;
         let effects =
             Effects { created: before.created.wrapping_add(lazy_created), ..before } != after;
         let outcome = info_outcomes(n);

@@ -1,5 +1,10 @@
 # mem-lazy: next lazy-resolution memory wins after #64475 / #64526
 
+Status (2026-12-02): the #64475 member tables these candidates build on were retired for upstream's member layouts
+(#64915; notes/lazy-members.md). L1 (`TSRS_LAZY_TUPLES`), L9 (`TSRS_LAZY_HAS_PROP`), L10 (`TSRS_LAZY_UNMATCHED`) and
+L11 (`TSRS_LAZY_EMPTY`) went with them, switches and counters included. L5, L6 and B2 remain under the master switch.
+The record below is unchanged.
+
 Goal: find more checker work of the #64475 / #64526 kind (do less eager work, produce identical results), prototype
 each behind its own switch in `tsrs_core::lazymembers`, measure on the private monorepo, and write the winners up so they can be
 proposed upstream in Go.

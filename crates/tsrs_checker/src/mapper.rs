@@ -77,7 +77,7 @@ const TAG_ARRAY_TO_SINGLE: usize = 5;
 const TAG_RARE: usize = 6;
 const LEN_SHIFT: u32 = 48;
 /// Set on a mapper that may be used after the call that created it returns: one stored in a type, signature, symbol
-/// link, lazy member table, node builder context or inference context, or reachable from such a mapper (children of
+/// link, member layout state, node builder context or inference context, or reachable from such a mapper (children of
 /// merged / composite mappers, the context of an inference mapper). Mappers without it are dead once their creator
 /// is done with them and may be recycled there.
 #[cfg(target_pointer_width = "64")]

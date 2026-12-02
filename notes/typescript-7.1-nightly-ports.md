@@ -234,3 +234,44 @@ replayed by `tsrs_execute`'s `tsctests` harness) aborted before any scenario bec
 and exhausted the 32 GiB compressed-pointer arena range; the gate now runs one process per scenario group. With that,
 the baseline (`base-5ba55790-ts2`, the code before this catch-up) passes 523 of the 550 scenarios and fails 27, and
 this commit passes the same 523.
+
+### 09. `8d9b6da99e` — Lazy member resolution for class and interface types
+
+Upstream `8d9b6da99ea7d4a8e7d906dd2532456dfe14e24f` (#64915) makes Go's default checker resolve class, interface and
+tuple types lazily: each class or interface, together with the layouts of its bases, gets one member layout (the
+uninstantiated members, declared ones first, each part in symbol order) shared by all its instantiations, and a
+resolved type creates each member only when it is asked for; `keyof`, weak-type, string-index-only, discriminant and
+unmatched-property checks read the uninstantiated layout instead. Member order changes with it: a tuple's own
+elements now come before the members inherited from `Array`, so `arityAndOrderCompatibility01` reports property `0`
+or `length` instead of `pop()`. tsrs follows. `tsrs_checker` types.rs adds `LazyState`, `MemberLayout`, `MemberInfo`,
+`TypeReference::lazy` and Go's `StructuredType` accessors (`get_member`, `get_members`, `get_property_at`,
+`get_properties`, `has_properties`, `get_lazy_state`; checker methods that take the type, since a Rust payload has no
+back pointer to its header or checker); checker_09.rs ports `resolveObjectTypeMembers`, `getMemberLayout[Key]`,
+`createMemberLayout`, `getLayoutPropertiesOfType` and `getLazyStateOfType`, and every call site in the Go diff
+follows (checker_03/06/08/10/11/13/15, relater_1, the node builders, the semantic-token and completion readers of
+`Properties()`). Deviations: Go keeps a nil slot per member in `t.properties`; Rust slices hold no nils, so the slots
+live in the lazy state and `get_properties` stores the filled list in `t.properties`. `memberInfoMap` is a
+`SymbolTable` whose entry positions are the slot indexes (new `SymbolTable::index_of_hashed` in `tsrs_ast`). The sort
+calls `sort_symbols` on the declared and the inherited members (Go's comparator, declared first). Go's now unused
+`instantiateSymbolTable` is not kept. tsrs-only fast paths that read a resolved member table directly
+(`resolved_property_source`, `try_resolved_property`, the augment-name filter, the contextual and discriminant
+memos) now read through `get_member`, or through `peek_member_hashed` where asking must not instantiate a member.
+
+As Max decided, tsrs's own opt-in port of #64475 (lazy member tables for class, interface and tuple references) is
+retired, so default and fast mode both run upstream's layouts: the tables, the L1/L9/L10/L11 candidates, the
+reference half of the `somePropertyReducesToNever` skip, five switches (`TSRS_LAZY_TUPLES`, `TSRS_LAZY_HAS_PROP`,
+`TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY`, `TSRS_LAZY_UNAFFECTED`), 14 `--extendedDiagnostics` rows, the Node API's
+`MembersResolved` patch and the `has_properties_of_structured_type_exported` workaround go; `--fast`, `--lazyMembers`,
+`--noLazyMembers` and `TSRS_LAZY_MEMBERS` keep switching #64526's lazy `keyof` mapped types, L5, L6, B2, the tuple
+literal-index shortcuts (gated by the master switch now) and the lazy conditional simplification branches
+(notes/lazy-members.md has the full list). No test exercised only the retired tables. The published pin is unchanged.
+
+Gate `c09-8d9b6da99` (against `c08-a91e93821-r2`) passes. Both conformance histories go from 13,700 to 13,707
+diagnostic passes and lose none of the twelve pass lists; each history's error, `.types`, `.symbols` and `.js` lists
+gain exactly the seven new upstream fixtures (`lateBoundMemberLayoutReentrancy`, `lazyInheritedMemberLookup`,
+`namespaceImportOfCallableInterfaceExport(esmoduleinterop=true)` and the four `sharedMemberLayout*`; the
+`esmoduleinterop=false` variant has no reference baselines and is skipped). `arityAndOrderCompatibility01` keeps
+passing in both histories against its changed baseline, so fast mode now gives the same results as Go history
+there. Workspace tests 1,544 passed; Go's tsc/tsbuild/watch scenarios 523 of 550, the same list as before; Go
+Fourslash 4,157 pass and 409 skip, the same pass list as `c05-b8657191f`. Locally the regressions all pass and the
+LS and API integration tests (including the semantic-token case recorded from tsgo) pass unchanged.

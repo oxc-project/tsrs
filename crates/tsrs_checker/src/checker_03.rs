@@ -380,8 +380,10 @@ impl Checker {
                 result
                     .object_flags
                     .set(result.object_flags.get_lazy() | ObjectFlags::MembersResolved);
-                result.as_object_type().set_members(resolved.members());
-                result.as_object_type().set_properties(resolved.properties());
+                let members = self.get_members(t);
+                result.as_object_type().set_members(members);
+                let properties = self.get_properties(t);
+                result.as_object_type().set_properties(properties);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {

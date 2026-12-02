@@ -1,5 +1,39 @@
 # lazy-members: microsoft/TypeScript#64475 + #64526 in tsrs
 
+## 2026-12-02: class, interface and tuple tables retired for upstream's member layouts
+
+Upstream microsoft/TypeScript#64915 (`8d9b6da99`, entry 09 of notes/typescript-7.1-nightly-ports.md) makes Go's
+default checker resolve class, interface and tuple types (and their references) with a lazy member layout: one sorted
+list of uninstantiated members per class or interface and set of base layouts, shared by all its instantiations, with
+each instantiated member created when it is first asked for. That supersedes the #64475 half of this port. tsrs now
+runs upstream's code in every mode, and the opt-in tables below are gone: `LazyMemberTable`,
+`get_ready_lazy_member_table[_worker]`, `prepare_lazy_members`, `resolve_lazy_members`, `get_lazy_declared_member`,
+`every_property_of_structured_type` / `has_properties_of_structured_type` and the table paths in member lookups,
+signature and index-info queries, `getSingleSignature`, `isWeakType`, `isStringIndexSignatureOnlyTypeWorker`,
+`isFunctionObjectType`, `isEmptyObjectType` and `getUnmatchedProperties` (those functions are Go's again). The
+`instantiate_symbol` split is folded back into Go's function.
+
+What stays under `--fast`, `--lazyMembers` and `TSRS_LAZY_MEMBERS`: the #64526 lazy `keyof` mapped types
+(`LazyMappedTable`, the mapped-type early return in `signatures_of_structured_type`, and the unresolved mapped
+constituent that `some_property_reduces_to_never` looks up by name instead of listing; the other constituents now
+use upstream's layout properties), L5 (`TSRS_LAZY_COND_MAPPER`), L6 (`TSRS_LAZY_PROP_CACHE`), B2
+(`TSRS_LAZY_INFERENCE_MAPPERS`), and the master switch's own tuple literal-index shortcuts and lazy conditional
+simplification branches (the tuple shortcuts were gated by `TSRS_LAZY_TUPLES` and now follow the master switch).
+
+What was dropped: L1 (lazy tables for tuples), L9 and L10 (the `getUnmatchedProperties` saving: it walks upstream's
+layout properties now), L11 (empty-object tests from a table), the reference half of the `some_property_reduces_to_never`
+skip, the switches `TSRS_LAZY_TUPLES`, `TSRS_LAZY_HAS_PROP`, `TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY` and
+`TSRS_LAZY_UNAFFECTED`, and 14 `--extendedDiagnostics` rows (Lazy member tables, ... resolved in full, Lazy table
+declared members, Lazy table members instantiated, Lazy member lookups, Lazy signature queries, Lazy index info
+queries, Lazy every-property queries, Lazy tuple tables, ... resolved in full, Existence-only property queries,
+Existence answers from an uninstantiated member, Lazy property-order lists requested, Empty-object queries answered by
+lazy tables). The Node API no longer patches `MembersResolved` into `objectFlags` (`members_resolved_like_go`), and
+semantic tokens and completions read properties through upstream's `Properties()` again. No test exercised only the
+retired tables, so none was removed. No replacement fast-only shortcut was added; whether one is worth having is
+a separate decision after the release benchmark.
+
+The record of the original port follows, unchanged.
+
 This records the original port. Since 0.20.0, the feature is opt-in through `--fast`, `--lazyMembers` or
 `TSRS_LAZY_MEMBERS=1`; ordinary compilation uses eager members. The extra per-path diagnostic counters described
 below have been removed. See [current options](../docs/USAGE.md#performance-options) and

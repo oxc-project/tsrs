@@ -34,6 +34,14 @@
 // - for each line `//!pass EXPRESSION`, the synthesized statement `__on(EXPRESSION);`, with EXPRESSION mapped verbatim
 //   and `__on(` and `);` in no mapping, as svelte2tsx writes `<Child on:close={EXPRESSION} />` as
 //   `$$_Child0.$on("close", EXPRESSION);`,
+// - for each line `//!take NAME`, the synthesized statement `const { NAME: __takeN } = __slots;`, with NAME mapped
+//   verbatim and the rest in no mapping, as the Vue mapper writes `<template #NAME>` in a parent component as
+//   `const { NAME: __VLS_7 } = __VLS_nonNull(__VLS_3.slots);`,
+// - for each line `//!params PATTERN`, the synthesized statement `const [PATTERN] = __params;`, with PATTERN mapped
+//   verbatim and the rest in no mapping, as the Vue mapper copies the slot props pattern of
+//   `<template #NAME="PATTERN">` into `const [PATTERN] = __VLS_vSlot(...);`,
+// - for each line `//!let NAME`, the synthesized statement `const {NAME,} = __slots;`, with NAME mapped verbatim and
+//   the rest in no mapping, as svelte2tsx writes `<Child let:NAME>` as `const {NAME,} = $$_Child0.$$slot_def.default;`,
 // - for each line `//!call NAME`, the synthesized statement `NAME();`, with `NAME()` mapped as one atom to NAME,
 // - for each line `//!ignored-call NAME`, the same statement and an Ignore directive over it, as a framework marks
 //   generated code without a verified mapping (the Vue mapper does this for the slots of a component).
@@ -179,6 +187,27 @@ function transform(params) {
     text += '__on('
     mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
     text += expression + ');\n'
+  }
+  for (const [index, match] of [...main.matchAll(/^\/\/!take (\w+)$/gm)].entries()) {
+    const name = match[1]
+    const nameStart = bytes(main.slice(0, match.index + '//!take '.length))
+    text += 'const { '
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += `${name}: __take${index} } = __slots;\n`
+  }
+  for (const match of main.matchAll(/^\/\/!params (.+)$/gm)) {
+    const pattern = match[1]
+    const patternStart = bytes(main.slice(0, match.index + '//!params '.length))
+    text += 'const ['
+    mappings.push([bytes(text), bytes(pattern), patternStart, bytes(pattern), 0])
+    text += pattern + '] = __params;\n'
+  }
+  for (const match of main.matchAll(/^\/\/!let (\w+)$/gm)) {
+    const name = match[1]
+    const nameStart = bytes(main.slice(0, match.index + '//!let '.length))
+    text += 'const {'
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += `${name},} = __slots;\n`
   }
   // [originalStart, originalLength, virtualStart, virtualEnd, policy] with policy 0 = ignore
   const directives = []

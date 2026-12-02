@@ -75,3 +75,32 @@ the same node's antecedents a second time and returned the same answer, so repea
 constructor (one `super()` check per `this` access) could multiply the walk. `flow.rs` had the same pre-fix code
 and gets the same one-line change; the function only reads flow nodes, so no diagnostic or count can change. On the
 benchmark catalog instructions moved +0.003% (geomean; -0.014% to +0.051%).
+
+## 4. `1ce7a284ac` — Speed up property and index signature lookups
+
+Upstream `1ce7a284acef906d01e3be87b5cfe0ddddb2a207` (microsoft/TypeScript#65043) is a set of fast paths. tsrs already
+had all but one, in its own form:
+
+| Upstream change | tsrs |
+| --- | --- |
+| `getValueMemberOfResolvedObjectType` in `createUnionOrIntersectionProperty` | `try_resolved_property` (`checker_09.rs`), which also skips the global augment types by name filter |
+| `getApplicableIndexInfoForName` returns before making the name's literal type when there are no index signatures | same early return |
+| `findApplicableIndexInfo` allocates nothing when at most one signature applies, and otherwise one slice of the applicable value types | two four-entry `SmallVec`s, the applicable signatures and then their value types: no allocation with up to four applicable signatures, but with five or more both spill to the heap, where upstream allocates once |
+| `getApparentType`, `getReducedType`, `getReducedApparentType` fast paths for plain object types | inline fast paths |
+| `getTypeOfPropertyOfContextualTypeEx` without a closure allocation for a non-union | Rust closures do not allocate |
+| `getTypeFromIndexInfosOfContextualType` returns before making the literal type | same early return |
+| `resolveAnonymousTypeMembers` clones a class's static members only when a base static member is inherited (`isInheritedMember`) | missing: ported here |
+
+A class whose base constructor is an object type cloned its exports table and set its members a second time even
+when every base static property was shadowed (every class has `prototype`, so a base without static members of its
+own inherits nothing). Now the clone, the added members and the second `set_structured_type_members` happen only
+from the first base property `is_inherited_member` accepts. The members a type ends up with are the same symbols in
+the same order.
+
+Upstream also makes `addInheritedMembers` call `isInheritedMember`. tsrs keeps that test inline: the call cost
++0.08% instructions across the catalog (+0.17% on mui-docs; this loop runs for every class and interface with base
+types), with or without `#[inline]`, while the version without it measured +0.003% (release builds, single-threaded,
+all 22 projects).
+
+The clone it skips is not measurable on the catalog: instructions +0.003% (geomean; -0.012% to +0.036%) and
+single-threaded peak RSS +0.01% (-0.36% to +0.30%, within the run-to-run spread).

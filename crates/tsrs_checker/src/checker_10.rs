@@ -551,6 +551,9 @@ impl Checker {
         symbols: Option<P<SymbolTable>>,
         base_symbols: &[P<Symbol>],
     ) -> Option<P<SymbolTable>> {
+        // Go now calls isInheritedMember here; tsrs keeps the test inline because the call cost 0.08% more
+        // instructions across the benchmark catalog (this loop runs for every class and interface with base types),
+        // even with #[inline].
         let mut symbols = symbols;
         for &base in base_symbols {
             if !is_static_private_identifier_property(base) {
@@ -565,7 +568,19 @@ impl Checker {
         }
         symbols
     }
+}
 
+// Reports whether addInheritedMembers would add the base symbol to the given symbols.
+pub(crate) fn is_inherited_member(symbols: Option<P<SymbolTable>>, base: P<Symbol>) -> bool {
+    if is_static_private_identifier_property(base) {
+        return false;
+    }
+    symbols
+        .and_then(|table| table.lookup(base.name()))
+        .is_none_or(|s| !s.flags().intersects(SymbolFlags::Value))
+}
+
+impl Checker {
     // checker.go:19953
     pub(crate) fn resolve_declared_members(&mut self, t: P<Type>) -> &'static InterfaceType {
         let d = t.as_interface_type();
@@ -2206,10 +2221,16 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::Object | TypeFlags::Intersection | TypeFlags::TypeVariable)
             {
-                members = members.map(|m| m.clone_table());
+                // Base static members are usually all shadowed (e.g. 'prototype'), in which case
+                // the exports table can be used as is.
                 let base_properties = self.get_properties_of_type(base_constructor_type);
-                Self::add_inherited_members(members, base_properties);
-                self.set_structured_type_members(t, members, &[], &[], &[]);
+                if let Some(i) =
+                    base_properties.iter().position(|&base| is_inherited_member(members, base))
+                {
+                    members = members.map(|m| m.clone_table());
+                    Self::add_inherited_members(members, &base_properties[i..]);
+                    self.set_structured_type_members(t, members, &[], &[], &[]);
+                }
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = Some(self.any_base_type_index_info);
             }

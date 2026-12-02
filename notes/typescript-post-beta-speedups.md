@@ -66,3 +66,12 @@ and now takes 0.14 s. The conformance case `intersectionConstructorReductionCras
 extend every earlier mixin) has the same shape: it took 12.5 s and hit the test runner's 20 s timeout in the full
 suite, and now takes 0.08 s and passes (13,733 passing instead of 13,732 at this pin). On the benchmark catalog, which has no
 such chain, instructions moved +0.004% (geomean; -0.008% to +0.036%).
+
+## 3. `7d744e3caf` — Return freshly cached post-super flow results
+
+Upstream `7d744e3caf0685b4e9bbd118ecb23108114507e8` (microsoft/TypeScript#65471) adds the missing `return postSuper`
+after `isPostSuperFlowNodeWorker` computes and caches the result for a shared flow node. Without it the loop walked
+the same node's antecedents a second time and returned the same answer, so repeated shared nodes in a derived
+constructor (one `super()` check per `this` access) could multiply the walk. `flow.rs` had the same pre-fix code
+and gets the same one-line change; the function only reads flow nodes, so no diagnostic or count can change. On the
+benchmark catalog instructions moved +0.003% (geomean; -0.014% to +0.051%).

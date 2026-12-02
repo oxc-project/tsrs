@@ -88,6 +88,10 @@ pub struct ProgramOptions {
     /// builders share the pool: most of a project's rounds are then a few files, and handing each one to the pool
     /// cost more than parsing it.
     pub min_parallel_round_files: usize,
+    /// tsrs-only: `-b --fast`: the program is one of several projects built at once, and without `--checkers` its
+    /// checker count comes from the cores and its size (checkerpool.rs `fast_build_checkers`) instead of the machine
+    /// alone.
+    pub build_checkers: bool,
 }
 
 impl ProgramOptions {
@@ -110,6 +114,7 @@ impl ProgramOptions {
             regions: None,
             reuse_synthetic_imports: false,
             min_parallel_round_files: 2,
+            build_checkers: false,
         }
     }
 
@@ -138,6 +143,7 @@ impl ProgramOptions {
             regions: config.regions.map(|_| Arc::default()),
             reuse_synthetic_imports: false,
             min_parallel_round_files: 2,
+            build_checkers: false,
         }
     }
 
@@ -262,6 +268,8 @@ pub struct Program {
     pub(crate) checker_diagnostic_regions: bool,
     // tsrs-only: `ProgramOptions::reuse_synthetic_imports`.
     reuse_synthetic_imports: bool,
+    // tsrs-only: `ProgramOptions::build_checkers`.
+    pub(crate) build_checkers: bool,
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
     // (parented to the full build's versions), to the ones made for this program's versions.
     replaced_synthetic_imports: FxHashMap<P<Node>, P<Node>>,
@@ -576,6 +584,7 @@ pub fn new_program(opts: ProgramOptions) -> &'static Program {
         checker_regions: opts.checker_regions,
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
         reuse_synthetic_imports: opts.reuse_synthetic_imports,
+        build_checkers: opts.build_checkers,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
         own_region: None,
@@ -716,6 +725,7 @@ impl Program {
             );
             opts.canonical_diagnostics = self.canonical_diagnostics;
             opts.reuse_synthetic_imports = self.reuse_synthetic_imports;
+            opts.build_checkers = self.build_checkers;
             (new_program(opts), new_file, false)
         }
     }
@@ -856,6 +866,7 @@ impl Program {
             checker_regions: self.checker_regions,
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             reuse_synthetic_imports: self.reuse_synthetic_imports,
+            build_checkers: self.build_checkers,
             replaced_synthetic_imports,
             reused_from: std::ptr::from_ref(self) as usize,
             own_region,

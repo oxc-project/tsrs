@@ -140,6 +140,7 @@ Every note is listed once below by subject. The links above are suggested starti
 
 - [mem-assignment](mem-assignment.md)
 - [perf-balance](perf-balance.md)
+- [perf-build-fast-defaults](perf-build-fast-defaults.md)
 - [perf-checker-64](perf-checker-64.md)
 - [perf-checker-scaling](perf-checker-scaling.md)
 - [perf-checker-stealing](perf-checker-stealing.md)

@@ -826,6 +826,8 @@ impl CheckerPoolImpl {
             1
         } else if let Some(c) = program.options().checkers {
             c
+        } else if program.build_checkers {
+            fast_build_checkers(available_parallelism(), checked_file_count(program))
         } else {
             default_checker_count(program)
         };
@@ -2115,8 +2117,10 @@ const SMALL_MACHINE_CHECKERS: i64 = 16;
 static GO_DEFAULT_CHECKER_COUNT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Build mode runs up to 4 projects at once (Go's `--builders` default), each with its own pool, so it keeps Go's
-/// constant default instead of sizing every pool for the whole machine.
+/// Keeps pools from sizing themselves for the whole machine while several projects build at once.
+///
+/// A project program sizes itself for the build instead (`ProgramOptions::build_checkers`, `fast_build_checkers`),
+/// and any other program of the process keeps Go's constant default.
 pub fn use_go_default_checker_count() {
     GO_DEFAULT_CHECKER_COUNT.store(true, std::sync::atomic::Ordering::Relaxed);
 }
@@ -2133,16 +2137,63 @@ fn default_checker_count(program: &Program) -> i64 {
     if by_machine <= GO_DEFAULT_CHECKERS {
         return GO_DEFAULT_CHECKERS;
     }
-    // The files a checker does work for (the same rule as checked_file_weights).
-    let checked = program
+    by_machine
+        .min(checked_file_count(program) / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
+        .max(GO_DEFAULT_CHECKERS)
+}
+
+// The files a checker does work for (the same rule as checked_file_weights).
+fn checked_file_count(program: &Program) -> i64 {
+    program
         .files
         .iter()
         .filter(|&&f| {
             !((f.is_declaration_file.get() || ast::is_json_source_file(f))
                 && program.skip_type_checking(f, false))
         })
-        .count();
-    by_machine.min(checked as i64 / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER).max(GO_DEFAULT_CHECKERS)
+        .count() as i64
+}
+
+fn available_parallelism() -> i64 {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as i64
+}
+
+// Go's `--builders` default.
+const GO_DEFAULT_BUILDERS: i64 = 4;
+// `-b --fast` runs a builder per core up to SMALL_MACHINE_BUILDERS, then one per GO_DEFAULT_CHECKERS cores (a small
+// project's checkers there), at most MAX_FAST_BUILDERS (notes/perf-build-fast-defaults.md). On 8 cores, Go's 4 builders
+// with one checker each left half the machine idle; on 16 and 32 cores, 16 builders instead of 8 were no faster on a
+// 62-project Vue monorepo and raised its peak memory by a quarter.
+const SMALL_MACHINE_BUILDERS: i64 = 8;
+const MAX_FAST_BUILDERS: i64 = 16;
+// A project of a `-b --fast` build gets a checker per this many cores (1 to GO_DEFAULT_CHECKERS) before its size adds
+// more. Each checker builds its own copy of the types its files share: on 4 and 8 cores, where the builders fill the
+// machine, one checker per small project took 9-17% less wall time and a quarter less CPU than Go's 4 x 4; on 32 cores,
+// where the chain of projects that wait for each other decides the wall time, 4 per project were fastest.
+const CORES_PER_BUILD_CHECKER: i64 = 8;
+
+/// tsrs-only: `-b --fast`'s builder count without `--builders` or `--singleThreaded`.
+///
+/// With each builder on a small project (`fast_build_checkers`), they use every core up to 64.
+pub fn fast_build_builders(parallelism: i64) -> i64 {
+    (parallelism / GO_DEFAULT_CHECKERS)
+        .max(parallelism.min(SMALL_MACHINE_BUILDERS))
+        .clamp(GO_DEFAULT_BUILDERS, MAX_FAST_BUILDERS)
+}
+
+/// tsrs-only: `-b --fast`'s checker count for one project without `--checkers` or `--singleThreaded`.
+///
+/// One checker per `MIN_CHECKED_FILES_PER_DEFAULT_CHECKER` type-checked files, at least one per
+/// `CORES_PER_BUILD_CHECKER` cores (1 to 4) and at most what the program would get checked alone
+/// (`default_checkers_for_parallelism`). A large project, which the projects after it
+/// usually wait for, is not held to a small project's count: a 1,500-file project in a build of 40 small ones took 34-60%
+/// less wall time at 8-32 cores than with 4 checkers. The build's checker budget (`tsrs_execute` orchestrator.rs
+/// `CheckerBudget`) bounds how many such projects build at once. As with `default_checker_count`, the count, and with it
+/// TypeScript's history-dependent diagnostics and the --extendedDiagnostics counters, depends on the machine.
+pub fn fast_build_checkers(parallelism: i64, checked_files: i64) -> i64 {
+    let floor = (parallelism / CORES_PER_BUILD_CHECKER).clamp(1, GO_DEFAULT_CHECKERS);
+    (checked_files / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
+        .clamp(floor, default_checkers_for_parallelism(parallelism))
 }
 
 // `default_checker_count` before the program's files are known: what the machine allows (the file count only lowers it).
@@ -2152,9 +2203,7 @@ fn default_checker_count_by_machine() -> i64 {
     {
         return GO_DEFAULT_CHECKERS;
     }
-    default_checkers_for_parallelism(
-        std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as i64,
-    )
+    default_checkers_for_parallelism(available_parallelism())
 }
 
 // The machine rule of `default_checker_count_by_machine` for a core count. Benchmark comparisons at default settings

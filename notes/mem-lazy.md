@@ -19,7 +19,7 @@ Each candidate switch only takes effect when the master switch (`TSRS_LAZY_MEMBE
 | --- | --- | --- | --- | --- |
 | L1 | lazy member tables for tuple references too | `TSRS_LAZY_TUPLES`, **on** (bd93422) | -13.3% / -4.7% | -14.3% / -5.1% |
 | L5 | conditional-type instantiation without the composite mapper | `TSRS_LAZY_COND_MAPPER`, **on** | 0 / -1.1% (4.34M mappers) | 0 / -1.4% |
-| L6 | union/intersection property caches: no eager copy between the two caches | `TSRS_LAZY_PROP_CACHE`, **on** | 0 / -1.2% (2.37M entries) | 0 / -1.1% |
+| L6 | union/intersection property caches: no eager copy between the two caches | upstream since microsoft/TypeScript#64789; always on, switch removed | 0 / -1.2% (2.37M entries) | 0 / -1.1% |
 | L10 | `getUnmatchedProperties` over a lazy target without instantiating it | `TSRS_LAZY_UNMATCHED`, **on** | -1.8% / -0.4% | -2.5% / -0.5% |
 | L11 | empty-object tests answered by lazy member tables | `TSRS_LAZY_EMPTY`, **on** | -1.6% / -0.4% | -1.5% / -0.3% |
 | L5+L6+L10+L11 | together | | -3.7% / -3.3% | -4.3% / -3.8% |
@@ -212,7 +212,11 @@ parameter by its constraint; `CompositeTypeMapper.Map` does not.) In tsrs the ma
 retained memory (-0.10 GB single, -0.17 GB on 4 checkers); in Go the composites are garbage right away, so upstream
 the win is ~4.3M fewer allocations of a 40-byte object per private-monorepo run (less GC work), not peak.
 
-### L6: union/intersection property caches without the eager copy (`TSRS_LAZY_PROP_CACHE`, default on)
+### L6: union/intersection property caches without the eager copy (upstream since microsoft/TypeScript#64789)
+
+Upstream adopted this as `3ed3a7d93320764f6bfe11d6e689d14cb73c8493`, after the commit tsrs pins. tsrs now runs
+it in every mode, not just with lazy members, and `TSRS_LAZY_PROP_CACHE` and its two counters are gone
+(notes/typescript-post-beta-speedups.md).
 
 `getUnionOrIntersectionProperty` keeps two caches per union/intersection type (with and without the
 function-property augment). A non-partial property created without the augment is also copied into the augmented

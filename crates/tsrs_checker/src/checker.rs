@@ -1281,8 +1281,6 @@ pub struct Checker {
     pub(crate) inst_symbol_sites: FxHashMap<P<Symbol>, &'static std::panic::Location<'static>>,
     /// notes/mem-lazy.md L5: conditional type instantiation without the composite mapper.
     pub(crate) lazy_cond_mapper: bool,
-    /// notes/mem-lazy.md L6: union/intersection property caches without the eager copy.
-    pub(crate) lazy_prop_cache: bool,
     pub lazy_member_stats: tsrs_core::lazymembers::LazyMemberStats,
     /// The member names of `Function`, `CallableFunction`, `NewableFunction` and `Object`, once all four are
     /// resolved (`may_be_augment_member`).
@@ -1778,7 +1776,6 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         #[cfg(feature = "site-counts")]
         inst_symbol_sites: FxHashMap::default(),
         lazy_cond_mapper: tsrs_core::lazymembers::lazy_cond_mapper(),
-        lazy_prop_cache: tsrs_core::lazymembers::lazy_prop_cache(),
         lazy_member_stats: tsrs_core::lazymembers::LazyMemberStats::default(),
         augment_filter: None,
         unmatched_found_pool: Vec::new(),
@@ -2323,7 +2320,6 @@ impl Checker {
             #[cfg(feature = "site-counts")]
             inst_symbol_sites: base.inst_symbol_sites.clone(),
             lazy_cond_mapper: base.lazy_cond_mapper,
-            lazy_prop_cache: base.lazy_prop_cache,
             lazy_member_stats: base.lazy_member_stats,
             augment_filter: base.augment_filter,
             unmatched_found_pool: Vec::new(),

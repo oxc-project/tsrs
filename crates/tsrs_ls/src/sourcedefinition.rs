@@ -279,6 +279,7 @@ impl LanguageService {
                 project_name: String::new(),
                 extra_extensions: program.command_line().content_mapper_extensions(),
                 package_json_cache: None,
+                shared_module_resolution_cache: None,
             }),
             parsed_files: RefCell::new(FxHashMap::default()),
         }

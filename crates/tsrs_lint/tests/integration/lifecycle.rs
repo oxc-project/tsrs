@@ -201,3 +201,89 @@ fn multi_program_request_shares_ts_and_package_json_with_deterministic_output() 
         .join()
         .unwrap();
 }
+
+#[test]
+fn programs_share_module_resolutions_only_when_their_paths_match() {
+    // One program at a time, so each program after the first finds the resolutions of those before it.
+    if !crate::isolated::in_child(
+        "lifecycle::programs_share_module_resolutions_only_when_their_paths_match",
+        &[("RAYON_NUM_THREADS", "1")],
+    ) {
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let base = format!("{cwd}/target/lint-shared-module-resolution");
+            let mut overrides = std::collections::BTreeMap::new();
+            // Two groups of programs map `@lib/target` to different libraries, and every program includes the same
+            // shared file that re-exports it, so the import resolves from the same directory in all of them.
+            for (group, export) in [("a", "onlyInA"), ("b", "onlyInB")] {
+                overrides.insert(
+                    format!("{base}/tsconfig.{group}.json"),
+                    format!(
+                        r#"{{"compilerOptions":{{"module":"esnext","moduleResolution":"bundler","types":[],"paths":{{"@lib/target":["./lib-{group}/index.ts"]}}}}}}"#
+                    ),
+                );
+                overrides.insert(
+                    format!("{base}/lib-{group}/index.ts"),
+                    format!("export const {export} = 1;\n"),
+                );
+            }
+            overrides.insert(
+                format!("{base}/shared/reexport.ts"),
+                "export * from '@lib/target';\n".into(),
+            );
+            let mut file_paths = Vec::new();
+            for i in 0..8 {
+                let group = if i % 2 == 0 { "a" } else { "b" };
+                let dir = format!("{base}/p{i}");
+                overrides.insert(
+                    format!("{dir}/tsconfig.json"),
+                    format!(
+                        r#"{{"extends":"../tsconfig.{group}.json","compilerOptions":{{"outDir":"../dist/p{i}","rootDir":".."}},"files":["index.ts","../shared/reexport.ts"]}}"#
+                    ),
+                );
+                let file = format!("{dir}/index.ts");
+                overrides.insert(
+                    file.clone(),
+                    "import { onlyInA } from '../shared/reexport';\nexport const v: number = onlyInA;\n".into(),
+                );
+                file_paths.push(file);
+            }
+            let payload = Payload {
+                configs: vec![Config {
+                    file_paths,
+                    rules: vec![ConfiguredRule { name: "await-thenable".into(), ..Default::default() }],
+                }],
+                source_overrides: overrides.into_iter().collect(),
+                report_semantic: true,
+                ..Default::default()
+            };
+            let mut output = Vec::new();
+            engine::run(&payload, Options::default(), &cwd, &mut output).unwrap();
+
+            // Only the programs mapping `@lib/target` to lib-b lack `onlyInA`: a resolution shared across the
+            // two groups would give every program the same answer.
+            let mut found = Vec::new();
+            let mut bytes = output.as_slice();
+            while !bytes.is_empty() {
+                let length = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+                let frame = json::unmarshal(std::str::from_utf8(&bytes[5..5 + length]).unwrap()).unwrap();
+                let Value::Object(diagnostic) = frame else { panic!() };
+                let Value::String(file) = &diagnostic["file_path"] else { panic!() };
+                let Value::Object(message) = &diagnostic["message"] else { panic!() };
+                let Value::String(id) = &message["id"] else { panic!() };
+                found.push((file.strip_prefix(&format!("{base}/")).unwrap().to_owned(), id.clone()));
+                bytes = &bytes[length + 5..];
+            }
+            found.sort();
+            let expected: Vec<_> =
+                (0..8).filter(|i| i % 2 == 1).map(|i| (format!("p{i}/index.ts"), "TS2724".to_owned())).collect();
+            assert_eq!(found, expected);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

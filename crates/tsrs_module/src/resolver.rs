@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use tsrs_ast::Diagnostic;
 use tsrs_core::PathSubstitutions;
@@ -13,8 +14,8 @@ use tsrs_diagnostics::Message;
 
 use crate::cache::{
     ModuleResolutionCache, ModuleResolutionCacheKey, ParsedPatternsCache, ResolutionData,
-    TypeRefDirectiveResolutionCache, TypeRefDirectiveResolutionCacheKey, get_redirect_config_name,
-    new_resolution_data,
+    SharedModuleResolutionCache, TypeRefDirectiveResolutionCache,
+    TypeRefDirectiveResolutionCacheKey, get_redirect_config_name, new_resolution_data,
 };
 use crate::packagejson::{
     self, InfoCache, InfoCacheEntry, InfoCacheEntryExt, JSONValueType, PackageJson,
@@ -293,6 +294,10 @@ struct ResolutionState<'r> {
     candidate_ending_is_from_config: bool,
     resolved_package_directory: bool,
     diagnostics: Vec<P<Diagnostic>>,
+    // Set when the result depended on the program's config file or output directories (a package self-name
+    // mapped from outDir back to the sources), which `module_resolution_inputs_key` leaves out: such a resolution
+    // is not shared with other programs.
+    read_project_layout: bool,
 }
 
 fn new_resolution_state<'r>(
@@ -324,6 +329,7 @@ fn new_resolution_state<'r>(
         candidate_ending_is_from_config: false,
         resolved_package_directory: false,
         diagnostics: Vec::new(),
+        read_project_layout: false,
     };
 
     if is_type_reference_directive {
@@ -379,6 +385,8 @@ pub struct DefaultResolver<'h> {
     host: &'h dyn ResolutionHost,
     // reportDiagnostic: DiagnosticReporter
     pub module_resolution_cache: ModuleResolutionCache,
+    // Consulted after `module_resolution_cache` misses, and given a copy of each new resolution.
+    shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
     pub type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache,
 
     // Cached representations for `core.CompilerOptions.paths`, keyed by the
@@ -397,6 +405,8 @@ pub struct ResolverOptions<'h> {
     pub project_name: String,
     pub extra_extensions: Vec<String>,
     pub package_json_cache: Option<P<InfoCache>>,
+    /// Resolutions shared with other programs whose `module_resolution_inputs_key` matches.
+    pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
 }
 
 impl<'h> ResolverOptions<'h> {
@@ -411,13 +421,17 @@ impl<'h> ResolverOptions<'h> {
             project_name: String::new(),
             extra_extensions: Vec::new(),
             package_json_cache: None,
+            shared_module_resolution_cache: None,
         }
     }
 }
 
 pub fn new_resolver(opts: ResolverOptions<'_>) -> DefaultResolver<'_> {
     let host = opts.host;
-    DefaultResolver::new_from_resolution_data(new_resolution_data(opts), host)
+    let shared_module_resolution_cache = opts.shared_module_resolution_cache.clone();
+    let mut resolver = DefaultResolver::new_from_resolution_data(new_resolution_data(opts), host);
+    resolver.shared_module_resolution_cache = shared_module_resolution_cache;
+    resolver
 }
 
 impl<'h> DefaultResolver<'h> {
@@ -430,6 +444,7 @@ impl<'h> DefaultResolver<'h> {
             resolution_data: d,
             host,
             module_resolution_cache: ModuleResolutionCache::default(),
+            shared_module_resolution_cache: None,
             type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache::default(),
             parsed_patterns_for_paths: ParsedPatternsCache::default(),
             conditions_cache: SyncMap::default(),
@@ -615,6 +630,17 @@ impl DefaultResolver<'_> {
         {
             return (cached, Vec::new());
         }
+        if trace_builder.is_none()
+            && let Some(shared) = &self.shared_module_resolution_cache
+            && let Some(cached) = shared.get_parts(
+                containing_directory,
+                module_name,
+                resolution_mode,
+                crate::cache::redirect_config_name(redirected_reference),
+            )
+        {
+            return (cached, Vec::new());
+        }
         let cache_key = ModuleResolutionCacheKey {
             containing_directory: containing_directory.to_string(),
             module_name: module_name.to_string(),
@@ -645,6 +671,7 @@ impl DefaultResolver<'_> {
         }
 
         let result: ResolvedModule;
+        let read_project_layout;
         match module_resolution {
             ModuleResolutionKind::NODE16
             | ModuleResolutionKind::NODE_NEXT
@@ -661,6 +688,7 @@ impl DefaultResolver<'_> {
                 );
                 result = state.resolve_node_like();
                 trace_builder = state.tracer.take();
+                read_project_layout = state.read_project_layout;
             }
             _ => panic!("Unexpected moduleResolution: {}", module_resolution.value()),
         }
@@ -689,6 +717,9 @@ impl DefaultResolver<'_> {
             result,
             &mut trace_builder,
         ));
+        if !read_project_layout && let Some(shared) = &self.shared_module_resolution_cache {
+            shared.store(cache_key.clone(), &final_result);
+        }
         self.module_resolution_cache.set(cache_key, final_result);
 
         (final_result, get_traces(trace_builder))
@@ -892,6 +923,7 @@ impl<'r> ResolutionState<'r> {
             candidate_ending_is_from_config: false,
             resolved_package_directory: false,
             diagnostics: Vec::new(),
+            read_project_layout: false,
         }
     }
 
@@ -1676,11 +1708,13 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
         let compiler_options = self.compiler_options.get();
-        // Replace any references to outputs for files in the program with the input files to support package self-names used with outDir
-        if !self.is_config_lookup
+        let may_map_outputs = !self.is_config_lookup
             && (!compiler_options.declaration_dir.is_empty()
                 || !compiler_options.out_dir.is_empty())
-            && !final_path.contains("/node_modules/")
+            && !final_path.contains("/node_modules/");
+        self.read_project_layout |= may_map_outputs;
+        // Replace any references to outputs for files in the program with the input files to support package self-names used with outDir
+        if may_map_outputs
             && (compiler_options.config_file_path.is_empty()
                 || tspath::contains_path(
                     &tspath::get_directory_path(package_path),

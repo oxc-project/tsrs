@@ -50,6 +50,9 @@ struct Shared {
     files_in_flight: Mutex<FxHashMap<SourceFileParseOptions, Arc<Mutex<()>>>>,
     extended_configs: tsrs_core::collections::SyncMap<tspath::Path, P<ExtendedConfigCacheEntry>>,
     package_json_cache: OnceLock<P<tsrs_module::packagejson::InfoCache>>,
+    // Module resolutions, one cache per set of resolution inputs (`Shared::module_resolution_cache`).
+    module_resolutions:
+        tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache>>,
     regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
@@ -85,6 +88,33 @@ impl Shared {
             })
         })
     }
+}
+
+impl Shared {
+    /// The module resolutions of the programs whose resolution inputs match these: the same
+    /// `tsrs_module::module_resolution_inputs_key` and the same project references, whose redirects change what a
+    /// resolution finds. Their entries live in the cache's own region, so they outlive the program that resolved
+    /// them.
+    fn module_resolution_cache(
+        &self,
+        options: &tsrs_module::ResolverOptions<'_>,
+        references: &str,
+    ) -> Arc<tsrs_module::SharedModuleResolutionCache> {
+        let key = format!("{references}\n{}", tsrs_module::module_resolution_inputs_key(options));
+        if let Some(cache) = self.module_resolutions.load(&key) {
+            return cache;
+        }
+        self.module_resolutions.load_or_store(key, Arc::default()).0
+    }
+}
+
+/// Whether programs share module resolutions (`Shared::module_resolution_cache`); `TSRS_LINT_SHARE_RESOLUTION=0`
+/// turns it off.
+fn share_module_resolution() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("TSRS_LINT_SHARE_RESOLUTION").is_none_or(|value| value != "0")
+    })
 }
 
 impl ExtendedConfigCache for Shared {
@@ -768,8 +798,19 @@ fn create_program(
     options.regions = Some(loader_regions);
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = true;
+    // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.
+    let shared_resolutions = (share_module_resolution() && content_mappers.is_none()).then(|| {
+        let mut project_references: Vec<&str> =
+            config.resolved_project_reference_paths().iter().map(String::as_str).collect();
+        project_references.sort_unstable();
+        (Arc::clone(shared), format!("{references} {project_references:?}"))
+    });
     options.create_module_resolver = Some(Arc::new(move |mut resolver_options| {
         resolver_options.package_json_cache = Some(package_json_cache);
+        if let Some((shared, references)) = &shared_resolutions {
+            resolver_options.shared_module_resolution_cache =
+                Some(shared.module_resolution_cache(&resolver_options, references));
+        }
         Box::new(tsrs_module::new_resolver(resolver_options))
     }));
     ProgramOwner { program: tsrs_compiler::new_program(options), _content_mappers: content_mappers }

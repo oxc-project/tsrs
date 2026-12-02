@@ -1198,3 +1198,17 @@ rule literally would mean adding typed per-type arenas to tsrs, a design change 
 this commit, upstream's three arena tests (`go test ./internal/core -run Arena`) pass. No Rust, test or generated code
 changes, so the release binaries are unchanged and this commit gets no gate of its own. The published pin is
 unchanged.
+
+### 39. `3ed3a7d933` — Share complete union and intersection property cache entries
+
+Upstream `3ed3a7d93320764f6bfe11d6e689d14cb73c8493` (#64789) stops copying complete (non-partial) properties from the
+non-augmented union/intersection property cache into the augmented one: an augmented lookup that misses its own cache
+reads a complete entry from the non-augmented cache instead, and neither cache is allocated before something is stored
+in it.
+
+This is an evidence-only entry: the port landed on `main` before this batch, through
+https://github.com/oxc-project/tsrs/pull/1229, ahead of the pin move. `get_union_or_intersection_property`
+(`checker_11.rs`) is the port of the new Go function in every mode, and the old lazy-member switch for it
+(`TSRS_LAZY_PROP_CACHE`, candidate L6 of [mem-lazy.md](mem-lazy.md)) and its two counters are gone. Entry 1 of
+[typescript-post-beta-speedups.md](typescript-post-beta-speedups.md) has the details and its catalog measurements. No
+Rust, test or generated code changes here, so this commit gets no gate of its own. The published pin is unchanged.

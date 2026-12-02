@@ -142,3 +142,25 @@ a missing tag no longer fails the publish step. tsrs has no corresponding pipeli
 The upstream `tsc/` tree (`715eca7addd2`) and `packages/typescript/` tree (`5bacbe1cb2d4`) are identical before and
 after the commit, so no compiler, SDK, fixture or generated input changes, and gate `c03-5733ab05f` applies
 unchanged. The published pin is unchanged.
+
+### 05. `b8657191f1` — Restore index signature details in property hovers
+
+Upstream `b8657191f1ccf97f333923867a98f3435db3c66d` (#64586) makes quick info on a property that resolves through an
+index signature show the signature instead of a bare type: `(index) Dictionary[string]: number` (the owning symbol,
+then every key type of that index symbol joined by ` | `), where it showed only `number` (issue #64582). The checker
+gains `GetIndexInfosOfIndexSymbol`, which collects the index symbol's parent's members, sorts them with `sortSymbols`
+and calls `getIndexInfosOfIndexSymbol`; `getQuickInfoAndDeclarationAtLocation` writes the new prefix for symbols
+with `CheckFlagsIndexSymbol`. tsrs follows without deviation: `tsrs_checker` adds
+`Checker::get_index_infos_of_index_symbol_exported` (`exports.rs`), and `tsrs_ls` `hover.rs` writes the `(index)`
+prefix, the parent symbol (no enclosing declaration) and the key types in the same branch. The two JSX intrinsic
+quick-info baselines upstream changes, the four new `quickInfoIndexSignature*` Fourslash tests and the four it
+un-skips (`jsDocPropertyDescription1`, `4` and `7`, `quickInfoOnPropDeclaredUsingIndexSignatureOnInterfaceWithBase`)
+run from `ts-ref`; no tsrs skip or overlay list named them. The published pin is unchanged.
+
+Gate `c05-b8657191f` passes. Both conformance histories keep 13,700 diagnostic passes and all twelve pass lists equal
+`c03-5733ab05f`'s (none lost or gained); the workspace runs 1,534 tests. Go Fourslash at this commit passes 4,157
+groups and skips 409 (4,149 and 413 at `c02-28534d760-r3`): the eight gained groups are exactly the four new
+`TestQuickInfoIndexSignature*` tests and the four un-skipped ones, with none lost; the two changed JSX intrinsic
+baselines (`TestQuickInfoOnJsxIntrinsicDeclaredUsingCatchCallIndexSignature` and `...TemplateLiteralTypeSignatures`)
+keep passing against the updated reference baselines. The capability table's Fourslash count follows the Cargo pin
+and changes when the batch moves it.

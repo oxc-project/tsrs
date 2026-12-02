@@ -497,6 +497,19 @@ impl Checker {
         self.get_index_infos_of_type(t)
     }
 
+    // exports.go:365
+    pub fn get_index_infos_of_index_symbol_exported(
+        &mut self,
+        symbol: P<Symbol>,
+    ) -> Vec<P<IndexInfo>> {
+        let mut sibling_symbols = Vec::new();
+        if let Some(parent) = symbol.parent() {
+            sibling_symbols = self.get_members_of_symbol(parent).map_or_default(|m| m.values());
+            self.sort_symbols(&mut sibling_symbols);
+        }
+        self.get_index_infos_of_index_symbol(symbol, &sibling_symbols)
+    }
+
     // exports.go:362
     pub fn is_context_sensitive_exported(&mut self, node: P<Node>) -> bool {
         self.is_context_sensitive(node)

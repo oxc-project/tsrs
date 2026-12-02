@@ -299,3 +299,24 @@ tsrs's default mode matches Go at this commit on every fixture where Go's single
 recursive, none fails any baseline kind in either Go history or fast mode; `tsrs_checker` integration tests pass; warnings-denied Clippy on
 `tsrs_checker` and `tsrs_core` is clean. The gate should show no pass-list change in either history (no fixture is
 added or removed upstream). Gate: `c10-8a62bbe74`; results in the batch 1 gate table at the end of this file.
+
+### 11. `49e6983021` — Preserve non-module errors for imports without attributes
+
+Upstream `49e69830214c55a8cc361aa3c4e7412d0afd02fe` (#64884) keeps TS2306 ("File '…' is not a module") when an
+import without attributes (or with an empty `with {}`) resolves to a script file, or to a file with no module
+symbol, that a pattern ambient module (`declare module "*.svelte"`) also matches: the checker used to fall back to the
+pattern ambient module and so silently typed the import from it. In `resolveExternalModule`, the fallback to a pattern
+ambient module for a resolved file without a symbol now runs only when the import has non-empty attributes, so an
+import with `with { type: "text" }` still picks the attribute-matched pattern module. tsrs follows in checker_08.rs
+`resolve_external_module_with_context` (the same `is_empty_object_type` guard around the same call). No deviation
+from Go, and nothing tsrs-specific reads this path. The published pin is unchanged.
+
+Locally the three new upstream fixtures (`patternAmbientModuleResolvedEmptyModule`, `patternAmbientModuleResolvedScript`,
+`patternAmbientModuleResolvedScriptWithoutPaths`; all `@noTypesAndSymbols`, so error baselines only) pass in Go
+history and fast mode; without the change two of them fail (the script cases lose their TS2306 and type the import
+from the `*.svelte` pattern module instead). The 27 fixtures with a TS2306 baseline or a pattern ambient module
+declaration, and the 436 compiler and conformance cases whose names match ambient, attribute, rootDirs, path
+mapping, module resolution or wildcard, pass every baseline kind they have in both modes; all 88 regressions,
+`tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should show each
+history's error and `.js` lists gain exactly the three new fixtures (they are `@noEmit`, so the `.js` comparison
+expects no output; `.types` and `.symbols` skip them) and lose nothing. Gate: `c11-49e698302`; results in the batch 1 gate table at the end of this file.

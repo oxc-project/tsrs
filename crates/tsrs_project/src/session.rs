@@ -1245,6 +1245,30 @@ impl Session {
     // LanguageService for the default project. Use this only outside of request handling
     // (e.g. cache warming). For request handlers, use GetLanguageServiceWithAutoImports
     // with the request-level snapshot instead.
+    pub fn get_current_language_service_with_auto_imports(
+        &self,
+        ctx: &Context,
+        uri: &lsproto::DocumentUri,
+    ) -> Result<Arc<LanguageService>, lsproto::Error> {
+        let snapshot = self.get_snapshot(
+            ctx,
+            ResourceRequest {
+                documents: vec![uri.clone()],
+                auto_imports: uri.clone(),
+                ..Default::default()
+            },
+            false, /*callerRef*/
+        );
+        let Some(project) = snapshot.get_default_project(uri) else {
+            return Err(lsproto::Error::new(format!("no project found for URI {uri}")));
+        };
+        Ok(Arc::new(new_language_service(
+            ProjectID(project.id().0),
+            project.get_program().unwrap(),
+            snapshot,
+            &uri.file_name(),
+        )))
+    }
 
     // session.go:1257
     // WithLanguageServiceAndSnapshot synchronously acquires a ref'd snapshot and

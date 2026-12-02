@@ -359,3 +359,27 @@ regressions, `tsrs_checker` integration tests and warnings-denied Clippy on `tsr
 each history's error, `.types`, `.symbols` and `.js` lists gain exactly the two new fixtures and lose nothing (the
 `parametersSyntaxErrorNoCrash` cases keep passing against their updated baselines). Gate: `c13-ab8f71400`; results in
 the batch 1 gate table at the end of this file.
+
+### 14. `4163ca172f` — Fix auto-import not offering unsaved exports after auto-imports were computed
+
+Upstream `4163ca172fdbd8190f57099cdd54d5bdd3eabedd` (#64960) fixes auto-imports missing the exports of a file that
+changed after the auto-import registry was first built: when one snapshot update changed two files of the same
+project bucket (here a closed importer and a newly opened, unsaved exporter), only the first was recorded, so the
+bucket re-indexed that file alone and never saw the other's new exports. In `markBucketsDirty`, a bucket now leaves
+the set of buckets still tracking individual dirty files once it has multiple files dirty; the inverted condition
+removed it after its first dirty file instead. tsrs follows in `tsrs_ls` registry.rs `mark_buckets_dirty` (the same
+three conditions, node_modules by path, node_modules by realpath, and project buckets). No deviation from Go. The
+published pin is unchanged.
+
+Go's new `TestUnsavedExportAfterAutoImportsComputed` is ported to a new
+`crates/tsrs_project/tests/integration/autoimport_registry_test.rs` (`tsrs_ls` cannot depend on the project
+session, so this first ported `registry_test.go` test lives with the session tests), with its `autoImportStats` and
+`singleBucket` helpers. It needs Go's `Session.GetCurrentLanguageServiceWithAutoImports`, which an earlier
+unused-code sweep had removed from session.rs; it is restored as Go has it. Without the source change the test fails
+(the project bucket keeps 0 exports for its 2 files); with it, it passes. Locally the `tsrs_project` (158),
+`tsrs_ls` auto-import (10) and `tsrs_lsp` (72) integration tests pass; of the 442 Go Fourslash groups matching
+auto-import, import fix, completions import, organize imports and add missing import, 354 pass, 79 skip and 9 fail,
+the 9 being content-mapper groups (all 55 content-mapper groups fail on this Mac, hover and rename included, so not
+this change); warnings-denied Clippy on `tsrs_ls` and `tsrs_project` and the source lint are clean. The gate should
+show no conformance pass-list change (no fixture or baseline changes upstream), one more workspace test, and an
+unchanged Fourslash pass list. Gate: `c14-4163ca172`; results in the batch 1 gate table at the end of this file.

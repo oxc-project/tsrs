@@ -134,10 +134,10 @@ pub trait CheckerHost {
     /// Go `sourceFileNodeID(file)` (used for `CompactSymbolReference.file`).
     fn source_file_node_id(&self, file: P<SourceFile>) -> CheckerResult<u64>;
 
-    /// Go `nodeHandleFrom(node)`: `"<index>.<kind>.<path>"` using the encoder's node index table.
+    /// Go `nodeHandleFrom(node)`: `"<index>.<kind>.#<sourceFileID>.<path>"` using the encoder's node index table.
     fn node_handle(&self, node: P<Node>) -> CheckerResult<String>;
 
-    /// Go `snapshotData.resolveNodeHandle(program, handle)`.
+    /// Go `snapshotData.resolveNodeHandle(program, handle)`: a request handle, `"<index>.#<sourceFileID>"`.
     fn resolve_node_handle(
         &self,
         program: &'static Program,

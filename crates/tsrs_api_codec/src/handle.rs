@@ -1,6 +1,10 @@
-//! Node handle strings (pinned session.go `nodeHandleFrom` / `resolveNodeHandle`): `"<index>.<kind>.<path>"`, where `index` is the `NodeIndexTable` index of the node in its source file.
+//! Node handle strings (session.go `nodeHandleFrom` / `resolveNodeHandle`).
 //!
-//! Resolving the path to a source file and the index to a node is the session's job (it owns the snapshot
+//! Responses use `"<index>.<kind>.#<sourceFileID>.<path>"`; requests use `"<index>.#<sourceFileID>"`. `index` is
+//! the `NodeIndexTable` index of the node in its source file, and `sourceFileID` is the source file's node id,
+//! which identifies one exact AST.
+//!
+//! Resolving the source-file id to a file and the index to a node is the session's job (it owns the snapshot
 //! that keeps the file alive).
 
 use tsrs_ast::{Node, SourceFile};
@@ -10,28 +14,69 @@ use crate::encoder::NodeIndexTable;
 
 /// Go `nodeHandleFrom` given the node's file and that file's index table.
 pub fn node_handle(table: &NodeIndexTable, file: &SourceFile, node: P<Node>) -> String {
-    format!("{}.{}.{}", table.get_index(node), node.kind() as u32, &*file.path().0)
+    format!(
+        "{}.{}.#{}.{}",
+        table.get_index(node),
+        node.kind() as u32,
+        tsrs_ast::get_node_id(file.as_node()).0,
+        &*file.path().0
+    )
 }
 
-/// Preserves the components and validation rules of Go node handles.
-///
-/// The parts of a node handle as `resolveNodeHandle` parses them: the index must be a uint32, the kind is
-/// informational only (Go ignores it; it is returned unparsed), the path is everything after the second dot.
+/// The parts of a request node handle as `resolveNodeHandle` parses them.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ParsedNodeHandle<'a> {
+pub struct ParsedNodeHandle {
     pub index: u32,
-    pub kind: &'a str,
-    pub path: &'a str,
+    pub source_file_id: u64,
 }
 
-pub fn parse_node_handle(handle: &str) -> Option<ParsedNodeHandle<'_>> {
-    let (index, rest) = handle.split_once('.')?;
-    let (kind, path) = rest.split_once('.')?;
-    // strconv.ParseUint(s, 10, 32): decimal digits only (no sign), at most u32::MAX.
-    if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+/// Why `resolveNodeHandle` rejected a request node handle.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NodeHandleError {
+    /// Go reports `invalid node handle %q`.
+    Invalid,
+    /// The index is not a uint32; Go appends the `strconv.ParseUint` error text carried here.
+    Index(String),
+}
+
+/// The parsing part of Go `resolveNodeHandle` (request format `"index.#sourceFileID"`).
+pub fn parse_node_handle(handle: &str) -> Result<ParsedNodeHandle, NodeHandleError> {
+    let (index_text, file_key) = handle.split_once('.').ok_or(NodeHandleError::Invalid)?;
+    let index = parse_uint(index_text, 32).map_err(NodeHandleError::Index)?;
+    let node_id_text = file_key.strip_prefix('#').ok_or(NodeHandleError::Invalid)?;
+    let node_id = parse_uint(node_id_text, 64).map_err(|_| NodeHandleError::Invalid)?;
+    if node_id == 0 {
+        return Err(NodeHandleError::Invalid);
     }
-    Some(ParsedNodeHandle { index: index.parse().ok()?, kind, path })
+    Ok(ParsedNodeHandle {
+        index: u32::try_from(index).expect("ParseUint with bitSize 32 fits u32"),
+        source_file_id: node_id,
+    })
+}
+
+/// Go `strconv.ParseUint(s, 10, bit_size)`; the error is Go's `*NumError` text.
+fn parse_uint(s: &str, bit_size: u32) -> Result<u64, String> {
+    if s.is_empty() {
+        return Err(format!("strconv.ParseUint: parsing {s:?}: invalid syntax"));
+    }
+    let max_val = if bit_size == 64 { u64::MAX } else { (1u64 << bit_size) - 1 };
+    let cutoff = u64::MAX / 10 + 1;
+    let mut n: u64 = 0;
+    for c in s.bytes() {
+        if !c.is_ascii_digit() {
+            return Err(format!("strconv.ParseUint: parsing {s:?}: invalid syntax"));
+        }
+        if n >= cutoff {
+            return Err(format!("strconv.ParseUint: parsing {s:?}: value out of range"));
+        }
+        n *= 10;
+        let n1 = n.wrapping_add(u64::from(c - b'0'));
+        if n1 < n || n1 > max_val {
+            return Err(format!("strconv.ParseUint: parsing {s:?}: value out of range"));
+        }
+        n = n1;
+    }
+    Ok(n)
 }
 
 /// Go `resolveNodeHandle` after the file lookup: the node at the handle's index, if any.

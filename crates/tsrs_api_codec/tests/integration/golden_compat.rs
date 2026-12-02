@@ -107,20 +107,47 @@ fn node_handles_round_trip() {
     let (_region, file) =
         parse_like_server("basic.ts", "export function foo(a: string) { return a; }");
     let table = build_node_index_table(file.get());
+    let file_id = tsrs_ast::get_node_id(file.as_node()).0;
     let mut n = 0;
     for i in 1..table.len() as u32 {
         let Some(node) = table.node(i) else { continue };
-        let h = node_handle(&table, file.get(), node);
-        let p = parse_node_handle(&h).unwrap();
-        assert_eq!((p.index, p.path), (i, "/fixtures/basic.ts"));
-        assert_eq!(p.kind, (node.kind() as u32).to_string());
+        assert_eq!(
+            node_handle(&table, file.get(), node),
+            format!("{i}.{}.#{file_id}./fixtures/basic.ts", node.kind() as u32)
+        );
+        let p = parse_node_handle(&format!("{i}.#{file_id}")).unwrap();
+        assert_eq!(p, ParsedNodeHandle { index: i, source_file_id: file_id });
         assert_eq!(resolve_node_index(&table, p.index), Some(node));
         n += 1;
     }
     assert!(n > 10);
-    assert_eq!(parse_node_handle("12.80./a/b.c.ts").unwrap().path, "/a/b.c.ts");
-    for bad in ["", "1", "1.2", "-1.2./a", "+1.2./a", "x.2./a", "4294967296.1./a"] {
-        assert_eq!(parse_node_handle(bad), None, "{bad}");
+    assert_eq!(
+        parse_node_handle("12.#18446744073709551615"),
+        Ok(ParsedNodeHandle { index: 12, source_file_id: u64::MAX })
+    );
+    // Response handles and handles without a source-file id are not request handles.
+    for bad in [
+        "",
+        "1",
+        "1.#0",
+        "1.#x",
+        "1.1",
+        "1.#",
+        "1.#18446744073709551616",
+        "1.#1.extra",
+        "12.80./a/b.c.ts",
+        "1.80.#1./a.ts",
+    ] {
+        assert_eq!(parse_node_handle(bad), Err(NodeHandleError::Invalid), "{bad}");
+    }
+    for (bad, error) in [
+        ("x.#1", r#"strconv.ParseUint: parsing "x": invalid syntax"#),
+        (".#1", r#"strconv.ParseUint: parsing "": invalid syntax"#),
+        ("-1.#1", r#"strconv.ParseUint: parsing "-1": invalid syntax"#),
+        ("+1.#1", r#"strconv.ParseUint: parsing "+1": invalid syntax"#),
+        ("4294967296.#1", r#"strconv.ParseUint: parsing "4294967296": value out of range"#),
+    ] {
+        assert_eq!(parse_node_handle(bad), Err(NodeHandleError::Index(error.to_string())), "{bad}");
     }
     assert_eq!(resolve_node_index(&table, 1_000_000), None);
 }

@@ -57,7 +57,7 @@ struct TestHost {
     snapshot: Arc<Snapshot>,
     registry: Arc<CheckerRegistry>,
     handle: u64,
-    project: String,
+    project: tsrs_project::Handle,
     /// Auto-import snapshots handed to handlers (to check they were released).
     clones: std::sync::Mutex<Vec<Arc<Snapshot>>>,
 }
@@ -145,12 +145,13 @@ impl TestHost {
         };
         root.deref();
         let handle = snapshot.id();
+        let project = snapshot.project_collection.get_project(&id).unwrap().handle();
         TestHost {
             snapshot_host,
             snapshot,
             registry: Arc::new(CheckerRegistry::default()),
             handle,
-            project: id.0,
+            project,
             clones: std::sync::Mutex::default(),
         }
     }
@@ -158,7 +159,7 @@ impl TestHost {
     fn program(&self) -> &'static Program {
         self.snapshot
             .project_collection
-            .get_project(&tsrs_project::ID(self.project.clone()))
+            .get_project_by_handle(self.project)
             .unwrap()
             .get_program()
             .unwrap()
@@ -182,11 +183,7 @@ impl TestHost {
     /// `{"snapshot":H,"project":P,<extra>}`
     fn sp(&self, extra: &str) -> String {
         let sep = if extra.is_empty() { "" } else { "," };
-        format!(
-            r#"{{"snapshot":{},"project":{}{sep}{extra}}}"#,
-            self.handle,
-            json::marshal_string(&self.project)
-        )
+        format!(r#"{{"snapshot":{},"project":{}{sep}{extra}}}"#, self.handle, self.project.0)
     }
 
     fn type_at(&self, file: &str, text: &str, needle: &str) -> Value {
@@ -847,17 +844,13 @@ fn handle_validation_stale_cross_project_and_release() {
         h.call("getTypeArguments", &h.sp(r#""type":999999"#)).unwrap_err().kind,
         CheckerErrorKind::Client
     );
-    let other_project =
-        format!(r#"{{"snapshot":{},"project":"/other/tsconfig.json","type":{id}}}"#, h.handle);
+    let other_project = format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle);
     assert_eq!(
         h.call("getTypeArguments", &other_project).unwrap_err().kind,
         CheckerErrorKind::Client
     );
-    let other_snapshot = format!(
-        r#"{{"snapshot":{},"project":{},"type":{id}}}"#,
-        h.handle + 1000,
-        json::marshal_string(&h.project)
-    );
+    let other_snapshot =
+        format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0);
     assert_eq!(
         h.call("getTypeArguments", &other_snapshot).unwrap_err().kind,
         CheckerErrorKind::Client
@@ -905,10 +898,10 @@ fn replaced_api_checker_makes_old_handles_stale() {
     let h = fixture();
     let t = h.type_at(MAIN_FILE, MAIN, "box:");
     let id = num(&t, "id") as u32;
-    let checker_id = h.registry.project_checker_id(&h.project);
+    let checker_id = h.registry.project_checker_id(h.project);
     assert_ne!(checker_id, 0);
-    assert!(h.registry.resolve_type(&h.project, id, Some(checker_id)).is_ok());
-    let err = h.registry.resolve_type(&h.project, id, Some(checker_id + 1)).unwrap_err();
+    assert!(h.registry.resolve_type(h.project, id, Some(checker_id)).is_ok());
+    let err = h.registry.resolve_type(h.project, id, Some(checker_id + 1)).unwrap_err();
     assert!(err.message.contains("stale"), "{err}");
 }
 
@@ -1400,7 +1393,7 @@ fn core_session_hook_maps_errors_and_encodings() {
     let err = session
         .handle_request(
             "getTypeAtPosition",
-            br#"{"snapshot":1,"project":"/p/tsconfig.json","file":"/p/a.ts","position":0}"#,
+            br#"{"snapshot":1,"project":1,"file":"/p/a.ts","position":0}"#,
         )
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::ClientError, "{err}");
@@ -1414,8 +1407,8 @@ fn core_session_hook_maps_errors_and_encodings() {
     assert_eq!(tsrs_api::checker::base64_encode(b"foobar"), "Zm9vYmFy");
 }
 
-/// Differential check against the pinned Go API session (microsoft/TypeScript b85298b6, tsc/internal/api).
-/// `testdata/go_probe/go_probe_b85298b6.jsonl` is produced by `testdata/go_probe/regen.sh`, which runs
+/// Differential check against the Go API session (microsoft/TypeScript 6b2907c5, tsc/internal/api).
+/// `testdata/go_probe/go_probe_6b2907c5.jsonl` is produced by `testdata/go_probe/regen.sh`, which runs
 /// `testdata/go_probe/zz_tsrs_probe_test.go` inside the pinned reference checkout against Go's
 /// `Session.HandleRequest` with the same fixture (`testdata/go_probe/fixture`) and needles; `probe_lines`
 /// issues the same request sequence through the tsrs handlers. Results are compared as JSON values (not
@@ -1439,7 +1432,7 @@ fn pinned_go_differential() {
     }
     let golden = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/src/checker/testdata/go_probe/go_probe_b85298b6.jsonl"
+        "/src/checker/testdata/go_probe/go_probe_6b2907c5.jsonl"
     ));
     // Returns (query, result with objectFlags masked, raw objectFlags).
     let parse = |l: &str| -> (String, Value, Option<u64>) {
@@ -1570,13 +1563,7 @@ fn probe_lines() -> Vec<String> {
             obj(vec![
                 ("type", ts(&ty)),
                 ("typeFlags", get(&ty, "flags")),
-                (
-                    "objectFlags",
-                    match get(&ty, "objectFlags") {
-                        Value::Null if ty != Value::Null => Value::Number(0.0),
-                        v => v,
-                    },
-                ),
+                ("objectFlags", get(&ty, "objectFlags")),
                 ("sym", get(&sy, "name")),
                 ("symFlags", get(&sy, "flags")),
                 ("kind", get(&get(&sy, "reference"), "kind")),
@@ -1700,23 +1687,28 @@ fn probe_lines() -> Vec<String> {
     let id = num(&boxt, "id");
     let (_, e) = res(h.call(
         "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":"/other/tsconfig.json","type":{id}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle),
     ));
     emit("err.unknownProject", s(&e));
+    let qproj = h
+        .snapshot
+        .project_collection
+        .get_project(&tsrs_project::ID("/q/tsconfig.json".to_string()))
+        .unwrap()
+        .handle()
+        .0;
     let (r, e) = res(h.call(
         "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":"/q/tsconfig.json","type":{id}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":{qproj},"type":{id}}}"#, h.handle),
     ));
+    // Project handles are process-wide counters: name the q project instead of its number.
+    let e = e.replace(&format!("project {qproj})"), "project <q>)");
     emit("err.foreignProjectType", obj(vec![("r", r), ("e", s(&e))]));
     let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":999999"#)));
     emit("err.unknownType", s(&e));
     let (_, e) = res(h.call(
         "getTypeArguments",
-        &format!(
-            r#"{{"snapshot":{},"project":{},"type":{id}}}"#,
-            h.handle + 1000,
-            json::marshal_string(&h.project)
-        ),
+        &format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0),
     ));
     emit("err.unknownSnapshot", s(&e));
     let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":"x""#)));
@@ -1731,18 +1723,14 @@ fn probe_lines() -> Vec<String> {
     emit("err.forgedSnapshotRef", s(&e));
     let (qt, e) = res(h.call(
         "getTypeOfSymbol",
-        &format!(r#"{{"snapshot":{},"project":"/q/tsconfig.json","symbol":{aref}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":{qproj},"symbol":{aref}}}"#, h.handle),
     ));
     let qts = if qt == Value::Null {
         Value::Null
     } else {
         h.ok(
             "typeToString",
-            &format!(
-                r#"{{"snapshot":{},"project":"/q/tsconfig.json","type":{}}}"#,
-                h.handle,
-                num(&qt, "id")
-            ),
+            &format!(r#"{{"snapshot":{},"project":{qproj},"type":{}}}"#, h.handle, num(&qt, "id")),
         )
     };
     emit("crossProject.snapshotSymbol", obj(vec![("type", qts), ("e", s(&e))]));

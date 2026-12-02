@@ -19,4 +19,6 @@ pub use encoder::{
     set_source_file_id, set_source_file_lease, source_file_hash, source_file_hash_into,
 };
 pub use format::PROTOCOL_VERSION;
-pub use handle::{ParsedNodeHandle, node_handle, parse_node_handle, resolve_node_index};
+pub use handle::{
+    NodeHandleError, ParsedNodeHandle, node_handle, parse_node_handle, resolve_node_index,
+};

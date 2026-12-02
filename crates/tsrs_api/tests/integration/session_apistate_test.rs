@@ -85,6 +85,13 @@ fn handle(response: &Value) -> u64 {
     }
 }
 
+fn project_handle(project: &Value) -> tsrs_project::Handle {
+    match get(project, "handle") {
+        Value::Number(n) => tsrs_project::Handle(*n as u64),
+        other => panic!("not a project handle: {other:?}"),
+    }
+}
+
 fn open_projects(session: &Session) -> usize {
     session.language_server.lock().unwrap().open_state.open_projects.len()
 }
@@ -142,6 +149,8 @@ fn get_current_language_server_snapshot_adopts_changes() {
     .unwrap();
     assert_eq!(open_projects(&session), 1);
     assert_eq!(handle(&response), project_session.snapshot().id());
+    let project = project_handle(get(&response, "projects.0"));
+    assert!(project.0 != 0);
     assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
     fs.write_file(FILE_NAME, "export const x = 2;").unwrap();
     did_change_watched_file(&project_session, FILE_NAME);
@@ -158,6 +167,7 @@ fn get_current_language_server_snapshot_adopts_changes() {
     )
     .unwrap();
     assert_eq!(get(&unchanged, "projects.0.dirty"), &Value::Bool(false));
+    assert_eq!(project_handle(get(&unchanged, "projects.0")), project);
     assert_eq!(open_projects(&session), 1);
 
     let removed = get_current(
@@ -173,6 +183,11 @@ fn get_current_language_server_snapshot_adopts_changes() {
     assert_eq!(len(removed_projects), 1);
     assert_eq!(str_of(get(removed_projects, "0")), CONFIG_FILE_NAME);
     assert_eq!(open_projects(&session), 0);
+    let Err(err) = session.snapshot_data(handle(&removed)).unwrap().get_project(project) else {
+        panic!("project {} found in the snapshot that removed it", project.0)
+    };
+    assert!(err.to_string().contains("not found"), "{err}");
+    assert!(session.snapshot_data(handle(&response)).unwrap().get_project(project).is_ok());
 
     session.close();
     assert_eq!(open_projects(&session), 0);
@@ -364,9 +379,9 @@ fn open_file_preserves_windows_drive_letter_case() {
         get_current(&session, &format!(r#"{{"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#))
             .unwrap();
 
-    let project = tsrs_project::ID(str_of(get(&response, "projects.0.id")).to_string());
+    let project = project_handle(get(&response, "projects.0"));
     let snapshot = session.snapshot_data(handle(&response)).unwrap();
-    let program = snapshot.get_program(&project).unwrap();
+    let program = snapshot.get_program(project).unwrap();
     assert_eq!(program.get_source_file(FILE_NAME).unwrap().file_name(), FILE_NAME);
     drop(snapshot);
     session.close();
@@ -595,9 +610,9 @@ fn open_projects_with_circular_extends_report_circularity() {
         .handle_request(
             "getConfigFileParsingDiagnostics",
             format!(
-                r#"{{"snapshot":{},"project":"{}"}}"#,
+                r#"{{"snapshot":{},"project":{}}}"#,
                 handle(&response),
-                str_of(get(project, "id"))
+                project_handle(project).0
             )
             .as_bytes(),
         )

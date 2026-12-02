@@ -250,7 +250,7 @@ pub fn resolve_type_symbol_property(
         TypeSymbolProperty::AliasSymbol => t.alias().and_then(|a| a.symbol()),
     };
     match result {
-        Some(symbol) => sd.symbol_response(symbol, &sd.project),
+        Some(symbol) => sd.symbol_response(symbol, sd.project),
         None => Ok(Value::Null),
     }
 }
@@ -542,12 +542,12 @@ pub fn signature_property(
             Ok(Value::Array(
                 params
                     .iter()
-                    .map(|sym| sd.symbol_response(*sym, &sd.project))
+                    .map(|sym| sd.symbol_response(*sym, sd.project))
                     .collect::<CheckerResult<_>>()?,
             ))
         }
         SignatureProperty::ThisParameter => match sig.this_parameter() {
-            Some(sym) => sd.symbol_response(sym, &sd.project),
+            Some(sym) => sd.symbol_response(sym, sd.project),
             None => Ok(Value::Null),
         },
         SignatureProperty::Target => match sig.target() {
@@ -669,7 +669,7 @@ pub fn get_well_known_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     let mut o = obj();
     for (name, symbol) in [("unknown", unknown), ("undefined", undefined), ("arguments", arguments)]
     {
-        let (id, _) = registry.register_symbol(symbol, &s.sd.project)?;
+        let (id, _) = registry.register_symbol(symbol, s.sd.project)?;
         o.num(name, id as f64);
     }
     Ok(o.build())
@@ -678,7 +678,7 @@ pub fn get_well_known_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResu
 pub fn get_well_known_signatures(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let unknown = s.c().get_unknown_signature();
-    let id = s.sd.scope.registry.register_signature(&s.sd.project, s.checker_id, unknown)?;
+    let id = s.sd.scope.registry.register_signature(s.sd.project, s.checker_id, unknown)?;
     let mut o = obj();
     o.num("unknown", id as f64);
     Ok(o.build())

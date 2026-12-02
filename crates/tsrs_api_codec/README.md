@@ -25,8 +25,9 @@ Derived from TypeScript (Apache-2.0, Copyright (c) Microsoft Corporation); see t
 | `PositionMap` (WTF-8 aware UTF-8 ⇄ UTF-16) | `ast.PositionMap` |
 | `node_handle`, `parse_node_handle`, `resolve_node_index` | session.go `nodeHandleFrom`, `resolveNodeHandle` (parsing/index part) |
 
-Node handles on the wire are `"<index>.<kind>.<path>"` (session.go `nodeHandleFrom`); `index` is the
-`NodeIndexTable` index. The session owns building/caching the table per source file and must drop it together
+Node handles in responses are `"<index>.<kind>.#<sourceFileID>.<path>"` (session.go `nodeHandleFrom`) and in
+requests `"<index>.#<sourceFileID>"` (`resolveNodeHandle`); `index` is the `NodeIndexTable` index and
+`sourceFileID` the source file's node id, which names one exact AST. The session owns building/caching the table per source file and must drop it together
 with the snapshot/lease that keeps the file's region alive: the table holds raw `P<Node>` arena pointers and
 the codec never extends their lifetime. `DecodedNode::root()` is valid only while the `DecodedNode` lives.
 

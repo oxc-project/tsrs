@@ -41,6 +41,8 @@ synthetic and configuration declarations have no cached file owner, and a releas
 looked up after its cached result is gone.
 
 The API reports `caseSensitivity` as TypeScript's enum in its `initialize` response.
+Project responses carry a numeric `handle` next to the logical `id`; requests name a project by that handle,
+which stays the same across snapshots for as long as the project lives and is never reused.
 Inferred projects omit `configFileName`; snapshot program and transpile requests accept raw compiler
 options, with relative option paths resolved from the API server's current directory. Document
 identifiers must contain a non-empty file name or URI.
@@ -183,7 +185,8 @@ and current directory, reading saved files rather than editor overlays.
   `encoder.EncodeSourceFile`) and
   `set_source_file_id(&mut [u8], u64)`;
 - a per-file node index table (Go `encoder.GetNodeIndexTable`) mapping index <-> node so core can
-  produce/resolve node handles `"<index>.<kind>.<path>"`;
+  produce node handles `"<index>.<kind>.#<sourceFileID>.<path>"` and resolve request handles
+  `"<index>.#<sourceFileID>"` (the source-file id is the file's node id, so a handle names one exact AST);
 - `decode_nodes(&[u8])` (Go `encoder.DecodeNodes`) for `printNode` / `formatNodeForInsertion` and
   `createSourceFile` round trips.
 - Positions: the encoder itself writes UTF-16 positions (as the pinned Go encoder does); request positions
@@ -199,10 +202,11 @@ pub(crate) fn handle(session: &Session, method: &str, params: &json::Value) -> O
 Core provides (stable API for the checker lane):
 
 - `Session::snapshot_data(SnapshotID) -> ApiResult<Arc<SnapshotData>>` (pins the snapshot);
-- `Session::setup_checker(SnapshotID, &ProjectID) -> ApiResult<CheckerSetup>` with fields
+- `Session::setup_checker(SnapshotID, project::Handle) -> ApiResult<CheckerSetup>` with fields
   `sd`, `snapshot`, `project`, `program: &'static Program`, `checker: CheckerHandle`; the setup keeps the
   snapshot alive and holds the API-lifetime checker until dropped (not reentrant);
-- `SnapshotData::get_program`, `SnapshotData::checker_state`;
+- `SnapshotData::get_project` / `get_program` (by project handle, Go `getProject` / `getProgram`),
+  `SnapshotData::checker_state`;
 - `session::parse_params`, `session::json_response`; node handles through `CheckerHost::node_handle` /
   `resolve_node_handle` (core wraps the codec's `node_handle` / `resolve_node_index`).
 

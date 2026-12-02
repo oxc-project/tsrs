@@ -82,7 +82,7 @@ fs.rmSync(out, { recursive: true, force: true });
 const tree = path.join(out, "tree");
 const pkg = path.join(tree, "packages", "typescript");
 fs.mkdirSync(pkg, { recursive: true });
-for (const entry of ["package.json", "src", "lib", "vendor", "test", "tsconfig.base.json", "tsconfig.json"]) {
+for (const entry of ["package.json", "src", "enums", "lib", "vendor", "test", "tsconfig.base.json", "tsconfig.json"]) {
     const src = path.join(refPkg, entry);
     if (fs.existsSync(src)) fs.cpSync(src, path.join(pkg, entry), { recursive: true });
 }

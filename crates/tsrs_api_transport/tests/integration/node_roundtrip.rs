@@ -1,7 +1,7 @@
 // Runs tests/node/roundtrip.test.mjs (the pinned Node sync and async clients from ts-ref) against
 // examples/transport_test_server. This is a mandatory parity gate: it FAILS (never skips) when `node`
 // (>= 22.6, type stripping) or the pinned microsoft/TypeScript checkout (`<workspace>/ts-ref` or
-// `$TSRS_TS_REF`, with packages/typescript/{src,lib,vendor}) is missing. For the Rust-only tests run
+// `$TSRS_TS_REF`, with packages/typescript/{src,enums,lib,vendor}) is missing. For the Rust-only tests run
 // `cargo test -p tsrs_api_transport --test integration -- --skip node_roundtrip`.
 
 use std::path::PathBuf;
@@ -25,7 +25,8 @@ fn pinned_node_clients_round_trip() {
         "missing dependency: pinned TypeScript client not found at {}. Check out microsoft/TypeScript {commit} into \
          <workspace>/ts-ref (or set TSRS_TS_REF), e.g.\n  git -C ts-ref init && git -C ts-ref remote add origin \
          https://github.com/microsoft/TypeScript.git && git -C ts-ref fetch --depth 1 --filter=blob:none origin {commit} && \
-         git -C ts-ref sparse-checkout set packages/typescript/src packages/typescript/lib packages/typescript/vendor && \
+         git -C ts-ref sparse-checkout set packages/typescript/src packages/typescript/enums packages/typescript/lib \
+         packages/typescript/vendor && \
          git -C ts-ref checkout FETCH_HEAD",
         client.display()
     );

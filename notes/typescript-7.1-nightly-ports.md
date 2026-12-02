@@ -106,3 +106,30 @@ passing set as the base. An earlier run (`-r2`) lost the 57 `TestContentMapper*`
 fourslash runner extracted the Go harness and tests at the Cargo pin, whose harness does not yet send the
 `file:///` root URI this commit adds; the gate now extracts them at the ported commit, like the conformance stages
 (the first run, `c02-28534d760`, also failed the message count test fixed above).
+
+### 03. `5733ab05f5` — [api] Remove package.json "imports"
+
+Upstream `5733ab05f5a56c5a70b8e5493e788abf89a4b40b` (#64879) drops the `"imports"` map (`#getExePath`, `#enums/*`,
+`#vscode-jsonrpc/node`) from the JS API package. The generated enum modules move from `src/enums/*.ts` and
+`*.enum.ts` to a top-level `enums/` directory of plain `*.js` and `*.d.ts` files that the package publishes (`files`
+gains `enums`), and every SDK source and test imports them, `lib/getExePath.js` and the vendored vscode-jsonrpc by
+relative path; upstream's enum, AST, options and protocol generators change to emit those paths. No Go compiler code
+changes. tsrs follows in its SDK copy: `npm/sdk/sync-upstream.mjs` also copies `enums/`, `npm/tsrs` is synced to the
+commit (no patch changed: the connection-loss patch still applies to the reordered `async/client.ts` imports), and
+`npm/tsrs/package.json` drops the same `"imports"` map and adds `enums` to `files`, as upstream's manifest does. No
+tsrs generator writes SDK TypeScript, so nothing is regenerated. Tooling that read the old layout follows: the Node
+API harness copies `enums/` into its work tree (`tools/node-api/run-upstream.mjs`), the codec oracle loads
+`enums/syntaxKind.js` and `enums/tokenFlags.js` from the compiled `npm/tsrs` (its usage now names that package, as
+the codec README already did), the sparse-checkout hints in `CONTRIBUTING.md` and the transport round-trip test add
+`packages/typescript/enums`, and the `npm/build.mjs` comment that relied on the import map now names the relative
+imports. `npm/README.md` still lists the copied directories without `enums/` (README edits wait for an explicit
+request). The published pin is unchanged.
+
+The SDK copy matches the commit (194 files); `node npm/build.mjs --sdk-only` compiles it and passes its declaration
+checks; the SDK's own tests pass from source against tsrs (978 of 978); a packed main package carries the 76 enum
+files and no `imports` map, and `npm/sdk/smoke-consumer.mjs` passes all 25 steps, including the nodenext typecheck of
+the declarations and sync and async use of the `tsrs/ast` enums; the transport round trip passes against the clients
+at this commit. Gate `c03-5733ab05f` passes: both conformance histories keep their passes, all twelve pass lists equal
+`c02-28534d760-r3`'s (none lost or gained), the workspace runs 1,534 tests, the SDK copy check matches the commit, and
+the upstream and parity Node API suites pass 947 of 950 tests with 3 todo on both the Go server built from this commit
+and tsrs.

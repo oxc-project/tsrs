@@ -430,6 +430,39 @@ fn a_rule_skips_a_logical_operator_that_the_mapper_wrote() {
 }
 
 #[test]
+fn unbound_method_skips_a_reference_that_goes_into_a_call_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!outlet box.open` becomes `__on(box.open);`, with `box.` mapped as one atom to `box.open`, `open` mapped
+    // verbatim, and `__on(` in no mapping, as the Vue mapper writes `<slot name="open" />` as
+    // `__VLS_asFunctionalSlot(__VLS_slots.open)`. `unbound-method` reported the method reference at the user's slot
+    // name, but the user wrote only the name: the mapper wrote the call and the object. A reference is still reported
+    // if the user wrote the callee (`keep(box.close)`, and `$ctx.keep($ctx.open)`, where the mapper wrote only the
+    // object), or the object (`//!pass box.toggle` becomes `__on(box.toggle);`, as svelte2tsx writes
+    // `<Child on:toggle={box.toggle} />` as a call of `$on` that it wrote).
+    let base = project_with_files(
+        "mapper-written-call",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const box: { open(): void; close(): void; toggle(): void };\ndeclare const __ctx: { keep(cb: () => void): void; open(): void };\ndeclare function keep(cb: () => void): void;\nkeep(box.close);\n$ctx.keep($ctx.open);\n//!outlet box.open\n//!pass box.toggle\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["unbound-method"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp unbound-method \"box.close\" labels=1 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"open\" labels=1 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"box.toggle\" labels=1 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn two_copies_of_the_same_original_text_give_one_report() {
     if !has_node() {
         return;

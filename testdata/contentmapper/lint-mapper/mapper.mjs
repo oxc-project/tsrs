@@ -11,6 +11,10 @@
 //   `$camel(a-b)` becomes `aB`, mapped as one atom to `a-b`, as the Vue mapper camelizes a directive name, and each
 //   `$ctx.` before a name becomes `__ctx.`, mapped as one atom to the name, as the Vue mapper writes `__VLS_ctx.` in
 //   front of a name in a template and maps it to the name,
+// - in that text, each NAME of a line `//!unref NAME` becomes `NAME.value`, mapped as one atom to NAME, as
+//   `@vue/content-mapper` 4.0.0-alpha.5 writes `NAME.value` for some bindings in a template,
+// - in that text, the text from an `&amp;` to the next `)` on its line becomes one atom, with each `&amp;` decoded to
+//   `&` and an original range as long as the decoded text, as the Vue mapper maps a `v-if` condition with `&amp;`,
 // - for each line `//!on NAME`, the synthesized statement `__on(() => NAME());`, mapped as one atom to NAME, as a
 //   framework maps an event handler wrapper to its attribute,
 // - for each line `//!handler EXPRESSION`, the synthesized statement `__on(() => { return (EXPRESSION); });`, with
@@ -64,12 +68,31 @@ function transform(params) {
   let text = PREFIX
   // [virtualStart, virtualLength, originalStart, originalLength, kind] with kind 0 = verbatim, 1 = atom
   const mappings = []
+  const unref = [...main.matchAll(/^\/\/!unref (\w+)$/gm)].map((match) => match[1])
+  const pattern = new RegExp(
+    String.raw`\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)|\$ctx\.(?=\w)|&amp;[^)\n]*\)` +
+      unref.map((name) => String.raw`|(?<![\w.$])${name}(?!\w)`).join(''),
+  )
   for (let at = 0; ; ) {
-    const match = /\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)|\$ctx\.(?=\w)/.exec(main.slice(at))
+    const match = pattern.exec(main.slice(at))
     const piece = main.slice(at, match ? at + match.index : main.length)
     if (piece.length) mappings.push([bytes(text), bytes(piece), bytes(main.slice(0, at)), bytes(piece), 0])
     text += piece
     if (!match) break
+    if (match[0].startsWith('&amp;')) {
+      const decoded = match[0].replaceAll('&amp;', '&')
+      mappings.push([bytes(text), bytes(decoded), bytes(main.slice(0, at + match.index)), bytes(decoded), 1])
+      text += decoded
+      at += match.index + match[0].length
+      continue
+    }
+    if (unref.includes(match[0])) {
+      const name = match[0]
+      mappings.push([bytes(text), bytes(`${name}.value`), bytes(main.slice(0, at + match.index)), bytes(name), 1])
+      text += `${name}.value`
+      at += match.index + name.length
+      continue
+    }
     if (match[1] !== undefined) {
       const name = match[1]
       const camel = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())

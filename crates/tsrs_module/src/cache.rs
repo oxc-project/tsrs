@@ -192,11 +192,12 @@ impl SharedModuleResolutionCache {
 ///
 /// Two resolvers with equal keys resolve every `ModuleResolutionCacheKey` the same way, so they can share a
 /// `SharedModuleResolutionCache`. Covers the compiler options module resolution reads and those TypeScript marks
-/// `affectsModuleResolution`, and the resolver's own settings, except the config file and output directories: only a
-/// package self-name mapped from outDir back to the sources reads those, and such a resolution is not shared
-/// (`read_project_layout`). Project references are not covered (their redirects change the host): the caller keys
-/// them. The host's current directory counts only through the `paths` base it can supply: resolution otherwise uses
-/// it to make an absolute containing directory absolute again and to compare absolute paths.
+/// `affectsModuleResolution`, and the resolver's own settings, except the config file and output directories: only
+/// `exports` and `imports` targets outside `node_modules` depend on those (outDir can map them back to the sources),
+/// and such a resolution is not shared (`read_project_layout`). Project references are not covered (their redirects
+/// change the host): the caller keys them, with `disableSourceOfProjectReferenceRedirect`. The host's current directory
+/// counts only through the `paths` base it can supply: resolution otherwise uses it to make an absolute containing
+/// directory absolute again and to compare absolute paths.
 pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
     let o = &*opts.compiler_options;
     let current_directory = opts.host.get_current_directory();

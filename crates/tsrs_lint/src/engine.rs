@@ -803,7 +803,14 @@ fn create_program(
         let mut project_references: Vec<&str> =
             config.resolved_project_reference_paths().iter().map(String::as_str).collect();
         project_references.sort_unstable();
-        (Arc::clone(shared), format!("{references} {project_references:?}"))
+        // Whether referenced projects' sources stand in for their outputs decides the resolution host.
+        let sources_for_references = references
+            && !config
+                .compiler_options()
+                .unwrap()
+                .disable_source_of_project_reference_redirect
+                .is_true();
+        (Arc::clone(shared), format!("{sources_for_references} {project_references:?}"))
     });
     options.create_module_resolver = Some(Arc::new(move |mut resolver_options| {
         resolver_options.package_json_cache = Some(package_json_cache);

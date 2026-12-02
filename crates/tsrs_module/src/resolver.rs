@@ -294,9 +294,9 @@ struct ResolutionState<'r> {
     candidate_ending_is_from_config: bool,
     resolved_package_directory: bool,
     diagnostics: Vec<P<Diagnostic>>,
-    // Set when the result depended on the program's config file or output directories (a package self-name
-    // mapped from outDir back to the sources), which `module_resolution_inputs_key` leaves out: such a resolution
-    // is not shared with other programs.
+    // Set when the result depended on the program's config file or output directories (an `exports` or `imports`
+    // target outside node_modules, which outDir can map back to the sources), which `module_resolution_inputs_key`
+    // leaves out: such a resolution is not shared with other programs.
     read_project_layout: bool,
 }
 
@@ -1708,13 +1708,14 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
         let compiler_options = self.compiler_options.get();
-        let may_map_outputs = !self.is_config_lookup
-            && (!compiler_options.declaration_dir.is_empty()
-                || !compiler_options.out_dir.is_empty())
-            && !final_path.contains("/node_modules/");
+        let may_map_outputs = !self.is_config_lookup && !final_path.contains("/node_modules/");
+        // Whether the target maps back to a source depends on the program's output directories and config file,
+        // with or without them, so the resolution is not shared with other programs.
         self.read_project_layout |= may_map_outputs;
         // Replace any references to outputs for files in the program with the input files to support package self-names used with outDir
         if may_map_outputs
+            && (!compiler_options.declaration_dir.is_empty()
+                || !compiler_options.out_dir.is_empty())
             && (compiler_options.config_file_path.is_empty()
                 || tspath::contains_path(
                     &tspath::get_directory_path(package_path),

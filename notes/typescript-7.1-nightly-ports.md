@@ -2645,3 +2645,23 @@ Expected at the gate: in both histories, two gained variants (the new fixture) i
 symbols and JS pass lists, no losses, a clean generated-code stage, no tsc/tsbuild/watch scenario change and, with
 `--node-api`, the SDK copy recorded at `e3d387756` with one more passing `sync/ast` test.
 Gate: `g74-e3d387756`; results in the batch 3 gate table at the end of this file.
+
+### 75. `86b1f67e62` — Retain configured projects for API-opened files on closeProjects
+
+Upstream `86b1f67e627e164568e50aff08bd5ac49645b1bf` (#65160) stops an API `closeProjects` change from closing a
+configured project that is still the default project of a file an API client opened: before, opening a project and a
+file in it, then closing only the project, deleted the project even though the file stayed open. `HandleAPIRequest`
+now walks the API-opened files after the overlays and drops each one's default configured project from the set of
+projects to close. tsrs makes the same change in `handle_api_request`
+(`crates/tsrs_project/src/projectcollectionbuilder.rs`), the new loop sitting between the overlay loop and the
+deletes, as in Go; the API-opened files are copied out of the `RefCell` before the lookups, as the builder's cleanup
+already does. No deviation from Go. The published pin is unchanged.
+
+Validation: Go's new `TestGetCurrentLanguageServerSnapshotCloseProjectRetainsProjectForOpenFile` is ported to
+`session_apistate_test.rs` (open a project and a file in it, close the project, the configured project is still
+loaded); it fails without the builder change and passes with it. The `tsrs_api` session integration tests (41) and
+all 163 `tsrs_project` integration tests pass, as do warnings-denied Clippy on `tsrs_project` and `tsrs_api`, rustfmt
+and the source lint. No compiler, checker or language service code changes and upstream adds no fixtures, so the gate
+should show no conformance pass-list change in either history, no tsc/tsbuild/watch scenario change, one more
+workspace test and, with `--node-api`, an unchanged upstream and parity Node API result (the SDK copy is untouched).
+Gate: `g75-86b1f67e6`; results in the batch 3 gate table at the end of this file.

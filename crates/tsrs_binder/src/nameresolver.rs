@@ -154,8 +154,10 @@ impl<H: 'static> NameResolver<H> {
                                     || last.kind() == Kind::JSDocReturnTag
                                     || last.kind() == Kind::TypeParameter);
                         }
-                        if (meaning & res.flags.get()).intersects(SymbolFlags::Variable) {
-                            // expression inside parameter will lookup as normal variable scope when targeting es2015+
+                        if (meaning & res.flags.get())
+                            .intersects(SymbolFlags::Variable | SymbolFlags::Function)
+                        {
+                            // Expressions inside parameters use the outer scope for declarations in the function body.
                             if self.use_outer_variable_scope_in_parameter(host, res, loc, last) {
                                 use_result = false;
                             } else if res

@@ -2792,3 +2792,25 @@ integration tests, warnings-denied Clippy, rustfmt and the source lint pass. Exp
 three gained variants (the new fixture) in the diagnostics and JS pass lists, no losses, and no tsc/tsbuild/watch
 scenario change.
 Gate: `g79-e2bc2bcb8`; results in the batch 3 gate table at the end of this file.
+
+### 80. `b8cc69cf11` — Respect parameter-initializer scope for body function declarations
+
+Upstream `b8cc69cf11c16a6619fca778d1bb292b5431d9c7` (#65299) makes a name in a parameter initializer skip function
+declarations in the function body, as it already skipped body variables: in `function read(value = styles.root) {
+function styles() {} }` the initializer now resolves `styles` to the outer `const` instead of the inner function, and
+`function f(value = missing) { function missing() {} }` now reports TS2304 "Cannot find name 'missing'". The name
+resolver's function-like scope check applies `useOuterVariableScopeInParameter` when the looked-up symbol is a
+function as well as a variable (meaning `Variable | Function` instead of `Variable`).
+
+tsrs makes the same one-line change in `NameResolver::resolve` (`crates/tsrs_binder/src/nameresolver.rs`), with
+upstream's comment. No deviation from Go. Name resolution only: no emit, generated code or SDK change. The checker
+creates the same types and symbols as Go for the new fixture, so the Types and Symbols counters move with Go's. The
+published pin is unchanged.
+
+Validation: upstream's new compiler fixture `defaultParameterBodyFunctionScope` passes errors, types, symbols and JS
+in the default run and in fast mode; without this change it fails errors, types and symbols. All 1069 compiler and
+conformance variants whose names mention parameters, initializers, scope, shadowing or hoisting pass or skip with no
+failures (errors, types, symbols, JS), and warnings-denied Clippy on `tsrs_binder`, rustfmt and the source lint pass.
+Expected at the gate: in both histories, one gained variant (the new fixture) in the diagnostics, types, symbols and JS
+pass lists, no losses, and no tsc/tsbuild/watch scenario change.
+Gate: `g80-b8cc69cf1`; results in the batch 3 gate table at the end of this file.

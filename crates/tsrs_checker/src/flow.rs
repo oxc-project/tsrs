@@ -68,10 +68,11 @@ impl Checker {
     }
 
     // flow.go:52
+    #[inline]
     fn get_flow_state(&mut self) -> P<FlowState> {
         let f = match self.free_flow_state {
             Some(f) => f,
-            None => P::new(FlowState::default()),
+            None => new_flow_state(),
         };
         self.free_flow_state = f.next.get();
         f
@@ -433,18 +434,10 @@ impl Checker {
             });
         }
         if let Some(memo) = memo {
-            self.flow_memo_fill(
-                f,
-                memo,
-                entry_flow,
-                flow,
-                entry_depth,
-                t,
-                taint,
-                height,
-                steps,
-                hit,
-            );
+            self.flow_memo_shadow_settle(f, memo, entry_depth, t, taint);
+            if self.flow_memo_keeps(t, taint, height, steps, hit) {
+                self.flow_memo_fill(f, memo, entry_flow, flow, entry_depth, t, taint, height, hit);
+            }
             self.flow_memo.checkpoints.truncate(memo.checkpoints as usize);
         }
         t
@@ -478,8 +471,11 @@ impl Checker {
         } else if flags.intersects(FlowFlags::SwitchClause) {
             t = self.get_type_at_switch_clause(f, flow);
         } else if flags.intersects(FlowFlags::BranchLabel) {
-            let antecedents =
-                get_branch_label_antecedents(flow, &f.reduce_labels.borrow()).unwrap();
+            let antecedents = if f.reduce_depth.get() == 0 {
+                flow.antecedents().unwrap()
+            } else {
+                get_branch_label_antecedents(flow, &f.reduce_labels.borrow()).unwrap()
+            };
             if antecedents.next.get().is_none() {
                 return FlowStep::Next(antecedents.flow);
             }
@@ -580,6 +576,24 @@ impl Checker {
         Some(hit)
     }
 
+    /// Whether the memo keeps a frame's answer.
+    #[inline]
+    fn flow_memo_keeps(
+        &self,
+        t: FlowType,
+        taint: FrameTaint,
+        height: u16,
+        steps: u32,
+        hit: Option<MemoHit>,
+    ) -> bool {
+        taint.is_pure()
+            && taint.flags & FLAG_EFFECTS == 0
+            && !t.incomplete
+            && !self.flow_analysis_disabled
+            // A short iteration ending without recursion costs less to walk again than to keep.
+            && !(height == 0 && steps < 4 && hit.is_none())
+    }
+
     /// Stores the frame's answer under its first node, the node that ended its iteration and the checkpoints it
     /// iterated past (the type is the same at all of them; so is the height, iteration adds no depth).
     fn flow_memo_fill(
@@ -592,24 +606,9 @@ impl Checker {
         t: FlowType,
         taint: FrameTaint,
         height: u16,
-        steps: u32,
         hit: Option<MemoHit>,
     ) {
-        self.flow_memo_shadow_settle(f, memo, entry_depth, t, taint);
         let key = memo.key;
-        if !taint.is_pure() {
-            return;
-        }
-        if taint.flags & FLAG_EFFECTS != 0 {
-            return;
-        }
-        if t.incomplete || self.flow_analysis_disabled {
-            return;
-        }
-        if height == 0 && steps < 4 && hit.is_none() {
-            // A short iteration ending without recursion costs less to walk again than to keep.
-            return;
-        }
         if self.flow_memo.mode == FlowMemoMode::Shadow {
             self.flow_memo_shadow_key_bytes(f);
             self.flow_memo.shadow_origin_next = (f.reference.get(), entry_depth);
@@ -633,7 +632,11 @@ impl Checker {
     }
 
     /// Shadow mode: checks the answers the memo had for this frame's nodes against what the frame computed.
-    #[inline]
+    #[expect(
+        clippy::inline_always,
+        reason = "with #[inline] release builds call it once per memo frame: +0.14% instructions on typeorm"
+    )]
+    #[inline(always)]
     fn flow_memo_shadow_settle(
         &mut self,
         f: P<FlowState>,
@@ -643,9 +646,21 @@ impl Checker {
         taint: FrameTaint,
     ) {
         if self.flow_memo.shadow_hits.len() > memo.shadow as usize {
-            for shadow_hit in self.flow_memo.shadow_hits.split_off(memo.shadow as usize) {
-                self.flow_memo_shadow_check(f, entry_depth, t, taint, shadow_hit);
-            }
+            self.flow_memo_shadow_settle_hits(f, memo, entry_depth, t, taint);
+        }
+    }
+
+    #[cold]
+    fn flow_memo_shadow_settle_hits(
+        &mut self,
+        f: P<FlowState>,
+        memo: FrameMemo,
+        entry_depth: u32,
+        t: FlowType,
+        taint: FrameTaint,
+    ) {
+        for shadow_hit in self.flow_memo.shadow_hits.split_off(memo.shadow as usize) {
+            self.flow_memo_shadow_check(f, entry_depth, t, taint, shadow_hit);
         }
     }
 
@@ -692,6 +707,12 @@ impl Checker {
         assert!(ok, "TSRS_FLOW_MEMO=shadow: a keyed walk's key does not serialize");
         self.flow_memo.key_buf = buf;
     }
+}
+
+#[cold]
+#[inline(never)]
+fn new_flow_state() -> P<FlowState> {
+    P::new(FlowState::default())
 }
 
 // flow.go:208
@@ -2905,6 +2926,15 @@ impl Checker {
                     && source.name().unwrap().text() == target.name().unwrap().text();
             }
             Kind::Identifier | Kind::PrivateIdentifier => {
+                if !matches!(
+                    target.kind(),
+                    Kind::Identifier
+                        | Kind::ThisKeyword
+                        | Kind::VariableDeclaration
+                        | Kind::BindingElement
+                ) {
+                    return false;
+                }
                 if ast::is_this_in_type_query(source) {
                     return target.kind() == Kind::ThisKeyword;
                 }
@@ -2941,6 +2971,28 @@ impl Checker {
             Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
                 if !ast::is_access_expression(target) {
                     return false;
+                }
+                // A property access's name is its name's text: no need to build it unless the target has one.
+                if source.kind() == Kind::PropertyAccessExpression {
+                    return match target.kind() {
+                        Kind::PropertyAccessExpression => {
+                            source.name().unwrap().text() == target.name().unwrap().text()
+                                && self.is_matching_reference(
+                                    source.expression().unwrap(),
+                                    target.expression().unwrap(),
+                                )
+                        }
+                        Kind::ElementAccessExpression => {
+                            let (target_property_name, ok) =
+                                self.try_get_element_access_expression_name(target);
+                            ok && target_property_name == source.name().unwrap().text()
+                                && self.is_matching_reference(
+                                    source.expression().unwrap(),
+                                    target.expression().unwrap(),
+                                )
+                        }
+                        _ => false,
+                    };
                 }
                 let (source_property_name, ok) = self.get_accessed_property_name(source);
                 if ok {

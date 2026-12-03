@@ -9,16 +9,17 @@ use std::process::Command;
 const UNKNOWN_SOURCE: &str = ".unknown";
 
 pub struct Source {
-    // The tsrs commit, or `None` when nothing names it: a source archive without Git or package metadata, a package
-    // made from uncommitted files, or a copy inside another project's repository.
+    // The tsrs commit, or `None` when nothing names it reliably: a source archive without Git or package metadata, a
+    // package made from uncommitted files, a copy inside another project's repository, Git before 2.31, or HEAD on a
+    // branch that is a symbolic ref to another.
     pub commit: Option<String>,
     // What Cargo watches to rerun build.rs when the commit may have changed.
     pub watch: Vec<PathBuf>,
 }
 
 // The `.cargo_vcs_info.json` that `cargo package` writes comes first: a published or vendored crate keeps the commit it
-// was packaged from wherever it is unpacked, even inside another repository. Otherwise Git, but only when the
-// repository is tsrs itself, with this crate at crates/tsrs_incremental; in a copy inside another project, Git would
+// was packaged from wherever it is unpacked, even inside another repository. Otherwise Git, but only when the commit
+// is one of tsrs itself, with this crate at crates/tsrs_incremental; a copy inside another project would otherwise
 // name that project's commit. Uncommitted edits keep their commit's identity.
 pub fn source(manifest_dir: &Path) -> Source {
     let package_info = manifest_dir.join(".cargo_vcs_info.json");
@@ -72,32 +73,65 @@ fn git_source(dir: &Path) -> Option<Source> {
             .ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
     };
-    if git(&["rev-parse", "--show-prefix"])? != "crates/tsrs_incremental/" {
+    // One line each: this folder's place in its work tree, the worktree's Git folder, the Git folder that linked
+    // worktrees share, the ref storage format, the commit, and the ref HEAD leads to (`HEAD` when detached). Git
+    // before 2.31 prints `--path-format=absolute` back as an extra line, so the build names no commit. Git before
+    // 2.45 prints `--show-ref-format` back, which reads as loose refs: that Git cannot open a reftable repository.
+    let layout = git(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-prefix",
+        "--git-dir",
+        "--git-common-dir",
+        "--show-ref-format",
+        "HEAD",
+        "--symbolic-full-name",
+        "HEAD",
+    ])?;
+    let [prefix, git_dir, common_dir, ref_format, commit, branch] =
+        <[&str; 6]>::try_from(layout.lines().collect::<Vec<_>>()).ok()?;
+    if prefix != "crates/tsrs_incremental/" || !is_commit(commit) {
         return None;
     }
-    let commit = git(&["rev-parse", "HEAD"]).filter(|commit| is_commit(commit))?;
-    let path = |name: &str| {
-        git(&["rev-parse", "--path-format=absolute", "--git-path", name]).map(PathBuf::from)
-    };
-    // Checking out another commit rewrites HEAD. A commit on a branch rewrites the branch's loose ref, or creates it
-    // when the ref is only in packed-refs: then neither HEAD nor packed-refs changes, so Cargo watches the nearest
-    // existing folder above the ref instead, which it scans for changes. Repositories in the reftable format keep
-    // every ref under reftable/.
-    let mut watch = vec![path("HEAD")?];
-    watch.extend(["packed-refs", "reftable"].into_iter().filter_map(path).filter(|p| p.exists()));
-    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        let refs = path("refs")?;
-        let mut nearest = path(&branch)?;
-        while !nearest.exists() && nearest != refs {
-            if !nearest.pop() {
-                break;
-            }
-        }
-        if nearest.exists() {
-            watch.push(nearest);
-        }
+    // The commit must hold this crate and the tsrs workspace. A copy unpacked at the same path inside another
+    // project's ignored folder would otherwise take that project's commit.
+    git(&["cat-file", "-e", &format!("{commit}:crates/tsrs_incremental/Cargo.toml")])?;
+    let workspace = git(&["cat-file", "blob", &format!("{commit}:Cargo.toml")])?;
+    if !workspace.lines().any(|line| line.trim() == "[workspace.metadata.typescript]") {
+        return None;
     }
-    Some(Source { commit: Some(commit), watch })
+    let commit = Some(commit.to_string());
+    let (git_dir, common_dir) = (Path::new(git_dir), Path::new(common_dir));
+
+    // A reftable repository keeps every ref, HEAD included, in the reftable folder of the repository and in that of
+    // a linked worktree, and rewrites tables.list there on every update. Its HEAD file and refs/heads never change.
+    if ref_format == "reftable" {
+        let mut watch = vec![common_dir.join("reftable")];
+        if git_dir != common_dir {
+            watch.push(git_dir.join("reftable"));
+        }
+        return watch.iter().all(|folder| folder.is_dir()).then_some(Source { commit, watch });
+    }
+
+    // Loose refs. Checking out another commit rewrites HEAD, and a commit on a branch rewrites the branch's file, or
+    // creates it when the branch is only in packed-refs: then neither HEAD nor packed-refs changes, so Cargo watches
+    // the nearest existing folder above that file instead, which it scans for changes.
+    let mut watch = vec![git_dir.join("HEAD")];
+    watch.extend(Some(common_dir.join("packed-refs")).filter(|packed| packed.exists()));
+    if branch == "HEAD" {
+        return Some(Source { commit, watch });
+    }
+    // HEAD on a branch that is itself a symbolic ref to another (or on a ref outside refs/heads): moving a ref further
+    // along touches none of these files. That is rare, so the build names no commit until HEAD is on a plain branch.
+    let direct = git(&["symbolic-ref", "--no-recurse", "HEAD"])?;
+    let mut nearest = common_dir.join(&direct);
+    if direct != branch || !branch.starts_with("refs/heads/") {
+        watch.extend(Some(nearest).filter(|symbolic| symbolic.exists()));
+        return Some(Source { commit: None, watch });
+    }
+    while !nearest.exists() && nearest.pop() {}
+    watch.push(nearest);
+    Some(Source { commit, watch })
 }
 
 // SHA-1 or SHA-256 object names.

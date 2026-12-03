@@ -13,6 +13,8 @@ use tsrs_incremental::BuildInfo;
 const CRATE: &str = "crates/tsrs_incremental";
 const TYPESCRIPT_COMMIT: &str = "0b0aeb31e416c280bcbef7d7734aa21e7d999cdd";
 const PACKAGED_COMMIT: &str = "1111111111111111111111111111111111111111";
+const WORKSPACE: (&str, &str) = ("Cargo.toml", "[workspace]\n\n[workspace.metadata.typescript]\n");
+const MANIFEST: &str = "crates/tsrs_incremental/Cargo.toml";
 
 fn scratch(name: &str) -> PathBuf {
     let dir =
@@ -37,17 +39,22 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-// A repository holding `files`, committed once.
-fn repository(name: &str, files: &[&str]) -> PathBuf {
+// A repository created with `git init <init>`, holding `files` (path and contents), committed once.
+fn repository(name: &str, init: &[&str], files: &[(&str, &str)]) -> PathBuf {
     let root = scratch(name);
-    for file in files {
+    for (file, contents) in files {
         std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
-        std::fs::write(root.join(file), "").unwrap();
+        std::fs::write(root.join(file), contents).unwrap();
     }
-    git(&root, &["init", "-q"]);
+    git(&root, &[&["init", "-q"], init].concat());
     git(&root, &["add", "."]);
     git(&root, &["commit", "-q", "-m", "first"]);
     root
+}
+
+// A tsrs checkout as build.rs recognizes one: its commit holds this crate and the tsrs workspace.
+fn tsrs_repository(name: &str, init: &[&str]) -> PathBuf {
+    repository(name, init, &[WORKSPACE, (MANIFEST, "[package]\n")])
 }
 
 // What Cargo compares to decide whether to rerun build.rs: the newest modification time under each watched path (a
@@ -69,7 +76,7 @@ fn watched_state(watch: &[PathBuf]) -> Vec<Option<SystemTime>> {
 // creates refs/heads/main. Cargo must still see a change and rerun build.rs, which then names the new commit.
 #[test]
 fn the_first_commit_after_packing_refs_reruns_build_rs() {
-    let root = repository("packed", &[&format!("{CRATE}/build.rs")]);
+    let root = tsrs_repository("packed", &loose_refs());
     let krate = root.join(CRATE);
     git(&root, &["pack-refs", "--all"]);
     let before = identity::source(&krate);
@@ -85,28 +92,139 @@ fn the_first_commit_after_packing_refs_reruns_build_rs() {
 }
 
 // A copy inside another project's repository takes the commit `cargo package` recorded, never that project's, and
-// names no commit without that record or when the package held uncommitted files.
+// names no commit without that record or when the package held uncommitted files. That holds under `vendor/` and at
+// this crate's own path in an ignored folder, and in a repository whose commit has the crate but not the tsrs workspace.
 #[test]
 fn a_copy_inside_another_repository_never_takes_its_commit() {
-    let root = repository("vendored", &["vendor/tsrs_incremental/build.rs"]);
-    let vendored = root.join("vendor/tsrs_incremental");
-    let unrecorded = identity::source(&vendored);
-    assert_eq!(unrecorded.commit, None);
-    assert!(unrecorded.watch.is_empty(), "{:?}", unrecorded.watch);
+    let consumer = repository(
+        "consumer",
+        &[],
+        &[
+            ("Cargo.toml", "[workspace]\n"),
+            (".gitignore", "/crates/\n"),
+            ("vendor/tsrs_incremental/build.rs", ""),
+        ],
+    );
+    std::fs::create_dir_all(consumer.join(CRATE)).unwrap();
+    std::fs::write(consumer.join(MANIFEST), "[package]\n").unwrap();
+    assert_eq!(git(&consumer.join(CRATE), &["rev-parse", "--show-prefix"]), format!("{CRATE}/"));
+    let not_tsrs = repository("not-tsrs", &[], &[("Cargo.toml", "[workspace]\n"), (MANIFEST, "")]);
 
-    let info = vendored.join(".cargo_vcs_info.json");
-    let record = |dirty: &str| {
-        format!(
-            "{{\n  \"git\": {{\n    \"sha1\": \"{PACKAGED_COMMIT}\"{dirty}\n  }},\n  \"path_in_vcs\": \"{CRATE}\"\n}}"
-        )
+    for copy in
+        [consumer.join("vendor/tsrs_incremental"), consumer.join(CRATE), not_tsrs.join(CRATE)]
+    {
+        let unrecorded = identity::source(&copy);
+        assert_eq!(unrecorded.commit, None, "{copy:?}");
+        assert!(unrecorded.watch.is_empty(), "{copy:?}: {:?}", unrecorded.watch);
+
+        let info = copy.join(".cargo_vcs_info.json");
+        let record = |dirty: &str| {
+            format!(
+                "{{\n  \"git\": {{\n    \"sha1\": \"{PACKAGED_COMMIT}\"{dirty}\n  }},\n  \"path_in_vcs\": \"{CRATE}\"\n}}"
+            )
+        };
+        std::fs::write(&info, record("")).unwrap();
+        let recorded = identity::source(&copy);
+        assert_eq!(recorded.commit.as_deref(), Some(PACKAGED_COMMIT), "{copy:?}");
+        assert_eq!(recorded.watch, std::slice::from_ref(&info));
+
+        std::fs::write(&info, record(",\n    \"dirty\": true")).unwrap();
+        assert_eq!(identity::source(&copy).commit, None, "{copy:?}");
+    }
+    let _ = std::fs::remove_dir_all(&consumer);
+    let _ = std::fs::remove_dir_all(&not_tsrs);
+}
+
+// A commit, checking out another commit and returning to `branch` each change a watched path, and the next lookup
+// names the new HEAD.
+fn assert_follows_head(krate: &Path, branch: &str) {
+    let steps: [&[&str]; 3] = [
+        &["commit", "-q", "--allow-empty", "-m", "next"],
+        &["checkout", "-q", "--detach", "HEAD~1"],
+        &["checkout", "-q", branch],
+    ];
+    for step in steps {
+        let before = identity::source(krate);
+        assert_eq!(before.commit, Some(git(krate, &["rev-parse", "HEAD"])), "before {step:?}");
+        let state = watched_state(&before.watch);
+        git(krate, step);
+        assert_ne!(
+            watched_state(&before.watch),
+            state,
+            "{step:?} changed no watched path: {:?}",
+            before.watch
+        );
+    }
+    assert_eq!(identity::source(krate).commit, Some(git(krate, &["rev-parse", "HEAD"])));
+}
+
+// `git init` arguments for each ref format this Git can create, loose refs first. Git 2.45 and later choose the format
+// at `git init` (Git 3.0 defaults to reftable); earlier ones only have loose refs.
+fn ref_formats() -> Vec<Vec<&'static str>> {
+    // `git version 2.56.1`, `git version 2.54.0 (Apple Git-157)`, `git version 2.45.1.windows.1`
+    let version = git(&std::env::temp_dir(), &["--version"]);
+    let mut numbers =
+        version.split_whitespace().nth(2).unwrap().split('.').map(|n| n.parse::<u32>());
+    let (Some(Ok(major)), Some(Ok(minor))) = (numbers.next(), numbers.next()) else {
+        panic!("{version}");
     };
-    std::fs::write(&info, record("")).unwrap();
-    let recorded = identity::source(&vendored);
-    assert_eq!(recorded.commit.as_deref(), Some(PACKAGED_COMMIT));
-    assert_eq!(recorded.watch, std::slice::from_ref(&info));
+    if (major, minor) < (2, 45) {
+        eprintln!("only loose refs: {version} cannot create a reftable repository");
+        return vec![Vec::new()];
+    }
+    vec![vec!["--ref-format=files"], vec!["--ref-format=reftable"]]
+}
 
-    std::fs::write(&info, record(",\n    \"dirty\": true")).unwrap();
-    assert_eq!(identity::source(&vendored).commit, None);
+fn loose_refs() -> Vec<&'static str> {
+    ref_formats().swap_remove(0)
+}
+
+// Loose refs and reftable, each in the main worktree and a linked one. A reftable repository has a regular file at
+// refs/heads and keeps every ref, HEAD included, under reftable/.
+#[test]
+fn every_ref_format_and_worktree_follows_head() {
+    for init in ref_formats() {
+        let root = tsrs_repository("formats", &init);
+        let reftable = git(&root, &["rev-parse", "--show-ref-format"]) == "reftable";
+        assert_follows_head(&root.join(CRATE), "main");
+        let linked = root.with_extension("linked");
+        let _ = std::fs::remove_dir_all(&linked);
+        git(&root, &["worktree", "add", "-q", "-b", "linked", linked.to_str().unwrap()]);
+        assert_follows_head(&linked.join(CRATE), "linked");
+        if reftable {
+            let watch = identity::source(&linked.join(CRATE)).watch;
+            assert_eq!(
+                watch.len(),
+                2,
+                "the repository's and the worktree's reftable folders: {watch:?}"
+            );
+            assert!(watch.iter().all(|folder| folder.ends_with("reftable")), "{watch:?}");
+        }
+        let _ = std::fs::remove_dir_all(&linked);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+// HEAD on a branch that is a symbolic ref to another branch: redirecting the middle ref would change the commit
+// without touching HEAD or the end branch's file. The build names no commit, and a later move of HEAD or of the
+// middle ref still reruns build.rs.
+#[test]
+fn a_branch_that_points_at_another_branch_names_no_commit() {
+    let root = tsrs_repository("chain", &loose_refs());
+    let krate = root.join(CRATE);
+    git(&root, &["branch", "other"]);
+    git(&root, &["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    git(&root, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    let chained = identity::source(&krate);
+    assert_eq!(chained.commit, None);
+    let state = watched_state(&chained.watch);
+    git(&root, &["symbolic-ref", "refs/heads/alias", "refs/heads/other"]);
+    assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
+
+    let state = watched_state(&chained.watch);
+    git(&root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
+    assert_eq!(identity::source(&krate).commit, Some(git(&root, &["rev-parse", "HEAD"])));
     let _ = std::fs::remove_dir_all(&root);
 }
 

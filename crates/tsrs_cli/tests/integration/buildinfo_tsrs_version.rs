@@ -3,6 +3,7 @@
 // for unchanged files. `tsrsVersion` names the build (release, TypeScript commit and tsrs commit). Each test rewrites
 // the cache as a build that found no error in `a.ts`, which has one. With this build's `tsrsVersion` the cache is
 // reused and hides the error; with another build's, or none (tsgo's and older releases' files), `a.ts` is checked again.
+// A build from a source archive names no tsrs commit and checks `a.ts` again even with its own `tsrsVersion`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -80,38 +81,54 @@ fn write_clean_cache(dir: &Path, tsrs_version: Option<&str>) {
         .unwrap();
 }
 
-// The tsrs checkout these tests run in: `git rev-parse` in this crate's folder.
-fn checkout(args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("rev-parse")
-        .args(args)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git rev-parse {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
+// The commit of the tsrs checkout these tests run in, or `None` in a source archive: no Git, or a repository whose HEAD
+// does not hold the crates (build.rs then names no commit).
+fn checkout_head() -> Option<String> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    git(&["cat-file", "-e", "HEAD:crates/tsrs_incremental/Cargo.toml"])?;
+    git(&["rev-parse", "HEAD"])
 }
 
-// This build's `tsrsVersion`, written by a first run, and three that differ: another commit of this release and
-// TypeScript commit, another release, and none. The binary was built from this checkout, so its identity names the
-// checkout's commit.
-fn identities(dir: &Path) -> (String, [Option<String>; 3]) {
+struct Identities {
+    // This build's `tsrsVersion`, written by a first run.
+    current: String,
+    // What a second run of this build reuses: its own cache, unless it names no tsrs commit.
+    reused: Option<String>,
+    // What it checks again: another commit of this release and TypeScript commit, another release, none, and its own
+    // when it names no tsrs commit.
+    rechecked: Vec<Option<String>>,
+}
+
+// The binary was built from this checkout, so its identity names the checkout's HEAD, or ends in `.unknown` in a
+// source archive.
+fn identities(dir: &Path) -> Identities {
     let current = string_field(&read_build_info(dir), "tsrsVersion");
     let version = tsrs(dir, &["--version"]).1;
     let pin =
         version.split("microsoft/TypeScript@").nth(1).and_then(|s| s.split(')').next()).unwrap();
-    assert_eq!(checkout(&["--show-prefix"]), "crates/tsrs_cli/", "not a tsrs checkout");
-    let head = checkout(&["HEAD"]);
-    assert_eq!(current, format!("{RELEASE}+ts.{pin}.git.{}", &head[..12]), "{version}");
+    let head = checkout_head();
+    let source =
+        head.as_ref().map_or(".unknown".to_string(), |head| format!(".git.{}", &head[..12]));
+    assert_eq!(current, format!("{RELEASE}+ts.{pin}{source}"), "{version}");
     let other_commit = format!("{RELEASE}+ts.{pin}.git.000000000000");
     let other_release = current.replacen(RELEASE, "7.1.0-beta.tsrs0", 1);
-    (current, [Some(other_commit), Some(other_release), None])
+    let mut rechecked = vec![Some(other_commit), Some(other_release), None];
+    let reused = if head.is_some() {
+        Some(current.clone())
+    } else {
+        rechecked.push(Some(current.clone()));
+        None
+    };
+    Identities { current, reused, rechecked }
 }
 
 #[test]
@@ -120,16 +137,18 @@ fn incremental_rechecks_a_cache_from_another_build() {
     let (status, stdout) = tsrs(&dir, &["-p", "."]);
     assert_eq!(stdout, format!("{ERROR}\n"));
     assert_ne!(status, Some(0));
-    let (current, others) = identities(&dir);
+    let Identities { current, reused, rechecked } = identities(&dir);
 
-    write_clean_cache(&dir, Some(&current));
-    assert_eq!(
-        tsrs(&dir, &["-p", "."]),
-        (Some(0), String::new()),
-        "a second run of this build reuses its cache"
-    );
+    if let Some(written) = reused {
+        write_clean_cache(&dir, Some(&written));
+        assert_eq!(
+            tsrs(&dir, &["-p", "."]),
+            (Some(0), String::new()),
+            "a second run of this build reuses its cache"
+        );
+    }
 
-    for written in others {
+    for written in rechecked {
         write_clean_cache(&dir, written.as_deref());
         assert_eq!(tsrs(&dir, &["-p", "."]), (status, format!("{ERROR}\n")), "{written:?}");
         assert_eq!(string_field(&read_build_info(&dir), "tsrsVersion"), current, "{written:?}");
@@ -144,15 +163,17 @@ fn build_rebuilds_a_project_from_another_build() {
     assert_eq!(stdout, format!("{ERROR}\n"));
     assert_ne!(status, Some(0));
     let typescript = string_field(&read_build_info(&dir), "version");
-    let (current, others) = identities(&dir);
+    let Identities { current, reused, rechecked } = identities(&dir);
 
-    write_clean_cache(&dir, Some(&current));
-    let (status_reused, stdout) = tsrs(&dir, &["-b", ".", "--verbose"]);
-    assert_eq!(status_reused, Some(0), "{stdout}");
-    assert!(stdout.contains("Project 'tsconfig.json' is up to date"), "{stdout}");
-    assert!(!stdout.contains("error"), "{stdout}");
+    if let Some(written) = reused {
+        write_clean_cache(&dir, Some(&written));
+        let (status_reused, stdout) = tsrs(&dir, &["-b", ".", "--verbose"]);
+        assert_eq!(status_reused, Some(0), "{stdout}");
+        assert!(stdout.contains("Project 'tsconfig.json' is up to date"), "{stdout}");
+        assert!(!stdout.contains("error"), "{stdout}");
+    }
 
-    for written in others {
+    for written in rechecked {
         write_clean_cache(&dir, written.as_deref());
         let (status_rebuilt, stdout) = tsrs(&dir, &["-b", ".", "--verbose"]);
         assert_eq!(status_rebuilt, status, "{stdout}");

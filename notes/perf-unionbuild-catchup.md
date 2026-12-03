@@ -43,7 +43,8 @@ tests with no new failure; clippy with warnings denied; `tools/lint/source.mjs`.
    `CheckerOrderedSet::insert` does contains-then-add with one probe; small-set paths inlined.
 3. Union reductions edit the set in place; `intersect_unions_of_primitive_types` in place; `merge_ascending_runs`
    keeps one copy of a type found in both merged runs (run bounds then come from the output length); the membership
-   map is sized up front.
+   map starts with room for the largest union's members (one entry per distinct type; reserving the sum of the
+   unions' sizes over-allocated when many unions share their members).
 4. `remove_redundant_literal_types` computes the absorbed literal kinds once per union and returns at once when there
    are neither those nor literals.
 5. One union among literal operands: the other operands' `intersect_literal_types` once, then one comparison per

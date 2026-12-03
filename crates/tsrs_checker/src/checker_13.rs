@@ -1317,8 +1317,9 @@ impl Checker {
             return None;
         }
         let all = u64::MAX >> (64 - count);
+        // One entry per distinct member: room for the largest union's, growing for members only the others have.
         let mut masks: FxHashMap<P<Type>, u64> = FxHashMap::with_capacity_and_hasher(
-            union_types.iter().map(|u| u.types().len()).sum(),
+            union_types.iter().map(|u| u.types().len()).max().unwrap_or(0),
             rustc_hash::FxBuildHasher,
         );
         for (i, &u) in union_types.iter().enumerate() {

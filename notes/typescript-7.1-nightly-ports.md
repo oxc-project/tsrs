@@ -2870,3 +2870,12 @@ no pass-list change in either history (conformance baselines mask lib positions)
 scenarios (their libs are synthetic), with `--fourslash` the five call hierarchy groups passing against their new
 baselines, and with `--node-api` the SDK copy recorded at `ead7bceeb` and the same results as before.
 Gate: `g81-ead7bceeb`; results in the batch 3 gate table at the end of this file.
+
+### 82. `03e86dfd75` — Add the CRLF to LF conversion to `.git-blame-ignore-revs`
+
+Upstream `03e86dfd7593fdf1756af3cf987530b14f2df180` (#65320) adds entry 81's line-ending commit (`ead7bceeb`) to its
+`.git-blame-ignore-revs`, so `git blame` on upstream's tree skips that whitespace-only change. tsrs has no
+`.git-blame-ignore-revs`, and entry 81 did not mass-convert tsrs's own files, so there is nothing to list. The upstream
+`tsc/` tree (`40ebc5100235`) and `packages/typescript/` tree (`ad752bee8e0a`) are identical before and after the
+commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
+on entry 81 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

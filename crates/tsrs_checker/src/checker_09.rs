@@ -3010,7 +3010,9 @@ impl Checker {
 
     /// `get_property_of_type(target.t, layout_prop.name())`, where `layout_prop` is at `index` in
     /// `get_layout_properties_of_type(target.t)`: that position is the member's layout slot when `target.t` is lazy,
-    /// and otherwise `layout_prop` is the member itself (the properties of a plain object type are its members).
+    /// and otherwise `layout_prop` is the member itself (the properties of a plain object type are its members). As in
+    /// `get_resolved_property`, a value member is the answer, and so is no member when no augmenting global type has
+    /// the name (an inherited slot whose base has no such property).
     #[inline]
     pub(crate) fn get_resolved_property_at(
         &mut self,
@@ -3024,10 +3026,14 @@ impl Checker {
             } else {
                 Some(layout_prop)
             };
-            if let Some(member) = member
-                && member.flags().intersects(SymbolFlags::Value)
-            {
-                return Some(member);
+            match member {
+                Some(member) if member.flags().intersects(SymbolFlags::Value) => {
+                    return Some(member);
+                }
+                None if !self.may_be_augment_member(HashedName::new(layout_prop.name())) => {
+                    return None;
+                }
+                Some(_) | None => {}
             }
         }
         self.get_property_of_type(target.t, layout_prop.name())

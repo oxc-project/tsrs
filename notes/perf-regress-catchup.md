@@ -30,6 +30,8 @@ The fix answers the lookup without searching when the answer is already known, a
 
 - a plain object target (its own reduced apparent type, members resolved, not a module): the member at layout
   position `i` is layout slot `i` for a lazy type, and the listed property itself otherwise, when it is a value member;
+  an empty slot (a base type without the property) is the answer too when no `Object` or `Function` member has the
+  name, as in the source lookup, so the slot is visited once, as in Go;
 - the target's reduced apparent type is what `get_property_of_type` searches (it uses nothing else after its first
   line), so the walk computes it once and keys the cases on it;
 - a union or intersection target: its properties come from its property cache with the same augment flag the lookup

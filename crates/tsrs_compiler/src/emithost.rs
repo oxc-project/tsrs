@@ -40,9 +40,9 @@ impl OutputPathsHost for EmitHost {
         OutputPathsHost::common_source_directory(self.program)
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
         let _outer = tsrs_core::arena::escape_scratch();
-        OutputPathsHost::content_mapper_extensions(self.program)
+        OutputPathsHost::content_mapper_extension_for_file_name(self.program, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<tsrs_core::tspath::ExtensionRewrite> {
@@ -204,6 +204,12 @@ impl tsrs_transformers::EmitHost for EmitHost {
     fn content_mapper_extension_rewrites(&self) -> Vec<tsrs_core::tspath::ExtensionRewrite> {
         let _outer = tsrs_core::arena::escape_scratch();
         self.program.content_mapper_extension_rewrites()
+    }
+
+    // emitHost.go:114
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        let _outer = tsrs_core::arena::escape_scratch();
+        self.program.content_mapper_extension_for_file_name(file_name)
     }
 
     // emitHost.go:122

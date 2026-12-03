@@ -262,7 +262,7 @@ pub struct Server {
     telemetry_enabled: AtomicBool,
     watchers: Mutex<FxHashSet<String>>,
 
-    // contentMapperRegistrationMu serializes RegisterContentMapperExtensions so the method is correctly
+    // contentMapperRegistrationMu serializes RegisterContentMapperSelectors so the method is correctly
     // synchronized on its own rather than relying on callers to serialize it. It guards
     // contentMapperExtensionsRegistered and the ordered unregister/register requests the method sends.
     // (The bool it guards is contentMapperExtensionsRegistered: whether a content mapper text document sync
@@ -630,15 +630,12 @@ impl Server {
         }
     }
 
-    // server.go:422
-    // RegisterContentMapperExtensions implements project.Client. It dynamically registers text document
-    // synchronization and pull diagnostics for the given otherwise unsupported file extensions so the editor forwards their
-    // open/change/close notifications to the server and requests diagnostics for them. It is called with the
-    // full desired set each time it changes; an empty slice removes any prior registration.
-    fn register_content_mapper_extensions(
+    // server.go:471
+    // RegisterContentMapperSelectors replaces the client registrations; an empty slice removes them.
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: &[String],
+        selectors: &[project::ContentMapperSelector],
     ) -> Result<(), Error> {
         if !self.client_capabilities().text_document.synchronization.dynamic_registration {
             return Ok(());
@@ -767,34 +764,37 @@ impl Server {
             *content_mapper_extensions_registered = false;
         }
 
-        if extensions.is_empty() {
+        if selectors.is_empty() {
             return Ok(());
         }
 
-        let mut filters = Vec::with_capacity(extensions.len());
-        filters.extend(extensions.iter().map(|ext| {
+        let relative_pattern_support =
+            self.client_capabilities().text_document.filters.relative_pattern_support;
+        let mut filters = Vec::with_capacity(selectors.len());
+        filters.extend(selectors.iter().map(|selector| {
             lsproto::TextDocumentFilterLanguageOrSchemeOrPattern {
                 pattern: Some(lsproto::TextDocumentFilterPattern {
-                    pattern: lsproto::PatternOrRelativePattern {
-                        pattern: Some(format!("**/*{ext}")),
-                        ..Default::default()
-                    },
+                    pattern: content_mapper_document_pattern(selector, relative_pattern_support),
                     ..Default::default()
                 }),
                 ..Default::default()
             }
         }));
         let selector = lsproto::DocumentSelectorOrNull { document_selector: Some(filters) };
-        let mut content_mapper_file_rename_filters = Vec::with_capacity(extensions.len());
-        content_mapper_file_rename_filters.extend(extensions.iter().map(|extension| {
-            lsproto::FileOperationFilter {
-                scheme: Some("file".to_string()),
-                pattern: lsproto::FileOperationPattern {
-                    glob: format!("**/*{extension}"),
-                    ..Default::default()
-                },
-            }
-        }));
+        let mut content_mapper_file_rename_filters = Vec::with_capacity(selectors.len());
+        let mut seen_extensions: Set<String> = Set::new();
+        content_mapper_file_rename_filters.extend(
+            selectors
+                .iter()
+                .filter(|selector| seen_extensions.add_if_absent(selector.extension.clone()))
+                .map(|selector| lsproto::FileOperationFilter {
+                    scheme: Some("file".to_string()),
+                    pattern: lsproto::FileOperationPattern {
+                        glob: project::content_mapper_extension_pattern(&selector.extension),
+                        ..Default::default()
+                    },
+                }),
+        );
 
         let registration = |id: &str, register_options: lsproto::RegisterOptions| {
             lsproto::Registration { id: id.to_string(), register_options: Some(register_options) }
@@ -3421,6 +3421,33 @@ pub fn get_initial_workspace_roots(params: &lsproto::InitializeParams) -> Vec<St
 }
 
 // server.go:2534
+// server.go:455
+pub fn content_mapper_document_pattern(
+    selector: &project::ContentMapperSelector,
+    relative_pattern_support: bool,
+) -> lsproto::PatternOrRelativePattern {
+    if selector.base.is_empty() {
+        return lsproto::PatternOrRelativePattern {
+            pattern: Some(selector.pattern.clone()),
+            ..Default::default()
+        };
+    }
+    if !relative_pattern_support {
+        return lsproto::PatternOrRelativePattern {
+            pattern: Some(tspath::combine_paths(&selector.base, &[&selector.pattern])),
+            ..Default::default()
+        };
+    }
+    let base_uri = lsproto::URI(tsrs_ls::lsconv::file_name_to_document_uri(&selector.base).0);
+    lsproto::PatternOrRelativePattern {
+        relative_pattern: Some(lsproto::RelativePattern {
+            base_uri: lsproto::WorkspaceFolderOrURI { uri: Some(base_uri), ..Default::default() },
+            pattern: selector.pattern.clone(),
+        }),
+        ..Default::default()
+    }
+}
+
 pub fn parse_content_mapper_contributions(
     values: &[Option<lsproto::ContentMapperContribution>],
 ) -> Result<project::ContentMapperContributions, Error> {
@@ -3435,8 +3462,14 @@ pub fn parse_content_mapper_contributions(
             ));
         };
         let identity = format!("{}[{index}]", value.contributor_id);
-        let mut valid_extensions = Vec::with_capacity(value.extensions.len());
-        for extension in &value.extensions {
+        let mut extensions: &[String] = value.extensions.as_deref().unwrap_or_default();
+        if extensions.is_empty()
+            && let Some(inferred_project) = &value.inferred_project_contribution
+        {
+            extensions = inferred_project.manifest.extensions.as_deref().unwrap_or_default();
+        }
+        let mut valid_extensions = Vec::with_capacity(extensions.len());
+        for extension in extensions {
             if !is_valid_contributed_content_mapper_extension(extension) {
                 return Err(Error::new(format!(
                     "content mapper contribution {} has invalid extension {}",
@@ -3516,6 +3549,7 @@ pub fn parse_content_mapper_contributions(
             definition: tsrs_tsoptions::Definition {
                 package: identity.clone(),
                 extensions: valid_extensions,
+                include: None,
                 output_extensions: output_extensions.clone(),
                 output_extensions_present,
                 options,
@@ -3528,6 +3562,7 @@ pub fn parse_content_mapper_contributions(
                 dynamic_config: manifest.dynamic_config.unwrap_or_default(),
                 default_output_extensions: output_extensions,
                 default_output_extensions_present: output_extensions_present,
+                default_extensions: manifest.extensions.clone(),
             },
             package_directory: String::new(),
             contribution_id: identity.clone(),
@@ -4224,12 +4259,12 @@ impl project::Client for Server {
     fn unwatch_files(&self, ctx: &Context, id: project::WatcherID) -> Result<(), Error> {
         Server::unwatch_files(self, ctx, &id.0)
     }
-    fn register_content_mapper_extensions(
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: Vec<String>,
+        selectors: Vec<project::ContentMapperSelector>,
     ) -> Result<(), Error> {
-        Server::register_content_mapper_extensions(self, ctx, &extensions)
+        Server::register_content_mapper_selectors(self, ctx, &selectors)
     }
     fn refresh_diagnostics(&self, ctx: &Context) -> Result<(), Error> {
         Server::refresh_diagnostics(self, ctx)
@@ -4338,12 +4373,12 @@ impl project::Client for SessionClient {
     fn unwatch_files(&self, ctx: &Context, id: project::WatcherID) -> Result<(), Error> {
         self.with(Ok(()), |s| project::Client::unwatch_files(s, ctx, id))
     }
-    fn register_content_mapper_extensions(
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: Vec<String>,
+        selectors: Vec<project::ContentMapperSelector>,
     ) -> Result<(), Error> {
-        self.with(Ok(()), |s| s.register_content_mapper_extensions(ctx, &extensions))
+        self.with(Ok(()), |s| s.register_content_mapper_selectors(ctx, &selectors))
     }
     fn refresh_diagnostics(&self, ctx: &Context) -> Result<(), Error> {
         self.with(Ok(()), |s| s.refresh_diagnostics(ctx))

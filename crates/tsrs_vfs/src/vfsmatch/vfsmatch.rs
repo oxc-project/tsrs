@@ -11,6 +11,8 @@ pub enum Usage {
     Files,
     Directories,
     Exclude,
+    // UsageContentMapperInclude matches include specs without discovery's hidden/package-folder exclusions.
+    ContentMapperInclude,
 }
 
 // UnlimitedDepth can be passed as the depth argument to indicate there is no depth limit.
@@ -148,6 +150,7 @@ pub struct GlobPattern {
     is_exclude: bool,           // exclude patterns have different matching rules
     case_sensitive: bool,
     exclude_min_js: bool, // for "files" patterns, exclude .min.js by default
+    match_all_names: bool,
 }
 
 // component is a single path segment in a glob pattern.
@@ -217,11 +220,14 @@ pub fn compile_glob_pattern(
         is_exclude: usage == Usage::Exclude,
         case_sensitive,
         exclude_min_js: usage == Usage::Files,
+        match_all_names: usage == Usage::ContentMapperInclude,
         // Avoid slice growth during compilation.
         components: Vec::with_capacity(parts.len()),
     };
 
-    p.components.extend(parts.iter().map(|part| parse_component(part, usage != Usage::Exclude)));
+    p.components.extend(parts.iter().map(|part| {
+        parse_component(part, usage != Usage::Exclude && usage != Usage::ContentMapperInclude)
+    }));
     Some(p)
 }
 
@@ -340,6 +346,7 @@ impl GlobPattern {
                         return true;
                     }
                     if !self.is_exclude
+                        && !self.match_all_names
                         && (is_hidden_path(path_part) || is_package_folder(path_part))
                     {
                         return false;
@@ -411,6 +418,7 @@ impl GlobPattern {
     fn match_wildcard(&self, segs: &[Segment], s: &str) -> bool {
         // Include patterns: wildcards at start cannot match hidden files
         if !self.is_exclude
+            && !self.match_all_names
             && !segs.is_empty()
             && is_hidden_path(s)
             && (segs[0].kind == SegmentKind::Star || segs[0].kind == SegmentKind::Question)
@@ -1183,6 +1191,11 @@ impl SpecMatcher {
     // MatchString returns true if any pattern matches the path.
     pub fn match_string(&self, path: &str) -> bool {
         self.patterns.iter().any(|p| p.matches(path))
+    }
+
+    // vfsmatch.go:722
+    pub fn match_file_name(&self, path: &str) -> bool {
+        self.match_string(path)
     }
 
     // MatchIndex returns the index of the first matching pattern.

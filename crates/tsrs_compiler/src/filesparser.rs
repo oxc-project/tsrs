@@ -156,6 +156,15 @@ fn task_needs_parse(loader: &FileLoader, t: TaskId) -> bool {
         return false;
     }
     if tspath::has_extension(&task.normalized_file_path) {
+        if !task.is_content_mapper_supplemental
+            && loader
+                .opts
+                .config
+                .content_mapper_file_matcher()
+                .is_unclaimed(&task.normalized_file_path)
+        {
+            return false;
+        }
         let allow_non_ts_extensions =
             loader.opts.config.compiler_options().unwrap().allow_non_ts_extensions.is_true();
         if !allow_non_ts_extensions {
@@ -197,6 +206,22 @@ fn load(t: TaskId, loader: &mut FileLoader) {
         && loader.tasks[t].file.is_none()
         && tspath::has_extension(&loader.tasks[t].normalized_file_path)
     {
+        if loader
+            .opts
+            .config
+            .content_mapper_file_matcher()
+            .is_unclaimed(&loader.tasks[t].normalized_file_path)
+        {
+            let include_reason = loader.tasks[t].include_reason;
+            let normalized_file_path = loader.tasks[t].normalized_file_path.to_string();
+            loader.tasks[t].data().processing_diagnostics.push(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
+                file: None,
+                diagnostic_reason: include_reason,
+                message: &diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE,
+                args: vec![normalized_file_path],
+            }));
+            return;
+        }
         let compiler_options = loader.opts.config.compiler_options().unwrap();
         let allow_non_ts_extensions = compiler_options.allow_non_ts_extensions.is_true();
         if !allow_non_ts_extensions {
@@ -580,11 +605,15 @@ impl Speculation<'_> {
             return false;
         }
         // A content-mapped file is transformed by an external mapper, and a failed transform counts towards the
-        // mapper's failure budget: it is parsed only by the round that loads it, never ahead of it.
-        if tspath::file_extension_is_one_of(
+        // mapper's failure budget: it is parsed only by the round that loads it, never ahead of it. A file with a
+        // mapper extension that no mapper's include claims is not parsed at all (`load` reports it).
+        if !tspath::get_longest_extension_from_path(
             file_name,
             &crate::fileloader::str_slice(ctx.content_mapper_extensions),
-        ) {
+            !ctx.host.fs().use_case_sensitive_file_names(),
+        )
+        .is_empty()
+        {
             return false;
         }
         if tspath::has_extension(file_name)

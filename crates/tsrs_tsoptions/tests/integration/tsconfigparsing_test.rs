@@ -2060,7 +2060,11 @@ fn test_content_mappers_validation() {
             r#"[{ "package": "x", "extensions": [".ts"] }]"#,
             diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
         ),
-        ("missing extensions", r#"[{ "package": "x" }]"#, diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code()),
+        (
+            "missing extensions",
+            r#"[{ "package": "x" }]"#,
+            diagnostics::CONTENT_MAPPER_0_MUST_SPECIFY_EXTENSIONS_IN_TSCONFIG_OR_ITS_PACKAGE_MANIFEST.code(),
+        ),
         (
             "duplicate extension across mappers",
             r#"[{ "package": "a", "extensions": [".vue"] }, { "package": "b", "extensions": [".vue"] }]"#,
@@ -2087,13 +2091,44 @@ fn test_content_mappers_validation() {
             r#"[{ "package": "x", "extensions": [".vue"], "options": ["strict"] }]"#,
             diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
         ),
+        (
+            "include is not an array",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": "src" }]"#,
+            diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
+        ),
+        (
+            "include contains a non-string",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": [1] }]"#,
+            diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
+        ),
+        (
+            "include ends in recursion",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": ["src/**"] }]"#,
+            diagnostics::FILE_SPECIFICATION_CANNOT_END_IN_A_RECURSIVE_DIRECTORY_WILDCARD_ASTERISK_ASTERISK_COLON_0.code(),
+        ),
+        (
+            "incompatible output extensions",
+            r#"[
+				{ "package": "a", "extensions": [".vue"], "outputExtensions": {".vue": ".js"}, "include": ["src"] },
+				{ "package": "b", "extensions": [".vue"] }
+			]"#,
+            diagnostics::CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_A_CONFLICTING_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME.code(),
+        ),
     ];
 
     for &(test_name, content_mappers, expected_code) in tests {
         let mut all_file_list = vec![("/app.ts", "export {}")];
-        if test_name == "duplicate extension across mappers" {
+        if test_name == "duplicate extension across mappers"
+            || test_name == "incompatible output extensions"
+        {
             all_file_list.push(("/node_modules/a/package.json", r#"{ "name": "a", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["a"] } } }"#));
             all_file_list.push(("/node_modules/b/package.json", r#"{ "name": "b", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["b"] } } }"#));
+        }
+        if test_name == "missing extensions" {
+            all_file_list.push((
+                "/node_modules/x/package.json",
+                r#"{ "name": "x", "typescript": { "contentMapper": { "exec": ["x"] } } }"#,
+            ));
         }
         let config = TestConfig {
             json_text: format!(r#"{{ "contentMappers": {content_mappers} }}"#).leak(),

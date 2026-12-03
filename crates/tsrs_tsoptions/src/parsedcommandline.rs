@@ -13,6 +13,7 @@ use tsrs_vfs::vfsmatch;
 
 use crate::commandlineoption::CompilerOptionsValue;
 use crate::contentmappers::Mapper;
+use crate::filematcher::{FileMatcher, new_file_matcher};
 use crate::outputpaths::{self, OutputPathsHost};
 use crate::parsedoptions::ParsedOptions;
 use crate::tsconfigparsing::{TsConfigSourceFile, get_file_names_from_config_specs};
@@ -68,6 +69,7 @@ pub struct ParsedCommandLine {
     pub extension_shadowed_file_names: Vec<String>,
     pub extension_shadowed_file_names_by_path: OnceLock<FxHashMap<Path, String>>,
     pub content_mapper_extension_rewrites: OnceLock<Vec<ExtensionRewrite>>,
+    pub content_mapper_file_matcher: OnceLock<FileMatcher>,
 }
 
 impl ParsedCommandLine {
@@ -90,6 +92,7 @@ impl ParsedCommandLine {
             extension_shadowed_file_names: Vec::new(),
             extension_shadowed_file_names_by_path: OnceLock::new(),
             content_mapper_extension_rewrites: OnceLock::new(),
+            content_mapper_file_matcher: OnceLock::new(),
         }
     }
 }
@@ -427,10 +430,12 @@ impl ParsedCommandLine {
     // ContentMapperExtensions returns the flattened list of file extensions registered by the
     // config's content mappers.
     pub fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mappers()
+        let extensions: Vec<String> = self
+            .content_mappers()
             .iter()
             .flat_map(|m| m.definition.extensions.iter().cloned())
-            .collect()
+            .collect();
+        tsrs_core::deduplicate(&extensions).into_owned()
     }
 
     pub fn content_mapper_extension_rewrites(&self) -> &[ExtensionRewrite] {
@@ -460,7 +465,11 @@ impl ParsedCommandLine {
                     }
                     _ => source.clone(),
                 };
-                result.push(ExtensionRewrite { source: source.clone(), target });
+                result.push(ExtensionRewrite {
+                    source: source.clone(),
+                    target,
+                    runtime: mapper.definition.include.is_none(),
+                });
             }
         }
         if !has_non_identity_mapping {
@@ -470,22 +479,27 @@ impl ParsedCommandLine {
         result
     }
 
-    // GetContentMapperForFileName returns the configured content mapper whose extensions include fileName,
-    // or nil if no content mapper is registered for the file's extension.
+    // GetContentMapperForFileName selects a mapper without executing it. Explicit include filters take
+    // precedence over extension-only registrations; otherwise preserve longest-extension matching.
+    // parsedcommandline.go:442
     pub fn get_content_mapper_for_file_name(&self, file_name: &str) -> Option<&Mapper> {
-        let ignore_case = !self.use_case_sensitive_file_names();
-        let extensions = self.content_mapper_extensions();
-        let extension_refs: Vec<&str> =
-            extensions.iter().map(std::string::String::as_str).collect();
-        let extension =
-            tspath::get_longest_extension_from_path(file_name, &extension_refs, ignore_case);
-        self.content_mappers().iter().find(|mapper| {
-            mapper.definition.extensions.iter().any(|mapper_extension| {
-                extension == *mapper_extension
-                    || ignore_case
-                        && tsrs_core::stringutil::equal_fold(&extension, mapper_extension)
-            })
+        self.content_mapper_file_matcher().get_mapper_for_file_name(file_name)
+    }
+
+    // parsedcommandline.go:446
+    pub fn content_mapper_file_matcher(&self) -> &FileMatcher {
+        self.content_mapper_file_matcher.get_or_init(|| {
+            new_file_matcher(
+                std::sync::Arc::clone(&self.parsed_config.content_mappers),
+                self.get_current_directory(),
+                self.use_case_sensitive_file_names(),
+            )
         })
+    }
+
+    // parsedcommandline.go:453
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.content_mapper_file_matcher().extension_for_file_name(file_name)
     }
 
     pub fn resolved_project_reference_paths(&self) -> &[String] {
@@ -613,6 +627,7 @@ impl ParsedCommandLine {
                 self.compiler_options().as_deref(),
                 fs,
                 &self.content_mapper_extensions(),
+                Some(self.content_mapper_file_matcher()),
             )
         };
         parsed_config.file_names = file_names;
@@ -676,8 +691,8 @@ impl OutputPathsHost for ParsedCommandLine {
         ParsedCommandLine::common_source_directory(self)
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        ParsedCommandLine::content_mapper_extensions(self)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        ParsedCommandLine::content_mapper_extension_for_file_name(self, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {

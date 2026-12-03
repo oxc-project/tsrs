@@ -1308,16 +1308,16 @@ impl LanguageService {
         reference_kind: ReferenceKind,
         file: P<SourceFile>,
         mode: ResolutionMode,
-        checker: Option<&mut Checker>,
+        mut checker: Option<&mut Checker>,
     ) -> ExtensionOptions {
         let extensions_to_search = get_supported_extensions_for_module_resolution(
             options,
             &self.get_program().command_line().content_mapper_extensions(),
-            checker,
+            checker.as_deref_mut(),
         );
-
         ExtensionOptions {
             extensions_to_search,
+            ambient_extensions: get_ambient_module_extensions(checker),
             reference_kind,
             importing_source_file: file,
             ending_preference: self.user_preferences().import_module_specifier_ending,
@@ -1326,13 +1326,8 @@ impl LanguageService {
     }
 }
 
-// string_completions.go:1050
-fn get_supported_extensions_for_module_resolution(
-    options: &CompilerOptions,
-    extra_extensions: &[String],
-    checker: Option<&mut Checker>,
-) -> Vec<String> {
-    // file extensions from ambient modules declarations e.g. *.css
+// string_completions.go:1054
+fn get_ambient_module_extensions(checker: Option<&mut Checker>) -> Vec<String> {
     let mut extensions: Vec<String> = Vec::new();
     if let Some(checker) = checker {
         let ambient_modules = checker.get_ambient_modules();
@@ -1344,6 +1339,16 @@ fn get_supported_extensions_for_module_resolution(
             Some(name[1..].to_string())
         }));
     }
+    extensions
+}
+
+// string_completions.go:1069
+fn get_supported_extensions_for_module_resolution(
+    options: &CompilerOptions,
+    extra_extensions: &[String],
+    checker: Option<&mut Checker>,
+) -> Vec<String> {
+    let mut extensions = get_ambient_module_extensions(checker);
     let supported_extensions = tsoptions::get_supported_extensions(Some(options), extra_extensions);
     extensions.extend(supported_extensions.into_iter().flatten());
     let module_resolution = options.get_module_resolution_kind();
@@ -1565,10 +1570,26 @@ impl ModuleCompletionNameAndKindSet {
 // string_completions.go:1256
 struct ExtensionOptions {
     extensions_to_search: Vec<String>,
+    ambient_extensions: Vec<String>,
     reference_kind: ReferenceKind,
     importing_source_file: P<SourceFile>,
     ending_preference: ImportModuleSpecifierEndingPreference,
     resolution_mode: ResolutionMode,
+}
+
+impl ExtensionOptions {
+    // string_completions.go:1252
+    fn should_include_file(&self, file_name: &str, program: &Program) -> bool {
+        let ambient_extensions: Vec<&str> =
+            self.ambient_extensions.iter().map(String::as_str).collect();
+        !program.command_line().content_mapper_file_matcher().is_unclaimed(file_name)
+            || !tspath::get_longest_extension_from_path(
+                file_name,
+                &ambient_extensions,
+                !program.use_case_sensitive_file_names(),
+            )
+            .is_empty()
+    }
 }
 
 // string_completions.go:1264
@@ -1666,6 +1687,9 @@ impl LanguageService {
         );
 
         for file_path in files {
+            if !extension_options.should_include_file(&file_path, program) {
+                continue;
+            }
             if tspath::compare_paths(
                 exclude,
                 &file_path,
@@ -2121,6 +2145,9 @@ impl LanguageService {
 
             let mut result: Vec<ModuleCompletionNameAndKind> = Vec::new();
             result.extend(matches.into_iter().filter_map(|m| {
+                if !extension_options.should_include_file(&m, program) {
+                    return None;
+                }
                 let trimmed_with_pattern = trim_prefix_and_suffix(&m, &complete_prefix);
                 if trimmed_with_pattern.is_empty() {
                     None

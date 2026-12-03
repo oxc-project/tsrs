@@ -133,6 +133,7 @@ fn new_content_mapper_program_with_output_extensions(
         definition: Definition {
             package: "vue".to_string(),
             extensions: vec![".vue".to_string()],
+            include: None,
             output_extensions: output_extensions
                 .iter()
                 .map(|&(source, target)| (source.to_string(), target.to_string()))
@@ -1038,4 +1039,706 @@ fn content_mapper_output_extension_unsafe_directory_rewrite_is_reported() {
         }),
         "expected an unsafe extension rewrite diagnostic: {diagnostics:#?}"
     );
+}
+
+fn include(specs: &[&str]) -> Vec<String> {
+    specs.iter().map(ToString::to_string).collect()
+}
+
+fn include_mapper(
+    package: &str,
+    name: &str,
+    extensions: &[&str],
+    include: Option<Vec<String>>,
+    output_extensions: &[(&str, &str)],
+) -> Mapper {
+    Mapper {
+        definition: Definition {
+            package: package.to_string(),
+            extensions: extensions.iter().map(ToString::to_string).collect(),
+            include,
+            output_extensions: output_extensions
+                .iter()
+                .map(|&(source, target)| (source.to_string(), target.to_string()))
+                .collect(),
+            output_extensions_present: !output_extensions.is_empty(),
+            options: String::new(),
+        },
+        manifest: Manifest { name: name.to_string(), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+// Go `tsoptions.NewParsedCommandLine(options, rootFiles, nil, baseDirectory, CaseSensitive)` with its content mappers
+// replaced, and `compiler.NewProgram` over `compiler.NewCompilerHost(fs, "/", nil, nil, host)` single-threaded.
+fn include_program(
+    fs: &Arc<dyn FS>,
+    options: CompilerOptions,
+    root_files: &[&str],
+    base_directory: &str,
+    mappers: Vec<Mapper>,
+    host: Option<Arc<dyn contentmapper::Project>>,
+) -> &'static Program {
+    let mut config = new_parsed_command_line(
+        P::new(options),
+        root_files.iter().map(ToString::to_string).collect(),
+        Vec::new(),
+        tsrs_core::tspath::ComparePathsOptions {
+            current_directory: base_directory.to_string(),
+            use_case_sensitive_file_names: true,
+        },
+    );
+    config.parsed_config.content_mappers = mappers.into();
+    let mut opts = ProgramOptions::new(
+        P::new(config),
+        new_compiler_host(base_directory, Arc::clone(fs), "/", None, None, host),
+    );
+    opts.single_threaded = Tristate::True;
+    new_program(opts)
+}
+
+fn verbatim_host() -> Arc<dyn contentmapper::Project> {
+    fake_host(|_, content| Ok(result(content, ".ts", tsrs_spanmap::new(&[]))))
+}
+
+fn emit_to_fs(program: &'static Program) {
+    program.emit(&Context::default(), &tsrs_compiler::EmitOptions::default());
+}
+
+// contentmapper_test.go:76 (Go compares the *Mapper pointers; here the elements of the command line's list.)
+#[test]
+fn test_content_mapper_symlinked_package() {
+    let logical: &[&str] = &["node_modules/@scope/lib"];
+    let real: &[&str] = &["packages/lib"];
+    let logical_then_real: &[&str] = &["node_modules/@scope/lib", "packages/lib"];
+    let real_then_logical: &[&str] = &["packages/lib", "node_modules/@scope/lib"];
+    for (name, include_specs, want_filtered, preserve_symlinks) in [
+        ("logical include", Some(logical), false, false),
+        ("unchanged association", None, false, false),
+        ("realpath mapper", Some(real), true, false),
+        ("logical then real include", Some(logical_then_real), true, false),
+        ("real then logical include", Some(real_then_logical), true, false),
+        ("preserved logical include", Some(logical), true, true),
+        ("preserved real include", Some(real), false, true),
+    ] {
+        // A root and both package and relative imports must share the same loaded path.
+        let (data_path, direct_import) = if preserve_symlinks {
+            ("/project/node_modules/@scope/lib/data.vue", "./node_modules/@scope/lib/data.vue")
+        } else {
+            ("/project/packages/lib/data.vue", "./packages/lib/data.vue")
+        };
+        let main = format!(
+            r#"import {{ value }} from "@scope/lib/data.vue"; import {{ value as direct }} from "{direct_import}"; export {{ value, direct }};"#
+        );
+        let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+            [
+                ("/project/main.ts", vfstest::MapFile::from(main.as_str())),
+                ("/project/node_modules/@scope/lib", vfstest::symlink("/project/packages/lib")),
+                (
+                    "/project/packages/lib/package.json",
+                    vfstest::MapFile::from(r#"{"name": "@scope/lib", "version": "1.0.0"}"#),
+                ),
+                ("/project/packages/lib/data.vue", vfstest::MapFile::from("<template />")),
+            ],
+            true,
+        ));
+        let mut mappers = vec![include_mapper("fallback", "fallback", &[".vue"], None, &[])];
+        let mut expected = 0;
+        if let Some(specs) = include_specs {
+            mappers.push(include_mapper(
+                "filtered",
+                "filtered",
+                &[".vue"],
+                Some(include(specs)),
+                &[],
+            ));
+            if want_filtered {
+                expected = 1;
+            }
+        }
+        let program = include_program(
+            &fs,
+            CompilerOptions {
+                no_lib: Tristate::True,
+                module: ModuleKind::PRESERVE,
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                preserve_symlinks: tsrs_core::bool_to_tristate(preserve_symlinks),
+                ..Default::default()
+            },
+            &["/project/main.ts", data_path],
+            "/project",
+            mappers,
+            Some(fake_host(|_, _| {
+                Ok(result("export const value = 1;", ".ts", tsrs_spanmap::new(&[])))
+            })),
+        );
+        assert_eq!(program.source_files().len(), 2, "{name}");
+        assert_eq!(program.duplicate_source_files().len(), 0, "{name}");
+        let file = program.get_source_file(data_path).expect(name);
+        assert_eq!(file.text(), "export const value = 1;", "{name}");
+        assert!(
+            std::ptr::eq(
+                program.get_content_mapper(file).unwrap(),
+                &raw const program.command_line().content_mappers()[expected]
+            ),
+            "{name}"
+        );
+        assert_eq!(
+            program.content_mapper_extension_for_file_name(file.file_name()),
+            ".vue",
+            "{name}"
+        );
+        let main = program.get_source_file("/project/main.ts").unwrap();
+        assert_eq!(
+            program.get_semantic_diagnostics(&Context::default(), Some(main)).len(),
+            0,
+            "{name}"
+        );
+    }
+}
+
+// contentmapper_test.go:142
+#[test]
+fn test_content_mapper_relative_symlinked_directory() {
+    // Root discovery and the relative import must both retain src/linked rather than its realpath.
+    for filtered in [false, true] {
+        let config_text = format!(
+            r#"{{
+					"compilerOptions": {{"noLib": true, "module": "preserve", "moduleResolution": "bundler"}},
+					"include": ["src"],
+					"contentMappers": [{{"package": "mapper", "extensions": [".vue"]{}}}]
+				}}"#,
+            if filtered { r#", "include": ["src"]"# } else { "" }
+        );
+        let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+            [
+                ("/project/tsconfig.json", vfstest::MapFile::from(config_text.as_str())),
+                (
+                    "/project/node_modules/mapper/package.json",
+                    vfstest::MapFile::from(
+                        r#"{
+					"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"]}}
+				}"#,
+                    ),
+                ),
+                (
+                    "/project/src/main.ts",
+                    vfstest::MapFile::from(
+                        r#"import { value } from "./linked/data.vue"; export { value };"#,
+                    ),
+                ),
+                ("/project/src/linked", vfstest::symlink("/project/shared")),
+                ("/project/shared/data.vue", vfstest::MapFile::from("<template />")),
+            ],
+            true,
+        ));
+        let vfs: &'static Arc<dyn FS> = Box::leak(Box::new(Arc::clone(&fs)));
+        let parse_host = tsrs_tsoptions::tsoptionstest::VfsParseConfigHost {
+            vfs: &**vfs,
+            current_directory: "/".to_string(),
+        };
+        let (config, errors) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+            "/project/tsconfig.json",
+            Some(&CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
+            None,
+            &parse_host,
+            None,
+        );
+        let config = config.unwrap();
+        assert_eq!(errors.len(), 0, "filtered={filtered}");
+        assert_eq!(config.errors.len(), 0, "filtered={filtered}: {:?}", config.errors);
+        assert!(config.file_names().iter().any(|f| f == "/project/src/linked/data.vue"));
+        let mut opts = ProgramOptions::new(
+            P::new(config),
+            new_compiler_host(
+                "/project",
+                Arc::clone(&fs),
+                "/",
+                None,
+                None,
+                Some(fake_host(|_, _| {
+                    Ok(result("export const value = 1;", ".ts", tsrs_spanmap::new(&[])))
+                })),
+            ),
+        );
+        opts.single_threaded = Tristate::True;
+        let program = new_program(opts);
+        assert_eq!(program.source_files().len(), 2, "filtered={filtered}");
+        assert_eq!(program.duplicate_source_files().len(), 0, "filtered={filtered}");
+        assert!(program.get_source_file("/project/shared/data.vue").is_none());
+        let file = program.get_source_file("/project/src/linked/data.vue").unwrap();
+        assert_eq!(file.text(), "export const value = 1;");
+        assert!(std::ptr::eq(
+            program.get_content_mapper(file).unwrap(),
+            &raw const program.command_line().content_mappers()[0]
+        ));
+        let main = program.get_source_file("/project/src/main.ts").unwrap();
+        assert_eq!(program.get_semantic_diagnostics(&Context::default(), Some(main)).len(), 0);
+    }
+}
+
+// contentmapper_test.go:188
+#[test]
+fn test_content_mapper_dynamic_rewrite_validation() {
+    let filtered: &[&str] = &["**/*.toml"];
+    let empty: &[&str] = &[];
+    for (name, include_specs, output, disabled, rewrite, want_errors) in [
+        ("filtered", Some(filtered), ".js", false, true, 2),
+        ("empty include", Some(empty), ".js", false, true, 2),
+        ("disabled", Some(filtered), ".js", true, true, 0),
+        ("identity", Some(filtered), ".toml", false, true, 0),
+        ("unmapped", Some(filtered), "", false, true, 0),
+        ("unfiltered", None, ".js", false, true, 0),
+        ("rewriting off", Some(filtered), ".js", false, false, 0),
+    ] {
+        let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+            [
+                (
+                    "/project/main.ts",
+                    r"declare const path: string; export const load = import(path);",
+                ),
+                (
+                    "/project/require.js",
+                    r"/** @param {string} path */ export function load(path) { return require(path); }",
+                ),
+                (
+                    "/project/globals.d.ts",
+                    r"interface Promise<T> {} declare const Promise: any; declare function require(path: string): unknown;",
+                ),
+            ],
+            true,
+        ));
+        let output_extensions: &[(&str, &str)] =
+            if output.is_empty() { &[] } else { &[(".toml", output)] };
+        let program = include_program(
+            &fs,
+            CompilerOptions {
+                no_lib: Tristate::True,
+                allow_js: Tristate::True,
+                check_js: Tristate::True,
+                module: ModuleKind::PRESERVE,
+                target: tsrs_core::ScriptTarget::ES_NEXT,
+                out_dir: "/dist".to_string(),
+                rewrite_relative_import_extensions: tsrs_core::bool_to_tristate(rewrite),
+                disable_dynamic_import_extension_rewriting: tsrs_core::bool_to_tristate(disabled),
+                ..Default::default()
+            },
+            &["/project/main.ts", "/project/require.js", "/project/globals.d.ts"],
+            "/project",
+            vec![include_mapper(
+                "mapper",
+                "mapper",
+                &[".toml"],
+                include_specs.map(include),
+                output_extensions,
+            )],
+            None,
+        );
+        let mut diags = Vec::new();
+        for file_name in ["/project/main.ts", "/project/require.js"] {
+            let file = program.get_source_file(file_name).unwrap();
+            diags.extend(program.get_semantic_diagnostics(&Context::default(), Some(file)));
+        }
+        assert_eq!(diags.len(), want_errors, "{name}: {diags:?}");
+        for diag in diags {
+            assert_eq!(
+                diag.code(),
+                diagnostics::NON_LITERAL_IMPORT_PATHS_CANNOT_BE_REWRITTEN_WHEN_A_CONTENT_MAPPER_USES_BOTH_INCLUDE_AND_AN_OUTPUT_EXTENSIONS_MAPPING_SET_DISABLE_DYNAMIC_IMPORT_EXTENSION_REWRITING_TO_DISABLE_REWRITING_OF_NON_LITERAL_IMPORT_PATHS.code(),
+                "{name}"
+            );
+        }
+    }
+}
+
+// contentmapper_test.go:243
+#[test]
+fn test_content_mapper_runtime_rewrites() {
+    for module_kind in [ModuleKind::PRESERVE, ModuleKind::ES_NEXT, ModuleKind::COMMON_JS] {
+        for fallback in [false, true] {
+            let name =
+                format!("{module_kind:?}/{}", if fallback { "fallback" } else { "filtered" });
+            let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+                [
+                    (
+                        "/project/main.ts",
+                        r#"
+							export { value } from "./claimed.toml";
+							export { other } from "./unclaimed.toml";
+							export const load = (path: string) => import(path);
+							export const loadClaimed = () => import("./claimed.toml");
+						"#,
+                    ),
+                    ("/project/claimed.toml", "export const value = 1;"),
+                    ("/project/unclaimed.toml", "export const other = 2;"),
+                    ("/project/unclaimed.d.toml.ts", "export declare const other: 2;"),
+                ],
+                true,
+            ));
+            let mut mappers = vec![include_mapper(
+                "filtered",
+                "filtered",
+                &[".toml"],
+                Some(include(&["claimed.toml"])),
+                &[(".toml", ".js")],
+            )];
+            if fallback {
+                mappers.push(include_mapper(
+                    "fallback",
+                    "fallback",
+                    &[".toml"],
+                    None,
+                    &[(".toml", ".js")],
+                ));
+            }
+            let program = include_program(
+                &fs,
+                CompilerOptions {
+                    no_lib: Tristate::True,
+                    declaration: Tristate::True,
+                    rewrite_relative_import_extensions: Tristate::True,
+                    module: module_kind,
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    out_dir: "/dist".to_string(),
+                    allow_arbitrary_extensions: Tristate::True,
+                    ..Default::default()
+                },
+                &["/project/main.ts"],
+                "/project",
+                mappers,
+                Some(verbatim_host()),
+            );
+            emit_to_fs(program);
+            let js = fs.read_file("/dist/main.js").expect(&name);
+            assert!(js.contains(r#""./claimed.js""#), "{name}: {js}");
+            assert!(
+                js.contains(if fallback { r#""./unclaimed.js""# } else { r#""./unclaimed.toml""# }),
+                "{name}: {js}"
+            );
+            assert!(js.contains("__rewriteRelativeImportExtension(path"), "{name}: {js}");
+            assert_eq!(js.contains(r#"".toml""#), fallback, "{name}: {js}");
+            let dts = fs.read_file("/dist/main.d.ts").expect(&name);
+            assert!(dts.contains(r#""./claimed.js""#), "{name}: {dts}");
+            assert!(fs.file_exists("/dist/claimed.d.ts"), "{name}");
+        }
+    }
+}
+
+// contentmapper_test.go:300
+#[test]
+fn test_content_mapper_overlapping_extension_declaration_round_trip() {
+    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+        [
+            ("/project/special/widget.part.toml", "export const special = 1;"),
+            ("/project/other/widget.part.toml", "export const other = 2;"),
+        ],
+        true,
+    ));
+    let mappers = || {
+        vec![
+            include_mapper(
+                "compound",
+                "compound",
+                &[".part.toml"],
+                Some(include(&["special"])),
+                &[],
+            ),
+            include_mapper("fallback", "fallback", &[".toml"], None, &[]),
+        ]
+    };
+    let program = include_program(
+        &fs,
+        CompilerOptions {
+            no_lib: Tristate::True,
+            declaration: Tristate::True,
+            emit_declaration_only: Tristate::True,
+            module: ModuleKind::PRESERVE,
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            root_dir: "/project".to_string(),
+            out_dir: "/dist".to_string(),
+            ..Default::default()
+        },
+        &["/project/special/widget.part.toml", "/project/other/widget.part.toml"],
+        "/project",
+        mappers(),
+        Some(verbatim_host()),
+    );
+    emit_to_fs(program);
+    assert!(fs.file_exists("/dist/special/widget.d.part.toml.ts"));
+    assert!(fs.file_exists("/dist/other/widget.part.d.toml.ts"));
+
+    fs.write_file(
+        "/dist/main.ts",
+        r#"
+		import { special } from "./special/widget.part.toml";
+		import { other } from "./other/widget.part.toml";
+		export const values = { special, other };
+	"#,
+    )
+    .unwrap();
+    let consumer = include_program(
+        &fs,
+        CompilerOptions {
+            no_lib: Tristate::True,
+            allow_arbitrary_extensions: Tristate::True,
+            module: ModuleKind::PRESERVE,
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            ..Default::default()
+        },
+        &["/dist/main.ts"],
+        "/dist",
+        mappers(),
+        Some(verbatim_host()),
+    );
+    let main = consumer.get_source_file("/dist/main.ts").unwrap();
+    for (i, path) in ["/dist/special/widget.d.part.toml.ts", "/dist/other/widget.part.d.toml.ts"]
+        .iter()
+        .enumerate()
+    {
+        let resolved = consumer.get_resolved_module_from_module_specifier(main, main.imports()[i]);
+        assert_eq!(resolved.unwrap().resolved_file_name, *path);
+    }
+    assert_eq!(consumer.get_semantic_diagnostics(&Context::default(), Some(main)).len(), 0);
+}
+
+// contentmapper_test.go:346
+#[test]
+fn test_content_mapper_excluded_resolution() {
+    let native: Option<Vec<String>> = Some(vec![".native".to_string(), String::new()]);
+    for (name, target, include_specs, root_dirs, suffixes) in [
+        (
+            "excluded file blocks declaration fallback",
+            "/project/src/blob.vue",
+            &["elsewhere"][..],
+            None,
+            None,
+        ),
+        ("empty include", "/project/src/blob.vue", &[][..], None, None),
+        (
+            "excluded suffix blocks included file",
+            "/project/src/blob.native.vue",
+            &["**/blob.vue"][..],
+            None,
+            native,
+        ),
+        (
+            "excluded root blocks included root",
+            "/project/src/blob.vue",
+            &["generated"][..],
+            Some(vec!["/project/src".to_string(), "/project/generated".to_string()]),
+            None,
+        ),
+    ] {
+        let mut files = vec![
+            ("/project/src/main.ts", r#"import "./blob.vue";"#),
+            ("/project/src/blob.vue", "<template />"),
+            ("/project/src/blob.d.vue.ts", "export {};"),
+            ("/project/generated/blob.vue", "<template />"),
+        ];
+        if !files.iter().any(|(path, _)| *path == target) {
+            files.push((target, "<template />"));
+        }
+        if root_dirs.is_some() {
+            files.retain(|(path, _)| *path != "/project/src/blob.d.vue.ts");
+        }
+        let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
+        let program = include_program(
+            &fs,
+            CompilerOptions {
+                no_lib: Tristate::True,
+                module: ModuleKind::PRESERVE,
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                root_dirs,
+                module_suffixes: suffixes,
+                out_dir: "/dist".to_string(),
+                ..Default::default()
+            },
+            &["/project/src/main.ts"],
+            "/project",
+            vec![include_mapper("mapper", "", &[".vue"], Some(include(include_specs)), &[])],
+            Some(fake_host(|file_name, _| {
+                panic!("unexpected transform of {file_name}");
+            })),
+        );
+        let main = program.get_source_file("/project/src/main.ts").unwrap();
+        let resolved = program.get_resolved_module_from_module_specifier(main, main.imports()[0]);
+        let resolved = resolved.expect(name);
+        assert_eq!(resolved.resolved_file_name, target, "{name}");
+        assert!(resolved.resolved_using_extra_extensions, "{name}");
+        let diags = program.get_include_processor_diagnostics(main);
+        assert_eq!(diags.len(), 1, "{name}: {diags:?}");
+        assert_eq!(
+            diags[0].code(),
+            diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE.code(),
+            "{name}"
+        );
+        assert!(program.get_source_file(resolved.resolved_file_name).is_none(), "{name}");
+        assert_eq!(program.get_syntactic_diagnostics(&Context::default(), None).len(), 0, "{name}");
+        emit_to_fs(program);
+        assert!(!fs.file_exists("/dist/blob.js"), "{name}");
+    }
+}
+
+// contentmapper_test.go:405
+#[test]
+fn test_content_mapper_literal_rewrite_validation() {
+    let src_generated = || Some(vec!["/project/src".to_string(), "/project/generated".to_string()]);
+    let native = || Some(vec![".native".to_string(), String::new()]);
+    for (name, target, output, include_specs, root_dirs, module_suffixes, conflict, rewrite) in [
+        (
+            "rootDirs/conflict",
+            "/project/generated/blob.toml",
+            ".js",
+            &["generated"][..],
+            src_generated(),
+            None,
+            true,
+            false,
+        ),
+        (
+            "both/conflict",
+            "/project/generated/blob.native.toml",
+            ".js",
+            &["generated"][..],
+            src_generated(),
+            native(),
+            true,
+            false,
+        ),
+        (
+            "rootDirs/matching",
+            "/project/generated/blob.toml",
+            ".js",
+            &["src", "generated"][..],
+            src_generated(),
+            None,
+            false,
+            true,
+        ),
+        (
+            "rootDirs/identity",
+            "/project/generated/blob.toml",
+            ".toml",
+            &["generated"][..],
+            src_generated(),
+            None,
+            false,
+            false,
+        ),
+        (
+            "moduleSuffixes/conflict",
+            "/project/src/blob.native.toml",
+            ".js",
+            &["**/*.native.toml"][..],
+            None,
+            native(),
+            true,
+            false,
+        ),
+        (
+            "moduleSuffixes/matching",
+            "/project/src/blob.native.toml",
+            ".js",
+            &["**/*.toml"][..],
+            None,
+            native(),
+            false,
+            true,
+        ),
+        (
+            "moduleSuffixes/identity",
+            "/project/src/blob.native.toml",
+            ".toml",
+            &["**/*.native.toml"][..],
+            None,
+            native(),
+            false,
+            false,
+        ),
+    ] {
+        for module_kind in [ModuleKind::PRESERVE, ModuleKind::ES_NEXT, ModuleKind::COMMON_JS] {
+            for declaration in [Tristate::False, Tristate::True] {
+                let mut case = format!("{name}/{module_kind:?}");
+                if declaration.is_true() {
+                    case += "/declaration";
+                }
+                let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+                    [
+                        (
+                            "/project/src/main.ts",
+                            r#"
+						import { make } from "./blob.toml";
+						import type { TypeOnly } from "./blob.toml";
+						export { value } from "./blob.toml";
+						export type { TypeOnly as ExportedType } from "./blob.toml";
+						export const box = make();
+						export type BoxType = import("./blob.toml").Box;
+						export type DirectType = TypeOnly;
+					"#,
+                        ),
+                        (
+                            target,
+                            "export const value = 1; export class Box {} export interface TypeOnly {} export function make() { return new Box(); }",
+                        ),
+                    ],
+                    true,
+                ));
+                let program = include_program(
+                    &fs,
+                    CompilerOptions {
+                        no_lib: Tristate::True,
+                        declaration,
+                        rewrite_relative_import_extensions: Tristate::True,
+                        module: module_kind,
+                        module_resolution: ModuleResolutionKind::BUNDLER,
+                        out_dir: "/dist".to_string(),
+                        root_dir: "/project".to_string(),
+                        root_dirs: root_dirs.clone(),
+                        module_suffixes: module_suffixes.clone(),
+                        ..Default::default()
+                    },
+                    &["/project/src/main.ts"],
+                    "/project",
+                    vec![include_mapper(
+                        "mapper",
+                        "mapper",
+                        &[".toml"],
+                        Some(include(include_specs)),
+                        &[(".toml", output)],
+                    )],
+                    Some(verbatim_host()),
+                );
+                let main = program.get_source_file("/project/src/main.ts").unwrap();
+                let diags = program.get_semantic_diagnostics(&Context::default(), Some(main));
+                if conflict {
+                    let expected = if declaration.is_true() { 5 } else { 4 };
+                    assert_eq!(diags.len(), expected, "{case}: {diags:?}");
+                    let message = if root_dirs.is_some() {
+                        if module_suffixes.is_some() {
+                            &diagnostics::THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS_AND_MODULE_SUFFIXES
+                        } else {
+                            &diagnostics::THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS
+                        }
+                    } else {
+                        &diagnostics::THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_MODULE_SUFFIXES
+                    };
+                    for diag in &diags {
+                        assert_eq!(diag.code(), message.code(), "{case}");
+                        assert_eq!(diag.message_args().len(), 0, "{case}");
+                    }
+                } else {
+                    assert_eq!(diags.len(), 0, "{case}: {diags:?}");
+                }
+                emit_to_fs(program);
+                let specifier = if rewrite { r#""./blob.js""# } else { r#""./blob.toml""# };
+                let mut outputs = vec!["/dist/src/main.js"];
+                if declaration.is_true() {
+                    outputs.push("/dist/src/main.d.ts");
+                }
+                for output in outputs {
+                    let text = fs.read_file(output).expect(&case);
+                    assert!(text.contains(specifier), "{case}: {text}");
+                }
+            }
+        }
+    }
 }

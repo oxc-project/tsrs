@@ -14,6 +14,7 @@ use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics as diagnostics;
 use tsrs_ipc::{Closer, ReadWriteCloser};
 use tsrs_lsproto as lsproto;
+use tsrs_project::client::ContentMapperSelector;
 use tsrs_project::parsecache::{ContentMappedParseCacheKey, new_content_mapped_parse_cache};
 use tsrs_project::refcountcache::RefCountCacheOptions;
 use tsrs_project::session::{ContentMapperContributions, Session, SessionOptions, new_session};
@@ -108,6 +109,14 @@ fn new_mapper_session(
     let (mut init, utils) = get_session_init_options(files, Some(options));
     init.spawner = Some(spawner);
     (new_session(&init), utils)
+}
+
+fn selector(pattern: &str, extension: &str) -> ContentMapperSelector {
+    ContentMapperSelector {
+        pattern: pattern.to_string(),
+        extension: extension.to_string(),
+        ..Default::default()
+    }
 }
 
 fn file<'a>(files: &[(&str, &'a str)], name: &str) -> &'a str {
@@ -205,7 +214,74 @@ fn content_mapper_project_without_mapped_files() {
     }
 }
 
-// contentmapper_test.go:95
+// contentmapper_test.go:97
+#[test]
+fn content_mapper_registry_only_watch_refresh() {
+    let manifest = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
+    let files = [
+        (
+            "/home/project/tsconfig.json",
+            r#"{
+			"files": ["main.ts"], "references": [{"path": "./lib"}]
+		}"#,
+        ),
+        ("/home/project/main.ts", "export {};"),
+        (
+            "/home/project/lib/tsconfig.json",
+            r#"{
+			"compilerOptions": {"composite": true},
+			"contentMappers": [{"package": "mapper", "extensions": [".box"], "include": ["src"]}]
+		}"#,
+        ),
+        ("/home/project/lib/src/index.ts", "export {};"),
+        ("/home/project/node_modules/mapper/package.json", manifest.as_str()),
+    ];
+    let (session, utils) = new_mapper_session(
+        &files,
+        SessionOptions {
+            typings_location: String::new(),
+            logging_enabled: true,
+            ..session_options("/home/project", true)
+        },
+        contentmappertest::new_spawner(),
+    );
+    let main = uri("file:///home/project/main.ts");
+    session.did_open_file(
+        &ctx(),
+        main.clone(),
+        1,
+        "export {};".to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.get_language_service(&ctx(), &main).unwrap();
+    session.wait_for_background_tasks();
+    let snapshot = session.snapshot();
+    let lib_config = snapshot
+        .config_file_registry
+        .get_config(&Path::from("/home/project/lib/tsconfig.json"))
+        .expect("lib config is loaded");
+    assert_eq!(lib_config.content_mapper_extensions(), [".box"]);
+    assert_eq!(snapshot.content_mapper_extensions(), [".box"]);
+    assert!(
+        snapshot
+            .project_collection
+            .get_project(&tsrs_project::ID("/home/project/lib/tsconfig.json".to_string()))
+            .is_none()
+    );
+    let before = utils.client().refresh_diagnostics_calls();
+    session.did_change_watched_files(
+        &ctx(),
+        &[lsproto::FileEvent {
+            uri: uri("file:///home/project/lib/src/new.box"),
+            type_: lsproto::FileChangeType::CREATED,
+        }],
+    );
+    session.wait_for_background_tasks();
+    assert!(utils.client().refresh_diagnostics_calls() > before);
+    session.close();
+}
+
+// contentmapper_test.go:136
 #[test]
 fn content_mapper_parallel_file_loading() {
     // Parallel parsing reads the mapper project identity while another file initializes it.
@@ -308,9 +384,9 @@ fn content_mapper_in_project_trusted_workspace_transforms_the_content_mapped_fil
 
     // The config's .box mapper should have been registered for text document synchronization.
     session.wait_for_background_tasks();
-    let calls = utils.client().register_content_mapper_extensions_calls();
-    assert!(!calls.is_empty(), "expected RegisterContentMapperExtensions to be called");
-    assert_eq!(calls.last().unwrap(), &vec![".box".to_string()]);
+    let calls = utils.client().register_content_mapper_selectors_calls();
+    assert!(!calls.is_empty(), "expected RegisterContentMapperSelectors to be called");
+    assert_eq!(calls.last().unwrap(), &vec![selector("**/*.box", ".box")]);
     session.close();
 }
 
@@ -337,10 +413,10 @@ fn content_mapper_in_project_untrusted_workspace_does_not_run_the_content_mapper
 
     // No content mapper extensions should be registered without trust.
     session.wait_for_background_tasks();
-    for call in utils.client().register_content_mapper_extensions_calls() {
+    for call in utils.client().register_content_mapper_selectors_calls() {
         assert!(
             call.is_empty(),
-            "expected no content mapper extensions to be registered without trust"
+            "expected no content mapper selectors to be registered without trust"
         );
     }
     session.close();
@@ -1560,11 +1636,12 @@ fn content_mappers_in_parallel_project_references() {
         lsproto::LanguageKind::TYPE_SCRIPT,
     );
     session.wait_for_background_tasks();
-    let calls = utils.client().register_content_mapper_extensions_calls();
-    assert!(calls.last().is_some(), "expected content mapper extensions to be registered");
-    let mut extensions = calls.last().unwrap().clone();
-    extensions.sort();
-    assert_eq!(extensions, vec![".svelte".to_string(), ".vue".to_string()]);
+    let calls = utils.client().register_content_mapper_selectors_calls();
+    assert!(calls.last().is_some(), "expected content mapper selectors to be registered");
+    assert_eq!(
+        calls.last().unwrap(),
+        &vec![selector("**/*.svelte", ".svelte"), selector("**/*.vue", ".vue")]
+    );
     session.close();
 }
 
@@ -1748,11 +1825,11 @@ fn content_mapper_removal_with_open_file() {
         1,
         "process should close after the final live snapshot is released"
     );
-    let calls = utils.client().register_content_mapper_extensions_calls();
+    let calls = utils.client().register_content_mapper_selectors_calls();
     assert!(!calls.is_empty(), "expected content mapper registration updates");
     assert!(
         calls.last().unwrap().is_empty(),
-        "expected content mapper extensions to be unregistered"
+        "expected content mapper selectors to be unregistered"
     );
 
     session.did_close_file(&ctx(), box_uri.clone());

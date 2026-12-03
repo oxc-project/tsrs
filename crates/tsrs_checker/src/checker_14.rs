@@ -1283,11 +1283,12 @@ impl Checker {
                                     }
                                 } else if helper
                                     .intersects(ExternalEmitHelpers::RewriteRelativeImportExtension)
-                                    && !self
-                                        .program
-                                        .as_module_specifier_generation_host()
-                                        .content_mapper_extension_rewrites()
-                                        .is_empty()
+                                    && tsrs_core::tspath::has_runtime_extension_rewrites(
+                                        &self
+                                            .program
+                                            .as_module_specifier_generation_host()
+                                            .content_mapper_extension_rewrites(),
+                                    )
                                     && !self.has_signature_with_arity_greater_than(symbol, 3)
                                 {
                                     self.error(Some(location), &diagnostics::THIS_SYNTAX_REQUIRES_AN_IMPORTED_HELPER_NAMED_1_WITH_2_PARAMETERS_WHICH_IS_NOT_COMPATIBLE_WITH_THE_ONE_IN_0_CONSIDER_UPGRADING_YOUR_VERSION_OF_0, &[&EXTERNAL_HELPERS_MODULE_NAME_TEXT, &name, &4]);

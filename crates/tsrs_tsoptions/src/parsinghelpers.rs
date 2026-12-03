@@ -143,11 +143,16 @@ pub(crate) fn parse_content_mapper(
                 &[&"contentMapper.extensions", &"string[]"],
             ));
         }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
-            &[&"contentMapper.extensions", &"string[]"],
-        ));
+    }
+    if let Some(include) = v.get("include") {
+        if let Some(strs) = parse_string_array_strict(include) {
+            mapper.definition.include = Some(strs);
+        } else {
+            errors.push(new_compiler_diagnostic(
+                &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
+                &[&"contentMapper.include", &"string[]"],
+            ));
+        }
     }
     if let Some(output_extensions) = v.get("outputExtensions")
         && !matches!(output_extensions, CompilerOptionsValue::Null)

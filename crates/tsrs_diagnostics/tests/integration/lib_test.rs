@@ -6,8 +6,8 @@ use tsrs_diagnostics::{Category, Key, format, format_strings, key_to_message, lo
 
 #[test]
 fn message_count_matches_go() {
-    // Count of `&Message{` entries in diagnostics_generated.go at upstream 753fc92a6.
-    assert_eq!(ALL_MESSAGES.len(), 2232);
+    // Count of `&Message{` entries in diagnostics_generated.go at upstream ad2472802.
+    assert_eq!(ALL_MESSAGES.len(), 2246);
     let keys: FxHashSet<&str> = ALL_MESSAGES.iter().map(|m| m.key().as_str()).collect();
     assert_eq!(keys.len(), ALL_MESSAGES.len());
     let codes: FxHashSet<i32> = ALL_MESSAGES.iter().map(|m| m.code()).collect();

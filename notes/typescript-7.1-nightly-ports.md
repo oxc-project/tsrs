@@ -4096,3 +4096,84 @@ file-rename groups (which send watch events) pass 36 and skip 1. Nothing in the 
 gate should show no pass-list change in either history or the scenario replay, five more workspace tests, and with
 `--fourslash` and `--node-api` the same pass lists as the previous gate. Gate: `g122-330fad80c`; results in the batch 4
 gate table at the end of this file.
+
+### 123. `ad24728023` — Filter content mapper registrations with an `include` glob; inherit `extensions` from the manifest
+
+Upstream `ad24728023c52ef6a92a278046cdb69621048365` (#65047) lets a `contentMappers` entry narrow the files it handles
+with an `include` list (relative to the declaring config, rebased when inherited through `extends`, `${configDir}`
+substituted) and lets it omit `extensions`, which then come from `typescript.contentMapper.extensions` in the mapper's
+package.json (TS18141 when neither has them). A registration with an `include` wins over extension-only ones for the
+files it matches; a file whose extension is registered but that no `include` claims is left out of the program
+(TS18140) and keeps its import extension. Rewrites of relative imports, declaration and external output names now use
+the extension of the mapper that claims the file, and the checker reports imports whose rewrite would depend on
+`rootDirs` or `moduleSuffixes` resolution (TS18132, TS18134-TS18139), non-literal `import()`/`require()` when a
+filtered mapper maps an extension (TS18133; the runtime helper only gets unfiltered mappings), and overlapping
+registrations that would produce different output names (TS18127/TS18128 with TS18130/TS18131 related information).
+Manifests are now resolved while the mapper list is parsed, and `include` is part of the mapper's equality and
+transform identity. Module resolution passes the candidate's extension to `tryFile` (so `moduleSuffixes` keep a
+compound mapper extension whole) and also tries declaration names of shorter registered extensions. The language server
+registers per-include document selectors (relative patterns when the client supports them; rename filters stay
+per-extension), takes contribution extensions from the inline manifest, drops unclaimed files from path completions
+unless an ambient `*.ext` module covers them, and treats a watch event for a mapper extension as relevant; the API
+module resolver uses the extensions of the config named by `configFilePath`. 14 messages, the LSP contribution types
+and the SDK's schemas and `extensionApi.ts` change; new compiler fixtures, tsc scenarios and a fourslash test.
+
+tsrs follows in `tsrs_core::tspath` (`ExtensionRewrite::runtime`, `has_runtime_extension_rewrites`), `tsrs_vfs`
+(`Usage::ContentMapperInclude`, `match_all_names`, `SpecMatcher::match_file_name`), a new
+`crates/tsrs_tsoptions/src/filematcher.rs` (Go's `contentmapper/filematcher.go`; it lives in tsoptions with the other
+content-mapper definitions, and `rewrites_for_import`/`filter_extension_rewrites` return sub-slices), `contentmappers.rs`
+(`Definition::include` and `Manifest::default_extensions` are `Option<Vec<String>>` for Go's nil-versus-empty, manifest
+`extensions`), `parsinghelpers.rs`, `parsedcommandline.rs` (file matcher, deduplicated extensions, runtime flags),
+`outputpaths.rs` (`OutputPathsHost::content_mapper_extension_for_file_name` replaces `content_mapper_extensions`) and
+`tsconfigparsing.rs` (`content_mapper_source_file` through `extends`, include rebasing, the reordered validation, the
+overlap check, unclaimed files in `get_file_names_from_config_specs`); `tsrs_module` (`try_file` extension argument,
+declaration fallback loop, package.json `extensions`); `tsrs_checker` (`resolve_external_module`,
+`check_dynamic_import_extension_rewriting`, the helper arity check, `rewrite_content_mapped_module_specifier`);
+`tsrs_compiler` (program/emit host lookups, `parse_source_file` by file matcher, TS18140 in `load`), `tsrs_transformers`
+(`TransformOptions::content_mapper_extension_for_file_name`, module transforms), `tsrs_declarations`, `tsrs_printer`
+(runtime-only helper mappings), `tsrs_ls` (alias resolver, string completions), `tsrs_project` (`ContentMapperSelector`,
+`Client::register_content_mapper_selectors`, selector collection, session), `tsrs_lsp` (`content_mapper_document_pattern`,
+registration, contributions), `tsrs_api` and the test runner's `get_output_path`. Go's `mapper.Extensions == nil` test is
+whether the raw entry has `"extensions"` (a present but invalid value already dropped the mapper), and the overlap
+check's struct sits beside the worker. tsrs-only: the file loader's parse-ahead (`task_needs_parse`, the speculative
+walk's `claim`) skips unclaimed files and every file with a mapper extension under the host's case sensitivity, so
+`load` reports TS18140 and mapped files are still transformed only by their own round. Also tsrs-only, with identical
+output: `rewrites_for_import` and `filter_extension_rewrites` return the empty list at once when there are no rewrites
+(Go resolves the import path and looks up its mapper extension first), the checker skips the lookup of the target's
+mapper extension and the specifier rewrites when there are no rewrites or the target is not content-mapped, `try_file`
+picks the extension only when `moduleSuffixes` are set, and the declaration fallback tries shorter extensions only when
+extensions are registered, so a project without content mappers does no per-import or per-lookup work for them.
+Generated: diagnostics (`message_count_matches_go` moves to Go's 2246), `lsp_generated.rs` from
+`tools/gen-lsproto/generate.mts` (the two custom structures, and the resolved `filters.relative_pattern_support`
+capability made public), and the SDK copy with `node npm/sdk/sync-upstream.mjs` (both patches still apply). Ported
+tests: three resolver tests in `tsrs_module`; eleven in `tsrs_tsoptions` `contentmappers_test.rs` (with the incremental
+`TestContentMapperIncludeAffectsIdentity`) and the four new `TestContentMappersValidation` cases; the `mapper include`
+and `manifest extension` cases of `TestParsedOptionsEquality` in `parsedoptions_test.rs` (a config whose only change is
+either is unequal); the seven new compiler tests; `configfileregistry_test.rs` (two),
+`TestContentMapperRegistryOnlyWatchRefresh` and the selector assertions in `tsrs_project`; the LSP document-pattern and
+manifest-extension tests; the registration checks of `TestSetContentMapperContributionsBeforeDidOpen` (with `include:
+["*.vue"]` the did-open and semantic-token selectors are the relative pattern `*.vue` based at the project, and the
+rename filter stays one `**/*.vue`) in a new `server_contentmapper_test.rs`, without the test's open and hover checks,
+which need the in-process test mapper; the API resolver test; and `TestContentMapperIncludeIncrementalEmit` as a
+scenario test in `tsrs_execute` beside its output-extension counterpart (with `target: esnext` for the harness lib). Not
+ported: `packages/vscode-typescript`, the schema generator under `tools/scripts/tsc` (tsrs copies the schemas),
+`MATCHING_ALGORITHM.md` and the stringer, and Go test-host signature updates whose files tsrs has no port of. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: Go's tsc scenarios dumped with `-run ContentMapper` replay
+11 of 11, including both new `contentMapperInclusion` scenarios. The `runExternalCode` fixtures, skipped by tsrs-test,
+were run through the `tsrs` CLI with `--runExternalCode` and the repo's transforming test mapper (the `mapper_test`
+binary serving over stdio): all seven variants of the three new fixtures give upstream's errors and emitted files, which
+the parent build does not, and the other 27 content-mapper fixtures give the same output as the parent build
+(`contentMapperSymlink` not run, it needs `@link`). With the early returns described above, every fixture run gives the
+same output as before them. Through `tools/go-fourslash/run.mjs` the 61 `ContentMapper` groups pass, including the new
+`TestContentMapperInclusionCompletions`, and the 126 path and string-literal completion groups give 122 passed and 4
+upstream skips. The integration tests of `tsrs_core`, `tsrs_vfs`, `tsrs_module`, `tsrs_tsoptions`, `tsrs_diagnostics`,
+`tsrs_modulespecifiers`, `tsrs_incremental`, `tsrs_compiler`, `tsrs_project`, `tsrs_lsp`, `tsrs_ls`, `tsrs_checker`,
+`tsrs_contentmapper`, `tsrs_printer` and `tsrs_lsproto`, the `tsrs_api` module-resolution and `tsrs_execute`
+content-mapper tests, the `rewriteRelativeImportExtension`, `ImportExtension`, `emitHelpers` and `importHelpers`
+fixtures, warnings-denied Clippy on the touched crates, rustfmt, the source lint and `tools/gen-check.sh` pass. The
+checker change creates no types. The gate should show no pass-list change in either history (the new fixtures are
+skipped `runExternalCode` fixtures), gain the two `contentMapperInclusion` scenarios, and with `--fourslash` gain
+`TestContentMapperInclusionCompletions`; `--node-api` covers the API and SDK changes. Gate: `g123-ad2472802`; results in
+the batch 4 gate table at the end of this file.

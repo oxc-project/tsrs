@@ -567,7 +567,6 @@ impl FileLoader {
         SourceFileParser {
             opts: &self.opts,
             host: &*self.host,
-            content_mapper_extensions: &self.content_mapper_extensions,
             content_mapper_mu: &self.content_mapper_mu,
         }
     }
@@ -580,7 +579,6 @@ impl FileLoader {
 pub struct SourceFileParser<'a> {
     opts: &'a ProgramConfig,
     host: &'a dyn CompilerHost,
-    content_mapper_extensions: &'a [String],
     content_mapper_mu: &'a Mutex<ContentMapperBookkeeping>,
 }
 
@@ -590,10 +588,7 @@ impl SourceFileParser<'_> {
         &self,
         parse_options: SourceFileParseOptions,
     ) -> Option<P<SourceFile>> {
-        if tspath::file_extension_is_one_of(
-            &parse_options.file_name,
-            &str_slice(self.content_mapper_extensions),
-        ) {
+        if self.opts.config.get_content_mapper_for_file_name(&parse_options.file_name).is_some() {
             return self.parse_content_mapped_file(parse_options);
         }
         self.host.get_source_file(parse_options)
@@ -1199,7 +1194,6 @@ impl PrefetchContext<'_> {
         SourceFileParser {
             opts: self.opts,
             host: self.host,
-            content_mapper_extensions: self.content_mapper_extensions,
             content_mapper_mu: self.content_mapper_mu,
         }
     }

@@ -832,3 +832,164 @@ fn test_resolve_peer_dependency_nil_contents_race() {
         assert!(second_result.1, "{:?} failed to resolve pkg", second_result.0);
     });
 }
+
+// resolver_test.go TestExtraExtensionResolution
+#[test]
+fn test_extra_extension_resolution() {
+    for use_case_sensitive_file_names in [true, false] {
+        let fs = vfstest::from_map(
+            [
+                ("/project/blob.toml", ""),
+                ("/project/other.toml", ""),
+                ("/project/other.d.toml.ts", ""),
+                ("/project/not-mapped.toml", ""),
+                ("/project/other.part.d.toml.ts", ""),
+                ("/project/other.d.part.toml.ts", ""),
+            ],
+            use_case_sensitive_file_names,
+        );
+        let host = host(fs, "/project");
+        let mut options = ResolverOptions::new(
+            host,
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
+        let resolver = new_resolver(options);
+        let data = resolver.get_resolution_data().clone_data();
+        let clone = data.get().new_resolver(host);
+        for rebound in [&resolver, &clone] {
+            let resolve = |name: &str| {
+                rebound
+                    .resolve_module_name(name, "/project/main.ts", ModuleKind::ES_NEXT, None)
+                    .unwrap()
+                    .0
+            };
+            let mapped = resolve("./blob.toml");
+            assert_eq!(mapped.resolved_file_name, "/project/blob.toml");
+            assert!(mapped.resolved_using_extra_extensions);
+            let other = resolve("./other.toml");
+            assert_eq!(other.resolved_file_name, "/project/other.toml");
+            assert!(other.resolved_using_extra_extensions);
+            let composite = resolve("./other.part.toml");
+            assert_eq!(composite.resolved_file_name, "/project/other.d.part.toml.ts");
+            assert!(!composite.resolved_using_extra_extensions);
+            let unfiltered = resolve("./not-mapped.toml");
+            assert_eq!(unfiltered.resolved_file_name, "/project/not-mapped.toml");
+            assert!(unfiltered.resolved_using_extra_extensions);
+        }
+    }
+}
+
+// resolver_test.go TestExtraExtensionModuleSuffixes
+#[test]
+fn test_extra_extension_module_suffixes() {
+    for (name, target, has_source) in [
+        ("suffixed source", "/project/blob.native.toml", true),
+        ("declaration fallback", "/project/blob.d.toml.native.ts", false),
+    ] {
+        let mut files = vec![("/project/blob.d.toml.native.ts", "")];
+        if has_source {
+            files.push(("/project/blob.native.toml", ""));
+            files.push(("/project/blob.toml", ""));
+        }
+        let fs = vfstest::from_map(files, true);
+        let mut options = ResolverOptions::new(
+            host(fs, "/project"),
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                module_suffixes: Some(vec![".native".to_string(), String::new()]),
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver
+            .resolve_module_name("./blob.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .unwrap();
+        assert_eq!(result.resolved_file_name, target, "{name}");
+        assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
+    }
+}
+
+// resolver_test.go TestCompoundExtraExtensionModuleSuffixes
+#[test]
+fn test_compound_extra_extension_module_suffixes() {
+    let native = || Some(vec![".native".to_string(), String::new()]);
+    for (name, target, suffixes, has_source, only_shorter) in [
+        ("no suffix fallback", "/project/blob.d.part.toml.ts", None, false, false),
+        (
+            "empty suffix fallback",
+            "/project/blob.d.part.toml.ts",
+            Some(vec![String::new()]),
+            false,
+            false,
+        ),
+        ("native suffix fallback", "/project/blob.d.part.toml.native.ts", native(), false, false),
+        (
+            "native-only suffix fallback",
+            "/project/blob.d.part.toml.native.ts",
+            Some(vec![".native".to_string()]),
+            false,
+            false,
+        ),
+        ("suffixed source", "/project/blob.native.part.toml", native(), true, false),
+        ("shorter extension fallback", "/project/blob.part.d.toml.ts", None, false, true),
+        (
+            "shorter empty suffix fallback",
+            "/project/blob.part.d.toml.ts",
+            Some(vec![String::new()]),
+            false,
+            true,
+        ),
+        (
+            "shorter native suffix fallback",
+            "/project/blob.part.d.toml.native.ts",
+            native(),
+            false,
+            true,
+        ),
+        (
+            "shorter native-only suffix fallback",
+            "/project/blob.part.d.toml.native.ts",
+            Some(vec![".native".to_string()]),
+            false,
+            true,
+        ),
+    ] {
+        let mut files = vec![
+            ("/project/blob.part.d.toml.ts", ""),
+            ("/project/blob.d.part.toml.ts", ""),
+            ("/project/blob.part.d.toml.native.ts", ""),
+            ("/project/blob.d.part.toml.native.ts", ""),
+        ];
+        if only_shorter {
+            files.retain(|(path, _)| {
+                *path != "/project/blob.d.part.toml.ts"
+                    && *path != "/project/blob.d.part.toml.native.ts"
+            });
+        }
+        if has_source {
+            files.push(("/project/blob.native.part.toml", ""));
+            files.push(("/project/blob.part.toml", ""));
+        }
+        let fs = vfstest::from_map(files, true);
+        let mut options = ResolverOptions::new(
+            host(fs, "/project"),
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                module_suffixes: suffixes,
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver
+            .resolve_module_name("./blob.part.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .unwrap();
+        assert_eq!(result.resolved_file_name, target, "{name}");
+        assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
+    }
+}

@@ -1909,10 +1909,21 @@ impl NodeBuilderImpl {
         {
             return None;
         }
-        let rewrites = ctx.host.content_mapper_extension_rewrites();
+        let all_rewrites = ctx.host.content_mapper_extension_rewrites();
         let case_sensitive = ctx.host.use_case_sensitive_file_names();
-        if tspath::should_rewrite_extension(specifier, &rewrites, case_sensitive) {
-            let (rewritten, _) = tspath::rewrite_extension(specifier, &rewrites, case_sensitive);
+        let mut rewrites: &[tspath::ExtensionRewrite] = &all_rewrites;
+        if let Some(enclosing_file) = ctx.enclosing_file.get() {
+            let host = ctx.host;
+            rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
+                rewrites,
+                enclosing_file.file_name(),
+                specifier,
+                Some(&|file_name: &str| host.content_mapper_extension_for_file_name(file_name)),
+                case_sensitive,
+            );
+        }
+        if tspath::should_rewrite_extension(specifier, rewrites, case_sensitive) {
+            let (rewritten, _) = tspath::rewrite_extension(specifier, rewrites, case_sensitive);
             return Some(rewritten);
         }
         None

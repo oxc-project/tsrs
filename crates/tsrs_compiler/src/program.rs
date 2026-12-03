@@ -1096,6 +1096,11 @@ impl Program {
         mapper.filter(|mapper| mapper.identity() == file.content_mapper())
     }
 
+    // program.go:589
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.opts.config.content_mapper_extension_for_file_name(file_name)
+    }
+
     pub(crate) fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
         self.opts.config.content_mapper_extension_rewrites().to_vec()
     }
@@ -4121,8 +4126,8 @@ impl tsoptions::outputpaths::OutputPathsHost for Program {
         Program::common_source_directory(self).to_string()
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.opts.config.content_mapper_extensions()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        Program::content_mapper_extension_for_file_name(self, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {

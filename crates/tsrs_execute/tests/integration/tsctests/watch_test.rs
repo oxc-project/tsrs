@@ -80,6 +80,106 @@ fn content_mapper_output_extension_edit_reemits_imports() {
     }
 }
 
+// contentmapper_watch_test.go:151. Adding an `include` filter to a mapper with an output extension mapping makes the
+// non-literal import an error and drops the runtime mapping from the rewrite helper; removing it restores both. The
+// harness has only the esnext lib, hence the target.
+#[test]
+fn content_mapper_include_incremental_emit() {
+    const CONFIG: &str = r#"{
+					"compilerOptions": {
+						"composite": true, "module": "preserve", "target": "esnext",
+						"rewriteRelativeImportExtensions": true, "outDir": "dist"
+					},
+					"files": ["main.ts", "globals.d.ts"],
+					"contentMappers": [{
+						"package": "mapper", "extensions": [".vue"],
+						"outputExtensions": {".vue": ".js"}
+					}]
+				}"#;
+    for (mode, args) in [
+        ("incremental", &["-p", "app", "--pretty", "false", "--runExternalCode"][..]),
+        ("build", &["--build", "app", "--pretty", "false", "--runExternalCode"][..]),
+    ] {
+        for include in [r#"["**/*.vue"]"#, "[]"] {
+            let name = format!("{mode}/{include}");
+            let filtered = CONFIG.replacen(
+                r#""extensions":"#,
+                &format!(r#""include": {include}, "extensions":"#),
+                1,
+            );
+            let baseline = run(
+                &format!("content-mapper-include-incremental-emit-{mode}-{}", include.len()),
+                args,
+                &[
+                    ("app/tsconfig.json", CONFIG),
+                    (
+                        "app/main.ts",
+                        "export function dynamic(path: string) { return import(path); }",
+                    ),
+                    ("app/globals.d.ts", "interface Promise<T> {} declare const Promise: any;"),
+                    (
+                        "app/node_modules/mapper/package.json",
+                        r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["verbatim-mapper"] } } }"#,
+                    ),
+                ],
+                vec![
+                    ("mapper include added", vec![write("app/tsconfig.json", &filtered)]),
+                    ("mapper include removed", vec![write("app/tsconfig.json", CONFIG)]),
+                ],
+            );
+            let runs: Vec<&str> = baseline
+                .split(
+                    "
+Edit [",
+                )
+                .collect();
+            assert_eq!(
+                runs.len(),
+                3,
+                "{name}
+{baseline}"
+            );
+            for (index, run, runtime_mapping) in
+                [(0, runs[0], true), (1, runs[1], false), (2, runs[2], true)]
+            {
+                let main_js = format!("//// [{ROOT}/app/dist/main.js]");
+                let text = run.split(&main_js).nth(1).map_or("", |rest| {
+                    rest.split(
+                        "
+//// [",
+                    )
+                    .next()
+                    .unwrap_or_default()
+                });
+                assert_eq!(
+                    text.contains(r#"".vue": ".js""#),
+                    runtime_mapping,
+                    "{name} run {index}
+{run}"
+                );
+                if runtime_mapping {
+                    assert!(
+                        run.contains("ExitStatus:: Success"),
+                        "{name} run {index}
+{run}"
+                    );
+                } else {
+                    assert!(
+                        run.contains("TS18133"),
+                        "{name} run {index}
+{run}"
+                    );
+                    assert!(
+                        run.contains("ExitStatus:: DiagnosticsPresent_OutputsGenerated"),
+                        "{name} run {index}
+{run}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 // contentmapper_watch_test.go:295. Replacing the mapper package in the configuration closes its process and spawns the
 // new one; removing the mapper closes that one; adding it back spawns another. Go then cancels the command and sees the
 // last process close; the tsrs watch takes no context to cancel.

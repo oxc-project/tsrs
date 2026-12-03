@@ -1464,7 +1464,7 @@ impl crate::NodeFactory {
     ) -> P<Node> {
         self.emit_context().request_emit_helper(helper(&REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER));
         let mut arguments = vec![first_argument];
-        if extra_extensions.is_empty() {
+        if !tspath::has_runtime_extension_rewrites(extra_extensions) {
             if preserve_jsx {
                 arguments.push(self.new_token(Kind::TrueKeyword));
             }
@@ -1478,6 +1478,7 @@ impl crate::NodeFactory {
         }));
         let properties = extra_extensions
             .iter()
+            .filter(|extension| extension.runtime)
             .map(|extension| {
                 self.new_property_assignment(
                     None,

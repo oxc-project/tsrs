@@ -11,6 +11,7 @@ mod declstypeacquisition;
 pub mod diagnostics;
 pub mod enummaps;
 pub mod errors;
+pub mod filematcher;
 pub mod namemap;
 pub mod parsedbuildcommandline;
 pub mod parsedcommandline;

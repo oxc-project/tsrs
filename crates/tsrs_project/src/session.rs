@@ -20,7 +20,7 @@ use tsrs_vfs::FS;
 use crate::ata;
 use crate::background::{Queue, Timer, after_func, new_queue};
 use crate::checkerpool::CheckerPoolOptions;
-use crate::client::Client;
+use crate::client::{Client, ContentMapperSelector, content_mapper_extension_pattern};
 use crate::configfileregistry::ConfigFileEntry;
 use crate::dirty::Shared;
 use crate::filechange::{FileChange, FileChangeKind, FileChangeSummary, merge_file_change_summary};
@@ -180,7 +180,7 @@ pub struct Session {
     // contentMapperRegistrationMu serializes updates and the snapshot ID keeps a stale task from
     // overwriting a newer snapshot's registration.
     // Go: contentMapperRegistrationMu + registeredContentMapperExtensions + registeredContentMapperSnapshotID.
-    content_mapper_registration: Mutex<(Option<Vec<String>>, u64)>,
+    content_mapper_registration: Mutex<(Option<Vec<ContentMapperSelector>>, u64)>,
 
     // read-only after initialization
     initial_user_preferences: Mutex<UserPreferences>,
@@ -570,7 +570,16 @@ impl Session {
                 let file_name = change.uri.file_name();
                 let path = (self.to_path)(&file_name).remove_trailing_directory_separator();
                 let path_str: &str = &path;
-                if content_mapper_watched_files.has(&path) {
+                let extensions: Vec<&str> =
+                    content_mapper_extensions.iter().map(std::string::String::as_str).collect();
+                if content_mapper_watched_files.has(&path)
+                    || !tspath::get_longest_extension_from_path(
+                        &file_name,
+                        &extensions,
+                        !self.fs.use_case_sensitive_file_names(),
+                    )
+                    .is_empty()
+                {
                     has_relevant_change = true;
                     continue;
                 }
@@ -590,14 +599,10 @@ impl Session {
                     } else {
                         has_relevant_change = self.fs.directory_exists(&file_name);
                     }
-                } else if let Some(i) = i {
-                    let extensions: Vec<&str> =
-                        content_mapper_extensions.iter().map(std::string::String::as_str).collect();
-                    if is_relevant_extension(&path_str[i..])
-                        || tspath::file_extension_is_one_of(path_str, &extensions)
-                    {
-                        has_relevant_change = true;
-                    }
+                } else if let Some(i) = i
+                    && is_relevant_extension(&path_str[i..])
+                {
+                    has_relevant_change = true;
                 }
             }
         }
@@ -1763,11 +1768,8 @@ impl Session {
         errors
     }
 
-    // session.go:1565
-    // updateContentMapperRegistrations computes the union of content mapper extensions across all loaded
-    // configs in the new snapshot and, when the set changes, asks the client to synchronize text documents
-    // with those extensions. This is how an otherwise unsupported file (e.g. a `.vue`) begins flowing to the server once a
-    // config that maps it is discovered.
+    // session.go:1591
+    // updateContentMapperRegistrations synchronizes selectors from loaded configs and inferred projects.
     fn update_content_mapper_registrations(
         &self,
         ctx: &Context,
@@ -1777,10 +1779,20 @@ impl Session {
             return Ok(());
         };
         let content_mappers = snapshot.config_file_registry.content_mappers();
-        let mut extensions = content_mappers.extensions.clone();
-        extensions.extend(snapshot.inferred_project_content_mapper_extensions.iter().cloned());
-        extensions.sort();
-        extensions.dedup();
+        let mut selectors = Vec::with_capacity(
+            snapshot.inferred_project_content_mapper_extensions.len()
+                + content_mappers.selectors.len(),
+        );
+        selectors.extend(snapshot.inferred_project_content_mapper_extensions.iter().map(
+            |extension| ContentMapperSelector {
+                pattern: content_mapper_extension_pattern(extension),
+                extension: extension.clone(),
+                ..Default::default()
+            },
+        ));
+        selectors.extend(content_mappers.selectors.iter().cloned());
+        selectors.sort();
+        selectors.dedup();
 
         let mut registration = self.content_mapper_registration.lock().unwrap();
         // Background tasks may finish out of order; never let an older snapshot's task overwrite the
@@ -1788,21 +1800,18 @@ impl Session {
         if snapshot.id() <= registration.1 {
             return Ok(());
         }
-        if extensions == registration.0.clone().unwrap_or_default() {
+        if selectors == registration.0.clone().unwrap_or_default() {
             registration.1 = snapshot.id();
             return Ok(());
         }
-        // RegisterContentMapperExtensions replaces the prior registration wholesale (unregistering extensions
-        // that are no longer mapped and registering the current set), so an empty set removes the registration
-        // once the last mapping config unloads. On failure we leave the state unadvanced so the next snapshot
-        // update retries.
-        if let Err(err) = client.register_content_mapper_extensions(ctx, extensions.clone()) {
+        // Registration replaces the previous set; leave state unchanged on failure so the next update retries.
+        if let Err(err) = client.register_content_mapper_selectors(ctx, selectors.clone()) {
             if self.options.logging_enabled {
                 self.logger.log(&err.message);
             }
             return Err(err);
         }
-        registration.0 = Some(extensions);
+        registration.0 = Some(selectors);
         registration.1 = snapshot.id();
         Ok(())
     }

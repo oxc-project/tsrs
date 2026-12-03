@@ -3101,10 +3101,7 @@ impl Checker {
             && !self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
             && !is_string_literal_like(specifier)
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::RewriteRelativeImportExtension,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         let specifier_type = self.check_expression_cached(specifier);
         let mut options_type: Option<P<Type>> = None;
@@ -3190,6 +3187,19 @@ impl Checker {
         self.create_promise_return_type(node, any_type)
     }
 
+    // checker.go:8541
+    fn check_dynamic_import_extension_rewriting(&mut self, node: P<Node>) {
+        let rewrites =
+            self.program.as_module_specifier_generation_host().content_mapper_extension_rewrites();
+        for rewrite in &rewrites {
+            if !rewrite.runtime && rewrite.source != rewrite.target {
+                self.error(Some(node), &diagnostics::NON_LITERAL_IMPORT_PATHS_CANNOT_BE_REWRITTEN_WHEN_A_CONTENT_MAPPER_USES_BOTH_INCLUDE_AND_AN_OUTPUT_EXTENSIONS_MAPPING_SET_DISABLE_DYNAMIC_IMPORT_EXTENSION_REWRITING_TO_DISABLE_REWRITING_OF_NON_LITERAL_IMPORT_PATHS, &[]);
+                return;
+            }
+        }
+        self.check_external_emit_helpers(node, ExternalEmitHelpers::RewriteRelativeImportExtension);
+    }
+
     /**
      * Syntactically and semantically checks a call or new expression.
      * @param node The call/new expression to be checked.
@@ -3203,10 +3213,7 @@ impl Checker {
             && is_require_call(node, false /*requireStringLiteralLikeArgument*/)
             && !is_string_literal_like(node.arguments()[0])
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::RewriteRelativeImportExtension,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let signature =

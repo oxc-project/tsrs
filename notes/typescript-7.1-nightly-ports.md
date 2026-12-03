@@ -3142,3 +3142,20 @@ Locally the six fixtures matching those names (16 variants) pass their error bas
 mode with canonical history (8 of the 16 fail without the change), and the `tsrs_diagnostics` integration tests pass.
 The gate should show the 8 variants staying in the error pass list (they passed before against the old baselines at the
 pin's ts-ref commit) and no other change. Gate: `g92-85b810856`; results in the batch 3 gate table at the end of this file.
+
+### 93. `f1dfdaa8ea` — Fix workspace TypeScript version discovery in the VS Code extension
+
+Upstream `f1dfdaa8eaeaf40688e654f27ee3c888c40d17fc` (#65344) changes only its VS Code extension
+(`packages/vscode-typescript`): the "Select TypeScript Version" picker and the "use the workspace version?" prompt
+now find a workspace TypeScript 7 in `node_modules/typescript` and `node_modules/@typescript/native` as well as
+`node_modules/@typescript/native-preview`, plus any `js/ts.tsdk.path` set in workspace settings, skipping directories
+that hold the JavaScript `tsserver.js`; and an absolute `js/ts.tsdk.path` from user settings becomes the default
+server. A new `tsdkPackage.test.ts` covers the search.
+
+tsrs has no VS Code extension; `docs/LSP.md` explains how to point upstream's extension at the `tsrs` binary through
+`js/ts.tsdk.path` in workspace or user settings, which keeps working unchanged. The doc's sentence about the
+extension's automatic discovery now names the three package directories it searches (none of them is a tsrs package
+layout). The upstream `tsc/` tree (`73eb894c134a`) and `packages/typescript/` tree (`3135207060f0`) are identical
+before and after the commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry
+apart from that doc sentence, the result of the gate on entry 92 applies unchanged, and the commit gets no gate of its
+own. The published pin is unchanged.

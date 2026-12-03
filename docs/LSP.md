@@ -51,9 +51,10 @@ Use these VS Code settings on Windows:
 
 On Windows ARM64, use `@tsrs/win32-arm64` (0.25.0 and later) in both places.
 
-The extension asks for workspace trust and consent before running a workspace SDK. Its automatic package
-resolver is specific to `@typescript` packages; pointing at the native package directory uses its executable
-discovery instead. The macOS/Linux `tsrs/tsdk` launcher delegates to the same platform binary, just like
+The extension asks for workspace trust and consent before running a workspace SDK. Its automatic workspace
+discovery looks only in `node_modules/typescript`, `node_modules/@typescript/native` and
+`node_modules/@typescript/native-preview` (since upstream `f1dfdaa8e`); pointing `js/ts.tsdk.path` at the native
+package directory uses its executable discovery instead. The macOS/Linux `tsrs/tsdk` launcher delegates to the same platform binary, just like
 `pnpm exec tsrs`. Neither layout adds a `tsgo` command to `node_modules/.bin`.
 
 For an older npm release or a local build on macOS/Linux, create a symlink instead:

@@ -172,16 +172,6 @@ pub static AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_INITIALIZER: Message = Me
     reports_deprecated: false,
 };
 
-pub static AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION: Message = Message {
-    code: 1021,
-    category: Category::Error,
-    key: Key("An_index_signature_must_have_a_type_annotation_1021"),
-    text: "An index signature must have a type annotation.",
-    reports_unnecessary: false,
-    elided_in_compatibility_pyramid: false,
-    reports_deprecated: false,
-};
-
 pub static AN_INDEX_SIGNATURE_PARAMETER_MUST_HAVE_A_TYPE_ANNOTATION: Message = Message {
     code: 1022,
     category: Category::Error,
@@ -14853,6 +14843,17 @@ pub static A_MAPPED_TYPE_MAY_NOT_DECLARE_PROPERTIES_OR_METHODS: Message = Messag
     reports_deprecated: false,
 };
 
+pub static INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE: Message =
+    Message {
+        code: 7062,
+        category: Category::Error,
+        key: Key("Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type_7062"),
+        text: "Index signature, which lacks type annotation, implicitly has an 'any' type.",
+        reports_unnecessary: false,
+        elided_in_compatibility_pyramid: false,
+        reports_deprecated: false,
+    };
+
 pub static DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE: Message = Message { code: 7080, category: Category::Error, key: Key("Declaration_emit_elides_private_members_but_0_refers_to_a_private_member_Write_an_explicit_type_here_7080"), text: "Declaration emit elides private members, but '{0}' refers to a private member. Write an explicit type here.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 pub static YOU_CANNOT_RENAME_THIS_ELEMENT: Message = Message {
@@ -19294,7 +19295,6 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_ACCESSIBILITY_MODIFIER,
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_A_QUESTION_MARK,
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_INITIALIZER,
-    &AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION,
     &AN_INDEX_SIGNATURE_PARAMETER_MUST_HAVE_A_TYPE_ANNOTATION,
     &X_READONLY_MODIFIER_CAN_ONLY_APPEAR_ON_A_PROPERTY_DECLARATION_OR_INDEX_SIGNATURE,
     &AN_INDEX_SIGNATURE_CANNOT_HAVE_A_TRAILING_COMMA,
@@ -21029,6 +21029,7 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &THIS_SYNTAX_IS_RESERVED_IN_FILES_WITH_THE_MTS_OR_CTS_EXTENSION_USE_AN_AS_EXPRESSION_INSTEAD,
     &THIS_SYNTAX_IS_RESERVED_IN_FILES_WITH_THE_MTS_OR_CTS_EXTENSION_ADD_A_TRAILING_COMMA_OR_EXPLICIT_CONSTRAINT,
     &A_MAPPED_TYPE_MAY_NOT_DECLARE_PROPERTIES_OR_METHODS,
+    &INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE,
     &DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE,
     &YOU_CANNOT_RENAME_THIS_ELEMENT,
     &YOU_CANNOT_RENAME_ELEMENTS_THAT_ARE_DEFINED_IN_THE_STANDARD_TYPE_SCRIPT_LIBRARY,

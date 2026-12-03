@@ -2607,3 +2607,41 @@ failures on the JS baselines, and the `tsrs_transformers` integration tests, war
 `tsrs_transformers` pass. Expected at the gate: in both histories, two gained variants in the diagnostics and JS pass
 lists (the new fixtures), no losses, and no tsc/tsbuild/watch scenario change.
 Gate: `g73-bc4b3037a`; results in the batch 3 gate table at the end of this file.
+
+### 74. `e3d3877568` — Make index signature declarations without a type annotation an implicit any
+
+Upstream `e3d38775689caae56080cc74d6c77949aeb91dfb` (#65283) stops rejecting an index signature with no type
+annotation (`interface I { [key: string]; }`): the grammar error TS1021 "An index signature must have a type
+annotation." is removed, the signature's value type is `any` as before, and under `noImplicitAny` the checker now
+reports the new TS7062 "Index signature, which lacks type annotation, implicitly has an 'any' type." on the
+signature, next to the call and construct signature cases in `checkSignatureDeclaration`. The schema (`ast.json`)
+marks `IndexSignatureDeclaration.Type` optional, so the JS API types `type` as optional and its factory takes it as
+an optional argument; the 13 runtime locale archives are regenerated without TS1021 (the handbacks keep it).
+
+tsrs makes the same two checker changes (`check_grammar_index_signature_parameters` in `grammarchecks.rs` drops the
+TS1021 check; `check_signature_declaration` in `checker_02.rs` gains the `IndexSignature` arm), and
+`tools/gen-check.sh --write` regenerates `crates/tsrs_diagnostics/src/generated.rs` (TS1021 out, TS7062 in, still
+2,230 messages). The schema change needs no Rust change: the field was already `Option` (widened from the nil-field
+oracle), and the AST, codec and AST-oracle generators produce no diff. The 13 `<locale>.json.gz` archives are copied
+from upstream byte for byte (all 26 locale files again match upstream's blobs), and the `--locale` row of
+`docs/COMPATIBILITY.md` now names this commit as the archives' source; `tools/gen-diagnostics/README.md` still names
+`2567eb917` (README edits wait for a maintainer). The SDK copy is synced to this commit and `npm/tsrs/UPSTREAM.json`
+records it; no patch is affected. No language service code fix handles either code. No deviation from Go. The
+published pin is unchanged.
+
+Validation: the new upstream fixture `indexSignatureMissingType` (both `noImplicitAny` variants: missing types in an
+interface, a class, a type literal and number/symbol/template keys, reads and writes through them, declaration emit,
+and the other index-signature grammar errors still reported) and the 14 compiler and conformance fixtures whose
+errors baselines change (`arraySigChecking`, `giant`, `indexSignatureMustHaveTypeAnnotation`,
+`indexSignatureTypeCheck`, `indexSignatureTypeCheck2`, `indexSignatureWithoutTypeAnnotation1`, `indexTypeCheck`,
+`indexWithoutParamType`, `indexerConstraints2`, `parserIndexSignature6`/`7`/`8`/`11`, `parserObjectType6`) pass every
+compared baseline in the default run and in fast mode with canonical history; without the checker change all 16
+fail their errors baselines (types, symbols and JS already passed). All 371 variants whose names contain "index",
+"parserObjectType" or "giant" pass or skip in both modes. The upstream Node API `sync/ast` suite at this commit passes
+against tsrs (125 of 125, including the new "index signatures allow an omitted type"), `sync-upstream.mjs --check`
+matches all 205 files, `tools/gen-check.sh`'s locale check validates the 13 pairs, and the `tsrs_diagnostics`
+integration tests, warnings-denied Clippy on `tsrs_checker` and `tsrs_diagnostics`, and the source lint pass.
+Expected at the gate: in both histories, two gained variants (the new fixture) in each of the diagnostics, types,
+symbols and JS pass lists, no losses, a clean generated-code stage, no tsc/tsbuild/watch scenario change and, with
+`--node-api`, the SDK copy recorded at `e3d387756` with one more passing `sync/ast` test.
+Gate: `g74-e3d387756`; results in the batch 3 gate table at the end of this file.

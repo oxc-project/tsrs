@@ -757,3 +757,25 @@ warnings-denied Clippy on `tsrs_ls` and the source lint pass. No compiler input 
 conformance pass-list change in either history; with `--fourslash` it should gain exactly
 `TestSignatureHelpUnclosedTypeArgumentHang` and lose nothing. Gate: `c28-bdec15a7b`; results in the batch 1 gate
 table at the end of this file.
+
+### 29. `e5ae01b9ef` — Report an error for class declarations in statement position
+
+Upstream `e5ae01b9ef9e5254f04807cb9e9a771a91a04dc9` (#65005) reports TS1156 ("'class' declarations can only be
+declared inside a block") for a class declaration that is the direct body of an `if`, `else`, `while`, `do`, `for`,
+`for…in`, `for…of` or `with` statement, or of a label inside one, as it already did for `interface`, `type` and
+lexical variable declarations (microsoft/TypeScript#22682). The error covers TypeScript and JavaScript files and sits
+on the class name; class declarations in blocks, `case` clauses, namespaces and functions, and class expressions, are
+unaffected. `checkClassDeclaration` gains the same `containerAllowsBlockScopedVariable(node.Parent)` grammar check
+that `checkInterfaceDeclaration` has. tsrs follows in checker_02.rs `check_class_declaration` (the same check, after
+the missing-name check and before `check_class_like_declaration`, reusing grammarchecks.rs
+`container_allows_block_scoped_variable`). No deviation from Go. The published pin is unchanged.
+
+Locally the new upstream fixture `classDeclarationInStatementPosition` (`a.ts` with seven statement positions, a
+labeled one and the allowed forms, plus `b.js`) passes its error, `.types`, `.symbols` and `.js` baselines in Go
+history and fast mode; without the change its error baseline fails (all nine TS1156 errors missing). The 2,149
+compiler and conformance cases whose names match class, statement, label or decorator, which include every upstream
+fixture with a class after `)`, `else`, `do` or a label, pass every baseline kind they have in both modes; all 88
+regressions, `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. No
+other upstream baseline changes, so the gate should show each history's error, `.types`, `.symbols` and `.js` lists
+gain exactly `compiler/classDeclarationInStatementPosition` and lose nothing. Gate: `c29-e5ae01b9e`; results in the
+batch 1 gate table at the end of this file.

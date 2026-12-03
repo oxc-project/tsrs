@@ -80,14 +80,35 @@ fn write_clean_cache(dir: &Path, tsrs_version: Option<&str>) {
         .unwrap();
 }
 
+// The tsrs checkout these tests run in: `git rev-parse` in this crate's folder.
+fn checkout(args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("rev-parse")
+        .args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git rev-parse {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
 // This build's `tsrsVersion`, written by a first run, and three that differ: another commit of this release and
-// TypeScript commit, another release, and none.
+// TypeScript commit, another release, and none. The binary was built from this checkout, so its identity names the
+// checkout's commit.
 fn identities(dir: &Path) -> (String, [Option<String>; 3]) {
     let current = string_field(&read_build_info(dir), "tsrsVersion");
     let version = tsrs(dir, &["--version"]).1;
     let pin =
         version.split("microsoft/TypeScript@").nth(1).and_then(|s| s.split(')').next()).unwrap();
-    assert!(current.starts_with(&format!("{RELEASE}+ts.{pin}")), "{current} for {version}");
+    assert_eq!(checkout(&["--show-prefix"]), "crates/tsrs_cli/", "not a tsrs checkout");
+    let head = checkout(&["HEAD"]);
+    assert_eq!(current, format!("{RELEASE}+ts.{pin}.git.{}", &head[..12]), "{version}");
     let other_commit = format!("{RELEASE}+ts.{pin}.git.000000000000");
     let other_release = current.replacen(RELEASE, "7.1.0-beta.tsrs0", 1);
     (current, [Some(other_commit), Some(other_release), None])

@@ -944,12 +944,19 @@ impl BuildInfo {
     // buildInfo.go:500. tsrs also requires its own build: another one on the same TypeScript version can report
     // different diagnostics for unchanged files, so its cached diagnostics are not reused.
     pub fn is_valid_version(&self) -> bool {
-        self.version == tsrs_core::version() && self.tsrs_version == TSRS_VERSION
+        self.version == tsrs_core::version() && self.written_by(TSRS_VERSION)
+    }
+
+    // Whether the tsrs build `build` wrote this file. A build whose identity ends in `.unknown` could not name its tsrs
+    // commit (build/identity.rs), so another build of the same release has the same identity: it matches no file.
+    pub fn written_by(&self, build: &str) -> bool {
+        self.tsrs_version == build && !build.ends_with(".unknown")
     }
 
     // The written and current versions that `--build --verbose` reports when `is_valid_version` fails: TypeScript's,
     // as in Go, or the tsrs builds when only those differ. A file without `tsrsVersion` (tsgo's, or one from a
-    // release before it) reports its TypeScript version against the current tsrs build.
+    // release before it) reports its TypeScript version against the current tsrs build. A build that names no commit
+    // reports its own identity on both sides.
     pub fn version_mismatch(&self) -> (&str, &'static str) {
         if self.version != tsrs_core::version() {
             (&self.version, tsrs_core::version())

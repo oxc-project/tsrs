@@ -19,10 +19,13 @@ const files = {
 function summary(r: any) {
     return { status: r.status, statistics: r.statistics, diagnostics: r.diagnostics && diags(r.diagnostics).map((d: any) => [d.fileName, d.code, d.text]) };
 }
+// tsrs also records its build in `tsrsVersion` (docs/EMIT.md), which tsgo does not write.
+function withoutTsrsVersion(text: string | undefined) {
+    return text?.replace(/,"tsrsVersion":"[^"]*"/, "");
+}
 function buildinfoShape(text: string | undefined) {
     if (typeof text !== "string") return { present: false };
     const json = JSON.parse(text);
-    // tsrs also records its build in `tsrsVersion` (docs/EMIT.md), which tsgo does not write.
     return { present: true, keys: Object.keys(json).filter(key => key !== "tsrsVersion").sort(), root: json.root, fileNames: json.fileNames };
 }
 
@@ -41,7 +44,7 @@ describe("parity: project references and buildinfo", () => {
             g.check("first.writes", take());
             g.check("first.buildinfo.a", buildinfoShape(vfs.readFile("/a/tsconfig.tsbuildinfo")));
             g.check("first.buildinfo.c", buildinfoShape(vfs.readFile("/c/tsconfig.tsbuildinfo")));
-            soft.check(t, "first.buildinfo.c.text", vfs.readFile("/c/tsconfig.tsbuildinfo"));
+            soft.check(t, "first.buildinfo.c.text", withoutTsrsVersion(vfs.readFile("/c/tsconfig.tsbuildinfo")));
             g.check("first.output.c", vfs.readFile("/c/dist/index.js"));
             g.check("noop.response", summary(orchestrator.build()));
             g.check("noop.writes", take());

@@ -12,7 +12,7 @@ use tsrs_tsoptions::{ParsedCommandLine, new_parsed_command_line};
 use tsrs_vfs::{FS, vfstest};
 
 use tsrs_incremental::{
-    BuildInfo, BuildInfoReader, content_mapper_identities, read_build_info_program,
+    BuildInfo, BuildInfoReader, TSRS_VERSION, content_mapper_identities, read_build_info_program,
 };
 
 // buildinfo_contentmapper_test.go:16
@@ -98,9 +98,11 @@ fn host_with(project: Arc<dyn contentmapper::Project>) -> Arc<dyn tsrs_compiler:
     tsrs_compiler::new_compiler_host("/", fs, "", None, None, Some(project))
 }
 
+// tsrs: written by this build, as Go's fixtures are by the current version, so only the mapper identities decide.
 fn incremental_build_info(content_mapper_identities: &[&str]) -> BuildInfo {
     BuildInfo {
         version: tsrs_core::version().to_string(),
+        tsrs_version: TSRS_VERSION.to_string(),
         file_names: vec!["/src/a.ts".to_string()],
         content_mapper_identities: Some(
             content_mapper_identities.iter().map(std::string::ToString::to_string).collect(),
@@ -128,6 +130,11 @@ fn test_dynamic_content_mapper_identities() {
         program.is_none(),
         "expected opaque mapper identity changes to discard the old program"
     );
+
+    // tsrs: the same build info with the current identity keeps the old program.
+    let build_info = incremental_build_info(&["dynamic@1.0.0:opaque"]);
+    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    assert!(program.is_some(), "expected an unchanged mapper identity to keep the old program");
 }
 
 // buildinfo_contentmapper_test.go:101. The project's error is returned as it is, with no identities.
@@ -162,4 +169,9 @@ fn test_read_build_info_program_content_mapper_identity_mismatch() {
         program.is_none(),
         "expected the old program to be discarded when the mapper identity changed"
     );
+
+    // tsrs: the same build info with the current identity keeps the old program.
+    let build_info = incremental_build_info(&["vue@2.0.0:current"]);
+    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    assert!(program.is_some(), "expected an unchanged mapper identity to keep the old program");
 }

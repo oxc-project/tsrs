@@ -156,7 +156,11 @@ The default CLI format follows Go, plus `tsrsVersion`, the tsrs build that wrote
 TypeScript commit it ports and the tsrs commit (`crates/tsrs_incremental/build.rs`), as in
 `7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.e892b722499b`. A different or missing `tsrsVersion` is handled like a different
 `version`: the reader starts without the old state, and `--build --verbose` reports the two builds as the output's and
-the current version. Uncommitted edits keep their commit's `tsrsVersion`.
+the current version. The tsrs commit comes from the `.cargo_vcs_info.json` that `cargo package` writes, or else from
+Git when the repository is tsrs itself, never from another project's repository that holds a copy of the crate.
+Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name its commit (a source archive without
+either, or a package of uncommitted files) ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its
+own, since another such build of the same release would write the same value.
 
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
 lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`

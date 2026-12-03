@@ -4443,3 +4443,28 @@ parent commit's source (and the two items made public), `test_json_value_is_fals
 `test_parse_config_circularity_preserves_raw` fail, while the two `extends` tests already pass, as explained above. No
 upstream fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
 tsc/tsbuild/watch scenario replay. Gate: `g126-c99f21251`; results in the batch 5 gate table at the end of this file.
+
+### 127. `d55dd50a49` — Preserve glob range negation and path boundaries
+
+Upstream `d55dd50a4924f50d61bff4183e6b9a696e1a0c9d` (#65477) fixes three bugs in the LSP glob matcher (`glob/glob.go`),
+which matches the wildcard-directory globs of a parsed tsconfig and, in Go's project tests, file watcher registrations.
+A negated range `[!0-9]` now matches the characters outside the range (the parser recorded the `!`, but matching
+ignored it, and printing the glob dropped it); a `*` followed by a `/` no longer consumes that slash with its segment,
+so `a/*/c` matches `a/b/c` (before, the next slash element found `c` and failed); and a trailing `/` no longer reads
+past the end of the input after skipping the last slashes (Go panicked on `a/` against `a/`). Upstream adds
+`glob_test.go` with `TestString` and `TestMatch`.
+
+tsrs follows in `crates/tsrs_core/src/glob/glob.rs`: `Element::string` prints the `!`, and `match_` stops its slash
+loop at the end of the input, takes the star's segment up to the first `/` with `memchr` (Go's `strings.Cut`) and leaves
+the slash in the input, and compares the range test with `negate`. No deviation from Go. The tsconfig wildcard globs
+(`<dir>/*.{ts,...}` and `<dir>/**/*.{ts,...}`) never put a `/` after a `*`, end in a slash or use a negated range, so
+their matching is unchanged. Go's two tests are mirrored as `test_string` and `test_match` in the `tsrs_core` `glob`
+tests; tsrs's own spec-example test, which had the name `test_match`, is now `test_match_spec_examples`. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_core` integration tests (163 passed, 1 ignored),
+including the two mirrored tests, which fail at the parent commit (`test_string` on the missing `!`, `test_match` on
+the first wrong answer), the `tsrs_project` session and content-mapper tests that match watcher registrations
+through the glob (81 passed), warnings-denied Clippy on `tsrs_core` and rustfmt pass. No upstream fixture or scenario
+baseline changes, so the gate should show no pass-list change in either history or the tsc/tsbuild/watch scenario
+replay. Gate: `g127-d55dd50a4`; results in the batch 5 gate table at the end of this file.

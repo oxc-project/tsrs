@@ -62,9 +62,54 @@ impl Checker {
         self.non_primitive_type
     }
 
+    // exports.go:63
+    pub fn get_string_literal_type_exported(&mut self, value: &str) -> P<Type> {
+        self.get_string_literal_type(value)
+    }
+
+    // exports.go:67
+    pub fn get_number_literal_type_exported(&mut self, value: Number) -> P<Type> {
+        self.get_number_literal_type(value)
+    }
+
+    // exports.go:71
+    pub fn get_big_int_literal_type_exported(&mut self, value: PseudoBigInt) -> P<Type> {
+        self.get_big_int_literal_type(value)
+    }
+
+    // exports.go:75
+    pub fn get_nullable_type_exported(&mut self, t: P<Type>, flags: TypeFlags) -> P<Type> {
+        self.get_nullable_type(t, flags)
+    }
+
+    // exports.go:79
+    pub fn get_false_type(&self) -> P<Type> {
+        self.regular_false_type
+    }
+
+    // exports.go:83
+    pub fn get_true_type(&self) -> P<Type> {
+        self.regular_true_type
+    }
+
     // exports.go:60
     pub fn get_base_type_of_literal_type_exported(&mut self, t: P<Type>) -> P<Type> {
         self.get_base_type_of_literal_type(t)
+    }
+
+    // GetPrivateIdentifierPropertyOfType looks up a private identifier named name (e.g. "#foo", including
+    // the leading '#') lexically in scope at location, and if it resolves to a symbol, returns the
+    // corresponding property of leftType (or nil if leftType has no such property).
+    // exports.go:94
+    pub fn get_private_identifier_property_of_type_exported(
+        &mut self,
+        left_type: P<Type>,
+        name: &str,
+        location: P<Node>,
+    ) -> Option<P<Symbol>> {
+        let lexically_scoped_identifier =
+            Checker::lookup_symbol_for_private_identifier_declaration(name, location)?;
+        self.get_private_identifier_property_of_type(left_type, lexically_scoped_identifier)
     }
 
     // exports.go:64
@@ -582,6 +627,14 @@ impl Checker {
     // exports.go:402
     pub fn get_widened_type_exported(&mut self, t: P<Type>) -> P<Type> {
         self.get_widened_type(t)
+    }
+
+    /// Replaces the cached ambient module list (`get_ambient_modules`) with the same symbols in another order. Go's
+    /// API handler for `getAmbientModules` sorts the slice `GetAmbientModules` returns, which is this cache, in place
+    /// (session.go `handleGetAmbientModules`), so later readers such as string completions see that order.
+    pub fn reorder_ambient_modules(&mut self, modules: Vec<P<Symbol>>) {
+        debug_assert_eq!(modules.len(), self.ambient_modules.len());
+        self.ambient_modules = modules;
     }
 
     // exports.go:406

@@ -1394,7 +1394,9 @@ impl Checker {
     // [ a ] from
     //
     //	[a] = [ some array ...]
-    fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
+    // pub: the API's getPropertySymbolOfDestructuringAssignment handler computes it before the point where Go's
+    // GetPropertySymbolOfDestructuringAssignment can panic in location.Text().
+    pub fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
         let parent = expr.parent().unwrap();
         // If this is from "for of"
         //     for ( { a } of elems) {

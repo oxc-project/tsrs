@@ -494,6 +494,9 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getBigIntType"
         | "getESSymbolType"
         | "getNonPrimitiveType"
+        | "getFalseType"
+        | "getTrueType"
+        | "getAmbientModules"
         | "getWellKnownSymbols"
         | "getWellKnownSignatures"
         | "getProgramDiagnostics"
@@ -784,7 +787,10 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "isContextSensitive"
         | "getConstantValue"
         | "getSignatureFromDeclaration"
-        | "getExportSpecifierLocalTargetSymbol" => &[
+        | "getExportSpecifierLocalTargetSymbol"
+        | "getJsxIntrinsicTagNamesAt"
+        | "isImplementationOfOverload"
+        | "getPropertySymbolOfDestructuringAssignment" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -1195,6 +1201,149 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 name: "type",
                 go_type: "TypeID",
                 kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "getNullableType" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "type",
+                go_type: "TypeID",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "int32",
+                kind: FieldKind::I32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "getStringLiteralType" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "value",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "getNumberLiteralType" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "value",
+                go_type: "any",
+                kind: FieldKind::Any,
+                nullable: true,
+                elem: None,
+            },
+        ],
+        "getBigIntLiteralType" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "negative",
+                go_type: "bool",
+                kind: FieldKind::Bool,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "base10Value",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "getPrivateIdentifierPropertyOfType" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "type",
+                go_type: "TypeID",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "name",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
                 nullable: false,
                 elem: None,
             },

@@ -2967,3 +2967,55 @@ skips) in both the Go history and fast mode; warnings-denied Clippy on `tsrs_che
 The gate should gain that one new compiler fixture in each history's errors, types, symbols and JS pass lists and lose
 nothing.
 Gate: `g86-7ad39ee44`; results in the batch 3 gate table at the end of this file.
+
+### 87. `fdcfaff94d` — Add missing checker methods to the Node API
+
+Upstream `fdcfaff94d2127f06c24445dd1cadb98b3741695` (#65037) adds 11 checker methods to the Node API, with their
+sync and async SDK methods and tests: `getNullableType`, `getStringLiteralType`, `getNumberLiteralType`,
+`getBigIntLiteralType`, `getFalseType`, `getTrueType`, `getJsxIntrinsicTagNamesAt`,
+`getPrivateIdentifierPropertyOfType`, `isImplementationOfOverload`, `getPropertySymbolOfDestructuringAssignment` and
+`getAmbientModules`. Go adds their `proto.go` constants, params structs and unmarshalers, `session.go` handlers and
+seven `Checker` exports (`exports.go`). A number literal value travels like a response literal: NaN and the infinities
+as the strings `"NaN"`, `"+Infinity"` and `"-Infinity"`, any other non-number is an invalid request
+(`invalid number literal value` with Go's `%q` or `%v`); a bigint as a sign and an unsigned base-10 string. The ambient
+modules come back sorted with `CompareSymbols`, and `isImplementationOfOverload` answers false for a node that is not
+function-like and otherwise asks a fresh emit resolver.
+
+tsrs follows it. `exports.rs` gains the seven exports (`get_string_literal_type_exported`,
+`get_number_literal_type_exported`, `get_big_int_literal_type_exported`, `get_nullable_type_exported`,
+`get_false_type` and `get_true_type` for the regular boolean literals, `get_private_identifier_property_of_type_exported`).
+The checker lane gets the handlers, in Go's order of checks: the type and lookup ones in `handlers_types.rs` (with
+`False`/`True` intrinsics), `isImplementationOfOverload`, the destructuring property symbol and the ambient modules in
+`handlers_symbols.rs`, and Go's `numberLiteralValueFromJSON` in `json.rs`. Dispatch, `methods.rs` (188 methods; the 11
+are checker-owned and `Partial`, like the other checker methods), `PARAMS_TYPES`, `paramfields.rs` (Go's fields and
+kinds, `value` as `any`) and the coverage table (the 11 rows `Tested`) follow `proto.go` at this commit. As for entry
+77, `tools/port/generated.mjs` refuses to run while ts-ref is ahead of the pin: its API inventory step was done by hand
+(the rows match `proto.go`, which `coverage_inventory_matches_pinned_proto_and_dispatch` checks; the generated header
+names the Cargo pin, so it stays) and its other steps have no changed input. The SDK copy is synced to this commit and
+`npm/tsrs/UPSTREAM.json` records it; no patch is affected. `docs/NODE_API.md`'s matrix has the 11 new rows (188).
+`npm/sdk/METHODS.md` and the 177 in `docs/NODE_API_VALIDATION.md` describe the recorded run at the pin and are
+redone at the pin move. The published pin is unchanged.
+
+Two differences from Go. Go's `GetPropertySymbolOfDestructuringAssignment` panics on a location without a grandparent
+(nil dereference) and, once a destructuring pattern has a type, on a location whose kind `Node.Text` has no case for;
+Go's server answers with the recovered panic. tsrs's handler takes Go's steps in Go's order (the grandparent, the
+pattern check, the pattern's type through the checker's `get_type_of_assignment_pattern`, now `pub` for this) and
+answers at those two points with Go's first panic line as an error, without the stack and without unwinding; where
+the pattern has no type it answers null, as Go does (a parsed pattern always has one: each branch ends in
+`checkDestructuringAssignment` on the literal, which returns its source type). `docs/NODE_API.md` lists these with
+the other known differences. Go's handler sorts the checker's cached ambient-module slice in place, so later readers
+(string completions) see the sorted order; tsrs's `get_ambient_modules` returns a copy, so the handler writes the sorted
+order back through a new `Checker::reorder_ambient_modules` (added after the batch review pointed this out).
+
+Validation: two new `tsrs_api` integration tests (`literal_nullable_and_boolean_type_getters`,
+`jsx_private_names_overloads_destructuring_and_ambient_modules`) check literal values and caching, NaN and the
+infinities both ways, `-0` sharing the `0` type, the invalid-value error texts, the nullable unions, the regular boolean
+literals, JSX tag names, private names in and out of scope, overload implementations, destructuring property symbols
+with Go's panic answers (the text panic after the pattern's type is computed), ambient-module order and the empty list. All 141 `tsrs_api` integration tests,
+warnings-denied Clippy on `tsrs_api` and `tsrs_checker`, rustfmt, the source lint and `sync-upstream.mjs --check`
+(205 files) pass. Upstream's `sync/api.test.ts`, `async/api.test.ts` and `sync/api-generators.test.ts` at this commit
+pass 827 of 827 against a dev build of tsrs (`run-upstream.mjs --source-commit`, macOS, no trace), the 30 new tests and
+11 new generator parity cases included. No compiler, checker-path or language service code changes, so the gate should
+show no conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with `--node-api`, the
+SDK copy at `fdcfaff94` and the new upstream tests passing on both the source-built Go oracle and tsrs.
+Gate: `g87-fdcfaff94`; results in the batch 3 gate table at the end of this file.

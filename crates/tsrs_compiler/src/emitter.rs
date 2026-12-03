@@ -204,7 +204,6 @@ mod emit {
         pub(crate) write_file: Option<WriteFile<'a>>,
         pub(crate) times: &'a EmitTimes,
         pub(crate) pending_js: Option<PendingPrint>,
-        pub(crate) declaration_diagnostics: Vec<P<Diagnostic>>,
         pub(crate) pending_declaration: Option<PendingPrint>,
         pub(crate) emit_context: P<EmitContext>,
     }
@@ -215,9 +214,8 @@ mod emit {
         *ON.get_or_init(|| std::env::var_os("TSRS_EMIT_MEM").is_some_and(|v| v == "1"))
     }
 
-    // tsrs-only: what printing a transformed file needs. Go prints and writes each file while it still holds the
-    // file's checker; tsrs splits `emit` into `transform` (needs the checker) and `print` (does not), so that
-    // `Program::emit` can print and write on another thread while the checker transforms the next file.
+    // What printing a transformed file needs: Go's `prints` closures (emitter.go:44), which `emitJSFile` and
+    // `emitDeclarationFile` queue for `print`.
     pub struct PendingPrint {
         source_file: P<SourceFile>,
         emit_context: P<EmitContext>,
@@ -237,8 +235,9 @@ mod emit {
     >;
 
     impl Emitter<'_> {
-        // emitter.go:46 `emit` is `transform` followed by `print`. This part runs the transformers (and so needs the
-        // file's checker).
+        // emitter.go:49
+        // transform runs the JS and declaration transformers for the file, the part of emit that uses the checker.
+        // print prints and writes what transform produced.
         pub(crate) fn transform(&mut self) {
             tsrs_ast::with_subtree_facts_cache(|| self.transform_worker());
         }
@@ -256,15 +255,12 @@ mod emit {
             );
         }
 
-        // The rest of `emit`, in Go's order: print and write the JS file, add the declaration transform's
-        // diagnostics, print and write the declaration file.
+        // emitter.go:61
+        // print prints and writes the outputs transformed by transform. It must not use the checker, which may be in
+        // use by another file by then.
         pub(crate) fn print(&mut self, writer: &mut (dyn EmitTextWriter + 'static)) {
             if let Some(pending) = self.pending_js.take() {
                 self.print_pending(pending, writer);
-            }
-            for elem in std::mem::take(&mut self.declaration_diagnostics) {
-                // Add declaration transform diagnostics to emit diagnostics
-                self.emitter_diagnostics.add(elem);
             }
             if let Some(pending) = self.pending_declaration.take() {
                 self.print_pending(pending, writer);
@@ -436,11 +432,10 @@ mod emit {
             let (source_file, diags) =
                 self.run_declaration_transformers(source_file, declaration_file_path);
 
-            // added to the emit diagnostics in `print`, after the JS file is written
-            let decl_blocked = !diags.is_empty()
-                && !self.force_emit
-                && self.emit_only != EmitOnly::EmitOnlyBuilderSignature;
-            self.declaration_diagnostics = diags;
+            for &elem in &diags {
+                // Add declaration transform diagnostics to emit diagnostics
+                self.emitter_diagnostics.add(elem);
+            }
 
             if !self.force_emit
                 && self.emit_only != EmitOnly::EmitOnlyBuilderSignature
@@ -451,6 +446,9 @@ mod emit {
                 return;
             }
 
+            let decl_blocked = !diags.is_empty()
+                && !self.force_emit
+                && self.emit_only != EmitOnly::EmitOnlyBuilderSignature;
             if decl_blocked {
                 self.emit_result.emit_skipped = true;
                 return;

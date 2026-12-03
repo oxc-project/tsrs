@@ -20,8 +20,8 @@ execute/tsc.go  performCompilation / performIncrementalCompilation (incremental/
        ├ Program.Emit(EmitOptions{WriteFile})         compiler/program.go:1875
        │   ├ HandleNoEmitOptions (noEmit / noEmitOnError)
        │   ├ getSourceFilesToEmit -> sourceFileMayBeEmitted        (emitter.rs)
-       │   └ per file, in parallel (work group): newEmitHost (acquires and locks the file's checker),
-       │     outputpaths.GetOutputPathsFor, emitter.emit():
+       │   └ per checker group (files last first; per file when single-threaded): newEmitHost (acquires and
+       │     locks the file's checker), outputpaths.GetOutputPathsFor, emitter.transform(), then emitter.print():
        │       ├ emitJSFile:  getScriptTransformers chain -> printer.NewPrinter -> printSourceFile
        │       │     metadata? -> typeEraser -> importElision? -> runtimeSyntax -> legacyDecorators?
        │       │     -> jsx? -> estransforms.GetESTransformer(target) -> useStrict -> module transformer
@@ -63,20 +63,22 @@ closure captures the `P<XTransformer>` (`&self` methods, `Cell`/`RefCell` fields
 
 ### Checker access
 
-Go's `newEmitHost` locks the file's checker for the whole emit of that file. Rust lends the
-checker to a `CheckerSlot` for the whole `emitter.emit()` (transform + print, JS + declarations), and `Resolver`
-borrows it per call, the mechanism `get_declaration_diagnostics` already uses.
+Go's `newEmitHost` locks the file's checker while `emitter.transform()` runs the JS and declaration
+transformers; `emitter.print()` prints and writes without it. Rust lends the checker to a `CheckerSlot` for the
+whole transform, and `Resolver` borrows it per call, the mechanism `get_declaration_diagnostics` already uses.
 
 ### Threading
 
-`Program::emit` (`tsrs_compiler/src/program_emit.rs`) runs one emit pass per
-checker group on the checker threads (`for_each_checker_group_do` over the files to emit, files in program order
-within a group), like `get_declaration_diagnostics`. Each file's `EmitResult` goes into a slot indexed by its
-position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order. With an
-external checker pool (the project system), files take their checker from the pool one by one, as in Go. A fresh
-text writer is created per file (Go pools them; the output is the same); emit contexts come from
-`get_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData) -> Result<(),
-String> + Sync)`, since it is called from the checker threads.
+`Program::emit` (`tsrs_compiler/src/program_emit.rs`) transforms the files of each checker in one task, as Go does
+(microsoft/TypeScript#64922): the groups run on the checker threads (`for_each_checker_group_do`, Go's
+`groupFilesByChecker`), each in reverse program order, the order of Go's single-threaded work group, so that one
+checker gives the same output whether or not the program is single-threaded. Each transformed file is then printed and
+written on the worker pool. Single-threaded programs transform and print file by file, last first. Each file's
+`EmitResult` goes into a slot indexed by its position in the emit list, and `combine_emit_results` runs in input
+order, which is Go's observable order. With an external checker pool (the project system), files take their checker
+from the pool one by one, as in Go. A fresh text writer is created per file (Go pools them; the output is the same);
+emit contexts come from `get_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData)
+-> Result<(), String> + Sync)`, since it is called from the checker threads.
 
 ### Arena and regions
 

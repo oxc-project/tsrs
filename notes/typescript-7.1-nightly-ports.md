@@ -1583,3 +1583,47 @@ on `tsrs_printer` and the source lint pass, and 143 of the 159 Go fourslash grou
 `TestCodeFixInferFromUsage` and `TestQuickInfoTemplateTag` pass (the other 16 are skipped by the harness, none fail).
 The gate should show both fixtures as gained passes in both histories (suite, `.types`, `.symbols` and `.js` lists,
 16 entries) and no losses. Gate: `g50-9973e1c8b`; results in the batch 2 gate table at the end of this file.
+
+### 51. `f995d487a1` — Emit the files of each checker in a deterministic order
+
+Upstream `f995d487a1f3d0f07b0d52efd7203c2e59992b9c` (#64922) makes multi-threaded emit deterministic: declaration
+emit can create types and resolve symbols, so two files sharing a checker gave output that depended on which one's
+task took the checker first. `Program.Emit` now, when it has its own checker pool and is not single-threaded, groups
+the files by checker (the new `checkerPool.groupFilesByChecker`) and transforms each group's files in one task, in
+reverse program order (the order in which a single-threaded work group runs per-file tasks, so one checker gives the
+same output either way), queueing each file's print as a task of its own; single-threaded programs and external pools
+still queue one task per file. `emitter.emit` is split into `transform` (the JS and declaration transformers, under
+the checker; declaration diagnostics are added here) and `print` (runs the queued `prints` closures, never touches
+the checker), and `transformFile` now releases the checker before `printFile`. Upstream adds the compiler fixture
+`noFlakyDeclarationEmitSharedCheckerOrder` (`@checkers: 1`, two JS modules whose `module.exports` types reach each
+other through `typeof import()` spreads, so whichever is resolved first gets the other's members) and the
+`emitPrint` trace events in three `generateTrace` tsc baselines; nothing under `packages/typescript/` changes.
+
+tsrs already split emit the same way (`Emitter::transform` / `Emitter::print` with pending prints, run on the checker
+threads and the print worker pool) and already emitted last first when single-threaded (entry 14), but its parallel
+path transformed each checker group in program order. `emit_each_file_with_map_data` (program_emit.rs) now passes
+both checker-pool paths the files last first, so each group runs in reverse program order as in Go, and maps each
+result back to its position in the emit list; `for_each_checker_group_do` already does `groupFilesByChecker`'s
+grouping (files keep their order within a group, on the owner that checked them), so no separate function is added.
+emitter.rs adds the declaration transform's diagnostics in `emit_declaration_file`, as Go now does, instead of
+holding them for `print` (the collection is sorted, so the reported order is the same), and its comments follow Go's.
+docs/EMIT.md's checker access and threading text is updated. Tracing is not ported, so the `emitPrint` events are not
+either. No deviation from Go. The published pin is unchanged.
+
+Locally, with `ts-ref` at this commit, the new fixture passes its errors, `.types`, `.symbols` and `.js` baselines
+(no source maps) in Go history single-threaded and multi-threaded and in fast mode (`TSRS_FAST=1`,
+`TS_TEST_PROGRAM_SINGLE_THREADED=false`); before the change it failed `.types`, `.symbols` and `.js` in the two
+multi-threaded modes. The 791 compiler and conformance variants matching `declarationEmit`, `noFlaky`,
+`jsDeclarations`, `circular`, `moduleExports`, `commonjs`, `exportAssignment` or `reexport` pass every baseline kind
+they have in Go history multi-threaded and in fast mode, and the 534 matching `declarationEmit`, `noFlaky`,
+`jsDeclarations`, `declarationMaps` or `isolatedDeclarations` in Go history single-threaded. On the fixture's files as
+a CLI project with `--declaration`, the CLI matches Go's `tsc` built at this commit at `--singleThreaded` and 1, 2
+and 4 checkers, with and without `--noCheck` (before the change, with `--noCheck` it differed from Go at 1, 2 and 4
+checkers; without it the CLI's declaration diagnostics pass resolves the types first, so it matched). Fast mode
+matches Go at one checker and with `--checkerAssignment go`, and gives the same output at 1, 2 and 4 checkers in
+every run; with `--noCheck` and work stealing (4 checkers) its output varies from run to run, as it did before this
+change: emit runs on the checker the type-check pass gave a stolen file. The `tsrs_compiler` (41) and
+`tsrs_incremental` (21) integration tests, warnings-denied Clippy and rustfmt on `tsrs_compiler` and the source lint
+pass. The gate should show `noFlakyDeclarationEmitSharedCheckerOrder` gained in each history's error, `.types`,
+`.symbols` and `.js` lists (8 entries) and no losses; the three `generateTrace` tsc scenarios keep failing as before
+(tracing is not ported). Gate: `g51-f995d487a`; results in the batch 2 gate table at the end of this file.

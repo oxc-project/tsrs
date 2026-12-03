@@ -1996,3 +1996,13 @@ tests (except the macOS-only idle-wakeup test, which counts 4 wakeups on this lo
 warnings-denied Clippy and rustfmt on the two crates, the source lint and `tools/check-scripts.mjs` pass. The gate should
 show no conformance pass-list change and tsctests at 735 of 765: compared with entries 58 to 60, the four `tsbuildWatch`
 scenarios gained back and nothing lost. Gate: `g61-e8bd19f8b`; results in the batch 2 gate table at the end of this file.
+
+### 62. `df2049ceb0` — Add a readability note on filename directives to upstream's test-writing skill
+
+Upstream `df2049ceb07db4867973e6a456035a9ad962efcc` (#65119) adds one sentence to
+`.github/skills/compiler-and-fourslash-tests/SKILL.md`, its guide for agents writing compiler and fourslash tests: leave
+an empty line between a file's contents and the next `// @filename` directive. tsrs has no copy of that guide, and no
+tsrs tool reads upstream's `.github/` tree; upstream fixtures and fourslash tests run from `ts-ref` as they are. The
+upstream `tsc/` tree (`34959aa2c36a`) and `packages/typescript/` tree (`5fa14774dc28`) are identical before and after
+the commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of gate
+`g61-e8bd19f8b` applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

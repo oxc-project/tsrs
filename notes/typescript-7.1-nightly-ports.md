@@ -3863,3 +3863,13 @@ Upstream `490862d74820d177a7883cd5f52210c79cd67305` (#65321) skips the `go-test-
 (`6e73be867c03`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the commit, so no
 compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate on entry 111
 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 114. `c19df2851a` — Skip code generation in CI
+
+Upstream `c19df2851a8f991caf6f6a94b12c12ba7d1abd3a` (#65004) adds a `--generate` option to its Herebyfile (on by
+default outside CI) so `tsc:build`, `build:watch`, `build:api` and `build:api:test` no longer regenerate sources in CI,
+where the generated files are already checked in and verified. tsrs does not use upstream's Herebyfile; its own
+generators run through `tools/gen-check.sh`, which CI uses to verify the checked-in output. The upstream `tsc/` tree
+(`6e73be867c03`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the commit, so no
+compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate on entry 111
+applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

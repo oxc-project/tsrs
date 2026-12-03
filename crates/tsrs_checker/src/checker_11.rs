@@ -424,7 +424,7 @@ impl Checker {
 }
 
 /// The occurrence count of each property name over a list of property lists, in first-occurrence order (Go's
-/// `collections.OrderedMap[string, int]` in `somePropertyReducesToNever`).
+/// `temporaryPropertyCounts` in `somePropertyReducesToNever`).
 #[derive(Default)]
 pub struct NameCounts {
     pub lists: Vec<&'static [P<Symbol>]>,
@@ -441,7 +441,22 @@ impl NameCounts {
         self.table.clear();
         self.table.resize(size, 0);
         let mask = size - 1;
-        for &list in &self.lists {
+        let Some((&first, rest)) = self.lists.split_first() else {
+            return;
+        };
+        // Property names are unique within each constituent, so the first
+        // constituent's names can be added without looking them up.
+        for prop in first {
+            let name = prop.name();
+            let hash = HashedName::new(name).hash();
+            let mut i = hash as usize & mask;
+            while self.table[i] != 0 {
+                i = (i + 1) & mask;
+            }
+            self.entries.push((name, hash, 1));
+            self.table[i] = self.entries.len() as u32;
+        }
+        for &list in rest {
             for prop in list {
                 let name = prop.name();
                 let hash = HashedName::new(name).hash();
@@ -781,8 +796,10 @@ impl Checker {
         } else {
             None
         };
-        // tsrs: the counts are kept in a pooled `NameCounts` (Go's ordered map, without its per-name allocation and
-        // hashing); every constituent's property list is fetched first, in order, as before.
+        // tsrs: the counts are kept in a pooled `NameCounts` (Go's `temporaryPropertyCounts`, indexed by open
+        // addressing instead of a map); every constituent's property list is fetched first, in order, as before.
+        // When the first constituent is skipped, the first list counted is the next one's, whose names are just
+        // as unique.
         let mut counts = self.name_counts_pool.pop().unwrap_or_default();
         counts.lists.clear();
         let mut total = 0;

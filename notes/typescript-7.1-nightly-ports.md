@@ -512,3 +512,29 @@ mapped-type, isomorphic, homomorphic or readonly pass every baseline they have i
 and the `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. The gate
 should show each history's error, `.types` and `.symbols` pass lists gain `reverseMappedTypePrivateMembers` and lose
 nothing, with no other stage changing. Gate: `c19-b6a965883`; results in the batch 1 gate table at the end of this file.
+
+### 20. `615d415931` — Count intersection property names with a plain map and slice
+
+Upstream `615d415931e3d5ab1865862d572235a2e236a70e` (#64876) changes only how `somePropertyReducesToNever` counts the
+property names of an intersection's constituents, with no change in output: the pooled `temporaryPropertyCounts`
+becomes a slice of (name, count) entries in first-occurrence order plus a map from name to entry index instead of an
+`OrderedMap[string, int]`, and since names are unique within a constituent, the first constituent's names are
+appended without a lookup. Names, counts and the order in which combined properties are created stay the same.
+tsrs's pooled `NameCounts` (checker_11.rs) already had that shape (entries in first-occurrence order behind an
+open-addressed index, an earlier tsrs performance change), so its representation stays; `count_lists` now adds the
+first list's names without looking for an existing entry, as Go does, and the comments name Go's new type. In fast
+mode, where `some_property_reduces_to_never` looks up one lazy mapped constituent by name instead of listing it
+(#64526, notes/lazy-members.md), the first list counted is the first constituent not skipped, whose names are just as
+unique, and the skipped constituent's lookups still only raise the counts of names already added. Go's
+`TestTemporaryPropertyCounts` follows the new API; its tsrs counterpart
+(crates/tsrs_checker/tests/integration/checker_11_property_counts_tests.rs) now gives each list unique names, as the
+new contract requires (its nested case had used one list with a repeated name), and a new case checks that 200
+first-list names keep their order and are counted again through other symbols with equal names. No deviation from
+Go. The published pin is unchanged.
+
+Locally the 690 compiler and conformance cases whose names match intersection, discriminant, never, private, mapped,
+reduc or keyof pass every baseline kind they have in Go history and fast mode (`intersectionConstructorReductionCrash`
+needs about 175 s in a debug build and passed on a rerun with a longer limit); all 88 regressions, the `tsrs_checker`
+integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. Upstream adds and changes no
+fixtures or baselines, so the gate should show no pass-list change in either history. Gate: `c20-615d41593`; results
+in the batch 1 gate table at the end of this file.

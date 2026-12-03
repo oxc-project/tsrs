@@ -164,14 +164,13 @@ Deliberate patches (the only differences from the recorded SDK sources; each pat
   pending and later request rejects with an `Error` whose message starts with `API server connection lost: `.
   The patch preserves upstream's idempotent `close()` and timing-dump behavior; `close()` after a crash rejects
   promptly with that error if it had snapshots to release.
-- `npm/sdk/patches/vscode-jsonrpc-send-request-write-error.patch` (vendored vscode-jsonrpc 9.0.2): a request written
-  to a dead server also became an unhandled rejection that terminated Node; the request's own rejection is kept.
 - `npm/sdk/patches/vscode-jsonrpc-msgpack-version.patch`: keeps tsrs's existing vendored development dependency
   adjustment when the upstream SDK copy advances.
 
 The sync client is unpatched: after a server crash its next call throws at once with the raw pipe error.
 `npm/sdk/smoke/consumer.mjs` kills the real server with work in flight to cover all of this (the unpatched
-package hangs those requests and crashes on the unhandled rejection).
+package hangs those requests; the vendored vscode-jsonrpc 10.0.0 already keeps a request written to a dead
+server from becoming an unhandled rejection, which tsrs patched in 9.0.2).
 
 Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `tsc/internal/ipc`, `src/api/options.ts`):
 

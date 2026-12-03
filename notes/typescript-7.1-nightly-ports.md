@@ -2558,3 +2558,26 @@ baselines, and the `tsrs_transformers` integration tests, warnings-denied Clippy
 pass. Expected at the gate: in both histories, three gained variants in the diagnostics and JS pass lists (the new
 fixtures), no losses, and no tsc/tsbuild/watch scenario change.
 Gate: `g71-ce22b000c`; results in the batch 3 gate table at the end of this file.
+
+### 72. `fcf9a048af` — Report strict-mode errors for class names eval and arguments
+
+Upstream `fcf9a048aff03620686bb1974c9d3b8544fdb84a` (#64682) reports TS1210 ("Code contained in a class is evaluated
+in JavaScript's strict mode which does not allow this use of '{0}'") on a class declaration or class expression named
+`eval` or `arguments`, in TypeScript and JavaScript files and whether or not the file is otherwise in strict mode,
+because class code is always strict. Ambient classes (`declare class eval {}`) are not reported. Go's binder now calls
+`checkStrictModeEvalOrArguments` on the class name at the top of `bindClassLikeDeclaration` unless the node is
+ambient, and `getStrictModeEvalOrArgumentsMessage` picks the class message when the node itself is class-like, not
+only when it is inside a class.
+
+tsrs makes the same two changes in `crates/tsrs_binder/src/binder.rs` (`bind_class_like_declaration` and
+`get_strict_mode_eval_or_arguments_message`). No deviation from Go. No checker, generated code or SDK change. The
+published pin is unchanged.
+
+Validation: upstream's two new compiler fixtures, `strictModeEvalOrArgumentsInClassName` (declarations, an
+expression, an ambient class and a checked JS file in strict mode) and `strictModeEvalOrArgumentsInNonStrictScript`
+(a non-strict script), pass every compared baseline in the default run and in fast mode with canonical history;
+before this change tsrs reported none of their eight TS1210 errors. No other upstream fixture, tsrs test or Go
+fourslash test names a class `eval` or `arguments`. Warnings-denied Clippy and rustfmt on `tsrs_binder` pass.
+Expected at the gate: in both histories, two gained variants (the new fixtures) in each of the diagnostics, types,
+symbols and JS pass lists, no losses, and no tsc/tsbuild/watch scenario change.
+Gate: `g72-fcf9a048a`; results in the batch 3 gate table at the end of this file.

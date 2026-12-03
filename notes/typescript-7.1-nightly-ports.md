@@ -3815,3 +3815,29 @@ own workflows are separate and are not synced from upstream's. The upstream `tsc
 `packages/typescript/` tree (`e755a1f20969`) are identical before and after the commit, so no compiler, SDK, fixture or
 generated input changes: this is an evidence-only entry, the result of the gate on entry 109 applies unchanged, and the
 commit gets no gate of its own. The published pin is unchanged.
+
+### 111. `87e2b2b5f8` — Go to a content-mapped file from its module specifier
+
+Upstream `87e2b2b5f8d8c2b168904ad65edbddd5b3f3b58f` (#65009) makes go-to-definition on the module specifier of an
+import or re-export of a content-mapped file (a `.vue` file through a mapper, say, reached by a relative path or a
+`paths` alias) open the original file at its start. The module's declaration is the mapped source file itself;
+`createDefinitionLocations` (`ls/definition.go`) used to map that whole transformed file back through its span map like
+any other declaration, and now, for a source-file declaration whose file has a content mapper, adds one link to the
+file's original name with zero target ranges (deduplicated on the file and the range 0-0) and skips the usual name and
+context ranges. Upstream adds the Go fourslash test `TestContentMapperModuleSpecifierDefinition` and its baseline.
+
+tsrs follows in `create_definition_locations` (`crates/tsrs_ls/src/definition.rs`) with the same check
+(`decl.kind() == Kind::SourceFile` and a non-empty `content_mapper()`), the same deduplication key and a link to
+`original_file_name()` with default ranges, before the `@this` name adjustment tsrs already has. No deviation from Go.
+The Go fourslash test runs from `ts-ref` against tsrs's Rust port of the test mappers, so nothing is copied. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: through `tools/go-fourslash/run.mjs` (Go tests extracted at
+this commit), the 340 groups matching `ContentMapper|Definition` (the 59 content-mapper groups, including the new one,
+and the go-to-definition, type-definition and source-definition groups) give 339 passed, none failed and one skipped
+(upstream's own skip of `TestAmbientShorthandGotoDefinition`); against the server built at the parent commit the same
+run fails only the new test, on its baseline. The `tsrs_ls` definition integration test, warnings-denied Clippy on
+`tsrs_ls`, rustfmt and the source lint pass. No compiler fixture changes upstream, so the gate should show no
+pass-list change in either history or the scenario replay, and with `--fourslash` gain
+`TestContentMapperModuleSpecifierDefinition` and lose nothing. Gate: `g111-87e2b2b5f`; results in the batch 4 gate
+table at the end of this file.

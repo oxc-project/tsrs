@@ -1335,3 +1335,35 @@ nothing to reformat, and rerunning `gen-ast.ts` and `gen-flags.ts` (the only gen
 `kind_generated.go`), then rustfmt, leaves the tree unchanged. Nothing tsrs builds, generates or tests from changes:
 the compiler fixtures, baselines and Go tsc/tsbuild/watch scenario tests are untouched, so the release binaries are
 unchanged and this commit gets no gate of its own. The published pin is unchanged.
+
+### 44. `0ccce9dcf2` — Reject non-access targets early when matching access references
+
+Upstream `0ccce9dcf276e22de45e75670d76cae04bc620f6` (#65045) adds a fast path to `isMatchingReference` (flow.go), which
+narrowing calls for every reference it compares against a flow node. When the source reference is a property or element
+access, the function used to compute the source's accessed property name first and only then test whether the target is
+an access expression; for an element access keyed by a name (`o[K]`, `o[E.A]`) that computation resolves the name's
+symbol and may read its declared or initializer type, all wasted when the target is an identifier, `this`, a variable
+declaration or a binding element, for which the function then fell through to `false`. It now returns `false` at once
+when the target is not an access expression, then compares the two property names as before (the inner access test
+goes, since it is now always true). Results are unchanged: the element-access branch with identifier arguments already
+needed an element-access target. No fixture, baseline or `packages/typescript/` file changes, so the SDK copy stays
+recorded at its earlier commit.
+
+tsrs makes the same change in `is_matching_reference` (`crates/tsrs_checker/src/flow.rs`): the
+`PropertyAccessExpression | ElementAccessExpression` arm returns `false` first when `ast::is_access_expression(target)`
+is false, and the source name's `ok` alone guards the target-name lookup, in Go's order. There is no other copy of this
+logic (the `contains_matching_reference` helpers call it). No deviation from Go. The published pin is unchanged.
+
+Locally, in Go history and fast mode, the 862 compiler and conformance variants whose names match narrowing,
+controlFlow, destructuring, optionalChain, typeGuard, discriminant, dependentDestructur, instanceof, inKeyword, typeof,
+truthiness, assertion or nonNull, and the 1,131 (1,083 of them not in the first set) matching elementAccess,
+propertyAccess, indexedAccess, computedProperty, enum, uniqueSymbol, privateName, thisType, metaProperty, importMeta,
+satisfies, commaOperator, assignmentExpression, inferFromUsage, noUncheckedIndexed or exactOptional pass every baseline
+kind they have, with no failure, crash or timeout; all 88 regressions, the `tsrs_checker` integration tests,
+warnings-denied Clippy on `tsrs_checker`, rustfmt and the source lint pass. The counters were compared with
+`--extendedDiagnostics` between debug builds of the previous commit and this one, on the benchmark suite's
+Compiler-Unions solution and a small project of discriminant, `typeof`, truthiness and destructuring narrowing through
+property and element accesses keyed by const, enum, unique-symbol and literal names: diagnostics and the Symbols, Types
+and Instantiations counts are identical single-threaded, with four checkers, and with `--fast --singleThreaded`.
+Upstream adds and changes no fixtures or baselines, so the gate should show no pass-list change in either history.
+Gate: `g44-0ccce9dcf`; results in the batch 2 gate table at the end of this file.

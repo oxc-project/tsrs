@@ -3040,3 +3040,28 @@ the 12 `tsrs_parser` integration tests, warnings-denied Clippy on `tsrs_parser`,
 gate should gain the two new variants in each history's errors and JS pass lists and lose nothing; no counter,
 language service or Node API code changes.
 Gate: `g88-c46bcd608`; results in the batch 3 gate table at the end of this file.
+
+### 89. `7d0980895a` — Update localization files
+
+Upstream `7d0980895af0e5588d50223634fc07e52a5e53fe` (#65085) is an automated translation handback for the 13 locales.
+Each of the 13 `<locale>.generated.json` handbacks drops the translation of TS1021 "An index signature must have a type
+annotation.", which entry 74 (`e3d387756`, #65283) removed from the catalog (the archives already lacked it), and adds
+a translation of TS18066's reworded message "Content mapper file extension '{0}' cannot be registered because it ends
+in a built-in extension." (reworded in entry 30); five locales also get a first translation of an older message
+(TS6215 in Italian, Japanese and Polish, TS6290 in Korean, TS6061 in Brazilian Portuguese). The 13 runtime
+`<locale>.json.gz` archives are regenerated with those additions, so Go's `--locale` now prints those messages
+translated instead of in English.
+
+tsrs keeps these files only as validated data (the compiler ignores `--locale`, and no Rust code reads them). As in
+entries 41 and 74 it copies all 26 files from upstream byte for byte, and every file in `crates/tsrs_diagnostics/loc/`
+again matches upstream's `tsc/internal/diagnostics/loc/` blob at this commit (`git hash-object`). The `--locale` row of
+`docs/COMPATIBILITY.md` now names this commit as the source of both the catalogs and the archives;
+`tools/gen-diagnostics/README.md` still names `b2cfccf25` and `2567eb917` (README edits wait for a maintainer). No Rust
+code changes; no deviation from Go. The published pin is unchanged.
+
+Validation: `tools/gen-check.sh --write` changes nothing beyond the copied files, and its locale check validates the 13
+pairs against the 2,231 Rust diagnostics (each archive equals its handback's translations of current diagnostics); the
+two importer unit tests and the 7 `tsrs_diagnostics` integration tests pass. Upstream changes no compiler input,
+fixture or baseline, so the gate should show identical pass lists in both histories, the same tsc/tsbuild/watch
+scenario passes and a clean generated-code stage.
+Gate: `g89-7d0980895`; results in the batch 3 gate table at the end of this file.

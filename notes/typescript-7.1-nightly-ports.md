@@ -2685,3 +2685,43 @@ fourslash tests pass through `tools/go-fourslash/run.mjs`, and warnings-denied C
 conformance pass-list change in either history, no tsc/tsbuild/watch scenario change and, with `--fourslash`, an
 unchanged fourslash result.
 Gate: `g76-9aaf14873`; results in the batch 3 gate table at the end of this file.
+
+### 77. `b5f1effdc2` — Add `--disableDynamicImportExtensionRewriting`
+
+Upstream `b5f1effdc23781f8ff8b0e3b9f0f1dd760a176cd` (#65289) adds the boolean compiler option
+`disableDynamicImportExtensionRewriting` (category Modules, message TS6810; it affects semantic diagnostics, emit and
+build info). With `rewriteRelativeImportExtensions` on, it stops the runtime rewrite of non-literal `import()` and
+`require()` specifiers: the call is left as written, no `__rewriteRelativeImportExtension` helper is emitted, and the
+checker no longer asks for that helper (so `importHelpers` no longer reports a missing or outdated tslib for such
+calls). Literal specifiers are still rewritten, and `rewriteModuleSpecifier` now also rewrites no-substitution
+template literals (`` import(`./a.ts`) `` becomes `` import(`./a.js`) ``, keeping the template form), with or without
+the new option. `tsc --help --all` lists the option, and the SDK's JSON schemas and option types gain it.
+
+tsrs follows it: `CompilerOptions` gains `disable_dynamic_import_extension_rewriting` in Go's field position (after
+`remove_comments`, so build info and `--showConfig` list it where Go does), with the parser arm, the reflective field
+list (`for_each_compiler_options_field`, which drives option comparison, build info, merging and the API JSON) and the
+`serialize_compiler_options` entry; the test runner's `compilerVaryBy` inventory adds it. The checker's
+`check_import_call_expression` and `check_call_expression` (`checker_04.rs`) and the ES module and CommonJS
+transformers' `visit_call_expression` (`esmodule.rs`, `commonjsmodule_4.rs`) gain Go's conditions,
+`visit_import_call_expression` tests `is_string_literal_like`, and `rewrite_module_specifier` (`utilities.rs`)
+accepts template literals and rebuilds them with their template flags. `tools/gen-diagnostics/gen.mjs` adds TS6810
+(2,231 messages); `declscompiler.rs` is regenerated with `gen_decls.mjs --model` by hand, since
+`tools/port/generated.mjs` refuses to run while ts-ref is ahead of the pin (`declsbuild.rs`, the generated tsconfig
+tests and the API method inventory are unchanged; `tools/gen-check.sh --write` changes nothing more). The SDK copy is
+synced to this commit and `npm/tsrs/UPSTREAM.json` records it; no patch is affected. Go's new
+`TestDisableDynamicImportExtensionRewritingInvalidation` is ported to `compileroptions_test.rs`. No deviation from
+Go. The published pin is unchanged.
+
+Validation: the two new upstream fixtures (`disableDynamicImportExtensionRewriting`, six variants over `module`
+commonjs/esnext/preserve, and `disableDynamicImportExtensionRewritingImportHelpers`, two variants, the `false` one
+with TS2343/TS2354 helper errors) and the renamed `rewriteRelativeImportExtensionsDynamicImportCjs` (now two
+variants, with a template-literal import) pass errors and JS baselines (types and symbols are off in all three), and
+all 42 variants of the fixtures that set `rewriteRelativeImportExtensions` pass or skip (13 content-mapper skips) in
+the default run and in fast mode. The Go `TestTscCommandline` scenarios dumped at this commit replay with the same
+known failures (the help, locale and `--init` scenarios, `help-all` among them, print tsrs's own output).
+The 65 `tsrs_tsoptions` integration tests, `sync-upstream.mjs --check` (205 files), warnings-denied Clippy on the six
+touched crates, rustfmt and the source lint pass. Expected at the gate: in both histories, the errors and JS pass
+lists gain the ten new variant names and lose `compiler/rewriteRelativeImportExtensionsDynamicImportCjs`, which
+upstream renames into its two variants; types and symbols lists unchanged; no tsc/tsbuild/watch scenario change; and,
+with `--node-api`, the SDK copy recorded at `b5f1effdc` with unchanged upstream and parity results.
+Gate: `g77-b5f1effdc`; results in the batch 3 gate table at the end of this file.

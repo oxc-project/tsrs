@@ -14061,6 +14061,8 @@ pub static ENSURE_TYPES_ARE_ORDERED_STABLY_AND_DETERMINISTICALLY_ACROSS_COMPILAT
         reports_deprecated: false,
     };
 
+pub static DISABLE_RUNTIME_REWRITING_OF_FILE_EXTENSIONS_IN_NON_LITERAL_IMPORT_AND_REQUIRE_CALLS_WHEN_REWRITE_RELATIVE_IMPORT_EXTENSIONS_IS_ENABLED: Message = Message { code: 6810, category: Category::Message, key: Key("Disable_runtime_rewriting_of_file_extensions_in_non_literal_import_and_require_calls_when_rewriteRel_6810"), text: "Disable runtime rewriting of file extensions in non-literal 'import()' and 'require()' calls when 'rewriteRelativeImportExtensions' is enabled.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
 static X_ONE_OF_COLON: Message = Message {
     code: 6900,
     category: Category::Message,
@@ -19277,7 +19279,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2230] = [
+pub static ALL_MESSAGES: [&Message; 2231] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -20935,6 +20937,7 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &THIS_OPERATION_CAN_BE_SIMPLIFIED_THIS_SHIFT_IS_IDENTICAL_TO_0_1_2,
     &ENABLE_LIB_REPLACEMENT,
     &ENSURE_TYPES_ARE_ORDERED_STABLY_AND_DETERMINISTICALLY_ACROSS_COMPILATIONS,
+    &DISABLE_RUNTIME_REWRITING_OF_FILE_EXTENSIONS_IN_NON_LITERAL_IMPORT_AND_REQUIRE_CALLS_WHEN_REWRITE_RELATIVE_IMPORT_EXTENSIONS_IS_ENABLED,
     &X_ONE_OF_COLON,
     &X_ONE_OR_MORE_COLON,
     &X_TYPE_COLON,

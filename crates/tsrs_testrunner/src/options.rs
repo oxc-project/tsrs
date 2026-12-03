@@ -94,6 +94,7 @@ pub fn tsoptions_option_table() -> OptionTable {
         "declarationmap",
         "deduplicatepackages",
         "diagnostics",
+        "disabledynamicimportextensionrewriting",
         "disablereferencedprojectload",
         "disablesizelimit",
         "disablesolutionsearching",

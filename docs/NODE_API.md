@@ -7,7 +7,7 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`042e0fb95749` (`typescript@7.1.0-dev.20261103.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`a59fafb8e7b5` (`typescript@7.1.0-dev.20261106.1`; published 7.1.0-beta.tsrsN releases follow the beta's
 `3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
@@ -85,7 +85,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`042e0fb9574980bd67964165df295e629f834fe3`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`a59fafb8e7b5b2efef0568149fea03caad02356a`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -96,8 +96,8 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,015/1,015 passing tests on both tsgo and tsrs at the pin,
-with successful responses for 170 of 177 methods. Methods absent from that suite need separate evidence;
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,057/1,057 passing tests on both tsgo and tsrs at the pin,
+with successful responses for 182 of 189 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
 
@@ -194,7 +194,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`042e0fb95749`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`a59fafb8e7b5`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and
@@ -246,9 +246,9 @@ Core provides (stable API for the checker lane):
 
 ## Coverage matrix
 
-The protocol has 189 `Method` constants (core 59, checker 130): the pin's 177, the 11 checker methods upstream
-`fdcfaff94` (microsoft/TypeScript#65037) adds and `parseConfigFileTextToJson` from upstream `e68e56403`
-(microsoft/TypeScript#65328). Kept in sync with `crates/tsrs_api/src/methods.rs`.
+The pinned protocol has 189 `Method` constants (core 59, checker 130): the previous pin's 177, the 11 checker
+methods upstream `fdcfaff94` (microsoft/TypeScript#65037) adds and `parseConfigFileTextToJson` from upstream
+`e68e56403` (microsoft/TypeScript#65328). Kept in sync with `crates/tsrs_api/src/methods.rs`.
 
 Checker-scoped methods include `getMergedSymbol`, `getSymbolOfNode`,
 `getSymbolOfDeclarationForChecker`, and `getParentOfSymbolForChecker`. All resolve handles in the requested

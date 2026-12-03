@@ -5,12 +5,12 @@
   },
   "tsgo": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261103.1"
+    "version": "7.1.0-dev.20261106.1"
   },
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261103.1",
-    "commit": "042e0fb9574980bd67964165df295e629f834fe3",
+    "version": "7.1.0-dev.20261106.1",
+    "commit": "a59fafb8e7b5b2efef0568149fea03caad02356a",
     "note": "package built from the TypeScript commit tsrs ports (Cargo.toml [workspace.metadata.typescript]); currently the same package as tsgo. Retained as the explicit parity reference when the benchmark's tsgo version advances."
   },
   "projects": [

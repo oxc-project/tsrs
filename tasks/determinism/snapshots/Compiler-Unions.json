@@ -1,12 +1,12 @@
 {
   "format_version": 1,
-  "typescript_commit": "042e0fb9574980bd67964165df295e629f834fe3",
+  "typescript_commit": "a59fafb8e7b5b2efef0568149fea03caad02356a",
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261103.1",
+    "version": "7.1.0-dev.20261106.1",
     "native_package": "@typescript/typescript-linux-arm64",
-    "native_version": "7.1.0-dev.20261103.1",
-    "binary_sha256": "09341c9b22fb7da480121996fac76b9309bf7140d1668ba5f09369799e3e912e"
+    "native_version": "7.1.0-dev.20261106.1",
+    "binary_sha256": "1ebd107678e2badac268386bafa00b719219507c6cbfed7e9d10d54fecc51e2a"
   },
   "input": {
     "overlay": null,
@@ -57,7 +57,7 @@
     "core.ts(2116,81): error TS7011: Function expression, which lacks return-type annotation, implicitly has an 'any[]' return type.",
     "emitter.ts(484,40): error TS2352: Conversion of type 'TemplateHead | TemplateMiddle | TemplateTail' to type 'LiteralExpression' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.",
     "  Type 'TemplateTail' is not comparable to type 'LiteralExpression'.",
-    "    Type 'TemplateTail' is missing the following properties from type 'StringLiteral': _expressionBrand, _unaryExpressionBrand, _updateExpressionBrand, _leftHandSideExpressionBrand, and 3 more.",
+    "    Type 'TemplateTail' is missing the following properties from type 'StringLiteral': _literalExpressionBrand, _primaryExpressionBrand, _memberExpressionBrand, _leftHandSideExpressionBrand, and 3 more.",
     "factory.ts(4378,86): error TS2339: Property 'expression' does not exist on type 'never'.",
     "  Property 'expression' does not exist on type 'never'.",
     "factory.ts(4379,26): error TS2339: Property 'expression' does not exist on type 'never'.",
@@ -76,6 +76,6 @@
     "tsc.ts(213,118): error TS2339: Property 'message' does not exist on type 'unknown'.",
     "utilities.ts(3566,94): error TS2322: Type '0' is not assignable to type 'CheckFlags'.",
     "visitor.ts(683,40): error TS2352: Conversion of type 'FunctionDeclaration' to type 'FunctionExpression' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.",
-    "  Type 'FunctionDeclaration' is missing the following properties from type 'FunctionExpression': _expressionBrand, _unaryExpressionBrand, _updateExpressionBrand, _leftHandSideExpressionBrand, and 2 more."
+    "  Type 'FunctionDeclaration' is missing the following properties from type 'FunctionExpression': _primaryExpressionBrand, _memberExpressionBrand, _leftHandSideExpressionBrand, _updateExpressionBrand, and 2 more."
   ]
 }

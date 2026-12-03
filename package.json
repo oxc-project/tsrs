@@ -122,7 +122,7 @@
     "wasm:serve-example": "node npm/tsrs-wasm/examples/browser/serve.mjs"
   },
   "devDependencies": {
-    "typescript": "7.1.0-dev.20261103.1",
+    "typescript": "7.1.0-dev.20261106.1",
     "vite-plus": "catalog:",
     "void": "1.2.1"
   },

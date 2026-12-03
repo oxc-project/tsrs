@@ -2244,3 +2244,48 @@ no Types or Instantiations gap moved by 0.005 points, and the
 Symbols differences are the same. Against the batch 2 catalog check above, #1236 narrowed each project's Types gap by
 0.4 to 6.2 points and its Instantiations gap to at most 0.08%, and the Symbols differences on mikro-orm, mui-docs,
 nuxt and sentry are gone.
+
+## Batch 3: `7.1.0-dev.20261103.1` → `7.1.0-dev.20261106.1`
+
+### 64. `cf567eb670` — Compute signatures of dependent files in parallel on incremental rebuilds
+
+Upstream `cf567eb6707f8337bac4b57d83b072c307272aa3` (#64659) makes incremental rebuilds compute the declaration
+signatures of the files that depend on a changed file in parallel. `collectAllAffectedFiles` now queues every changed
+file, and through the new `collectReferencingFiles` every file that references a file whose signature changed, on one
+work group capped at `GOMAXPROCS` goroutines, collecting into one set shared by all changed files instead of a
+depth-first walk per changed file (`getFilesAffectedBy` over `forEachFileReferencedBy`). `core.NewWorkGroup` now takes
+a concurrency (0 unlimited, 1 single-threaded, otherwise a semaphore taken inside each goroutine so `Queue` never
+blocks), and the other callers pass `WorkGroupConcurrency(singleThreaded)`, which keeps their behavior. It also fixes
+`updateShapeSignature`: for a file whose signature was already computed, by another changed file's walk for example,
+it now returns whether that signature changed instead of false. Before, a changed file that affects the global scope
+invalidated every file only if its own visit computed its signature first. No baseline changes; two Go tests are new.
+
+tsrs follows it in `affectedfileshandler.rs`: `get_files_affected_by` becomes `collect_files_affected_by` and
+`collect_referencing_files`, which collect into one set for all changed files, and `update_shape_signature_with`
+returns `is_changed_signature` for a file it already updated. tsrs already computed these signatures in parallel, and
+keeps doing it its own way: the walk goes a level at a time with one emit per level, which runs each checker's files
+on that checker's thread (`notes/perf-dev-loop.md`, item 8), so its parallelism is the checker count and Go's
+goroutine cap has no counterpart. The collected files and the signatures are the ones any Go order gives. Because
+tsrs visits the changed files in sorted path order, before this change it always missed the global-scope case when an
+earlier changed file's walk reached a later one; Go missed it only when that walk won the race. `new_work_group` in
+`tsrs_core` takes a concurrency like Go's (its sequential stand-in ignores it) and `snapshotfs.rs` passes 0 as Go now
+does. `WorkGroupConcurrency` and the semaphore are not ported: Go's other callers (checker pool, file loader, binding,
+diagnostics, emit, build orchestrator, incremental emit and snapshot) run on tsrs's own threads or sequentially, and
+their change is a rename. Go's `TestWorkGroupConcurrencyLimit` checks real concurrency, which the sequential stand-in
+does not have. The published pin is unchanged.
+
+Go's two new tests are ported as `tsrs_incremental` integration tests (`affectedfileshandler_test.rs`). The handler is
+private, so they run the same builds through the incremental program and read its testing data:
+`update_shape_signature_cached_result` (a.ts and b.ts change, a.ts's walk reaches b.ts first, b.ts declares a global;
+c.ts, which imports nothing, must get a computed signature and fresh diagnostics) fails before the change, and
+`collect_files_affected_by_changed_default_library` passes before and after. All 27 `tsrs_incremental` integration
+tests, warnings-denied Clippy and rustfmt on `tsrs_core`, `tsrs_incremental` and `tsrs_project`, and the source lint
+pass. Against Go's `tsc` built at this commit, two scenarios run as successive `tsc -p` builds (the cached-result
+test's three builds, and six builds of a chain and diamond of modules with declaration emit where two changed files'
+walks overlap and one declares a global) print the same output and write the same build info (apart from `version`)
+in tsrs and Go; with the old cached-result line restored, tsrs's third build of the first scenario differs. The
+published Go compiler at the batch 2 pin wrote the same build info there too: in its race, b.ts's own visit came
+first. No conformance, fourslash or Node API input changes, so the gate should show no pass-list
+change there; upstream changes no tsc/tsbuild scenario baseline, so the scenario pass list should stay as it is (a
+scenario of this global-scope shape could only gain).
+Gate: `g64-cf567eb67`; results in the batch 3 gate table at the end of this file.

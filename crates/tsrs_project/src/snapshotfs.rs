@@ -648,7 +648,7 @@ impl SnapshotFSBuilder {
                     return changes;
                 }
                 let filtered_changed: SyncSet<lsproto::DocumentUri> = SyncSet::default();
-                let wg = new_work_group(false);
+                let wg = new_work_group(0);
                 #[expect(
                     clippy::iter_over_hash_type,
                     reason = "per-entry reload plus a set insert; Go runs these in parallel"

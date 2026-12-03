@@ -1881,21 +1881,6 @@ fn contains_regular_literal_type(
     contains_type(c, types, regular)
 }
 
-/// Whether every type of the sorted, unique `source` is in the sorted, unique `target`. tsrs-only: `contains_type` for each source type binary-searches the target
-/// with `compare_types`; in sorted lists each source type can only be found after the previous one's position, so a
-/// forward scan by identity answers the same with no comparisons. Used when the scan is the cheaper of the two.
-pub(crate) fn is_sorted_subset(source: &[P<Type>], target: &[P<Type>]) -> bool {
-    let mut rest = target;
-    !(source.iter().any(|&t| {
-        match rest.iter().position(|&u| u == t) {
-            Some(k) => rest = &rest[k + 1..],
-            None => return true,
-        }
-
-        false
-    }))
-}
-
 // checker.go:27091
 fn insert_type(c: &mut Checker, types: &mut Vec<P<Type>>, t: P<Type>) -> bool {
     if let (i, false) = tsrs_core::goslices::binary_search_func(types, &t, |&probe, &t| {

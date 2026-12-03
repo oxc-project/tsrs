@@ -538,3 +538,22 @@ needs about 175 s in a debug build and passed on a rerun with a longer limit); a
 integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. Upstream adds and changes no
 fixtures or baselines, so the gate should show no pass-list change in either history. Gate: `c20-615d41593`; results
 in the batch 1 gate table at the end of this file.
+
+### 21. `97aedd3b75` — Speed up union subset checks by scanning sorted constituents
+
+Upstream `97aedd3b75e8e18a3cf2786ffbdb2e6c88aea23f` (#64964) makes `isTypeSubsetOfUnion` faster with no change in
+output: a source union with more constituents than the target is rejected at once; otherwise, since union
+constituents are sorted by `CompareTypes`, each source constituent is looked for only after the previous one's
+position, by identity (`slices.Index`) unless a few source types are looked for in a large target, where a binary
+search with `CompareTypes` is cheaper. tsrs already did exactly this (an earlier tsrs performance change with the same
+size test, cost estimate and comments), but kept the identity scan in a separate tsrs-only helper,
+`checker_13::is_sorted_subset`. `is_type_subset_of_union` (crates/tsrs_checker relater_2.rs) now has the scan inline
+as Go writes it, with Go's comment on that loop, and the helper, which had no other caller, is removed. No behavior
+change and no deviation from Go; notes/perf-iterator-regressions.md found the loop and iterator forms of this search
+measure the same. The published pin is unchanged.
+
+Locally the 829 compiler and conformance cases whose names match union, narrow, control flow, discriminant, type guard,
+subset or enum pass every baseline kind they have in Go history and fast mode; all 88 regressions, the `tsrs_checker`
+integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. Upstream adds and changes no
+fixtures or baselines, so the gate should show no pass-list change in either history. Gate: `c21-97aedd3b7`; results
+in the batch 1 gate table at the end of this file.

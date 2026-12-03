@@ -105,8 +105,8 @@ impl Checker {
             ) || includes.intersects(TypeFlags::Void)
                 && includes.intersects(TypeFlags::Undefined)
             {
-                type_set = self.remove_redundant_literal_types(
-                    &type_set,
+                self.remove_redundant_literal_types(
+                    &mut type_set,
                     includes,
                     union_reduction == UnionReduction::Subtype,
                 );
@@ -116,12 +116,12 @@ impl Checker {
             {
                 // tsrs: relations and inference; never stored in the union front cache (unioncache.rs).
                 self.union_front_cache.impure = self.union_front_cache.impure.wrapping_add(1);
-                type_set = self.remove_string_literals_matched_by_template_literals(&type_set);
+                self.remove_string_literals_matched_by_template_literals(&mut type_set);
             }
             if includes.intersects(TypeFlags::IncludesConstrainedTypeVariable) {
                 // tsrs: reads base constraints; never stored in the union front cache (unioncache.rs).
                 self.union_front_cache.impure = self.union_front_cache.impure.wrapping_add(1);
-                type_set = self.remove_constrained_type_variables(&type_set);
+                self.remove_constrained_type_variables(&mut type_set);
             }
             if union_reduction == UnionReduction::Subtype {
                 match self.remove_subtypes(&type_set, includes.intersects(TypeFlags::Object)) {
@@ -389,11 +389,10 @@ impl Checker {
     // checker.go:26308
     fn remove_redundant_literal_types(
         &mut self,
-        types: &[P<Type>],
+        types: &mut Vec<P<Type>>,
         includes: TypeFlags,
         reduce_void_undefined: bool,
-    ) -> Vec<P<Type>> {
-        let mut types = types.to_vec();
+    ) {
         let mut i = types.len();
         while i > 0 {
             i -= 1;
@@ -414,7 +413,7 @@ impl Checker {
                 || is_fresh_literal_type(t)
                     && contains_regular_literal_type(
                         self,
-                        &types,
+                        types,
                         i,
                         t.as_literal_type().regular_type().unwrap(),
                     );
@@ -422,18 +421,13 @@ impl Checker {
                 types.remove(i);
             }
         }
-        types
     }
 
     // checker.go:26327
-    fn remove_string_literals_matched_by_template_literals(
-        &mut self,
-        types: &[P<Type>],
-    ) -> Vec<P<Type>> {
-        let mut types = types.to_vec();
+    fn remove_string_literals_matched_by_template_literals(&mut self, types: &mut Vec<P<Type>>) {
         let mut templates: Vec<P<Type>> = Vec::new();
         // Keep this measured hot collector as a loop; see notes/perf-iterator-regressions.md.
-        for &t in &types {
+        for &t in types.iter() {
             if self.is_pattern_literal_type(t) {
                 templates.push(t);
             }
@@ -465,7 +459,6 @@ impl Checker {
                 }
             }
         }
-        types
     }
 
     // checker.go:26344
@@ -486,11 +479,10 @@ impl Checker {
     }
 
     // checker.go:26351
-    fn remove_constrained_type_variables(&mut self, types: &[P<Type>]) -> Vec<P<Type>> {
-        let mut types = types.to_vec();
+    fn remove_constrained_type_variables(&mut self, types: &mut Vec<P<Type>>) {
         let mut type_variables: Vec<P<Type>> = Vec::new();
         // First collect a list of the type variables occurring in constraining intersections.
-        for &t in &types {
+        for &t in types.iter() {
             if t.flags().intersects(TypeFlags::Intersection)
                 && t.object_flags_lazy().intersects(ObjectFlags::IsConstrainedTypeVariable)
             {
@@ -505,7 +497,7 @@ impl Checker {
         for &type_variable in &type_variables {
             let mut primitives: Vec<P<Type>> = Vec::new();
             // First collect the primitive types from the constraining intersections.
-            for &t in &types {
+            for &t in types.iter() {
                 if t.flags().intersects(TypeFlags::Intersection)
                     && t.object_flags_lazy().intersects(ObjectFlags::IsConstrainedTypeVariable)
                 {
@@ -536,10 +528,9 @@ impl Checker {
                         }
                     }
                 }
-                insert_type(self, &mut types, type_variable);
+                insert_type(self, types, type_variable);
             }
         }
-        types
     }
 
     // Go returns nil ("too complex") as a distinct result, hence Option.
@@ -604,7 +595,7 @@ impl Checker {
         // are no any and unknown types in the array. Thus, the only possible supertypes for primitive types are empty
         // object types, and if none of those are present we can exclude primitive types from the subtype check.
         let has_empty_object = has_object_types
-            && types.clone().into_iter().any(|t| {
+            && types.iter().any(|&t| {
                 t.flags().intersects(TypeFlags::Object) && !self.is_generic_mapped_type(t) && {
                     self.resolve_structured_type_members(t);
                     self.is_empty_resolved_type(t)
@@ -946,9 +937,7 @@ impl Checker {
             let too_complex_before = self.too_complex_reports;
             let r;
             if includes.intersects(TypeFlags::Union) {
-                let (ts, reduced) = self.intersect_unions_of_primitive_types(type_set);
-                *type_set = ts;
-                if reduced {
+                if self.intersect_unions_of_primitive_types(type_set) {
                     // When the intersection creates a reduced set (which might mean that *all* union types have
                     // disappeared), we restart the operation to get a new set of combined flags. Once we have
                     // reduced we'll never reduce again, so this occurs at most once.
@@ -1224,10 +1213,9 @@ impl Checker {
     // first with a union containing an intersection of those primitive types, then remove the
     // other unions and return true. Otherwise, do nothing and return false.
     // checker.go:26813
-    fn intersect_unions_of_primitive_types(&mut self, types: &[P<Type>]) -> (Vec<P<Type>>, bool) {
-        let mut types = types.to_vec();
+    fn intersect_unions_of_primitive_types(&mut self, types: &mut Vec<P<Type>>) -> bool {
         let Some(index) = types.iter().position(|&t| is_primitive_union(t)) else {
-            return (types, false);
+            return false;
         };
         // Remove all but the first union of primitive types and collect them in
         // the unionTypes array.
@@ -1244,7 +1232,7 @@ impl Checker {
         }
         // Return false if there was only one union of primitive types
         if union_types.len() == 1 {
-            return (types, false);
+            return false;
         }
         // We have more than one union of primitive types, now intersect them. For each
         // type in each union we check if the type is matched in every union and if so
@@ -1259,7 +1247,7 @@ impl Checker {
                 AliasArg::None, /*alias*/
                 None,           /*origin*/
             );
-            return (types, true);
+            return true;
         }
         // tsrs-only: `checked` is a seen-set. Under a total order (`Program::source_files_complete`) only identical types
         // compare equal, so a hash set answers as the binary search does; otherwise it stays Go's sorted list.
@@ -1299,7 +1287,7 @@ impl Checker {
             AliasArg::None, /*alias*/
             None,           /*origin*/
         );
-        (types, true)
+        true
     }
 
     /// tsrs-only: the `result` list of `intersect_unions_of_primitive_types` without a binary search per member into
@@ -1319,7 +1307,10 @@ impl Checker {
             return None;
         }
         let all = u64::MAX >> (64 - count);
-        let mut masks: FxHashMap<P<Type>, u64> = FxHashMap::default();
+        let mut masks: FxHashMap<P<Type>, u64> = FxHashMap::with_capacity_and_hasher(
+            union_types.iter().map(|u| u.types().len()).sum(),
+            rustc_hash::FxBuildHasher,
+        );
         for (i, &u) in union_types.iter().enumerate() {
             for &t in u.types() {
                 if t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Undefined)
@@ -1751,7 +1742,8 @@ impl Checker {
 /// Sorts `types` by `compare_types` when it consists of ascending runs starting at 0 and at each of `run_starts`
 /// (`add_types_to_union`): one type next to a run is inserted by binary search, other runs are merged pairwise, which
 /// takes at most n comparisons per round and ceil(log2 runs) rounds. Requires `compare_types` to be a total order in
-/// which only identical types compare equal; a type in several runs ends up repeated next to itself.
+/// which only identical types compare equal. A type in two merged runs is kept once; one repeated within a run, or
+/// inserted next to itself, stays repeated next to itself.
 fn merge_ascending_runs(c: &mut Checker, types: &mut Vec<P<Type>>, run_starts: &[usize]) {
     let n = types.len();
     if let [mid] = *run_starts
@@ -1782,14 +1774,14 @@ fn merge_ascending_runs(c: &mut Checker, types: &mut Vec<P<Type>>, run_starts: &
                     c,
                     &src[bounds[j]..bounds[j + 1]],
                     &src[bounds[j + 1]..bounds[j + 2]],
-                    false, /*dedup*/
+                    true, /*dedup*/
                     &mut |_, t| dst.push(t),
                 );
-                next.push(bounds[j + 2]);
+                next.push(dst.len());
                 j += 2;
             } else {
                 dst.extend_from_slice(&src[bounds[j]..bounds[j + 1]]);
-                next.push(bounds[j + 1]);
+                next.push(dst.len());
                 j += 1;
             }
         }

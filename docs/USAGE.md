@@ -44,7 +44,7 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | `--build` builders | 4 | The core count up to 8 or a quarter of the cores, whichever is greater, from 4 to 16 |
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
-| Additional checker caches | Union-front, indexed-access and inference-walk caches off | Those three caches on |
+| Additional checker caches | Union-front cache on; indexed-access and inference-walk caches off | All three caches on |
 | Type members | Eager | Lazy resolution and instantiation, including tuples, conditional/inference mappers and property-cache optimizations |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |

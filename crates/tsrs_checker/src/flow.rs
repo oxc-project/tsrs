@@ -3495,7 +3495,7 @@ impl Checker {
         }
         let regular_type =
             self.map_type(t, |c, t| Some(c.get_regular_type_of_literal_type(t))).unwrap();
-        Self::each_type_contained_in(regular_type, &switch_types)
+        Self::each_type_contained_in(regular_type, switch_types)
     }
 
     // flow.go:1978
@@ -3558,7 +3558,7 @@ impl Checker {
     }
 
     // flow.go:2026
-    fn get_switch_clause_types(&mut self, node: P<Node>) -> Vec<P<Type>> {
+    fn get_switch_clause_types(&mut self, node: P<Node>) -> &'static [P<Type>] {
         let links = self.switch_statement_links.get(node);
         if !links.switch_types_computed.get() {
             let clauses = node.as_switch_statement().case_block.as_case_block().clauses.nodes();
@@ -3567,7 +3567,7 @@ impl Checker {
             links.switch_types.set(alloc_vec(types));
             links.switch_types_computed.set(true);
         }
-        links.switch_types.get().to_vec()
+        links.switch_types.get()
     }
 
     // flow.go:2040

@@ -2,7 +2,8 @@
 
 Status (2026-12-02): the #64475 member tables these candidates build on were retired for upstream's member layouts
 (#64915; notes/lazy-members.md). L1 (`TSRS_LAZY_TUPLES`), L9 (`TSRS_LAZY_HAS_PROP`), L10 (`TSRS_LAZY_UNMATCHED`) and
-L11 (`TSRS_LAZY_EMPTY`) went with them, switches and counters included. L5, L6 and B2 remain under the master switch.
+L11 (`TSRS_LAZY_EMPTY`) went with them, switches and counters included. L5 and B2 remain under the master switch;
+L6 runs in every mode since the port of upstream's `3ed3a7d93` (notes/typescript-post-beta-speedups.md).
 The record below is unchanged.
 
 Goal: find more checker work of the #64475 / #64526 kind (do less eager work, produce identical results), prototype

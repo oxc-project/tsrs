@@ -262,7 +262,8 @@ retired, so default and fast mode both run upstream's layouts: the tables, the L
 reference half of the `somePropertyReducesToNever` skip, five switches (`TSRS_LAZY_TUPLES`, `TSRS_LAZY_HAS_PROP`,
 `TSRS_LAZY_UNMATCHED`, `TSRS_LAZY_EMPTY`, `TSRS_LAZY_UNAFFECTED`), 14 `--extendedDiagnostics` rows, the Node API's
 `MembersResolved` patch and the `has_properties_of_structured_type_exported` workaround go; `--fast`, `--lazyMembers`,
-`--noLazyMembers` and `TSRS_LAZY_MEMBERS` keep switching #64526's lazy `keyof` mapped types, L5, L6, B2, the tuple
+`--noLazyMembers` and `TSRS_LAZY_MEMBERS` keep switching #64526's lazy `keyof` mapped types, L5, L6 (since superseded: the
+`3ed3a7d93` port runs it in every mode, notes/typescript-post-beta-speedups.md), B2, the tuple
 literal-index shortcuts (gated by the master switch now) and the lazy conditional simplification branches
 (notes/lazy-members.md has the full list). No test exercised only the retired tables. The published pin is unchanged.
 

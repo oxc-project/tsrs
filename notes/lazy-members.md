@@ -15,9 +15,11 @@ signature and index-info queries, `getSingleSignature`, `isWeakType`, `isStringI
 
 What stays under `--fast`, `--lazyMembers` and `TSRS_LAZY_MEMBERS`: the #64526 lazy `keyof` mapped types
 (`LazyMappedTable` and the unresolved mapped constituent that `some_property_reduces_to_never` looks up by name
-instead of listing; the other constituents now use upstream's layout properties), L5 (`TSRS_LAZY_COND_MAPPER`), L6 (`TSRS_LAZY_PROP_CACHE`), B2
+instead of listing; the other constituents now use upstream's layout properties), L5 (`TSRS_LAZY_COND_MAPPER`), B2
 (`TSRS_LAZY_INFERENCE_MAPPERS`), and the master switch's own tuple literal-index shortcuts and lazy conditional
-simplification branches (the tuple shortcuts were gated by `TSRS_LAZY_TUPLES` and now follow the master switch).
+simplification branches (the tuple shortcuts were gated by `TSRS_LAZY_TUPLES` and now follow the master switch). L6 (union/intersection
+property caches) is no longer switched: upstream adopted it as `3ed3a7d93`, and tsrs runs that port in every mode
+(notes/typescript-post-beta-speedups.md).
 
 What was dropped: L1 (lazy tables for tuples), L9 and L10 (the `getUnmatchedProperties` saving: it walks upstream's
 layout properties now), L11 (empty-object tests from a table), the reference half of the `some_property_reduces_to_never`

@@ -1086,9 +1086,10 @@ impl BuildTask {
 
         // build info version
         if !build_info.is_valid_version() {
+            let (written, current) = build_info.version_mismatch();
             return UpToDateStatus::with(
                 UpToDateStatusType::TsVersionOutputOfDate,
-                StatusData::String(build_info.version.clone()),
+                StatusData::Versions(written.to_string(), current),
             );
         }
 
@@ -1555,10 +1556,13 @@ impl BuildTask {
                     &[&config, &rel(&input_output.output), &rel(&input_output.input)],
                 ));
             }
-            UpToDateStatusType::TsVersionOutputOfDate => self.report_status(diag(
-                &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
-                &[&config, &rel(status.data_string()), &tsrs_core::version()],
-            )),
+            UpToDateStatusType::TsVersionOutputOfDate => {
+                let (written, current) = status.versions();
+                self.report_status(diag(
+                    &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
+                    &[&config, &rel(written), &current],
+                ));
+            }
             UpToDateStatusType::ForceBuild => self.report_status(diag(&diagnostics::PROJECT_0_IS_BEING_FORCIBLY_REBUILT, &[&config])),
             UpToDateStatusType::Solution => {
                 // Does not need to report status

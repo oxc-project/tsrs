@@ -365,6 +365,7 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
     fn read_build_info(&self, config: &ParsedCommandLine) -> Option<tsrs_incremental::BuildInfo> {
         let mut r = self.inner.read_build_info(config)?;
         r.version = tsrs_core::version().to_string();
+        r.tsrs_version = tsrs_incremental::TSRS_VERSION.to_string();
         Some(r)
     }
 }

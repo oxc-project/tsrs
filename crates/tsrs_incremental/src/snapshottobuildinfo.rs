@@ -27,6 +27,7 @@ pub fn snapshot_to_build_info(
         content_mapper_identities(program.content_mapper_project().as_deref())?;
     let mut build_info = BuildInfo {
         version: tsrs_core::version().to_string(),
+        tsrs_version: crate::buildinfo::TSRS_VERSION.to_string(),
         content_mapper_identities,
         tsrs_performance: BuildInfo::performance_mode(program.uses_canonical_diagnostics())
             .to_string(),

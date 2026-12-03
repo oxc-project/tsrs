@@ -83,6 +83,9 @@ pub enum StatusData {
     InputOutputName(InputOutputName),
     InputOutputFileAndTime(InputOutputFileAndTime),
     UpstreamErrors(UpstreamErrors),
+    // tsrs: Go's TsVersionOutputOfDate data is the build info's `version`, reported against the current one. tsrs also
+    // compares its own build, so it keeps the pair `BuildInfo::version_mismatch` picks: (written, current).
+    Versions(String, &'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +162,13 @@ impl UpToDateStatus {
         match &self.data {
             StatusData::UpstreamErrors(d) => d,
             _ => panic!("interface conversion: not *upstreamErrors"),
+        }
+    }
+
+    pub(crate) fn versions(&self) -> (&str, &'static str) {
+        match &self.data {
+            StatusData::Versions(written, current) => (written, current),
+            _ => panic!("interface conversion: not versions"),
         }
     }
 

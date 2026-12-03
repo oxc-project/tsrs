@@ -152,7 +152,13 @@ variants in `incremental.NewProgram` like Go's `createProgram` (with `testBuildI
 order with Go's `omitzero` rules (nil vs empty kept where Go distinguishes them, e.g. `fileInfos: []`) and the
 tuple encodings of the custom `MarshalJSON`s; unmarshaling follows the `UnmarshalJSON` fallbacks.
 
-The default CLI format follows Go. Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
+The default CLI format follows Go, plus `tsrsVersion`, the tsrs build that wrote the file: its release, the
+TypeScript commit it ports and the tsrs commit (`crates/tsrs_incremental/build.rs`), as in
+`7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.e892b722499b`. A different or missing `tsrsVersion` is handled like a different
+`version`: the reader starts without the old state, and `--build --verbose` reports the two builds as the output's and
+the current version. Uncommitted edits keep their commit's `tsrsVersion`.
+
+Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
 lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares
 none before or after keeps the other files' cached merged-interface diagnostics. The reader rejects caches with

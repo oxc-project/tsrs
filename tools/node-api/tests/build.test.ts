@@ -22,7 +22,8 @@ function summary(r: any) {
 function buildinfoShape(text: string | undefined) {
     if (typeof text !== "string") return { present: false };
     const json = JSON.parse(text);
-    return { present: true, keys: Object.keys(json).sort(), root: json.root, fileNames: json.fileNames };
+    // tsrs also records its build in `tsrsVersion` (docs/EMIT.md), which tsgo does not write.
+    return { present: true, keys: Object.keys(json).filter(key => key !== "tsrsVersion").sort(), root: json.root, fileNames: json.fileNames };
 }
 
 describe("parity: project references and buildinfo", () => {

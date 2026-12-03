@@ -2743,18 +2743,37 @@ impl Checker {
     }
 
     // checker.go:16816
+    #[inline]
     pub fn get_type_of_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
         let check_flags = symbol.check_flags();
-        // The cached type of an instantiated symbol or a variable / parameter / property (the two branches below that
-        // return `resolved_type` when it is set), read here so that this hit returns without a frame.
-        let value_symbol = !check_flags.intersects(CheckFlags::DeferredType)
-            && (check_flags.intersects(CheckFlags::Instantiated)
-                || !check_flags.intersects(CheckFlags::Mapped | CheckFlags::ReverseMapped)
-                    && !symbol.flags().intersects(SymbolFlags::Accessor)
-                    && symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property));
-        if value_symbol && let Some(t) = self.resolved_type_of_value_symbol(symbol) {
+        // Every branch of the worker but the last returns `value_symbol_links.resolved_type` when it is set: read it
+        // here, inlined, so that this hit returns without a call.
+        let cached_kind = check_flags.intersects(
+            CheckFlags::DeferredType
+                | CheckFlags::Instantiated
+                | CheckFlags::Mapped
+                | CheckFlags::ReverseMapped,
+        ) || symbol.flags().intersects(
+            SymbolFlags::Accessor
+                | SymbolFlags::Variable
+                | SymbolFlags::Property
+                | SymbolFlags::Function
+                | SymbolFlags::Method
+                | SymbolFlags::Class
+                | SymbolFlags::Enum
+                | SymbolFlags::ValueModule
+                | SymbolFlags::EnumMember
+                | SymbolFlags::Alias,
+        );
+        if cached_kind && let Some(t) = self.resolved_type_of_value_symbol(symbol) {
             return t;
         }
+        self.get_type_of_symbol_worker(symbol)
+    }
+
+    #[inline(never)]
+    fn get_type_of_symbol_worker(&mut self, symbol: P<Symbol>) -> P<Type> {
+        let check_flags = symbol.check_flags();
         if check_flags.intersects(CheckFlags::DeferredType) {
             return self.get_type_of_symbol_with_deferred_type(symbol);
         }
@@ -2798,9 +2817,8 @@ impl Checker {
         self.remove_missing_type(t, symbol.flags().intersects(SymbolFlags::Optional))
     }
 
-    /// The cached answer of `get_type_of_instantiated_symbol` / `get_type_of_variable_or_parameter_or_property`, read
-    /// without creating links or assigning an id, so that `get_type_of_symbol` returns it without a frame (the
-    /// functions that compute it are out of line).
+    /// The cached answer of `get_type_of_symbol`'s per-kind functions, read without creating links or assigning an id,
+    /// so that `get_type_of_symbol` returns it without a frame (the functions that compute it are out of line).
     #[inline]
     fn resolved_type_of_value_symbol(&self, symbol: P<Symbol>) -> Option<P<Type>> {
         self.value_symbol_links.try_get_if_id_assigned(symbol)?.resolved_type.get()

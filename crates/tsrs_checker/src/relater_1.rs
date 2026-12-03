@@ -2320,31 +2320,36 @@ impl Checker {
             let prop = self.get_union_or_intersection_property(
                 t, name, false, /*skipObjectFunctionPropertyAugment*/
             );
-            if let Some(prop) =
-                prop.filter(|p| p.check_flags().intersects(CheckFlags::SyntheticProperty))
-            {
-                if tsrs_core::sharedgraph::frozen(prop.get())
-                    && !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed)
-                {
-                    // Shared graph: a frozen symbol's flags cannot be cached into; compute, don't cache.
-                    return prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
-                        let prop_type = self.get_type_of_symbol(prop);
-                        !self.is_generic_type(prop_type)
-                    };
-                }
-                if !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed) {
-                    prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminantComputed);
-                    if prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
-                        let prop_type = self.get_type_of_symbol(prop);
-                        !self.is_generic_type(prop_type)
-                    } {
-                        prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminant);
-                    }
-                }
-                return prop.check_flags().intersects(CheckFlags::IsDiscriminant);
-            }
+            return prop.is_some_and(|prop| self.is_discriminant_union_property(prop));
         }
         false
+    }
+
+    /// `is_discriminant_property(Some(union), name)` given what `get_union_or_intersection_property(union, name,
+    /// false)` returns for it (a member of the union's own `get_properties_of_type`).
+    pub(crate) fn is_discriminant_union_property(&mut self, prop: P<Symbol>) -> bool {
+        if !prop.check_flags().intersects(CheckFlags::SyntheticProperty) {
+            return false;
+        }
+        if tsrs_core::sharedgraph::frozen(prop.get())
+            && !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed)
+        {
+            // Shared graph: a frozen symbol's flags cannot be cached into; compute, don't cache.
+            return prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
+                let prop_type = self.get_type_of_symbol(prop);
+                !self.is_generic_type(prop_type)
+            };
+        }
+        if !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed) {
+            prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminantComputed);
+            if prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
+                let prop_type = self.get_type_of_symbol(prop);
+                !self.is_generic_type(prop_type)
+            } {
+                prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminant);
+            }
+        }
+        prop.check_flags().intersects(CheckFlags::IsDiscriminant)
     }
 
     // relater.go:1096

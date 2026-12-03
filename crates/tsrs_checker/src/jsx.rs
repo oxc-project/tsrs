@@ -391,26 +391,28 @@ impl Checker {
             if keep { Some(p) } else { None }
         }));
         let mut discriminant_members: Vec<P<Symbol>> = Vec::new();
-        discriminant_members.extend(
-            self.get_properties_of_type(contextual_type).iter().copied().filter(|&s| 'keep: {
-                if !s.flags().intersects(SymbolFlags::Optional) || node.symbol().is_none() {
-                    break 'keep false;
+        let properties = self.get_properties_of_type(contextual_type);
+        // The union's own properties are what looking their names up in it returns.
+        let own_properties = contextual_type.flags().intersects(TypeFlags::Union)
+            && self.get_reduced_apparent_type(contextual_type) == contextual_type;
+        discriminant_members.extend(properties.iter().copied().filter(|&s| 'keep: {
+            if !s.flags().intersects(SymbolFlags::Optional) || node.symbol().is_none() {
+                break 'keep false;
+            }
+            let element = node.parent().unwrap().parent().unwrap();
+            if s.name() == jsx_children_property_name
+                && ast::is_jsx_element(element)
+                && !ast::get_semantic_jsx_children(element.children().nodes()).is_empty()
+            {
+                break 'keep false;
+            }
+            node.symbol().unwrap().members().and_then(|members| members.lookup(s.name())).is_none()
+                && if own_properties {
+                    self.is_discriminant_union_property(s)
+                } else {
+                    self.is_discriminant_property(Some(contextual_type), s.name())
                 }
-                let element = node.parent().unwrap().parent().unwrap();
-                if s.name() == jsx_children_property_name
-                    && ast::is_jsx_element(element)
-                    && !ast::get_semantic_jsx_children(element.children().nodes()).is_empty()
-                {
-                    break 'keep false;
-                }
-                node.symbol()
-                    .unwrap()
-                    .members()
-                    .and_then(|members| members.lookup(s.name()))
-                    .is_none()
-                    && self.is_discriminant_property(Some(contextual_type), s.name())
-            }),
-        );
+        }));
         let mut discriminator = ObjectLiteralDiscriminator {
             props: discriminant_properties,
             members: discriminant_members,

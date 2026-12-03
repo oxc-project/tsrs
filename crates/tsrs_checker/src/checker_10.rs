@@ -2810,8 +2810,25 @@ impl Checker {
             self.lazy_member_stats.mapped_member_lookups += 1;
             return Some(existing);
         }
-        // Recursive lookups see no member, as they would while resolveMappedTypeMembers runs.
+        // Recursive lookups see no member, as they would while resolveMappedTypeMembers runs, which counts as a member
+        // resolution here too.
         lazy.members.borrow_mut().insert(name.to_string(), None);
+        self.members_resolving += 1;
+        let member = self.create_lazy_mapped_type_member(t, lazy, name);
+        self.members_resolving -= 1;
+        member
+    }
+
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn create_lazy_mapped_type_member(
+        &mut self,
+        t: P<Type>,
+        lazy: &std::rc::Rc<LazyMappedTable>,
+        name: &str,
+    ) -> Option<Option<P<Symbol>>> {
         let modifiers_prop = self.get_member_of_structured_type(lazy.modifiers_type, name);
         if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
             return Some(self.get_member(t, name));
@@ -2858,6 +2875,7 @@ impl Checker {
                 return &[];
             }
             lazy.resolving.set(true);
+            self.members_resolving += 1;
             // Resolving the template can reach this type again (through an alias that refers back to it).
             // resolveMappedTypeMembers does it after setting empty members, so it is done here under the guard,
             // not when the table is created, where each recursive lookup would start over.
@@ -2882,6 +2900,7 @@ impl Checker {
                 },
             );
             lazy.resolving.set(false);
+            self.members_resolving -= 1;
             if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
                 return t.as_structured_type().index_infos();
             }

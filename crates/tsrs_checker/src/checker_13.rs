@@ -2522,8 +2522,13 @@ impl Checker {
     /// with the same object type, index type and flags. The store rule is the union front cache's
     /// (unioncache.rs): a call is stored only if it created no type but the one it returns, instantiated nothing,
     /// took no impure union reduction, added no diagnostic and did not return `errorType`; such a call reads only
-    /// caches that grow, so a later identical call returns the same answer. `TSRS_IA_MEMO=0` turns it off, `=shadow`
-    /// computes every hit again and panics on a different answer.
+    /// caches that grow and resolved members, so a later identical call returns the same answer. Members are final
+    /// only outside a member resolution: a resolver installs an empty member table before the real one, and a lazy
+    /// mapped-type lookup shows no member while it creates one, so the memo is neither read nor written while one is
+    /// in progress (`members_resolving`). The members of a class or interface are also reset in two places
+    /// (`get_base_types` and, under `--fast`, `canonicalize_base_type_cycles`), and TypeScript then reads them again:
+    /// both empty the memo (`forget_indexed_access_memo`), and a call during which that happened is not stored.
+    /// `TSRS_IA_MEMO=0` turns it off, `=shadow` computes every hit again and panics on a different answer.
     fn get_indexed_access_type_by_union_memoized(
         &mut self,
         object_type: P<Type>,
@@ -2531,7 +2536,7 @@ impl Checker {
         access_flags: AccessFlags,
     ) -> Option<P<Type>> {
         let mode = crate::unioncache::indexed_access_memo_mode();
-        if mode == crate::unioncache::UnionCacheMode::Off {
+        if mode == crate::unioncache::UnionCacheMode::Off || self.members_resolving != 0 {
             return self.get_indexed_access_type_or_undefined_inner(
                 object_type,
                 index_type,
@@ -2567,6 +2572,7 @@ impl Checker {
         let impure = self.union_front_cache.impure;
         let diagnostic_count = self.diagnostics.count() + self.suggestion_diagnostics.count();
         let too_complex_reports = self.too_complex_reports;
+        let resets = self.indexed_access_memo_resets;
         let result = self.get_indexed_access_type_or_undefined_inner(
             object_type,
             index_type,
@@ -2583,10 +2589,24 @@ impl Checker {
         let reported = diagnostic_count
             != self.diagnostics.count() + self.suggestion_diagnostics.count()
             || too_complex_reports != self.too_complex_reports;
-        if !(created || instantiated || impure || reported || result == Some(self.error_type)) {
+        let reset = resets != self.indexed_access_memo_resets;
+        if !(created
+            || instantiated
+            || impure
+            || reported
+            || reset
+            || result == Some(self.error_type))
+        {
             self.indexed_access_union_memo.insert(key, result);
         }
         result
+    }
+
+    /// Empties `indexed_access_union_memo` when members it may have read are reset, so that the accesses are
+    /// resolved again from the new members, as TypeScript resolves every such access.
+    pub(crate) fn forget_indexed_access_memo(&mut self) {
+        self.indexed_access_union_memo.clear();
+        self.indexed_access_memo_resets = self.indexed_access_memo_resets.wrapping_add(1);
     }
 
     /// A literal index into a tuple of required elements is that element's type argument, and `"length"` is the

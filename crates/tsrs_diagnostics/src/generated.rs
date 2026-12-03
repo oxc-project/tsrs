@@ -16127,7 +16127,7 @@ pub static CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A: Message = Message 
     reports_deprecated: false,
 };
 
-pub static CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER: Message = Message { code: 18066, category: Category::Error, key: Key("Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper_18066"), text: "Content mapper file extension '{0}' is a built-in extension and cannot be registered by a content mapper.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+pub static CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION: Message = Message { code: 18066, category: Category::Error, key: Key("Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension_18066"), text: "Content mapper file extension '{0}' cannot be registered because it ends in a built-in extension.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 pub static CONTENT_MAPPER_FILE_EXTENSION_0_IS_REGISTERED_BY_MORE_THAN_ONE_CONTENT_MAPPER: Message =
     Message {
@@ -21178,7 +21178,7 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &DUPLICATE_NAMED_CAPTURING_GROUPS_ARE_ONLY_AVAILABLE_WHEN_TARGETING_0_OR_LATER,
     &PRIVATE_IDENTIFIERS_CANNOT_BE_USED_IN_DESTRUCTURING_PATTERNS,
     &CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A,
-    &CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER,
+    &CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION,
     &CONTENT_MAPPER_FILE_EXTENSION_0_IS_REGISTERED_BY_MORE_THAN_ONE_CONTENT_MAPPER,
     &CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED,
     &THE_CONTENT_MAPPER_0_FAILED_TO_TRANSFORM_THIS_FILE,

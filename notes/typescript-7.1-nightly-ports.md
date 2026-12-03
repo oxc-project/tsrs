@@ -779,3 +779,28 @@ regressions, `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_c
 other upstream baseline changes, so the gate should show each history's error, `.types`, `.symbols` and `.js` lists
 gain exactly `compiler/classDeclarationInStatementPosition` and lose nothing. Gate: `c29-e5ae01b9e`; results in the
 batch 1 gate table at the end of this file.
+
+### 30. `2567eb9173` — Clarify the error when a content mapper extension ends in a built-in extension
+
+Upstream `2567eb91732a262b9321abb2985f481df32a0c03` (#64921) rewords TS18066, reported when a `contentMappers` entry
+registers an extension that is or ends in a built-in one (`.ts`, `.component.ts`, `.TS`), from "Content mapper file
+extension '{0}' is a built-in extension and cannot be registered by a content mapper." to "Content mapper file extension
+'{0}' cannot be registered because it ends in a built-in extension."; the code, category and when it is reported are
+unchanged. Because the message key changes, the old translations no longer apply: upstream leaves the 13 locale
+handbacks as they are and regenerates their runtime `.json.gz` archives without the stale entry. tsrs regenerates
+`crates/tsrs_diagnostics/src/generated.rs` with `tools/gen-check.sh --write` (the constant becomes
+`CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION`), renames its use in
+tsconfigparsing.rs `parse_json_config_file_content_worker` and in the three ported Go test cases of
+`tsconfigparsing_test.rs` (`test_content_mappers_validation` and both host case-sensitivity cases), and copies the 13
+archives byte for byte from upstream (`git hash-object` matches each upstream blob; the handbacks already did).
+`tools/gen-diagnostics/README.md` and the `--locale` row of `docs/COMPATIBILITY.md` now name this commit as the
+archives' source. Go's fourth renamed site, `TestContentMapperCompoundExtensionValidation`, has no Rust counterpart
+(`test_content_mapper_output_extension_validation` covers `.component.ts` by code). No deviation from Go. The published
+pin is unchanged.
+
+Locally, `tools/gen-check.sh --write` changes only `generated.rs` once the archives are copied (before that its locale
+check fails on the stale archives, as it should), and it validates the 13 locale pairs against 2,230 Rust diagnostics; the
+`tsrs_tsoptions` content mapper integration tests (18), the `tsrs_diagnostics` tests, warnings-denied Clippy on both
+crates and the source lint pass. No upstream fixture or baseline contains TS18066, so the gate should show identical
+pass lists in both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate:
+`c30-2567eb917`; results in the batch 1 gate table at the end of this file.

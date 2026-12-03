@@ -1,8 +1,11 @@
 # Diagnostic localization data
 
 `crates/tsrs_diagnostics/loc/` contains 13 TypeScript locale handbacks and
-matching runtime gzip archives, copied byte for byte from upstream
-`46b80be4dc34f10d0c8c086edaaa4f1efb86a241` (microsoft/TypeScript#64826).
+matching runtime gzip archives, copied byte for byte from upstream: the
+handbacks from `46b80be4dc34f10d0c8c086edaaa4f1efb86a241`
+(microsoft/TypeScript#64826), the archives from
+`2567eb91732a262b9321abb2985f481df32a0c03` (microsoft/TypeScript#64921), which
+regenerated them when the English key of TS18066 changed.
 The English diagnostic catalog still comes from `gen.py`.
 
 `import_localization.py` mirrors the upstream OneLoc handback importer. Run it

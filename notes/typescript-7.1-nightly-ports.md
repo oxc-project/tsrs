@@ -2909,3 +2909,31 @@ lint pass, and the fixtures matching `scanner` (43), `Identifier` (125), `identi
 failure in any baseline kind (skips are fixtures without that baseline). Upstream adds and changes no fixtures or
 baselines, so the gate should show no pass-list change in either history, and no change in the tsc/tsbuild/watch
 scenarios. Gate: `g83-565a5ec6b`; results in the batch 3 gate table at the end of this file.
+
+### 84. `61e5bd8c46` — Don't mutate ParsedCommandLine errors when computing CommonSourceDirectory
+
+Upstream `61e5bd8c468b1fef04e63079478b52a09cd2e29f` (#64193) stops a tsconfig's parsed command line from gaining
+"File '{0}' is not under 'rootDir' '{1}'" errors when something asks for its common source directory (a referencing
+project mapping its sources to output `.d.ts` files, or the checker resolving a `rewriteRelativeImportExtensions` import
+into a referenced project). Go's `ParsedCommandLine.CommonSourceDirectory` used to pass `checkSourceFilesBelongToPath`,
+which appended those errors to `Errors` from inside its `sync.Once`, so the config's reported diagnostics depended on
+whether and when another caller had asked; it now passes nil and the method is deleted. The program's own rootDir check
+(`Program.checkSourceFilesBelongToPath`, a file-include processing diagnostic) is unchanged, so a program still reports
+files outside its rootDir.
+
+tsrs had carried the old behavior over instead of avoiding it: Rust ownership kept `errors` itself untouched, but
+`ParsedCommandLine` held the errors in a `common_source_directory_errors` mutex beside it and
+`get_config_file_parsing_diagnostics` appended them after `errors`, which is what Go's mutation made observable.
+parsedcommandline.rs now follows Go: `common_source_directory` passes `None` as the check, and the
+`check_source_files_belong_to_path` method, the side field (with its arena-owner scope) and the extra appends in
+`get_config_file_parsing_diagnostics` are gone. The tsrs_tsoptions integration test that checked which arena that error
+was allocated in is replaced by `parsedcommandline_test.rs`, a port of Go's new "CommonSourceDirectory does not mutate
+errors" subtest; besides Go's `Errors` length check it also checks `get_config_file_parsing_diagnostics`, which is
+where the old tsrs behavior showed (that check fails on the previous commit, 1 diagnostic against 0). No deviation from
+Go. The published pin is unchanged.
+
+Validation: the tsrs_tsoptions integration tests (68 pass), warnings-denied Clippy on `tsrs_tsoptions`, rustfmt and the
+source lint pass, and the 35 fixture variants matching rootDir, commonSourceDir, outDir, project references and
+`rewriteRelativeImport` pass errors, types, symbols and JS in the Go history. Upstream adds and changes no fixtures or
+baselines, so the gate should show no pass-list change in either history and no change in the tsc/tsbuild/watch
+scenarios. Gate: `g84-61e5bd8c4`; results in the batch 3 gate table at the end of this file.

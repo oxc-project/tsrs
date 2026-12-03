@@ -3,7 +3,7 @@ mod compileroptions_test;
 mod contentmappers_test;
 mod decls_test;
 mod gojson_test;
-mod parsedcommandline_common_source_directory_region_test;
+mod parsedcommandline_test;
 mod parsedoptions_test;
 mod parsinghelpers_test;
 mod showconfig_test;

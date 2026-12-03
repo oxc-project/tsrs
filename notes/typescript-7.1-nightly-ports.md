@@ -2239,7 +2239,8 @@ Release builds of `main` (`847a219f`) and the rebased pin commit on one AWS m8g.
 `--fast`. #1236 moved the counters, so `main`'s gap to its nightly is the new baseline: tsrs reports 0.06-10.8% fewer
 Types single-threaded and 0.06-8.9% fewer with four checkers, Instantiations within 0.08% of Go's, and the same
 Symbols as Go except on lobehub (2 fewer single-threaded, 6 fewer with four checkers). The pin commit's gaps to its
-nightly equal `main`'s on every project in both modes: no Types or Instantiations gap moved by 0.005 points, and the
+nightly equal `main`'s on every project in default mode with one and four checkers:
+no Types or Instantiations gap moved by 0.005 points, and the
 Symbols differences are the same. Against the batch 2 catalog check above, #1236 narrowed each project's Types gap by
 0.4 to 6.2 points and its Instantiations gap to at most 0.08%, and the Symbols differences on mikro-orm, mui-docs,
 nuxt and sentry are gone.

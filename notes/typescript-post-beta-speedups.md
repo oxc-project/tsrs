@@ -59,7 +59,7 @@ check in `resolveBaseTypesOfInterface` walks all of them for every interface. Th
 same set (`collections::Set`, which allocates on the first insert, so single inheritance allocates nothing).
 
 Upstream's test, `sharedInterfaceBaseTypes.ts`, has 40 levels through interfaces and through intersections, then
-three real cycles. The pinned Go compiler does not finish it, so `testdata/regressions/shared-interface-base-types`
+three real cycles. The October 30 Go compiler does not finish it, so `testdata/regressions/shared-interface-base-types`
 is the same file with both chains cut to 22 levels, and its `expected.txt` is the pinned compiler's output for that
 file. The 22-level file does not catch the slowdown (the old code checks it in about a second), so the full 40-level
 file is `testdata/slow-checks/shared-interface-base-types`, checked by the `tsrs_cli` integration test

@@ -45,7 +45,7 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
 | Additional checker caches | Union-front, indexed-access and inference-walk caches off; key-property search and contextual-type lookups instantiate as tsgo does | Those three caches on; skips the instantiations of subtype reduction's key-property search and of a repeated contextual-type lookup, which can leave a statement under the TS2589 limit where tsgo reports it |
-| Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers, property caches and tuple literal indexes |
+| Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |
 
@@ -116,7 +116,7 @@ Alongside the supported `tsc` flags, tsrs offers these controls:
 - `--checkerAssignment go` selects the default tsgo file assignment and checker history; `locality` opts into static
   locality assignment and canonical history. Explicit assignments disable work stealing.
 - `--lazyMembers` opts into the fast preset's lazy-member shortcuts alone (lazy `keyof` mapped-type members and the
-  conditional-mapper, inference-mapper, property-cache and tuple literal-index shortcuts); `--noLazyMembers` disables
+  conditional-mapper, inference-mapper and tuple literal-index shortcuts); `--noLazyMembers` disables
   them even in fast mode. `TSRS_LAZY_MEMBERS=1` / `0` provides the environment equivalent; the explicit CLI flags win.
   Class, interface and tuple members use the reference's lazy member layouts with either setting.
 - `TSRS_LAZY_DTS=1` enables lazy declaration parsing in eligible modes; `TSRS_LAZY_DTS=0` disables it even in fast

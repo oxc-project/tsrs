@@ -82,9 +82,15 @@ fn write_clean_cache(dir: &Path, tsrs_version: Option<&str>) {
         .unwrap();
 }
 
-// The commit of the tsrs checkout these tests run in, or `None` outside one: no Git, or a repository whose HEAD does not
-// hold the crates.
+// The commit of the tsrs checkout these tests run in, or `None` outside one: no Git, a repository whose HEAD does not
+// hold the crates, or packaged crates, whose `.cargo_vcs_info.json` names the commit even inside another repository.
 fn checkout_head() -> Option<String> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if manifest.join(".cargo_vcs_info.json").exists()
+        || manifest.join("../tsrs_incremental/.cargo_vcs_info.json").exists()
+    {
+        return None;
+    }
     let git = |args: &[&str]| {
         let out = Command::new("git")
             .args(args)

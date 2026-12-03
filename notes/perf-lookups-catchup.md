@@ -44,6 +44,8 @@ look up a name whose answer is already known:
    union again (`is_discriminant_union_property`).
 3. `get_base_types` bumps `members_reset_epoch` and drops the augment filter only when it cleared resolved members.
 4. The unmatched-property walk skips the target re-lookup when the target reduces to a union or intersection.
+   The unmatched-property change stacked on this one (notes/perf-regress-catchup.md) replaces that skip with an
+   exact check on the union's own property list, and extends it to object targets.
 
 ## Measured and dropped
 

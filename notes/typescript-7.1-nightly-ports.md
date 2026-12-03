@@ -2508,3 +2508,30 @@ Clippy and rustfmt on `tsrs_api_codec`, the source lint and a rerun of the codec
 changes, so the gate should show no pass-list change in either history or in the tsc/tsbuild/watch scenarios, and
 with `--node-api` unchanged Node API results.
 Gate: `g69-adbf95d2b`; results in the batch 3 gate table at the end of this file.
+
+### 70. `9286e17337` — Fix inline JSDoc links in optional type positions
+
+Upstream `9286e1733771ca1496d0c4bf8a77aa50501f1ae6` (#64732) stops the JSDoc parser from reading an inline link
+such as `{@link C}`, `{@linkcode C}` or `{@linkplain C}` as a type annotation when it sits where a tag's optional
+type goes, so `@throws {@link C}` and `@returns {@link C}` keep the link in the tag's description (hover shows it and
+go-to-definition on `C` works) instead of producing a broken type expression. Go moves the "not a link" lookahead
+that `parseParameterOrPropertyTag` already did for the name-first `@param value {@link C}` form into
+`tryParseTypeExpression`, so every caller (`@param`/`@property` in both positions, `@returns`, `@throws`,
+`@typedef`) gets it.
+
+tsrs follows the same move in `crates/tsrs_parser/src/jsdoc.rs`: `try_parse_type_expression` now parses a type
+expression only when `look_ahead(|p| p.parse_jsdoc_link_prefix().is_none())`, and `parse_parameter_or_property_tag`
+drops its own copy of that check. No deviation from Go. No AST shape, generated code or SDK change. The published
+pin is unchanged.
+
+Go's two new parser tests are ported to `crates/tsrs_parser/tests/integration/parser_test.rs`
+(`test_jsdoc_inline_links_in_optional_type_positions`: for `@throws`, `@returns` and `@param value` with each link
+kind, no type expression and one link of the right kind in the comment; `test_jsdoc_types_in_optional_type_positions`:
+`{C}` in the same positions is still a type). The link test fails on the parser before this change and passes after;
+all 12 `tsrs_parser` integration tests, warnings-denied Clippy and rustfmt on `tsrs_parser` pass. Run locally at this
+upstream commit: Go's new fourslash test `TestJsdocInlineLinksInTypePosition` (hover and go-to-definition baselines)
+passes, as do the 118 non-skipped Go fourslash tests that use `{@link`, `@throws` or typed `@param`/`@returns` tags;
+the 287 conformance fixtures matching jsdoc/link/throws/returnTag/paramTag pass every compared baseline with no
+failures. No upstream compiler fixtures change, so the gate should show no conformance or tsc/tsbuild/watch pass-list
+change in either history, and with `--fourslash` one gained test, `TestJsdocInlineLinksInTypePosition`.
+Gate: `g70-9286e1733`; results in the batch 3 gate table at the end of this file.

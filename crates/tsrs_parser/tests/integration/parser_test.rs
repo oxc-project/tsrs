@@ -164,6 +164,71 @@ fn test_parse_escaped_dynamic_import_phase() {
     }
 }
 
+// parser_test.go: TestJSDocInlineLinksInOptionalTypePositions
+#[test]
+fn test_jsdoc_inline_links_in_optional_type_positions() {
+    for tag in ["throws", "returns", "param value"] {
+        for (name, kind) in [
+            ("link", Kind::JSDocLink),
+            ("linkcode", Kind::JSDocLinkCode),
+            ("linkplain", Kind::JSDocLinkPlain),
+        ] {
+            let file = parse_source_file(
+                SourceFileParseOptions {
+                    file_name: "/index.ts".to_string(),
+                    path: tspath::Path::from("/index.ts"),
+                    ..Default::default()
+                },
+                &format!("/** @{tag} {{@{name} C}} */\nfunction f(value) {{}}"),
+                ScriptKind::TS,
+            );
+            let jsdocs = file.statements().nodes()[0].jsdoc(Some(file.get()));
+            assert_eq!(jsdocs.len(), 1, "{tag}/{name}");
+            let tags = jsdocs[0].as_jsdoc().tags().unwrap().nodes();
+            assert_eq!(tags.len(), 1, "{tag}/{name}");
+            assert!(tags[0].type_expression().is_none(), "{tag}/{name}");
+            let comments = tags[0].comment_list();
+            assert!(comments.is_some(), "{tag}/{name}");
+            let links: Vec<_> = comments
+                .unwrap()
+                .nodes()
+                .iter()
+                .copied()
+                .filter(|&node| tsrs_ast::is_jsdoc_link_like(node))
+                .collect();
+            assert_eq!(links.len(), 1, "{tag}/{name}");
+            assert_eq!(links[0].kind(), kind, "{tag}/{name}");
+        }
+    }
+}
+
+// parser_test.go: TestJSDocTypesInOptionalTypePositions
+#[test]
+fn test_jsdoc_types_in_optional_type_positions() {
+    for tag in ["throws", "returns", "param value"] {
+        let file = parse_source_file(
+            SourceFileParseOptions {
+                file_name: "/index.ts".to_string(),
+                path: tspath::Path::from("/index.ts"),
+                ..Default::default()
+            },
+            &format!("/** @{tag} {{C}} description */\nfunction f(value) {{}}"),
+            ScriptKind::TS,
+        );
+        let jsdocs = file.statements().nodes()[0].jsdoc(Some(file.get()));
+        assert_eq!(jsdocs.len(), 1, "{tag}");
+        let tags = jsdocs[0].as_jsdoc().tags().unwrap().nodes();
+        assert_eq!(tags.len(), 1, "{tag}");
+        let type_expression = tags[0].type_expression();
+        assert!(type_expression.is_some(), "{tag}");
+        assert_eq!(
+            tsrs_scanner::get_text_of_node(type_expression.unwrap().type_node().unwrap()),
+            "C",
+            "{tag}"
+        );
+    }
+}
+
 // parser_test.go: TestCommonJSModuleIndicator
 #[test]
 fn test_common_js_module_indicator() {

@@ -3089,6 +3089,10 @@ pub struct InlineValueParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     text_document: TextDocumentIdentifier,
 
@@ -3111,8 +3115,9 @@ impl Json for InlineValueParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.field("context", &self.context);
@@ -3129,6 +3134,9 @@ impl Json for InlineValueParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3212,6 +3220,10 @@ pub struct InlayHintParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -3230,8 +3242,9 @@ impl Json for InlayHintParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(3);
+        let mut w = ObjectWriter::new(4);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.finish()
@@ -3247,6 +3260,9 @@ impl Json for InlayHintParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3775,6 +3791,10 @@ pub struct InlineCompletionParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // Additional information about the context in which inline completions were
     // requested.
     context: InlineCompletionContext,
@@ -3797,10 +3817,11 @@ impl Json for InlineCompletionParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.field("textDocument", &self.text_document);
         w.field("position", &self.position);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("context", &self.context);
         w.finish()
     }
@@ -3823,6 +3844,9 @@ impl Json for InlineCompletionParams {
                 }
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "context" => {
                     seen |= 1 << 2;

@@ -3652,3 +3652,45 @@ integration tests and warnings-denied Clippy on `tsrs_parser` pass. The gate sho
 `conformance/scannerUnicodeEscapeInKeyword2` staying in both histories' suite, `.types`, `.symbols` and `.js` pass lists
 (it passed against the old baselines) and no other change. Gate: `g103-f2dc8795e`; results in the batch 4 gate table at
 the end of this file.
+
+### 104. `a3a2070464` — Update dependencies
+
+Upstream `a3a20704642a0021a74bc56d266ef05be0604813` (#65131) bumps upstream's npm and Go dependencies. Three parts
+reach tsrs. (1) The SDK's vendored vscode-jsonrpc goes from 9.0.2 to 10.0.0: a dispatched request that rejects now
+frees its parallelism slot, the response trace names a failed request's error, the pipe and socket transports gain
+`close()`, the runtime layer gains `crypto.randomUUID` (which `src/api/async/jsonrpc.ts` now installs), and a failed
+request write no longer rethrows after rejecting the request; `src/vscode/protocol.generated.ts` gains
+`InlayHintParams.partialResultToken`. (2) vscode-languageclient 10.1.1 → 11.0.0 brings a meta model in which
+`InlineValueParams`, `InlayHintParams` and `InlineCompletionParams` also extend `PartialResultParams`, so Go's
+`lsp_generated.go` gives each an optional `partialResultToken` (Go's server never reads it). (3)
+`@unicode/unicode-15.1.0` 1.6.17 → 2.1.0 renames the modules `generate-unicode-data.mts` imports to `.mjs`; upstream's
+generated tables do not change. The rest (dprint and its config, chokidar, the VS Code extension's client and vsce,
+Node and npm versions, a pipeline step, `tsc/go.mod` and `tools/go.mod`) has no tsrs counterpart. Of the Go modules
+tsc imports, x/text 0.42 → 0.43 changes only `unicode/bidi` and `secure/bidirule`, which tsc does not use (its
+`language` and `unicode/norm` packages are byte-identical); klauspost/compress serves only the diagnostic generator's
+gzip; x/sys, x/term, x/sync and go-winio are OS plumbing; the Go version line, and so `encoding/json`, is unchanged.
+Nothing tsrs copies from Go's output changes.
+
+tsrs syncs the SDK with `node npm/sdk/sync-upstream.mjs --source-commit` (ten files change). vscode-jsonrpc 10.0.0
+removes the same `throw error;` that `npm/sdk/patches/vscode-jsonrpc-send-request-write-error.patch` removed, so that
+patch is retired: deleted, dropped from `PATCHES`, and gone from `UPSTREAM.json` `patchedFiles`.
+`vscode-jsonrpc-msgpack-version.patch` keeps its one change, moved from line 34 to 36 (upstream added `homepage` and an
+`@types/node` dev dependency above it); the async connection-loss patch applies unchanged. `npm/README.md` still lists
+the retired patch (READMEs are not edited in this catch-up). `tools/gen-lsproto/fetchModel.mts` refetches
+`metaModel.json` for client 11.0.0 (only the three `PartialResultParams` mixins change; the schema file is unchanged)
+and `generate.mts` regenerates `lsp_generated.rs` with the three fields, listed as private like every other params
+type's unused `partial_result_token`; `docs/LSP.md` names client 11.0.0. The stringutil generator stays on
+`@unicode/unicode-15.1.0@1.6.17`: 2.1.0 carries the same Unicode 15.1.0 data (decoded, the five case mappings, both
+property range lists and both property code-point sets are identical) in a new encoding (Brotli and a delta format
+instead of gzip-compressed JSON), which the Rust task would need a new decoder for with no change in output. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_lsproto` integration tests and warnings-denied Clippy
+on `tsrs_lsproto` pass; the Go codec oracle recorded afresh at this commit (6824 cases, 12 of them sending
+`partialResultToken` to the three changed types; not committed, since re-recording reshuffles every random case)
+matches tsrs line for line, as does the committed one. `cargo run -p tsrs_generate_stringutil -- --check` reports the
+table up to date, `sync-upstream.mjs --check` matches, the `tsrs_api_transport` round trip through the pinned Node
+clients (now on vscode-jsonrpc 10.0.0) passes, and the connection-loss repro against the synced SDK and a tsrs build
+settles all five cases with no unhandled rejection, without the retired patch. The gate should run `--fourslash` and
+`--node-api` and show no pass-list change. Gate: `g104-a3a207046`; results in the batch 4 gate table at the end of this
+file.

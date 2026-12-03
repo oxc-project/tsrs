@@ -36,6 +36,15 @@ order: diagnostics and exit codes are byte-identical on the 22 catalog projects,
   instruction-sampled profile, those misses inflate the hashing functions about fivefold through skid (`get_mut` showed
   0.87% self on vscode; removing it saved 0.17% of instructions).
 
+- The same inline split for `resolve_alias` (a hashed `LinkStore`): -0.02% geomean, four projects up to +0.08%.
+
+## Result
+
+Release builds on one m8g.4xlarge, single-threaded user-space instructions, candidate / base, 22 projects: default
+0.98617 (t3code-server 0.9663, sentry 0.9766, opencode-core 0.9787, Compiler 0.9792; least date-fns 0.9938; none
+worse), `--fast` 0.98661. Peak RSS geomean +0.01% default, -0.00% `--fast` (largest mikro-orm +0.87%). Conformance
+13,732 passing as the base, no new integration failure, clippy and the source lint clean.
+
 ## Left
 
 - Direct 32-value groups for `IdLinkStore<ValueSymbolLinks>` (no offset / chunk indirection) would save a few more

@@ -3605,3 +3605,25 @@ integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate sh
 `compiler/declareAbstractModifierOrder` as a gained pass in both histories (suite, `.types` and `.symbols` lists, and
 `.js`, which it does not emit) and no losses. Gate: `g101-c1181741a`; results in the batch 4 gate table at the end of
 this file.
+
+### 102. `fa62f87fbe` — Preserve the getter's type annotation in accessor decorator metadata
+
+Upstream `fa62f87fbebdb0981b1652658866a7fa88bffc3f` (#65343) fixes `emitDecoratorMetadata` for a decorated accessor
+pair whose setter parameter has no type annotation: `design:type` came from the setter alone, so `get x(): string`
+with `set x(value)` emitted `Object`, and now falls back to the getter's annotation and emits `String`.
+`getAccessorTypeNode` (`tstransforms/typeserializer.go`) returns the setter's parameter annotation only when there is
+one, then the getter's. The fixture `decoratorOnClassAccessor8.ts` gains seven classes (decorator on either accessor,
+either order, getter only, an `any` setter, static) and its `.js`, `.types` and `.symbols` baselines grow; no
+`packages/typescript/` file changes.
+
+tsrs makes the same change in `get_accessor_type_node` (`tstransforms/typeserializer.rs`); the existing
+`get_set_accessor_type_annotation_node` already takes an optional setter. No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `decoratorOnClassAccessor8(target=es2015)` passes its `.js`,
+`.types` and `.symbols` baselines in the Go history and in fast mode with canonical history (its `.js` baseline fails
+without the change), and the 995 fixture variants matching `decorat`, `metadata` or `accessor` (case-insensitive) have
+no failure in either history. The `tsrs_transformers` integration tests and warnings-denied Clippy on
+`tsrs_transformers` pass. The gate should show `decoratorOnClassAccessor8(target=es2015)` staying in both histories'
+pass lists (it passed against the old baselines at the previous commit) and no other change. Gate:
+`g102-fa62f87fb`; results in the batch 4 gate table at the end of this file.

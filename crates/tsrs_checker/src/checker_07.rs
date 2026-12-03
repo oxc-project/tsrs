@@ -1831,7 +1831,21 @@ impl Checker {
     }
 
     // checker.go:14125
+    #[inline]
     pub(crate) fn get_resolved_symbol(&mut self, node: P<Node>) -> P<Symbol> {
+        // The cached symbol, read inlined and without creating links; the worker resolves it.
+        if let Some(symbol) = self
+            .symbol_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_symbol.get())
+        {
+            return symbol;
+        }
+        self.get_resolved_symbol_worker(node)
+    }
+
+    #[inline(never)]
+    fn get_resolved_symbol_worker(&mut self, node: P<Node>) -> P<Symbol> {
         let links = self.symbol_node_links.get(node);
         if links.resolved_symbol.get().is_none() {
             let mut symbol: Option<P<Symbol>> = None;

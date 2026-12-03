@@ -1367,3 +1367,41 @@ property and element accesses keyed by const, enum, unique-symbol and literal na
 and Instantiations counts are identical single-threaded, with four checkers, and with `--fast --singleThreaded`.
 Upstream adds and changes no fixtures or baselines, so the gate should show no pass-list change in either history.
 Gate: `g44-0ccce9dcf`; results in the batch 2 gate table at the end of this file.
+
+### 45. `af1575cf2e` — Compare names before symbols when matching flow references
+
+Upstream `af1575cf2ee95cd87735f7ec83a50141dbe6339d` (#64868) adds a second fast path to `isMatchingReference`
+(flow.go). When the source reference is an identifier and the target is a variable declaration or binding element (the
+assignment flow node a declaration makes), the function used to resolve the source's symbol, take its export symbol and
+load the declaration's symbol for every such declaration narrowing walked past; it now first compares the declaration's
+identifier name with the source's text and returns `false` when they differ, since a declaration's symbol is named by
+its identifier. The identifier-target test becomes its own `if` with an early return (it could already never fall
+through to the declaration test) and any other target returns `false` as before. Results are unchanged. No fixture,
+baseline or `packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+tsrs makes the same change in `is_matching_reference` (`crates/tsrs_checker/src/flow.rs`), in Go's order and with
+upstream's comment: an identifier target returns the symbol comparison directly, and a variable-declaration or
+binding-element target whose name is an identifier returns `false` when `name.as_identifier().text()` differs from
+`source.text()`. Both read the identifier's decoded text, as Go's `Text` field does (a compact identifier is made only
+when its text is the unescaped source slice; an escaped one stores its decoded text), so `\u0061bc` and `abc` still
+match; a private-name source (`#x`) never equals a binding name, the `this`-in-type-query case still returns before this
+test, and binding-pattern names skip the name test and fall back to the symbol comparison, all as in Go. No deviation
+from Go. The published pin is unchanged.
+
+Locally, in Go history and fast mode, the 717 compiler and conformance variants whose names match narrowing,
+controlFlow, destructuring, optionalChain, typeGuard, discriminant, dependentDestructur, instanceof, inKeyword, typeof,
+truthiness, assertion, nonNull, forOf, forIn, bindingElement, variableDeclaration, letDeclaration, constDeclaration,
+privateName, thisType, metaProperty, importMeta, unknownControlFlow, definiteAssignment, exhaustive or switch, and the
+1,898 (1,819 of them not in the first set) matching shadow, export, loop, closure, blockScoped, scope, assignment,
+reassign, letConst, capturedLet, capturedVar, unusedLocal, deferred, isolatedDeclarations, asyncFunction, generator,
+enum or namespace pass every baseline kind they have, with no failure, crash or timeout; all
+88 regressions, the `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_checker`, rustfmt and the source
+lint pass. The counters were compared with `--extendedDiagnostics` between debug builds of the previous commit and this
+one, on the benchmark suite's Compiler-Unions solution and a small strict project (TypeScript plus a checked JavaScript
+file) narrowing through declarations and destructuring with same-named declarations in nested scopes, exported and
+namespace-exported `let`s, catch variables, `var` redeclarations, leading-underscore and non-ASCII names, `#x in`
+checks, `typeof this`, and declarations and references spelled with and without Unicode escapes (one deliberately
+failing case shows an escaped declaration's initializer still narrows an unescaped reference): diagnostics and the
+Symbols, Types and Instantiations counts are identical single-threaded, with four checkers, and with `--fast
+--singleThreaded`. Upstream adds and changes no fixtures or baselines, so the gate should show no pass-list change in
+either history. Gate: `g45-af1575cf2`; results in the batch 2 gate table at the end of this file.

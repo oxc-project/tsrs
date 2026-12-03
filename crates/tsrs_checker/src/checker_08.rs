@@ -2743,10 +2743,11 @@ impl Checker {
     }
 
     // checker.go:16816
+    #[inline]
     pub fn get_type_of_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
         let check_flags = symbol.check_flags();
-        // Every branch below but the last returns `value_symbol_links.resolved_type` when it is set: read it here so
-        // that this hit returns without a frame.
+        // Every branch of the worker but the last returns `value_symbol_links.resolved_type` when it is set: read it
+        // here, inlined, so that this hit returns without a call.
         let cached_kind = check_flags.intersects(
             CheckFlags::DeferredType
                 | CheckFlags::Instantiated
@@ -2767,6 +2768,12 @@ impl Checker {
         if cached_kind && let Some(t) = self.resolved_type_of_value_symbol(symbol) {
             return t;
         }
+        self.get_type_of_symbol_worker(symbol)
+    }
+
+    #[inline(never)]
+    fn get_type_of_symbol_worker(&mut self, symbol: P<Symbol>) -> P<Type> {
+        let check_flags = symbol.check_flags();
         if check_flags.intersects(CheckFlags::DeferredType) {
             return self.get_type_of_symbol_with_deferred_type(symbol);
         }

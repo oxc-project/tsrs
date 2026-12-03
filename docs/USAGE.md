@@ -73,7 +73,9 @@ enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
 - Type, symbol and instantiation counters reflect different work. Work stealing can make counters vary between
   runs even when diagnostics match.
 - Changing checker history or lazy-member settings rejects incompatible `.tsbuildinfo` caches. Switching the
-  preset on or off can therefore require a fresh check on the next incremental compilation or build.
+  preset on or off can therefore require a fresh check on the next incremental compilation or build. Upgrading tsrs,
+  or switching to a build from another commit, does the same in every mode: a `.tsbuildinfo` written by another tsrs
+  build, or by tsgo, is checked again, as tsgo does after a TypeScript upgrade.
 
 ### Precedence and scope
 

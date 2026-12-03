@@ -70,6 +70,10 @@ impl TestFs {
                 && build_info.version == FAKE_TS_VERSION
             {
                 build_info.version = tsrs_core::version().to_string();
+                // tsrs: the baselines have no `tsrsVersion` (the write below drops it); this build wrote the file.
+                if build_info.tsrs_version.is_empty() {
+                    build_info.tsrs_version = tsrs_incremental::TSRS_VERSION.to_string();
+                }
                 contents = build_info.marshal();
             }
         }
@@ -84,6 +88,10 @@ impl TestFs {
                     if build_info.version == tsrs_core::version() {
                         // Change it to harnessutil.FakeTSVersion
                         build_info.version = FAKE_TS_VERSION.to_string();
+                        // tsrs: and drop this build's `tsrsVersion`, which Go's baselines do not have.
+                        if build_info.tsrs_version == tsrs_incremental::TSRS_VERSION {
+                            build_info.tsrs_version.clear();
+                        }
                         data = build_info.marshal();
                     }
                     // Write readable build info version

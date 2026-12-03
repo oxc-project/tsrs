@@ -152,7 +152,21 @@ variants in `incremental.NewProgram` like Go's `createProgram` (with `testBuildI
 order with Go's `omitzero` rules (nil vs empty kept where Go distinguishes them, e.g. `fileInfos: []`) and the
 tuple encodings of the custom `MarshalJSON`s; unmarshaling follows the `UnmarshalJSON` fallbacks.
 
-The default CLI format follows Go. Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
+The default CLI format follows Go, plus `tsrsVersion`, the tsrs build that wrote the file: its release, the
+TypeScript commit it ports and the tsrs commit (`crates/tsrs_incremental/build.rs`), as in
+`7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.e892b722499b`. A different or missing `tsrsVersion` is handled like a different
+`version`: the reader starts without the old state, and `--build --verbose` reports the two builds as the output's and
+the current version. The tsrs commit comes from the `.cargo_vcs_info.json` that `cargo package` writes, or else from
+Git when HEAD is a tsrs commit (it holds `crates/tsrs_incremental` and the tsrs workspace), never from another
+project's repository that holds a copy of the crate. Loose and packed refs, reftable, linked worktrees, detached HEAD,
+shallow clones, submodules and separate Git folders all name their commit, and a new commit reruns the build script.
+Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name its commit, or cannot tell when it
+changes, ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its own, since another such build of
+the same release would write the same value: a source archive without Git or package metadata, a package of
+uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic ref to another branch.
+`--build --verbose` then reports that `tsrsVersion` as both the output's and the current version.
+
+Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
 lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares
 none before or after keeps the other files' cached merged-interface diagnostics. The reader rejects caches with

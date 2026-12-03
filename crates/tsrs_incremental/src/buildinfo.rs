@@ -638,6 +638,8 @@ impl BuildInfoResolvedRoot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfo {
     pub version: String,
+    // tsrs: the build that wrote the file (`TSRS_VERSION`). tsgo never writes it.
+    pub tsrs_version: String,
 
     // Common between incremental and tsc -b buildinfo for non incremental programs
     pub errors: bool,
@@ -675,6 +677,19 @@ pub struct BuildInfo {
     pub semantic_errors: bool,
 }
 
+// This tsrs build: its release, the TypeScript commit it ports and the tsrs commit (build.rs). Build info written by
+// any other build, or by tsgo, is not reused.
+pub const TSRS_VERSION: &str = env!("TSRS_BUILD_VERSION");
+
+// Ends the identity of a build that cannot name its tsrs commit (build/identity.rs).
+const UNKNOWN_BUILD: &str = ".unknown";
+
+// Whether this build reuses build info it wrote itself. A build that cannot name its tsrs commit, such as one from a
+// source archive, reuses none, so a test of reuse from a file expects a fresh check from it.
+pub fn reuses_own_build_info() -> bool {
+    !TSRS_VERSION.ends_with(UNKNOWN_BUILD)
+}
+
 impl BuildInfo {
     pub(crate) fn performance_mode(canonical: bool) -> &'static str {
         match (canonical, tsrs_core::lazymembers::enabled()) {
@@ -689,6 +704,7 @@ impl BuildInfo {
     pub fn marshal_json(&self) -> Value {
         let mut o = Obj::default();
         o.str("version", &self.version);
+        o.str("tsrsVersion", &self.tsrs_version);
         o.bool("errors", self.errors);
         o.bool("checkPending", self.check_pending);
         if self.root_non_nil || !self.root.is_empty() {
@@ -767,6 +783,7 @@ impl BuildInfo {
         Ok(BuildInfo {
             tsrs_performance,
             version: get_string(o, "version")?,
+            tsrs_version: get_string(o, "tsrsVersion")?,
             errors: get_bool(o, "errors")?,
             check_pending: get_bool(o, "checkPending")?,
             root: get_array(o, "root", BuildInfoRoot::unmarshal_json)?,
@@ -844,6 +861,7 @@ impl BuildInfo {
         let mut w = ObjWriter { out: &mut out, first: true };
         w.out.push('{');
         w.str("version", &self.version);
+        w.str("tsrsVersion", &self.tsrs_version);
         w.bool("errors", self.errors);
         w.bool("checkPending", self.check_pending);
         if self.root_non_nil || !self.root.is_empty() {
@@ -932,9 +950,30 @@ impl BuildInfo {
         )
     }
 
-    // buildInfo.go:500
+    // buildInfo.go:500. tsrs also requires its own build: another one on the same TypeScript version can report
+    // different diagnostics for unchanged files, so its cached diagnostics are not reused.
     pub fn is_valid_version(&self) -> bool {
-        self.version == tsrs_core::version()
+        self.version == tsrs_core::version() && self.written_by(TSRS_VERSION)
+    }
+
+    // Whether the tsrs build `build` wrote this file. A build whose identity ends in `.unknown` could not name its tsrs
+    // commit (build/identity.rs), so another build of the same release has the same identity: it matches no file.
+    pub fn written_by(&self, build: &str) -> bool {
+        self.tsrs_version == build && !build.ends_with(UNKNOWN_BUILD)
+    }
+
+    // The written and current versions that `--build --verbose` reports when `is_valid_version` fails: TypeScript's,
+    // as in Go, or the tsrs builds when only those differ. A file without `tsrsVersion` (tsgo's, or one from a
+    // release before it) reports its TypeScript version against the current tsrs build. A build that names no commit
+    // reports its own identity on both sides.
+    pub fn version_mismatch(&self) -> (&str, &'static str) {
+        if self.version != tsrs_core::version() {
+            (&self.version, tsrs_core::version())
+        } else if self.tsrs_version.is_empty() {
+            (&self.version, TSRS_VERSION)
+        } else {
+            (&self.tsrs_version, TSRS_VERSION)
+        }
     }
 
     // ContentMapperIdentitiesMatch reports whether the content mapper identities recorded in this build info

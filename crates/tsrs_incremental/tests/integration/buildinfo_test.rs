@@ -44,6 +44,7 @@ fn marshal_streams_the_marshal_json_document() {
     options.insert("lib".to_string(), Value::Array(vec![Value::String("lib.es2022.d.ts".into())]));
     let full = BuildInfo {
         version: "7.1.0".into(),
+        tsrs_version: "7.1.0-beta.tsrs9".into(),
         errors: true,
         check_pending: true,
         root: vec![
@@ -106,7 +107,11 @@ fn marshal_streams_the_marshal_json_document() {
         file_infos_non_nil: true,
         ..Default::default()
     };
-    let bare = BuildInfo { version: "7.1.0".into(), ..Default::default() };
+    let bare = BuildInfo {
+        version: "7.1.0".into(),
+        tsrs_version: "7.1.0-beta.tsrs9".into(),
+        ..Default::default()
+    };
     for build_info in [full, empty, bare] {
         let expected = tsrs_core::json::marshal(&build_info.marshal_json()).unwrap();
         assert_eq!(build_info.marshal(), expected);
@@ -118,6 +123,10 @@ fn marshal_streams_the_marshal_json_document() {
             assert_eq!(
                 BuildInfo::unmarshal(&expected).unwrap().tsrs_interface_files,
                 build_info.tsrs_interface_files
+            );
+            assert_eq!(
+                BuildInfo::unmarshal(&expected).unwrap().tsrs_version,
+                build_info.tsrs_version
             );
         } else {
             assert!(

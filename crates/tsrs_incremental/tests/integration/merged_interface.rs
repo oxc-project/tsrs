@@ -7,6 +7,7 @@ use tsrs_incremental::emit::{EmitOptions, ProgramLike, WriteFileData};
 use tsrs_incremental::{
     BuildInfo, Program, SemanticDiagnosticsState, create_host,
     new_build_info_reader_with_canonical_diagnostics, new_program, read_build_info_program,
+    reuses_own_build_info,
 };
 
 // In-memory and loaded incremental caches must reuse unchanged interfaces while preserving first-declaration
@@ -168,6 +169,11 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
     emit(unchanged);
     let serialized = std::fs::read_to_string(&build_info_path).unwrap();
     let modified = std::fs::metadata(&build_info_path).unwrap().modified().unwrap();
+    if !reuses_own_build_info() {
+        // A build that names no tsrs commit loads no cache from disk; the rest of the test needs one.
+        assert_eq!(state(create(None, true), "e.ts"), SemanticDiagnosticsState::NotCached);
+        return;
+    }
     for _ in 0..2 {
         let loaded = create(None, true);
         assert_eq!(

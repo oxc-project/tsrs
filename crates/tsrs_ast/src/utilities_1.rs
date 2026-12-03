@@ -18,7 +18,7 @@ const BLOCK_ID_SIZE: u32 = tsrs_core::LINK_PAGE_SIZE as u32;
 
 // Nodes and symbols keep a 32-bit id in the AST. The high bit tags a block id; the remaining bits are its
 // offset from BLOCK_ID_OFFSET. This preserves the Go-visible 64-bit id without enlarging every AST object.
-const BLOCK_ID_TAG: u32 = 1 << 31;
+pub const BLOCK_ID_TAG: u32 = 1 << 31;
 
 /// How many reserved ids the 31 bits below the tag hold: every reserved id is below
 /// `BLOCK_ID_OFFSET + BLOCK_ID_COUNT` (`next_block_id` asserts it).
@@ -60,10 +60,16 @@ fn next_block_id(counter: &AtomicU64, block: &Cell<(u32, u32)>) -> u32 {
 impl NodeIdGenerator {
     #[inline]
     pub fn get_node_id(&self, node: P<Node>) -> NodeId {
+        NodeId(decode_id(self.get_raw_node_id(node)))
+    }
+
+    /// `get_node_id` as the stored word (`get_assigned_raw_node_id`).
+    #[inline]
+    pub fn get_raw_node_id(&self, node: P<Node>) -> u32 {
         // Relaxed: an id is immutable once assigned and publishes no other node state.
         let id = node.id.load(Ordering::Relaxed);
         if id != 0 {
-            return NodeId(decode_id(id));
+            return id;
         }
         self.assign(node)
     }
@@ -71,25 +77,29 @@ impl NodeIdGenerator {
     // Out of line: keeps the block reservation and the CAS out of every link-store lookup that inlines this.
     #[cold]
     #[inline(never)]
-    fn assign(&self, node: P<Node>) -> NodeId {
+    fn assign(&self, node: P<Node>) -> u32 {
         let candidate = next_block_id(&NEXT_NODE_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the node's one immutable id.
-        let id = match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed)
-        {
+        match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => candidate,
             Err(winner) => winner,
-        };
-        NodeId(decode_id(id))
+        }
     }
 }
 
 impl SymbolIdGenerator {
     #[inline]
     pub fn get_symbol_id(&self, symbol: P<Symbol>) -> SymbolId {
+        SymbolId(decode_id(self.get_raw_symbol_id(symbol)))
+    }
+
+    /// `get_symbol_id` as the stored word (`get_assigned_raw_symbol_id`).
+    #[inline]
+    pub fn get_raw_symbol_id(&self, symbol: P<Symbol>) -> u32 {
         // Relaxed: an id is immutable once assigned and publishes no other symbol state.
         let id = symbol.id.load(Ordering::Relaxed);
         if id != 0 {
-            return SymbolId(decode_id(id));
+            return id;
         }
         self.assign(symbol)
     }
@@ -97,15 +107,13 @@ impl SymbolIdGenerator {
     // Out of line, as `NodeIdGenerator::assign`.
     #[cold]
     #[inline(never)]
-    fn assign(&self, symbol: P<Symbol>) -> SymbolId {
+    fn assign(&self, symbol: P<Symbol>) -> u32 {
         let candidate = next_block_id(&NEXT_SYMBOL_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the symbol's one immutable id.
-        let id =
-            match symbol.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => candidate,
-                Err(winner) => winner,
-            };
-        SymbolId(decode_id(id))
+        match symbol.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => candidate,
+            Err(winner) => winner,
+        }
     }
 }
 
@@ -176,6 +184,14 @@ pub fn get_assigned_node_id(node: P<Node>) -> Option<NodeId> {
     (id != 0).then(|| NodeId(decode_id(id)))
 }
 
+/// The id word stored in the node, 0 for none: `BLOCK_ID_TAG` plus the offset from `BLOCK_ID_OFFSET` for a reserved
+/// id, the id itself otherwise. Link stores key on it without the 64-bit id.
+#[inline]
+pub fn get_assigned_raw_node_id(node: P<Node>) -> u32 {
+    // Relaxed, as in `get_node_id`.
+    node.id.load(Ordering::Relaxed)
+}
+
 #[inline(never)]
 fn assign_node_id(node: P<Node>) -> NodeId {
     // Worst case, we burn a few ids if we have to CAS.
@@ -206,6 +222,13 @@ pub fn get_symbol_id(symbol: P<Symbol>) -> SymbolId {
 pub fn get_assigned_symbol_id(symbol: P<Symbol>) -> Option<SymbolId> {
     let id = symbol.id.load(Ordering::Relaxed);
     (id != 0).then(|| SymbolId(decode_id(id)))
+}
+
+/// `get_assigned_raw_node_id` for a symbol.
+#[inline]
+pub fn get_assigned_raw_symbol_id(symbol: P<Symbol>) -> u32 {
+    // Relaxed, as in `get_symbol_id`.
+    symbol.id.load(Ordering::Relaxed)
 }
 
 #[inline(never)]

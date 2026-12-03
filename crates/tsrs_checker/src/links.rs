@@ -527,6 +527,17 @@ impl<V: 'static> IdLinkStore<V> {
         }
     }
 
+    /// `try_get` of a key below 2^31 (`split_raw_id`).
+    #[inline]
+    fn try_get_narrow(&self, id: u32) -> Option<P<V>> {
+        match self.narrow_slot(id) {
+            Some(slot) => Some(self.at(slot)),
+            None => {
+                self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get(u64::from(id))
+            }
+        }
+    }
+
     #[inline]
     fn has(&self, id: u64) -> bool {
         self.slot(id).is_some()
@@ -557,6 +568,16 @@ impl<V: Default + LinkCopy + 'static> IdLinkStore<V> {
             return self.at(slot);
         }
         self.create(id)
+    }
+
+    /// `get` of a key below 2^31 (`split_raw_id`).
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn get_narrow(&mut self, id: u32) -> P<V> {
+        if let Some(slot) = self.narrow_slot(id) {
+            return self.at(slot);
+        }
+        self.create(u64::from(id))
     }
 
     #[inline(never)]
@@ -680,6 +701,15 @@ impl<V: 'static> InlineIdStore<V> {
         }
     }
 
+    /// `try_get` of a key below 2^31 (`split_raw_id`).
+    #[inline]
+    fn try_get_narrow(&self, id: u32) -> Option<&'static V> {
+        match self.narrow(id) {
+            Some(v) => Some(v),
+            None => self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get_narrow(id),
+        }
+    }
+
     /// Shared graph: an empty store that reads through to `self` (frozen).
     #[must_use]
     fn fork(&'static self) -> Self {
@@ -704,6 +734,16 @@ impl<V: Default + LinkCopy + 'static> InlineIdStore<V> {
             return value;
         }
         self.create(id)
+    }
+
+    /// `get` of a key below 2^31 (`split_raw_id`).
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn get_narrow(&mut self, id: u32) -> &'static V {
+        if let Some(value) = self.narrow(id) {
+            return value;
+        }
+        self.create(u64::from(id))
     }
 
     /// The value of an id whose group does not exist yet (or a wide id): allocates the block table and the group.
@@ -781,6 +821,13 @@ pub fn dense_link_key(id: u64) -> Option<u64> {
     (key < MAX_PAGE_LINK_COUNT).then_some(key)
 }
 
+/// A stored id word (`ast::get_assigned_raw_node_id`) as `dense_link_key` splits its id: whether it is reserved, and
+/// the key in the block store if so, the ordinary id if not.
+#[inline]
+fn split_raw_id(raw: u32) -> (bool, u32) {
+    (raw & ast::BLOCK_ID_TAG != 0, raw & !ast::BLOCK_ID_TAG)
+}
+
 /// Go `nodeLinkStore` with a checker-local 256-id generator.
 ///
 /// Go uses a reserved high id range for this store; the AST decodes Rust's tagged 32-bit representation to that
@@ -822,12 +869,8 @@ impl<V: Default + LinkCopy + 'static> NodeLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn get(&mut self, node: P<Node>) -> &'static V {
-        let id = self.generator.get_node_id(node).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.get(key)
-        } else {
-            self.ordinary_store.get(id)
-        }
+        let (block, key) = split_raw_id(self.generator.get_raw_node_id(node));
+        if block { self.block_store.get_narrow(key) } else { self.ordinary_store.get_narrow(key) }
     }
 }
 
@@ -836,23 +879,23 @@ impl<V: 'static> NodeLinkStore<V> {
     /// never had links (`InlineIdStore`). Assigns the node an id, as Go's `TryGet` does.
     #[inline]
     pub(crate) fn try_get(&self, node: P<Node>) -> Option<&'static V> {
-        let id = self.generator.get_node_id(node).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.try_get(key)
+        let (block, key) = split_raw_id(self.generator.get_raw_node_id(node));
+        if block {
+            self.block_store.try_get_narrow(key)
         } else {
-            self.ordinary_store.try_get(id)
+            self.ordinary_store.try_get_narrow(key)
         }
     }
 
     /// `try_get` that returns `None` for a node without an id instead of assigning one (no side effect).
     #[inline]
     pub fn try_get_if_id_assigned(&self, node: P<Node>) -> Option<&'static V> {
-        let id = ast::get_assigned_node_id(node)?.0;
-        let (store, key) = match dense_link_key(id) {
-            Some(key) => (&self.block_store, key),
-            None => (&self.ordinary_store, id),
-        };
-        let key = u32::try_from(key).ok()?;
+        let raw = ast::get_assigned_raw_node_id(node);
+        if raw == 0 {
+            return None;
+        }
+        let (block, key) = split_raw_id(raw);
+        let store = if block { &self.block_store } else { &self.ordinary_store };
         match store.narrow(key) {
             Some(v) => Some(v),
             None => store.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.narrow(key),
@@ -889,26 +932,27 @@ impl<V: 'static> Default for NodeValueLinkStore<V> {
 
 impl<V: 'static> NodeValueLinkStore<V> {
     #[inline]
-    fn local(&self, id: u64) -> Option<P<V>> {
-        if let Some(key) = dense_link_key(id) {
+    fn local(&self, raw: u32) -> Option<P<V>> {
+        if let (true, key) = split_raw_id(raw) {
             let block = (*self.blocks.get((key >> INLINE_BLOCK_SHIFT) as usize)?)?;
             let group =
                 block[(key >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].get()?;
             group[(key as usize) & (INLINE_GROUP - 1)].get()
         } else {
-            self.ordinary.get(&id).copied()
+            self.ordinary.get(&u64::from(raw)).copied()
         }
     }
 
     #[inline]
-    fn try_get_id(&self, id: u64) -> Option<P<V>> {
-        self.local(id)
-            .or_else(|| self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get_id(id))
+    fn try_get_id(&self, raw: u32) -> Option<P<V>> {
+        self.local(raw).or_else(|| {
+            self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get_id(raw)
+        })
     }
 
     #[inline]
     pub fn try_get(&self, node: P<Node>) -> Option<P<V>> {
-        self.try_get_id(self.generator.get_node_id(node).0)
+        self.try_get_id(self.generator.get_raw_node_id(node))
     }
 
     #[inline]
@@ -927,23 +971,23 @@ impl<V: Default + LinkCopy + 'static> NodeValueLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn get(&mut self, node: P<Node>) -> P<V> {
-        let id = self.generator.get_node_id(node).0;
-        self.local(id).unwrap_or_else(|| self.create(id))
+        let raw = self.generator.get_raw_node_id(node);
+        self.local(raw).unwrap_or_else(|| self.create(raw))
     }
 
     #[inline(never)]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    fn create(&mut self, id: u64) -> P<V> {
+    fn create(&mut self, raw: u32) -> P<V> {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let value = P::new(V::default());
         if let Some(frozen) = self
             .parent
             .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
-            .and_then(|p| p.try_get_id(id))
+            .and_then(|p| p.try_get_id(raw))
         {
             value.copy_link_from(&frozen);
         }
-        if let Some(key) = dense_link_key(id) {
+        if let (true, key) = split_raw_id(raw) {
             let block_index = (key >> INLINE_BLOCK_SHIFT) as usize;
             if block_index >= self.blocks.len() {
                 self.blocks.resize(block_index + 1, None);
@@ -960,7 +1004,7 @@ impl<V: Default + LinkCopy + 'static> NodeValueLinkStore<V> {
             };
             group[(key as usize) & (INLINE_GROUP - 1)].set(Some(value));
         } else {
-            self.ordinary.insert(id, value);
+            self.ordinary.insert(u64::from(raw), value);
         }
         value
     }
@@ -1003,23 +1047,19 @@ impl<V: Default + LinkCopy + 'static> SymbolArenaLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn get(&mut self, symbol: P<Symbol>) -> P<V> {
-        let id = self.generator.get_symbol_id(symbol).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.get(key)
-        } else {
-            self.ordinary_store.get(id)
-        }
+        let (block, key) = split_raw_id(self.generator.get_raw_symbol_id(symbol));
+        if block { self.block_store.get_narrow(key) } else { self.ordinary_store.get_narrow(key) }
     }
 }
 
 impl<V: 'static> SymbolArenaLinkStore<V> {
     #[inline]
     pub(crate) fn try_get(&self, symbol: P<Symbol>) -> Option<P<V>> {
-        let id = self.generator.get_symbol_id(symbol).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.try_get(key)
+        let (block, key) = split_raw_id(self.generator.get_raw_symbol_id(symbol));
+        if block {
+            self.block_store.try_get_narrow(key)
         } else {
-            self.ordinary_store.try_get(id)
+            self.ordinary_store.try_get_narrow(key)
         }
     }
 
@@ -1027,12 +1067,12 @@ impl<V: 'static> SymbolArenaLinkStore<V> {
     /// for fast paths whose fallback does the `get`).
     #[inline]
     pub fn try_get_if_id_assigned(&self, symbol: P<Symbol>) -> Option<P<V>> {
-        let id = ast::get_assigned_symbol_id(symbol)?.0;
-        let (store, key) = match dense_link_key(id) {
-            Some(key) => (&self.block_store, key),
-            None => (&self.ordinary_store, id),
-        };
-        let key = u32::try_from(key).ok()?;
+        let raw = ast::get_assigned_raw_symbol_id(symbol);
+        if raw == 0 {
+            return None;
+        }
+        let (block, key) = split_raw_id(raw);
+        let store = if block { &self.block_store } else { &self.ordinary_store };
         match store.narrow_slot(key) {
             Some(slot) => Some(store.at(slot)),
             None => store
@@ -1044,12 +1084,9 @@ impl<V: 'static> SymbolArenaLinkStore<V> {
 
     #[inline]
     pub(crate) fn has(&self, symbol: P<Symbol>) -> bool {
-        let id = self.generator.get_symbol_id(symbol).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.has(key)
-        } else {
-            self.ordinary_store.has(id)
-        }
+        let (block, key) = split_raw_id(self.generator.get_raw_symbol_id(symbol));
+        let store = if block { &self.block_store } else { &self.ordinary_store };
+        store.has(u64::from(key))
     }
 }
 

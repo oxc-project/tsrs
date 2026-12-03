@@ -4,9 +4,9 @@ use tsrs_core::{PKey, PSlot};
 /// Go `core.LinkStore` keyed by node or symbol identity.
 ///
 /// Most of the checker's link stores use this type; `SymbolReferenceLinkStore`, `NodeLinkStore`,
-/// `NodeValueLinkStore` (both Go `nodeLinkStore`) and `SymbolArenaLinkStore` (Go `symbolLinkStore`)
-/// below cover the rest. (The node builder's link stores use `tsrs_core::LinkStore`.) Values live in the arena, so `get`
-/// hands out a `Copy` pointer whose `Cell` fields are mutated in place.
+/// `NodeValueLinkStore` (both Go `nodeLinkStore`), `SymbolArenaLinkStore` and `SymbolLinkStore` (both Go
+/// `symbolLinkStore`) below cover the rest. (The node builder's link stores use `tsrs_core::LinkStore`.) Values live
+/// in the arena, so `get` hands out a `Copy` pointer whose `Cell` fields are mutated in place.
 ///
 /// Keyed by the key's identity like Go's `map[K]*V`. A slot is the key (`P::key`: its handle with compressed
 /// pointers, else its address) and the value's index (8 or 12 bytes, 4-aligned) instead of two pointers, and
@@ -197,7 +197,7 @@ macro_rules! bitwise_link_copy {
     };
 }
 
-bitwise_link_copy!(Cell<u64>, Cell<u32>);
+bitwise_link_copy!(Cell<u64>, Cell<u32>, Cell<Option<P<Symbol>>>);
 
 /// A link value that holds its own key, for `KeyedLinkStore`.
 pub trait KeyedLinks {
@@ -1049,6 +1049,67 @@ impl<V: 'static> SymbolArenaLinkStore<V> {
             self.block_store.has(key)
         } else {
             self.ordinary_store.has(id)
+        }
+    }
+}
+
+/// Go `symbolLinkStore` for a value held in the table itself, as `NodeLinkStore` is for nodes.
+///
+/// Assigns the symbol an id from a checker-local 256-id block when it has none, on `get` and `try_get` alike, as Go
+/// does: the id is observable (see `SymbolArenaLinkStore`). High-range ids are normalized before indexing the dense
+/// `InlineIdStore`; an ordinary id assigned elsewhere uses a separate store so the two ranges cannot alias. Its one
+/// user, `merged_symbols`, holds a 4-byte symbol handle per symbol.
+pub struct SymbolLinkStore<V: 'static> {
+    generator: ast::SymbolIdGenerator,
+    block_store: InlineIdStore<V>,
+    ordinary_store: InlineIdStore<V>,
+}
+
+impl<V: 'static> Default for SymbolLinkStore<V> {
+    fn default() -> Self {
+        SymbolLinkStore {
+            generator: ast::SymbolIdGenerator::default(),
+            block_store: InlineIdStore::default(),
+            ordinary_store: InlineIdStore::default(),
+        }
+    }
+}
+
+impl<V: 'static> SymbolLinkStore<V> {
+    /// Shared graph: see `InlineIdStore::fork`.
+    #[must_use]
+    pub fn fork(&'static self) -> Self {
+        SymbolLinkStore {
+            generator: ast::SymbolIdGenerator::default(),
+            block_store: self.block_store.fork(),
+            ordinary_store: self.ordinary_store.fork(),
+        }
+    }
+
+    /// `None` if no id of the symbol's group of 32 has links yet; otherwise the symbol's value, unset if the symbol
+    /// itself never had links (`InlineIdStore`). Assigns the symbol an id, as Go's `TryGet` does.
+    #[inline]
+    pub fn try_get(&self, symbol: P<Symbol>) -> Option<&'static V> {
+        let id = self.generator.get_symbol_id(symbol).0;
+        if let Some(key) = dense_link_key(id) {
+            self.block_store.try_get(key)
+        } else {
+            self.ordinary_store.try_get(id)
+        }
+    }
+}
+
+impl<V: Default + LinkCopy + 'static> SymbolLinkStore<V> {
+    /// The symbol's links, created on first use. The reference stays valid for the store's lifetime
+    /// (`InlineIdStore`).
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn get(&mut self, symbol: P<Symbol>) -> &'static V {
+        let id = self.generator.get_symbol_id(symbol).0;
+        if let Some(key) = dense_link_key(id) {
+            self.block_store.get(key)
+        } else {
+            self.ordinary_store.get(id)
         }
     }
 }

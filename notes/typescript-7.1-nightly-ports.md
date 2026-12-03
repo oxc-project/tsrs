@@ -1405,3 +1405,50 @@ failing case shows an escaped declaration's initializer still narrows an unescap
 Symbols, Types and Instantiations counts are identical single-threaded, with four checkers, and with `--fast
 --singleThreaded`. Upstream adds and changes no fixtures or baselines, so the gate should show no pass-list change in
 either history. Gate: `g45-af1575cf2`; results in the batch 2 gate table at the end of this file.
+
+### 46. `292e4f208f` — Store merged symbols in a paged symbol link store
+
+Upstream `292e4f208fd54c4c520bcee36ca0241140fab901` (#64869) moves the checker's merged-symbol table (`mergedSymbols`,
+which maps a symbol to the merged or cloned symbol that replaces it) from a Go map keyed by symbol pointer to a
+`symbolLinkStore[*ast.Symbol]`, the paged store that already holds `valueSymbolLinks`: `getMergedSymbol` reads it with
+`TryGet` and `recordMergedSymbol` writes through `Get`. Merges resolve as before, so diagnostics and the Types,
+Instantiations and Symbols counts are unchanged, and no fixture, baseline or `packages/typescript/` file changes, so
+the SDK copy stays recorded at its earlier commit. One side effect is observable in principle: the store keys a symbol
+by its id, so a symbol without an id that reaches `getMergedSymbol` now gets one from the checker's reserved 256-id
+blocks (at `0x1_0000_0000_0000` and above), where before it stayed unnumbered until something else numbered it. Symbol
+ids reach output only through unique-symbol property names, whose digits count toward type-text truncation, and the
+last-resort `compareSymbols` tie-break.
+
+tsrs follows with a new `SymbolLinkStore<V>` in `crates/tsrs_checker/src/links.rs`, the symbol counterpart of the
+inline `NodeLinkStore` (Go `nodeLinkStore`) that `symbol_node_links` uses for the same 4-byte symbol handle per node:
+a checker-local `ast::SymbolIdGenerator` numbers a symbol on `get` and `try_get` alike, as Go's store does, and
+reserved and ordinary ids go to two separate dense `InlineIdStore`s (32-id groups behind per-1,024-id block tables), so
+the two ranges cannot alias. `merged_symbols` (checker.rs) becomes a `SymbolLinkStore<Cell<Option<P<Symbol>>>>`;
+`get_merged_symbol` and `record_merged_symbol` (checker_07.rs) use `try_get` and `get` as Go does; and tsrs's own
+`MergedSymbols` (merged_symbols.rs: an `FxHashMap` keyed by symbol handle behind a 65,536-bit miss filter, added as a
+speedup) is deleted. Keeping the map would have left symbols unnumbered where Go now numbers them, and so given later
+ids different values. A shared-graph fork now reads the frozen seed's table and copies a group on its first write, like
+the other symbol and node stores, instead of cloning the whole map. The store reads an untouched slot of an allocated
+group as unset rather than absent, which `get_merged_symbol` treats like Go's `*merged == nil`. No deviation from Go.
+docs/PERSISTED_FRONTEND.md no longer says Go's table is keyed by pointer. Performance was not measured locally (the
+batch's catalog check measures it). The published pin is unchanged.
+
+Locally, two new `links_test.rs` cases check that a lookup gives an unnumbered symbol a reserved id, that recorded
+merges come back only for their own symbols (their unrecorded neighbors in the same group read as unset) beside a
+symbol numbered with an ordinary id, and, with `shared-graph` on, that a fork reads the seed's merges and keeps its own
+writes. In Go history and fast mode, the 961 compiler and conformance variants whose names match merg, augment,
+namespace, umd, exportAssign, importEquals, uniqueSymbol, ambientModule, exportStar, exportEquals, reexport, globalThis
+or moduleExports, and the 1,820 (1,677 of them not in the first set) matching lateBound, dynamicName,
+computedProperty, symbolProperty, jsDeclaration, requireOf, commonjs, typeFromProperty, expando, importType,
+typeofImport, declarationEmit, jsdoc, privateName or esSymbol pass every baseline kind they have, with no failure,
+crash or timeout; all 88 regressions, the `tsrs_checker` integration tests, the `tsrs_api` merged-symbol checker
+methods test, warnings-denied Clippy on `tsrs_checker`, rustfmt and the source lint pass. The counters were compared
+with `--extendedDiagnostics` between debug builds of the previous commit and this one, on the benchmark suite's
+Compiler-Unions solution and a small strict project (interface, class-namespace, function-namespace and enum merges,
+module and global augmentation of a package and of a local module, a UMD global, a CommonJS `export =`, JavaScript
+expandos, and an error message truncated after unique-symbol and well-known-symbol keys): diagnostics and the Symbols,
+Types and Instantiations counts are identical single-threaded, with four checkers, and with `--fast --singleThreaded`.
+Go built at this commit and at its parent prints the same diagnostics as tsrs on that project, and the same output as
+each other on all 88 regression projects. Upstream adds and changes no fixtures or baselines, so the gate should show
+no pass-list change in either history. Gate: `g46-292e4f208`; results in the batch 2 gate table at the end of this
+file.

@@ -47,7 +47,8 @@ in checker count or file order. This sensitivity is inherited from TypeScript it
 (`bin/tsrs` is a CommonJS stub, via `bin/package.json`, that imports the ESM launcher: Node 16 cannot run an
 extensionless ES module in a `"type": "module"` package. The launcher needs Node 16.20.0 or later. The JS API's
 clients load Node's modules through `process.getBuiltinModule`, so starting or connecting to a server needs Node
-20.16 or later, as upstream's does; see [docs/NODE_API.md](../docs/NODE_API.md). `npm/sdk/smoke-consumer.mjs --node
+20.16 or later on 20.x, or 22.3 or later (22.0 to 22.2 lack it), as upstream's does; see
+[docs/NODE_API.md](../docs/NODE_API.md). `npm/sdk/smoke-consumer.mjs --node
 <path>` checks the launcher and the JS API on each given Node.)
 
 1. `TSRS_BINARY` set: run that file (for local builds: `TSRS_BINARY=$PWD/target/debug/tsrs pnpm exec tsrs ...`).

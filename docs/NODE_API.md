@@ -76,8 +76,8 @@ TypeScript consumers need `esnext.disposable` (or a newer lib) for the declarati
 `Symbol.asyncDispose` members. The async `Snapshot`, `Program`, and `BuildOrchestrator` use
 `Symbol.asyncDispose`, so `await using` waits for the returned cleanup Promise. The CLI launcher runs on the
 package's minimum Node (16.20). Since upstream `0b0aeb31e` the JS API loads Node's modules through
-`process.getBuiltinModule`, so starting or connecting to the server needs Node 20.16 or later, as upstream's README
-says; other runtimes can pass an object implementing the `tsrs/sync/transport` or `tsrs/async/transport` interface
+`process.getBuiltinModule`, so starting or connecting to the server needs Node 20.16 or later on 20.x, or 22.3 or
+later (22.0 to 22.2 lack it); upstream's README says 20.16 or later; other runtimes can pass an object implementing the `tsrs/sync/transport` or `tsrs/async/transport` interface
 as `transport`. The package does not export upstream's `wasm` transport, which drives upstream's WebAssembly build
 of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the disposal symbols, call
 `close()` / `dispose()` explicitly.

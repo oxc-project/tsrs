@@ -54,25 +54,30 @@ pub fn parse_node_handle(handle: &str) -> Result<ParsedNodeHandle, NodeHandleErr
     })
 }
 
+/// Go `%q`, as `*NumError` prints its input.
+fn go_quote(s: &str) -> String {
+    tsrs_core::gocompat::quote(s.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go)
+}
+
 /// Go `strconv.ParseUint(s, 10, bit_size)`; the error is Go's `*NumError` text.
 fn parse_uint(s: &str, bit_size: u32) -> Result<u64, String> {
     if s.is_empty() {
-        return Err(format!("strconv.ParseUint: parsing {s:?}: invalid syntax"));
+        return Err(format!("strconv.ParseUint: parsing {}: invalid syntax", go_quote(s)));
     }
     let max_val = if bit_size == 64 { u64::MAX } else { (1u64 << bit_size) - 1 };
     let cutoff = u64::MAX / 10 + 1;
     let mut n: u64 = 0;
     for c in s.bytes() {
         if !c.is_ascii_digit() {
-            return Err(format!("strconv.ParseUint: parsing {s:?}: invalid syntax"));
+            return Err(format!("strconv.ParseUint: parsing {}: invalid syntax", go_quote(s)));
         }
         if n >= cutoff {
-            return Err(format!("strconv.ParseUint: parsing {s:?}: value out of range"));
+            return Err(format!("strconv.ParseUint: parsing {}: value out of range", go_quote(s)));
         }
         n *= 10;
         let n1 = n.wrapping_add(u64::from(c - b'0'));
         if n1 < n || n1 > max_val {
-            return Err(format!("strconv.ParseUint: parsing {s:?}: value out of range"));
+            return Err(format!("strconv.ParseUint: parsing {}: value out of range", go_quote(s)));
         }
         n = n1;
     }

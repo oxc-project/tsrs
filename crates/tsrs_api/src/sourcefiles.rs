@@ -247,18 +247,18 @@ impl Session {
     ) -> ApiResult<P<Node>> {
         let parsed = codec::parse_node_handle(handle).map_err(|e| match e {
             codec::NodeHandleError::Invalid => {
-                ApiError::client(format!("invalid node handle {handle:?}"))
+                ApiError::client(format!("invalid node handle {}", go_quote(handle)))
             }
             codec::NodeHandleError::Index(err) => {
-                ApiError::client(format!("invalid node handle {handle:?}: {err}"))
+                ApiError::client(format!("invalid node handle {}: {err}", go_quote(handle)))
             }
         })?;
         let file = program
             .get_source_file_by_node_id(tsrs_ast::NodeId(parsed.source_file_id))
-            .ok_or_else(|| ApiError::client(format!("node handle {handle:?} could not be resolved (file may not be loaded or handle may be stale)")))?;
+            .ok_or_else(|| ApiError::client(format!("node handle {} could not be resolved (file may not be loaded or handle may be stale)", go_quote(handle))))?;
         let table = self.node_index_table(file);
         codec::resolve_node_index(&table, parsed.index)
-            .ok_or_else(|| ApiError::client(format!("node handle {handle:?} could not be resolved (file may not be loaded or handle may be stale)")))
+            .ok_or_else(|| ApiError::client(format!("node handle {} could not be resolved (file may not be loaded or handle may be stale)", go_quote(handle))))
     }
 
     /// Go `encoder.EncodeNode(node, nil)`.
@@ -511,4 +511,9 @@ fn descriptor_normalized(v: &Value) -> Value {
         .set("scriptKind", p.get("scriptKind").clone())
         .set("nodeId", p.get("nodeId").clone())
         .build()
+}
+
+/// Go `%q`, which the Go session uses for node handles in its errors.
+fn go_quote(s: &str) -> String {
+    tsrs_core::gocompat::quote(s.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go)
 }

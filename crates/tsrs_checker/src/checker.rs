@@ -3399,11 +3399,27 @@ bitflags! {
     }
 }
 
-/// Cached resolved exports of a self-contained `export *` barrel (no `export type *`, no diagnostics, and no
+/// Cached resolved exports of a self-contained `export *` barrel (every module resolved, no diagnostics, and no
 /// dependency on symbols already visited outside its own traversal).
 pub(crate) struct ExportStarCacheEntry {
     pub(crate) exports: P<SymbolTable>,
     pub(crate) subtree: Box<[P<Symbol>]>,
+    /// `None` when the traversal reached no `export type *`: it then visited every subtree member as non-type-only.
+    pub(crate) type_only: Option<Box<ExportStarTypeOnly>>,
+}
+
+/// Go `typeOnlyExportStarMap` as `getExportsOfModuleWorker` builds it, shared until written to.
+pub(crate) type TypeOnlyExportStarMap = P<std::cell::RefCell<FxHashMap<&'static str, P<Node>>>>;
+
+/// What a cached traversal that reached an `export type *` adds to Go's `typeOnlyExportStarMap` and
+/// `nonTypeOnlyNames`, so that a cache hit can replay it.
+pub(crate) struct ExportStarTypeOnly {
+    /// The traversal's type-only names, without the names it adds to `nonTypeOnlyNames`; `None` if that leaves none.
+    pub(crate) map: Option<TypeOnlyExportStarMap>,
+    /// Where the traversal's `nonTypeOnlyNames` come from: the export tables of the modules it visited as
+    /// non-type-only, and the cached barrels it reused.
+    pub(crate) non_type_only_tables: Box<[P<SymbolTable>]>,
+    pub(crate) non_type_only_cached: Box<[P<Symbol>]>,
 }
 
 /// Go `type CacheHashKey xxh3.Uint128`.

@@ -1,0 +1,10 @@
+import { alpha, beta } from "./importer3";
+import { omega, Psi, Gamma } from "./importer4";
+import { omega as omega2, Psi as Psi2, alpha as alpha2, extraValue } from "./both";
+export const a3 = alpha;
+export const b3 = beta();
+export const o3 = omega;
+export const p3 = new Psi();
+export const g3 = Gamma;
+export const o4 = omega2 + alpha2 + extraValue;
+export const p4 = new Psi2();

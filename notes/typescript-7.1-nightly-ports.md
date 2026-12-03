@@ -2535,3 +2535,26 @@ the 287 conformance fixtures matching jsdoc/link/throws/returnTag/paramTag pass 
 failures. No upstream compiler fixtures change, so the gate should show no conformance or tsc/tsbuild/watch pass-list
 change in either history, and with `--fourslash` one gained test, `TestJsdocInlineLinksInTypePosition`.
 Gate: `g70-9286e1733`; results in the batch 3 gate table at the end of this file.
+
+### 71. `ce22b000c6` — Erase types in preserved const enum initializers
+
+Upstream `ce22b000c6c74465c5408227c888bb871225c629` (#65279) strips TypeScript-only syntax (`as`, `<T>` casts, `!`,
+`satisfies`) from the member initializers of a `const enum` that is emitted because of `preserveConstEnums` or
+`isolatedModules`, so the emitted enum reads `Token["Word"] = "word"` instead of carrying `"word" as string` into the
+JavaScript. Go's type eraser used to return every const enum untouched; it now still does that when const enums are
+not preserved, but when they are it rebuilds the declaration with its modifiers (keeping `const`, which the runtime
+syntax transform checks) and name as they are and only the members visited.
+
+tsrs follows the same change in the `EnumDeclaration` arm of `TypeEraserTransformer::visit_worker`
+(`crates/tsrs_transformers/src/tstransforms/typeeraser.rs`), via `update_enum_declaration` with the members passed
+through `visit_nodes`. No deviation from Go. No checker, generated code or SDK change. The published pin is
+unchanged.
+
+Validation: upstream's two new compiler fixtures, `constEnumInitializerTypeErasure` (`preserveConstEnums` true and
+false) and `constEnumInitializerTypeErasureIsolated`, pass all three variants on errors and JS (types and symbols are
+off via `@noTypesAndSymbols`); before this change the `preserveconstenums=true` and `Isolated` JS baselines fail.
+All 312 compiler and conformance variants whose names contain "enum" pass or skip with no failures on the JS
+baselines, and the `tsrs_transformers` integration tests, warnings-denied Clippy and rustfmt on `tsrs_transformers`
+pass. Expected at the gate: in both histories, three gained variants in the diagnostics and JS pass lists (the new
+fixtures), no losses, and no tsc/tsbuild/watch scenario change.
+Gate: `g71-ce22b000c`; results in the batch 3 gate table at the end of this file.

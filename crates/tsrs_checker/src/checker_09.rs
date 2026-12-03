@@ -707,6 +707,12 @@ pub(crate) fn get_union_key(
     origin: Option<P<Type>>,
     alias: AliasArg<'_>,
 ) -> CacheHashKey {
+    if origin.is_none()
+        && matches!(alias, AliasArg::None)
+        && let Some(key) = packed_type_list_key(PACKED_UNION_KEY_TAG, types, false)
+    {
+        return key;
+    }
     let mut b = KeyBuilder::default();
     match origin {
         None => b.write_types(types),
@@ -737,9 +743,17 @@ pub(crate) fn get_intersection_key(
     flags: IntersectionFlags,
     alias: AliasArg<'_>,
 ) -> CacheHashKey {
+    // Go's key ignores the alias under NoConstraintReduction.
+    let no_constraint_reduction = flags.intersects(IntersectionFlags::NoConstraintReduction);
+    if (no_constraint_reduction || matches!(alias, AliasArg::None))
+        && let Some(key) =
+            packed_type_list_key(PACKED_INTERSECTION_KEY_TAG, types, no_constraint_reduction)
+    {
+        return key;
+    }
     let mut b = KeyBuilder::default();
     b.write_types(types);
-    if flags.intersects(IntersectionFlags::NoConstraintReduction) {
+    if no_constraint_reduction {
         b.write_byte(b'*');
     } else {
         b.write_alias_arg(alias);
@@ -781,6 +795,8 @@ pub(crate) fn get_type_alias_instantiation_key(
 /// The tags of `packed_type_list_key`'s families (each family keys its own caches).
 const PACKED_INSTANTIATION_KEY_TAG: u64 = 0x1a5e;
 const PACKED_CONDITIONAL_KEY_TAG: u64 = 0xc0d7;
+const PACKED_UNION_KEY_TAG: u64 = 0x0b1a;
+const PACKED_INTERSECTION_KEY_TAG: u64 = 0x1a7e;
 
 /// A key for a list of at most three types without an alias, computed without the key builder.
 ///

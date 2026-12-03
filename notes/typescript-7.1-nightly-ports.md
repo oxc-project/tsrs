@@ -3948,3 +3948,24 @@ instead of downloading the tarball URL itself. tsrs has no copy of upstream's pi
 `tsc/` tree (`ff31708b0b42`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the
 commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
 on entry 117 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 119. `3195055a32` — Keep nested JSDoc properties after a property with a missing name
+
+Upstream `3195055a3213d894cf7bee40748c8f0cab55c9ae` (#65022) stops a malformed nested JSDoc `@property` from ending its
+parent's property list: in `@property {object} Args` followed by `@property {function(string)=} Args.onSave` and
+`@property {((v: string) => void)=} Args.onCancel`, the unparsable `function(string)` type leaves the `onSave` tag with
+a missing name, which `parseChildParameterOrPropertyTag` (`parser/jsdoc.go`) took for a non-nested tag, so the nested
+list stopped there and `Args.onCancel` was lost. Go now skips that check for a child whose name is missing, so
+`keyof Sig["Args"]` includes `onCancel` again. Upstream adds the compiler fixture `jsdocNestedPropertyTagInvalidType`
+(`.errors.txt` with only the two TS1005 parse errors, `.types`, `.symbols`).
+
+tsrs follows in `parse_child_parameter_or_property_tag` (`crates/tsrs_parser/src/jsdoc.rs`) with the same
+`!ast::node_is_missing(child.name())` condition, in Go's position. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `jsdocNestedPropertyTagInvalidType` passes errors, types,
+symbols and JavaScript in the default history and with `TSRS_FAST=1 TS_TEST_PROGRAM_SINGLE_THREADED=false
+TSRS_HISTORY=canonical` (source maps skipped, `@noEmit`), while the parent commit's parser fails its errors and types
+baselines. All 155 `jsdoc` fixture variants still pass (one upstream-skipped), as do the `tsrs_parser` tests,
+warnings-denied Clippy on `tsrs_parser`, rustfmt and the source lint. The gate should gain the new fixture in both
+histories (errors, types, symbols, JavaScript) and lose nothing, with no tsc/tsbuild/watch scenario change. Gate:
+`g119-3195055a3`; results in the batch 4 gate table at the end of this file.

@@ -3938,3 +3938,13 @@ unsuffixed files. The `tsrs_module` tests (49 passed, 1 ignored), warnings-denie
 the source lint pass. The gate should show no pass-list change in either history (the new fixture is a skipped
 `runExternalCode` fixture) and no tsc/tsbuild/watch scenario change. Gate: `g117-df43aada6`; results in the batch 4 gate
 table at the end of this file.
+
+### 118. `08bb5df1d0` — Use org-local package feed in Pipelines
+
+Upstream `08bb5df1d05ab67c6f852b3a174dfd74f1920b2a` (#65418) points its Azure Pipelines npm setup steps
+(`tools/pipelines/steps/setup-node-npm-ci.yml`, `setup-vsce.yml`) at an organization-local package feed, and its
+Herebyfile now fetches the locked platform packages for release with `npm pack` (checking the lockfile's integrity)
+instead of downloading the tarball URL itself. tsrs has no copy of upstream's pipelines or Herebyfile. The upstream
+`tsc/` tree (`ff31708b0b42`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the
+commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
+on entry 117 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

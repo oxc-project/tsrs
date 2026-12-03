@@ -1,3 +1,4 @@
+mod affectedfileshandler_test;
 mod build_identity_test;
 mod buildinfo_contentmapper_test;
 mod buildinfo_test;

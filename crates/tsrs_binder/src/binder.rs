@@ -77,6 +77,8 @@ struct Binder {
     // Go appends to file.BindDiagnostics on every report; they are collected here and stored on the
     // file once binding completes (nothing reads them in between).
     bind_diagnostics: Vec<P<Diagnostic>>,
+
+    seen_common_js_module_indicator: bool,
 }
 
 struct ActiveLabel {
@@ -183,6 +185,7 @@ impl Binder {
             not_const_enum_only_modules: FxHashSet::default(),
             expando_assignments: Vec::new(),
             bind_diagnostics,
+            seen_common_js_module_indicator: false,
         }
     }
 
@@ -1198,7 +1201,7 @@ impl Binder {
 
     fn bind_source_file_if_external_module(&mut self) {
         Self::set_export_context_flag(self.file.as_node());
-        if ast::is_external_or_common_js_module(self.file) {
+        if self.is_external_or_common_js_module() {
             self.bind_source_file_as_external_module();
         } else if ast::is_json_source_file(self.file) {
             self.bind_source_file_as_external_module();
@@ -1477,21 +1480,29 @@ impl Binder {
     fn bind_call_expression(&mut self, node: P<Node>) {
         // We're only inspecting call expressions to detect CommonJS modules, so we can skip
         // this check if we've already seen the module indicator
-        if self.file.common_js_module_indicator.get().is_none()
+        if !self.seen_common_js_module_indicator
             && ast::is_require_call(node, false /*requireStringLiteralLikeArgument*/)
         {
             self.set_common_js_module_indicator(node);
         }
     }
 
-    fn set_common_js_module_indicator(&mut self, node: P<Node>) -> bool {
-        if let Some(external_module_indicator) = self.file.external_module_indicator.get()
-            && external_module_indicator != self.file.as_node()
-        {
+    // setCommonJSModuleIndicator reports whether node's file is a CommonJS module, which the
+    // parser has already determined. The file symbol is created at the first CommonJS construct
+    // in the walk, rather than up front, to preserve symbol creation order.
+    fn set_common_js_module_indicator(&mut self, _node: P<Node>) -> bool {
+        if self.file.common_js_module_indicator.get().is_none() {
+            assert!(
+                self.file
+                    .external_module_indicator
+                    .get()
+                    .is_some_and(|indicator| indicator != self.file.as_node()),
+                "parser missed a CommonJS module indicator"
+            );
             return false;
         }
-        if self.file.common_js_module_indicator.get().is_none() {
-            self.file.common_js_module_indicator.set(Some(node));
+        if !self.seen_common_js_module_indicator {
+            self.seen_common_js_module_indicator = true;
             if self.file.external_module_indicator.get().is_none() {
                 self.bind_source_file_as_external_module();
             }
@@ -1499,8 +1510,17 @@ impl Binder {
         true
     }
 
+    // isExternalOrCommonJSModule is like ast.IsExternalOrCommonJSModule, but a CommonJS file only
+    // counts as a module once the walk has reached its first CommonJS construct.
+    fn is_external_or_common_js_module(&self) -> bool {
+        self.file.external_module_indicator.get().is_some() || self.seen_common_js_module_indicator
+    }
+
     fn bind_class_like_declaration(&mut self, node: P<Node>) {
         let name = node.name();
+        if !node.flags().intersects(NodeFlags::Ambient) {
+            self.check_strict_mode_eval_or_arguments(node, name);
+        }
         match node.kind() {
             Kind::ClassDeclaration => {
                 self.bind_block_scoped_declaration(
@@ -1988,11 +2008,7 @@ impl Binder {
             Kind::ModuleDeclaration => {
                 self.declare_module_member(node, symbol_flags, symbol_excludes);
             }
-            Kind::SourceFile
-                if ast::is_external_or_common_js_module(
-                    self.container().as_source_file().as_p(),
-                ) =>
-            {
+            Kind::SourceFile if self.is_external_or_common_js_module() => {
                 self.declare_module_member(node, symbol_flags, symbol_excludes);
             }
             _ => {
@@ -2286,7 +2302,7 @@ impl Binder {
 
     fn get_strict_mode_eval_or_arguments_message(&self, node: P<Node>) -> &'static Message {
         // Provide specialized messages to help the user understand why we think they're in strict mode
-        if ast::get_containing_class(node).is_some() {
+        if ast::is_class_like(node) || ast::get_containing_class(node).is_some() {
             return &diagnostics::CODE_CONTAINED_IN_A_CLASS_IS_EVALUATED_IN_JAVA_SCRIPT_S_STRICT_MODE_WHICH_DOES_NOT_ALLOW_THIS_USE_OF_0_FOR_MORE_INFORMATION_SEE_HTTPS_COLON_SLASH_SLASHDEVELOPER_MOZILLA_ORG_SLASHEN_US_SLASHDOCS_SLASH_WEB_SLASH_JAVA_SCRIPT_SLASH_REFERENCE_SLASH_STRICT_MODE;
         }
         if self.file.external_module_indicator.get().is_some() {
@@ -2447,13 +2463,17 @@ impl Binder {
                     );
                 }
             }
-            if self.file.common_js_module_indicator.get().is_some() {
+            assert!(
+                self.seen_common_js_module_indicator
+                    == self.file.common_js_module_indicator.get().is_some(),
+                "binder missed a CommonJS module indicator"
+            );
+            if self.seen_common_js_module_indicator {
                 self.declare_common_js_variable("module");
                 self.declare_common_js_variable("exports");
             }
         }
-        if ast::is_source_file(node)
-            && ast::is_external_or_common_js_module(node.as_source_file().as_p())
+        if ast::is_source_file(node) && self.is_external_or_common_js_module()
             || ast::is_ambient_module(node)
         {
             Self::bind_common_js_type_exports(node.symbol().unwrap());
@@ -3221,18 +3241,21 @@ impl Binder {
             if !self.current_flow().flags.get().intersects(FlowFlags::Unreachable)
                 && i != clauses.len() - 1
             {
-                clause.as_case_or_default_clause().set_fallthrough_flow_node(self.current_flow);
+                clause
+                    .case_or_default_clause_data()
+                    .unwrap()
+                    .set_fallthrough_flow_node(self.current_flow);
             }
             i += 1;
         }
     }
 
     fn bind_case_or_default_clause(&mut self, node: P<Node>) {
-        let clause = node.as_case_or_default_clause();
-        if let Some(expression) = clause.expression() {
+        let clause = node.case_or_default_clause_data().unwrap();
+        if node.kind() == Kind::CaseClause {
             let save_current_flow = self.current_flow;
             self.current_flow = self.pre_switch_case_flow;
-            self.bind(expression);
+            self.bind(node.expression());
             self.current_flow = save_current_flow;
         }
         self.bind_each(clause.statements().nodes());

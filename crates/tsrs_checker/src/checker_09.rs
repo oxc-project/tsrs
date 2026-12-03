@@ -2761,9 +2761,7 @@ impl Checker {
         };
         let layout = lazy.layout;
         if layout.layout_properties.get().is_none() {
-            layout.layout_properties.set(Some(alloc_vec(
-                layout.member_infos.get().iter().map(|member_info| member_info.symbol).collect(),
-            )));
+            layout.layout_properties.set(Some(alloc_vec(layout.members.values())));
         }
         layout.layout_properties.get().unwrap()
     }
@@ -3133,7 +3131,7 @@ impl Checker {
             if let Some(members) = self.resolve_structured_type_members(t).members() {
                 filter.add_keys(&members);
             } else if let Some(lazy) = get_lazy_state(t) {
-                filter.add_keys(&lazy.layout.member_info_map);
+                filter.add_keys(&lazy.layout.members);
             }
         }
         self.augment_filter = Some(filter);
@@ -3561,10 +3559,9 @@ impl Checker {
         };
         let lazy = get_lazy_state(r.t).unwrap();
         for symbol in resolved_members.values() {
-            if let Some(slot_index) =
-                lazy.layout.member_info_map.index_of_hashed(HashedName::new(symbol.name()))
+            if let Some(index) = lazy.layout.members.index_of_hashed(HashedName::new(symbol.name()))
             {
-                lazy.get_slots()[slot_index].set(Some(symbol));
+                lazy.get_slots()[index].set(Some(symbol));
             }
         }
     }
@@ -3607,10 +3604,13 @@ impl Checker {
 
     // checker.go:19656
     fn create_member_layout(&mut self, t: P<Type>, base_types: &[P<Type>]) -> P<MemberLayout> {
-        // Reuse self.layout_member_infos to avoid repeated allocations
-        let mut layout_member_infos = std::mem::take(&mut self.layout_member_infos);
+        // Reuse self.layout_members and self.layout_base_indices to avoid repeated allocations
+        let layout_members = std::mem::take(&mut self.layout_members);
+        let mut layout_base_indices = std::mem::take(&mut self.layout_base_indices);
         let mut add_member = |symbol: P<Symbol>, base_index: i32| {
-            layout_member_infos.entry(symbol.name()).or_insert(MemberInfo { symbol, base_index });
+            if layout_members.insert_if_absent(symbol.name(), symbol).is_ok() {
+                layout_base_indices.push(base_index);
+            }
         };
         // Add declared members
         if let Some(declared_members) = t.as_interface_type().declared_members.get() {
@@ -3627,10 +3627,12 @@ impl Checker {
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
                 self.resolve_structured_type_members(base_type);
-                let base_layout = base_type.as_type_reference().lazy.get().unwrap().layout;
-                for info in base_layout.member_infos.get() {
-                    if !is_static_private_identifier_property(info.symbol) {
-                        add_member(info.symbol, base_index as i32);
+                let base_members =
+                    &base_type.as_type_reference().lazy.get().unwrap().layout.members;
+                for i in 0..base_members.len() {
+                    let symbol = base_members.symbol_at(i);
+                    if !is_static_private_identifier_property(symbol) {
+                        add_member(symbol, base_index as i32);
                     }
                 }
             } else {
@@ -3641,36 +3643,17 @@ impl Checker {
                 }
             }
         }
-        // Sort by symbols, but put declared members (baseIndex < 0) first. tsrs: each part is sorted with
-        // `sort_symbols`, which orders like Go's `CompareSymbols`.
-        let mut declared: Vec<P<Symbol>> = Vec::new();
-        let mut inherited: Vec<P<Symbol>> = Vec::new();
-        for info in layout_member_infos.values() {
-            if info.base_index < 0 {
-                declared.push(info.symbol);
-            } else {
-                inherited.push(info.symbol);
-            }
-        }
-        self.sort_symbols(&mut declared);
-        self.sort_symbols(&mut inherited);
-        // Store the sorted memberInfos and build the memberInfoMap. An entry's position in the map is its slot index,
-        // which identifies its slot in the instantiated type's properties list.
-        let member_info_map = SymbolTable::with_capacity_value(layout_member_infos.len());
-        let mut member_infos: Vec<MemberInfo> = Vec::with_capacity(layout_member_infos.len());
-        for symbol in declared.into_iter().chain(inherited) {
-            member_info_map.set(symbol.name(), symbol);
-            member_infos.push(layout_member_infos[symbol.name()]);
-        }
-        layout_member_infos.clear();
-        self.layout_member_infos = layout_member_infos;
         let layout = P::new(MemberLayout {
             id: self.member_layout_count,
-            member_info_map,
-            member_infos: ThinSlice::new(alloc_vec(member_infos)),
+            members: layout_members.clone_value(),
+            base_indices: ThinSlice::new(alloc_slice(&layout_base_indices)),
             layout_properties: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
         });
         self.member_layout_count += 1;
+        layout_members.clear();
+        layout_base_indices.clear();
+        self.layout_members = layout_members;
+        self.layout_base_indices = layout_base_indices;
         layout
     }
 }

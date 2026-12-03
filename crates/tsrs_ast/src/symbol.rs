@@ -517,6 +517,12 @@ impl EntryVec {
         self.len += 1;
     }
 
+    /// Drops every entry, keeping the buffer (entries are plain words).
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
     fn remove(&mut self, i: usize) {
         let len = self.len as usize;
         assert!(i < len, "removal index out of bounds");
@@ -1160,6 +1166,15 @@ impl SymbolTable {
         P::new(SymbolTable(FrozenCell::new(self.0.borrow().clone())))
     }
 
+    /// Go `SymbolMap.Clear`: empties the table and keeps its entry buffer for refilling. The hash index is dropped
+    /// (Go keeps it cleared), so a refilled table is indexed again only once it grows past `SYMBOL_TABLE_LINEAR_MAX`
+    /// entries, and a clone of it (`clone_value`) carries an index only then, as Go's `Clone` does.
+    pub fn clear(&self) {
+        let mut m = self.0.borrow_mut();
+        m.entries.clear();
+        m.extra = ExtraSlot::default();
+    }
+
     /// Empties the table and frees its heap buffers (an arena table no one reads again: arena objects are never
     /// dropped, so its entry buffer and index would otherwise stay allocated).
     pub fn clear_and_free(&self) {
@@ -1228,6 +1243,12 @@ impl SymbolTable {
     pub fn entry(&self, i: usize) -> (&'static str, P<Symbol>) {
         let m = self.0.borrow();
         (m.key(i), m.entries[i].symbol())
+    }
+
+    /// Go `SymbolMap.SymbolAt`: the symbol of the `i`-th entry in insertion order (`entry(i).1`).
+    #[inline]
+    pub fn symbol_at(&self, i: usize) -> P<Symbol> {
+        self.0.borrow().entries[i].symbol()
     }
 
     pub fn keys(&self) -> Vec<&'static str> {

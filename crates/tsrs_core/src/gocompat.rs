@@ -139,3 +139,67 @@ pub fn parse_int64(b: &[u8], style: QuoteStyle) -> Result<i64, String> {
     };
     Err(format!("strconv.ParseInt: parsing {}: {error}", quote(b, style)))
 }
+
+/// Go `strconv.FormatFloat(f, 'g', -1, 64)`, which `fmt`'s `%v` uses for a float64.
+///
+/// The digits are the shortest that read back as `f`, and of those the closest to `f`; an exact tie takes the even
+/// digit, as Go does. Rust's `{:e}` rounds a tie up instead: it formats 1000000000000000.25 as
+/// 1.0000000000000003e15, where Go prints 1.0000000000000002e+15.
+pub fn format_float_g(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".to_string();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "+Inf" } else { "-Inf" }.to_string();
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0" } else { "0" }.to_string();
+    }
+    let (digits, exp) = shortest_digits(f.abs());
+    let mut out = String::new();
+    if f < 0.0 {
+        out.push('-');
+    }
+    // With the shortest digits, Go picks %e over %f by comparing the exponent with precision 6.
+    if !(-4..6).contains(&exp) {
+        out.push_str(&digits[..1]);
+        if digits.len() > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        let _ = write!(out, "e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
+    } else if exp < 0 {
+        out.push_str("0.");
+        out.extend(std::iter::repeat_n('0', (-exp - 1) as usize));
+        out.push_str(&digits);
+    } else {
+        let point = exp as usize + 1;
+        if digits.len() <= point {
+            out.push_str(&digits);
+            out.extend(std::iter::repeat_n('0', point - digits.len()));
+        } else {
+            out.push_str(&digits[..point]);
+            out.push('.');
+            out.push_str(&digits[point..]);
+        }
+    }
+    out
+}
+
+/// The shortest round-trip digits of a finite, positive `f`, without trailing zeros, and the decimal exponent of the
+/// first one. ECMAScript's `Number::toString` chooses the same digits as Go (closest, then even); they are read back
+/// from its layouts: `123`, `100000`, `123.45`, `0.0001`, `1.5e+300`.
+fn shortest_digits(f: f64) -> (String, i32) {
+    let mut buffer = dragonbox_ecma::Buffer::new();
+    let text = buffer.format_finite(f);
+    let (mantissa, exp) = match text.split_once('e') {
+        Some((mantissa, exp)) => (mantissa, exp.parse::<i32>().expect("an ECMAScript exponent")),
+        None => (text, 0),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let all = format!("{int}{frac}");
+    let significant = all.trim_start_matches('0');
+    let leading_zeros = all.len() - significant.len();
+    let digits = significant.trim_end_matches('0').to_string();
+    (digits, exp + int.len() as i32 - 1 - leading_zeros as i32)
+}

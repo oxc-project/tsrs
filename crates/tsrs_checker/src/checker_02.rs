@@ -905,6 +905,9 @@ impl Checker {
                 Kind::CallSignature => {
                     self.error(Some(node), &diagnostics::CALL_SIGNATURE_WHICH_LACKS_RETURN_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_RETURN_TYPE, &[]);
                 }
+                Kind::IndexSignature => {
+                    self.error(Some(node), &diagnostics::INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE, &[]);
+                }
                 _ => {}
             }
         }
@@ -2157,7 +2160,10 @@ impl Checker {
                         }
                         return;
                     }
-                    if ast::node_is_present(subsequent_node.body()) {
+                    // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+                    if ast::node_is_present(subsequent_node.body())
+                        && !ast::has_syntactic_modifier(node, ModifierFlags::Abstract)
+                    {
                         let name_str = tsrs_scanner::declaration_name_to_string(name);
                         c.error(
                             error_node,
@@ -3161,7 +3167,7 @@ impl Checker {
             self.check_source_elements(clause.statements());
             if self.compiler_options.no_fallthrough_cases_in_switch.is_true()
                 && let Some(flow_node) =
-                    clause.as_case_or_default_clause().fallthrough_flow_node.get()
+                    clause.case_or_default_clause_data().unwrap().fallthrough_flow_node.get()
                 && self.is_reachable_flow_node(flow_node)
             {
                 self.error(Some(clause), &diagnostics::FALLTHROUGH_CASE_IN_SWITCH, &[]);

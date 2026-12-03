@@ -21,9 +21,9 @@ readme = "README.md"
 # as TypeScript's version (TSRS_TS_VERSION, crates/tsrs_core/src/version.rs), as the package's own build does, so the
 # tsbuildinfo `version`, `typesVersions` matching and `--version` agree with that tsgo; the release checks both.
 [workspace.metadata.typescript]
-version = "7.1.0-dev.20261103.1"
-commit = "042e0fb9574980bd67964165df295e629f834fe3"
-nightly = "7.1.0-dev.20261103.1"
+version = "7.1.0-dev.20261106.1"
+commit = "a59fafb8e7b5b2efef0568149fea03caad02356a"
+nightly = "7.1.0-dev.20261106.1"
 
 [workspace.metadata.cargo-shear]
 # cargo-release-oxc needs an entry for every published crate, including the CLI that no member depends on.

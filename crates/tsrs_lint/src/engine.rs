@@ -1019,8 +1019,7 @@ fn lint_file(
 }
 
 // Oxlint shows every type-check diagnostic as an error, so suggestions (which compiler plugins such as Effect's
-// language service add, and which do not fail their `tsc`) stay out. Messages stay in: the checker reports TS1450 as
-// one.
+// language service add, and which do not fail their `tsc`) stay out. Messages stay in.
 fn is_suggestion(diagnostic: P<TsDiagnostic>) -> bool {
     diagnostic.category() == tsrs_diagnostics::Category::Suggestion
 }

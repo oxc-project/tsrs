@@ -4,6 +4,7 @@
 use crate::common;
 
 use common::*;
+use tsrs_api_codec::format::*;
 use tsrs_api_codec::*;
 use tsrs_ast::*;
 
@@ -180,6 +181,75 @@ fn decode_rejects_malformed_input_without_panicking() {
     }
     eprintln!("malformed inputs: {cases} cases, {errors} rejected, none panicked");
     assert!(errors > cases / 10);
+}
+
+fn put_u32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Go `TestDecodeNodesRejectsInvalidStringOffsets`: an offset pair that is reversed or ends past the string data
+/// section (not just past the buffer) is rejected.
+#[test]
+fn decode_nodes_rejects_invalid_string_offsets() {
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let factory = NodeFactory::default();
+    for (name, start, end) in [
+        ("reversed", 1, 0),
+        ("past string data", 0, 2),
+        ("past buffer", 0, u32::MAX),
+        ("start past buffer", u32::MAX, u32::MAX),
+    ] {
+        let (mut buf, _) = encode_node(factory.new_identifier("x"), None).unwrap();
+        let offset = rd(&buf, HEADER_OFFSET_STRING_OFFSETS) as usize;
+        put_u32(&mut buf, offset, start);
+        put_u32(&mut buf, offset + 4, end);
+
+        let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+        assert!(err.contains("invalid string offsets"), "{name}: {err:?}");
+    }
+}
+
+/// Go `TestDecodeNodesRejectsInvalidStringIndices`: every string a node reads (the node data's index, or each
+/// string field of its extended data) is checked against the string offsets section.
+#[test]
+fn decode_nodes_rejects_invalid_string_indices() {
+    let (_file_region, source_file) = parse_like_server("test.ts", "");
+    let source_file = source_file.get();
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let f = NodeFactory::default();
+    let tests = [
+        ("identifier", f.new_identifier("x"), 1),
+        ("string literal", f.new_string_literal("x", TokenFlags::None), 1),
+        ("numeric literal", f.new_numeric_literal("1", TokenFlags::None), 1),
+        ("bigint literal", f.new_big_int_literal("1n", TokenFlags::None), 1),
+        ("regexp literal", f.new_regular_expression_literal("/x/", TokenFlags::None), 1),
+        ("template literal", f.new_no_substitution_template_literal("x", TokenFlags::None), 1),
+        ("template head", f.new_template_head("x", "x", TokenFlags::None), 2),
+        ("template middle", f.new_template_middle("x", "x", TokenFlags::None), 2),
+        ("template tail", f.new_template_tail("x", "x", TokenFlags::None), 2),
+        ("source file", source_file.as_node(), 3),
+    ];
+    for (name, node, strings) in tests {
+        for i in 0..strings {
+            let (mut buf, _) = encode_node(node, Some(source_file)).unwrap();
+            let nodes = rd(&buf, HEADER_OFFSET_NODES) as usize;
+            let data_offset = nodes + NODE_SIZE + NODE_OFFSET_DATA;
+            let data = rd(&buf, data_offset);
+            if data & NODE_DATA_TYPE_MASK == NODE_DATA_TYPE_STRING {
+                put_u32(&mut buf, data_offset, data | NODE_DATA_STRING_INDEX_MASK);
+            } else {
+                let ext_offset = (rd(&buf, HEADER_OFFSET_EXTENDED_DATA)
+                    + (data & NODE_DATA_STRING_INDEX_MASK))
+                    as usize;
+                put_u32(&mut buf, ext_offset + i * 4, u32::MAX);
+            }
+
+            let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+            assert!(err.contains("invalid string index"), "{name} string {i}: {err:?}");
+        }
+    }
 }
 
 /// Go `DecodeNodes` followed by `EncodeNode(node, nil)` (`EncodeSourceFile` for a `SourceFile` root), run by

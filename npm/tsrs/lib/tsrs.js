@@ -23,7 +23,8 @@ const args = process.argv.slice(2);
 // Node >= 22.15 / 23.11: replace this process with the binary, so exit codes and signals need no forwarding.
 if (process.platform !== "win32" && typeof process.execve === "function") {
     try {
-        process.execve(exe, [exe, ...args]);
+        // Pass env explicitly to work around https://github.com/nodejs/node/pull/60029.
+        process.execve(exe, [exe, ...args], process.env);
     }
     catch {
         // Not permitted here (e.g. worker or sandbox); fall back to a child process.

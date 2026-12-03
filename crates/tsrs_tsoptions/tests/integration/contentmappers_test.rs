@@ -440,6 +440,107 @@ fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
     }
 }
 
+// contentmappers_test.go:274
+#[test]
+fn test_resolve_content_mapper_manifest_paths() {
+    let tests = [
+        (".", "/home/project"),
+        ("..", "/home"),
+        ("./mapper", "/home/project/mapper"),
+        ("../mapper", "/home/mapper"),
+        (r".\mapper", "/home/project/mapper"),
+        (r"..\mapper", "/home/mapper"),
+        ("/home/mapper", "/home/mapper"),
+        (r"C:\mapper", "C:/mapper"),
+    ];
+    for (package_name, expected_package_directory) in tests {
+        let mapper_package_json = r#"{
+				"name": "mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#;
+        let mut files = std::collections::BTreeMap::from([
+            (
+                "/home/node_modules/unrelated/package.json".to_string(),
+                r#"{
+					"name": "unrelated",
+					"typescript": { "contentMapper": { "exec": ["run"] } }
+				}"#,
+            ),
+            ("/home/package.json".to_string(), r#"{"name": "unrelated"}"#),
+        ]);
+        files.insert(format!("{expected_package_directory}/package.json"), mapper_package_json);
+        let mut containing_file = "/home/project/tsconfig.json";
+        let mut current_directory = "/";
+        if package_name == r"C:\mapper" {
+            files = std::collections::BTreeMap::from([(
+                "C:/mapper/package.json".to_string(),
+                mapper_package_json,
+            )]);
+            containing_file = "C:/project/tsconfig.json";
+            current_directory = "C:/";
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let inner = new_vfs_parse_config_host(&files, current_directory, true);
+        for allowed in [false, true] {
+            let host = ContentMapperTestParseConfigHost {
+                inner,
+                allowed,
+                package_directory: Mutex::new(String::new()),
+            };
+            let (manifest, package_directory, diagnostic) =
+                resolve_content_mapper_manifest(&host, containing_file, package_name);
+            assert_eq!(
+                *host.package_directory.lock().unwrap(),
+                expected_package_directory,
+                "{package_name}"
+            );
+            if allowed {
+                assert!(diagnostic.is_none(), "{package_name}");
+                assert_eq!(package_directory, expected_package_directory, "{package_name}");
+                assert_eq!(manifest.name, "mapper", "{package_name}");
+                assert_eq!(manifest.exec, ["run"], "{package_name}");
+            } else {
+                assert_eq!(
+                    diagnostic.expect(package_name).code(),
+                    diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED.code(),
+                    "{package_name}"
+                );
+            }
+        }
+    }
+}
+
+// contentmappers_test.go:329
+#[test]
+fn test_resolve_content_mapper_manifest_missing_paths() {
+    for package_name in [
+        "./does-not-exist",
+        "../does-not-exist",
+        "/does-not-exist",
+        r"C:\does-not-exist",
+        "../no-manifest",
+        "../file",
+    ] {
+        let host = new_vfs_parse_config_host(
+            &[
+                ("/home/package.json", r#"{"name": "unrelated"}"#),
+                ("/home/node_modules/unrelated/package.json", r#"{"name": "unrelated"}"#),
+                ("/home/no-manifest/index.js", ""),
+                ("/home/file", ""),
+            ],
+            "/",
+            true,
+        );
+        let (_, _, diagnostic) =
+            resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", package_name);
+        assert_eq!(
+            diagnostic.expect(package_name).code(),
+            diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED.code(),
+            "{package_name}"
+        );
+    }
+}
+
 // contentmapper/host_test.go:300 (TestMapperDiagnosticName: Mapper.DiagnosticName lives in this crate.)
 #[test]
 fn test_mapper_diagnostic_name() {

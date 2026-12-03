@@ -2666,9 +2666,9 @@ impl Checker {
         construct_signatures: &[P<Signature>],
         index_infos: &[P<IndexInfo>],
     ) {
-        // A class or interface sets its own members, then again with the inherited ones: drop what isWeakType
-        // memoized in between. The memo lives on object types only; a union keeps `NonNullableUnion` and an
-        // intersection its `ShouldNormalize` memo in the same bits.
+        // A type may set its members more than once (empty while they are computed, then the real ones): drop what
+        // isWeakType memoized in between. The memo lives on object types only; a union keeps `NonNullableUnion` and
+        // an intersection its `ShouldNormalize` memo in the same bits.
         let mut object_flags = t.object_flags_lazy() | ObjectFlags::MembersResolved;
         if t.flags().intersects(TypeFlags::Object) {
             object_flags &= !ObjectFlags::WeakTypeMemo;
@@ -2676,7 +2676,7 @@ impl Checker {
         t.object_flags.set(object_flags);
         let data = t.as_structured_type();
         data.set_members(members);
-        let properties = self.get_named_members(members, t.symbol());
+        let properties = self.get_named_members(members);
         data.set_properties(alloc_vec(properties));
         if call_signatures.is_empty() {
             if construct_signatures.is_empty() {

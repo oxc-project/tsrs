@@ -12,6 +12,7 @@ mod osvfs {
     mod realpath_test;
 }
 mod vfsmatch {
+    mod prefetch_test;
     mod vfsmatch_test;
 }
 mod vfstest {

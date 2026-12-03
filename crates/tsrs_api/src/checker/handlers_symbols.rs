@@ -3,10 +3,11 @@
 
 use std::cmp::Ordering;
 
-use tsrs_ast::{Symbol, SymbolFlags};
+use tsrs_ast::{Kind, Node, Symbol, SymbolFlags};
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
+use super::handlers_types::{GO_NIL_DEREF, go_panic};
 use super::host::{CachedFileScope, CheckerError, CheckerHost, CheckerResult};
 use super::params::{Params, SYMBOL_OWNER_KIND_FILE, SYMBOL_OWNER_KIND_SNAPSHOT, SymbolReference};
 use super::setup::{
@@ -247,6 +248,79 @@ pub fn is_readonly_symbol(host: &dyn CheckerHost, p: &Params) -> CheckerResult<V
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     Ok(Value::Bool(s.c().is_readonly_symbol_exported(symbol)))
+}
+
+// handleIsImplementationOfOverload returns whether a function-like declaration is the implementation signature of a set of overloads.
+pub fn is_implementation_of_overload(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    if !tsrs_ast::is_function_like(node) {
+        return Ok(Value::Bool(false));
+    }
+    // Go asks a new emit resolver, which reads only the checker; one built here would stay in the checker's arena.
+    Ok(Value::Bool(tsrs_checker::emitresolver::is_implementation_of_overload(s.c(), node)))
+}
+
+/// Go `handleGetPropertySymbolOfDestructuringAssignment`.
+pub fn get_property_symbol_of_destructuring_assignment(
+    host: &dyn CheckerHost,
+    p: &Params,
+) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    // Go's GetPropertySymbolOfDestructuringAssignment panics when the location has no grandparent
+    // (`location.Parent.Parent`, then `IsArrayLiteralExpression(nil)`) and, once a destructuring pattern has a
+    // type, when `location.Text()` has no case for the location's kind. Answer those with Go's first panic line,
+    // at the same point, instead of unwinding.
+    let Some(grandparent) = node.parent().and_then(|parent| parent.parent()) else {
+        return Err(go_panic(GO_NIL_DEREF));
+    };
+    if tsrs_ast::is_array_literal_or_object_literal_destructuring_pattern(Some(grandparent))
+        && !has_text(node)
+    {
+        if s.c().get_type_of_assignment_pattern(grandparent).is_some() {
+            return Err(go_panic(format!("Unhandled case in Node.Text: Kind{:?}", node.kind())));
+        }
+        return Ok(Value::Null);
+    }
+    let symbol = s.c().get_property_symbol_of_destructuring_assignment(node);
+    s.opt_symbol_response(symbol)
+}
+
+/// The kinds Go `Node.Text` has a case for.
+fn has_text(node: P<Node>) -> bool {
+    matches!(
+        node.kind(),
+        Kind::Identifier
+            | Kind::PrivateIdentifier
+            | Kind::StringLiteral
+            | Kind::NumericLiteral
+            | Kind::BigIntLiteral
+            | Kind::MetaProperty
+            | Kind::NoSubstitutionTemplateLiteral
+            | Kind::TemplateHead
+            | Kind::TemplateMiddle
+            | Kind::TemplateTail
+            | Kind::JsxNamespacedName
+            | Kind::RegularExpressionLiteral
+            | Kind::JSDocText
+            | Kind::JSDocLink
+            | Kind::JSDocLinkCode
+            | Kind::JSDocLinkPlain
+    )
+}
+
+// handleGetAmbientModules returns all ambient modules declared in the program `declare module "foo" { ... }`.
+pub fn get_ambient_modules(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let mut modules = s.c().get_ambient_modules();
+    if modules.is_empty() {
+        return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
+    }
+    sort_by_checker(&mut s, &mut modules);
+    // get_ambient_modules returns a copy; Go sorts the checker's cached slice itself, so write the order back.
+    s.c().reorder_ambient_modules(modules.clone());
+    s.symbols_response(&modules)
 }
 
 /// Go `handleGetReferencesToSymbolInFile`.

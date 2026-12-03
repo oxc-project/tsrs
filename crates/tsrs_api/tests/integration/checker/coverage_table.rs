@@ -1,4 +1,4 @@
-// @generated from tsc/internal/api/proto.go at microsoft/TypeScript 042e0fb95749. One row per Method constant.
+// @generated from tsc/internal/api/proto.go at microsoft/TypeScript a59fafb8e7b5. One row per Method constant.
 // Lane: Checker = owned by the checker lane; Ls = language-service backed (unassigned, needs core decision); Other = owned by another lane.
 use crate::checker::coverage_types::{Lane::*, Row, Status::*};
 
@@ -24,6 +24,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "resolveModuleName", lane: Other, status: NotOwned },
     Row { method: "parseCommandLine", lane: Other, status: NotOwned },
     Row { method: "readConfigFile", lane: Other, status: NotOwned },
+    Row { method: "parseConfigFileTextToJson", lane: Other, status: NotOwned },
     Row { method: "parseJsonConfigFileContent", lane: Other, status: NotOwned },
     Row { method: "parseConfigFile", lane: Other, status: NotOwned },
     Row { method: "createSourceFile", lane: Other, status: NotOwned },
@@ -100,6 +101,14 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getAwaitedType", lane: Checker, status: Tested },
     Row { method: "getBaseTypeOfLiteralType", lane: Checker, status: Tested },
     Row { method: "getNonNullableType", lane: Checker, status: Tested },
+    Row { method: "getNullableType", lane: Checker, status: Tested },
+    Row { method: "getStringLiteralType", lane: Checker, status: Tested },
+    Row { method: "getNumberLiteralType", lane: Checker, status: Tested },
+    Row { method: "getBigIntLiteralType", lane: Checker, status: Tested },
+    Row { method: "getFalseType", lane: Checker, status: Tested },
+    Row { method: "getTrueType", lane: Checker, status: Tested },
+    Row { method: "getJsxIntrinsicTagNamesAt", lane: Checker, status: Tested },
+    Row { method: "getPrivateIdentifierPropertyOfType", lane: Checker, status: Tested },
     Row { method: "getTypeFromTypeNode", lane: Checker, status: Tested },
     Row { method: "getWidenedType", lane: Checker, status: Tested },
     Row { method: "getParameterType", lane: Checker, status: Tested },
@@ -149,6 +158,9 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getDocumentationComment", lane: Checker, status: Tested },
     Row { method: "isArrayType", lane: Checker, status: Tested },
     Row { method: "isReadonlySymbol", lane: Checker, status: Tested },
+    Row { method: "isImplementationOfOverload", lane: Checker, status: Tested },
+    Row { method: "getPropertySymbolOfDestructuringAssignment", lane: Checker, status: Tested },
+    Row { method: "getAmbientModules", lane: Checker, status: Tested },
     Row { method: "getReferencesToSymbolInFile", lane: Checker, status: Tested },
     Row { method: "getReferencedSymbolsForNode", lane: Checker, status: Tested },
     Row { method: "getSignatureUsages", lane: Checker, status: Tested },

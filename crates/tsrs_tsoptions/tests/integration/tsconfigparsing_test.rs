@@ -1743,6 +1743,81 @@ fn test_content_mappers_are_inherited_from_extended_config() {
     }
 }
 
+// tsconfigparsing_test.go:1393
+#[test]
+fn test_inherited_content_mapper_package_path_is_resolved_from_declaring_config() {
+    let config = TestConfig {
+        json_text: r#"{ "extends": "../config/middle.json" }"#,
+        config_file_name: "tsconfig.json",
+        base_path: "/repo/app",
+        all_file_list: &[
+            ("/repo/config/middle.json", r#"{ "extends": "./base.json" }"#),
+            (
+                "/repo/config/base.json",
+                r#"{ "contentMappers": [
+				{ "package": "./mapper", "extensions": [".vue"] },
+				{ "package": "named-mapper", "extensions": [".view"] }
+			] }"#,
+            ),
+            (
+                "/repo/config/mapper/package.json",
+                r#"{
+				"name": "config-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/config/node_modules/named-mapper/package.json",
+                r#"{
+				"name": "config-named-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/app/mapper/package.json",
+                r#"{
+				"name": "app-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/app/node_modules/named-mapper/package.json",
+                r#"{
+				"name": "app-named-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            ("/repo/app/index.ts", ""),
+        ],
+        existing_options: Some(CompilerOptions {
+            run_external_code: Tristate::True,
+            ..Default::default()
+        }),
+    };
+    for (name, get_parsed) in [
+        ("json api", get_parsed_with_json_api as GetParsed),
+        ("jsonSourceFile api", get_parsed_with_json_source_file_api),
+    ] {
+        let host = new_vfs_parse_config_host(
+            config.all_file_list,
+            config.base_path,
+            true, /*useCaseSensitiveFileNames*/
+        );
+        let parsed = get_parsed(&config, host, config.base_path);
+        assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
+        let mappers = parsed.content_mappers();
+        assert_eq!(mappers.len(), 2, "{name}");
+        assert_eq!(mappers[0].package_directory, "/repo/config/mapper", "{name}");
+        assert_eq!(mappers[0].manifest.name, "config-mapper", "{name}");
+        assert_eq!(mappers[1].definition.package, "named-mapper", "{name}");
+        assert_eq!(
+            mappers[1].package_directory, "/repo/config/node_modules/named-mapper",
+            "{name}"
+        );
+        assert_eq!(mappers[1].manifest.name, "config-named-mapper", "{name}");
+    }
+}
+
 // tsconfigparsing_test.go:1250
 #[test]
 fn test_content_mappers_require_flag() {
@@ -2499,6 +2574,57 @@ fn test_extended_config_config_dir_paths_are_not_cached() {
         paths.get("@pkg/*").cloned().flatten().unwrap_or_default(),
         vec!["/packages/b/src/*".to_string()]
     );
+}
+
+// tsconfigparsing_test.go:2146 TestParseJsonConfigFileContentSingleThreadedReadsDirectoriesSerially. Go uses 16
+// directories; tsrs reads the first 64 listings of a glob on the calling thread anyway (vfsmatch.rs
+// `INLINE_PREFETCH_LISTINGS`), so this uses 80 to reach the part that would otherwise run on the thread pool.
+#[test]
+fn test_parse_json_config_file_content_single_threaded_reads_directories_serially() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const DIRECTORIES: usize = 80;
+    let files: Vec<(String, String)> =
+        (0..DIRECTORIES).map(|i| (format!("/project/dir{i}/index.ts"), String::new())).collect();
+    let base: &'static dyn FS =
+        P::new(tsrs_vfs::vfstest::from_map(files, true /*useCaseSensitiveFileNames*/)).get();
+    let in_flight = Arc::new(AtomicI32::new(0));
+    let max_in_flight = Arc::new(AtomicI32::new(0));
+    let fs = {
+        let in_flight = Arc::clone(&in_flight);
+        let max_in_flight = Arc::clone(&max_in_flight);
+        tsrs_vfs::wrapvfs::wrap(
+            base,
+            tsrs_vfs::wrapvfs::Replacements {
+                get_accessible_entries: Some(Box::new(move |path: &str| {
+                    let n = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(n, Ordering::SeqCst);
+                    // Give concurrent readers time to overlap.
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let entries = base.get_accessible_entries(path);
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    entries
+                })),
+                ..Default::default()
+            },
+        )
+    };
+    let host =
+        VfsParseConfigHost { vfs: P::new(fs).get(), current_directory: "/project".to_string() };
+
+    let parsed = parse_json_config_file_content(
+        CompilerOptionsValue::Object(OrderedMap::default()),
+        &host,
+        "/project",
+        Some(&CompilerOptions { single_threaded: Tristate::True, ..Default::default() }),
+        "/project/tsconfig.json",
+        /*resolutionStack*/ &[],
+        /*extendedConfigCache*/ None,
+    );
+
+    assert_eq!(parsed.file_names().len(), DIRECTORIES);
+    assert_eq!(max_in_flight.load(Ordering::SeqCst), 1);
 }
 
 #[test]

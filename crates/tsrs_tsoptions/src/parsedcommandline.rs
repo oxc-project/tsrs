@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::Diagnostic;
@@ -58,9 +58,6 @@ pub struct ParsedCommandLine {
     pub source_and_output_maps: OnceLock<SourceAndOutputMaps>,
 
     pub common_source_directory: OnceLock<String>,
-    // Go appends checkSourceFilesBelongToPath diagnostics to Errors from inside CommonSourceDirectory's
-    // sync.Once; they are kept here and reported after Errors by GetConfigFileParsingDiagnostics.
-    pub common_source_directory_errors: Mutex<Vec<P<Diagnostic>>>,
 
     pub resolved_project_reference_paths: OnceLock<Vec<String>>,
 
@@ -86,7 +83,6 @@ impl ParsedCommandLine {
             include_globs: OnceLock::new(),
             source_and_output_maps: OnceLock::new(),
             common_source_directory: OnceLock::new(),
-            common_source_directory_errors: Mutex::new(Vec::new()),
             resolved_project_reference_paths: OnceLock::new(),
             literal_file_names_len: 0,
             root_file_names_for_diagnostics: Vec::new(),
@@ -230,44 +226,15 @@ impl ParsedCommandLine {
                         .collect()
                 };
 
-                let mut check = |source_files: &[String], root_directory: &str| {
-                    self.check_source_files_belong_to_path(source_files, root_directory)
-                };
                 outputpaths::get_common_source_directory(
                     &self.compiler_options().unwrap(),
                     files,
                     self.get_current_directory(),
                     self.use_case_sensitive_file_names(),
-                    Some(&mut check),
+                    None,
                 )
             })
             .clone()
-    }
-
-    fn check_source_files_belong_to_path(
-        &self,
-        source_files: &[String],
-        root_directory: &str,
-    ) -> bool {
-        let mut all_files_belong_to_path = true;
-        for file in source_files {
-            let absolute_source_file_path = tspath::get_canonical_file_name(
-                &tspath::get_normalized_absolute_path(file, self.get_current_directory()),
-                self.use_case_sensitive_file_names(),
-            );
-            if !tspath::contains_path(root_directory, file, &self.compare_paths_options) {
-                // Kept with the command line, not in the region of whoever asks first (a checker resolving a
-                // `rewriteRelativeImportExtensions` import into a referenced project; docs/LSP.md "Memory management").
-                let _region = tsrs_core::arena::enter_owner(std::ptr::from_ref(self) as usize);
-                self.common_source_directory_errors.lock().unwrap().push(tsrs_ast::new_compiler_diagnostic(
-                    &tsrs_diagnostics::FILE_0_IS_NOT_UNDER_ROOT_DIR_1_ROOT_DIR_IS_EXPECTED_TO_CONTAIN_ALL_SOURCE_FILES,
-                    &[&absolute_source_file_path, &root_directory],
-                ));
-                all_files_belong_to_path = false;
-            }
-        }
-
-        all_files_belong_to_path
     }
 
     pub fn get_current_directory(&self) -> &str {
@@ -543,12 +510,9 @@ impl ParsedCommandLine {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
             let mut result: Vec<P<Diagnostic>> = config_file.source_file.diagnostics().to_vec();
             result.extend(self.errors.iter().copied());
-            result.extend(self.common_source_directory_errors.lock().unwrap().iter().copied());
             return result;
         }
-        let mut result = self.errors.clone();
-        result.extend(self.common_source_directory_errors.lock().unwrap().iter().copied());
-        result
+        self.errors.clone()
     }
 
     // PossiblyMatchesFileName is a fast check to see if a file is currently included by a config

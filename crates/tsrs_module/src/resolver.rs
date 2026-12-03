@@ -131,7 +131,8 @@ fn resolution_candidate_from_normalized(path: &str) -> ResolutionCandidate {
 
 // resolver.go:77 `resolutionCandidateFromDirectoryPath` and resolver.go:113 `resolutionCandidateFromEncodedPaths`.
 // The candidate is normalized, so a relative name such as `../../node_modules/foo/index.d.ts` does not keep `..`
-// segments. The dts faking host relies on it.
+// segments. The dts faking host relies on it. As in Go, a name whose file and directory encodings are equal is
+// resolved once (Go's `ResolveFile` and `ResolveDirectory` give the same text).
 fn resolution_candidate_from_directory_path(directory: &str, path: &str) -> ResolutionCandidate {
     // Go `ResolveFile` and `ResolveDirectory` keep the root separator, as in `resolve_path_for_module`: the name `C:`
     // gives `C:/`, not `C:`, whose file probe `C:.d.ts` is not an absolute path.
@@ -745,6 +746,20 @@ impl DefaultResolver<'_> {
             self,
             None,
         );
+        if tspath::is_external_module_name_relative(module_name) {
+            // Go `containingDirectory.ResolveDirectory(moduleName)` (`rooted_path.go:784`).
+            let package_directory = tspath::ensure_rooted_path_root_separator(
+                tspath::get_normalized_absolute_path(module_name, &containing_directory),
+            );
+            if self.host.fs().directory_exists(&package_directory) {
+                let (original_path, resolved_path) =
+                    state.get_original_and_resolved_file_name(&package_directory);
+                return Some(P::new(state.create_resolved_module_handling_symlink(Some(
+                    Resolved { path: resolved_path, original_path, ..Default::default() },
+                ))));
+            }
+            return None;
+        }
         state.resolve_package_directory_only = true;
         let result =
             state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);

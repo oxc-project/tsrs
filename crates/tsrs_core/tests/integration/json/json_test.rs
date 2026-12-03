@@ -15,6 +15,23 @@ fn round_trip() {
     assert_eq!(marshal_f64(-0.000_001).unwrap(), "-0.000001");
     assert_eq!(marshal_f64(1.5e-7).unwrap(), "1.5e-7");
     assert_eq!(marshal_f64(1e20).unwrap(), "100000000000000000000");
+    // Values as Go's json.Marshal writes them; the first is exactly between ...2 and ...3, and Go takes the even
+    // digit.
+    for (f, go) in [
+        // 1000000000000000.25, written as an exact sum: Clippy's excessive_precision rounds the literal's tie up.
+        (1e15 + 0.25, "1000000000000000.2"),
+        (-(1e15 + 0.25), "-1000000000000000.2"),
+        (123_456_789_012_345_680_000.0, "123456789012345680000"),
+        (1e-7, "1e-7"),
+        (5e-7, "5e-7"),
+        (0.000_001, "0.000001"),
+        (1e23, "1e+23"),
+        (8.41e21, "8.41e+21"),
+        (5e-324, "5e-324"),
+        (f64::MAX, "1.7976931348623157e+308"),
+    ] {
+        assert_eq!(marshal_f64(f).unwrap(), go, "{f:?}");
+    }
     // The integer fast path agrees with the general ES6 formatting.
     for n in [
         0.0,
@@ -32,6 +49,10 @@ fn round_trip() {
     ] {
         assert_eq!(marshal(&Value::Number(n)).unwrap(), marshal_f64(n).unwrap(), "{n}");
     }
+    // Go's json.Marshal keeps the sign of negative zero.
+    assert_eq!(marshal_f64(-0.0).unwrap(), "-0");
+    assert_eq!(marshal(&Value::Number(-0.0)).unwrap(), "-0");
+    assert_eq!(marshal(&Value::Number(0.0)).unwrap(), "0");
     assert_eq!(marshal(&Value::Integer(i64::MIN)).unwrap(), i64::MIN.to_string());
     assert_eq!(
         marshal_string("plain/ascii run é \"q\" \\ tab\t end"),

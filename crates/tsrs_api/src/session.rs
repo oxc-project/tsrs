@@ -151,6 +151,7 @@ impl Session {
                 push_diagnostics_enabled: false,
                 run_external_code: options.run_external_code,
                 initial_workspace_roots: None,
+                initial_workspace_folders: Vec::new(),
                 debounce_delay: std::time::Duration::ZERO,
                 checker_pool_options: tsrs_project::CheckerPoolOptions::default(),
             }),
@@ -459,9 +460,11 @@ impl Session {
         let go_type = crate::methods::params_type(method);
         let typed = |e: ApiError| match (e.kind.clone(), go_type) {
             // Field-level decode errors are Go unmarshal errors of the params struct (the exact jsontext wording
-            // for nested type mismatches is not reproduced).
+            // for nested type mismatches is not reproduced). Go's invalid number literal value comes from the
+            // handler, after the params decoded, so it keeps its own wording.
             (crate::handler::ErrorKind::InvalidRequest, Some(t))
-                if !e.message.starts_with("failed to unmarshal") =>
+                if !e.message.starts_with("failed to unmarshal")
+                    && !e.message.starts_with(checker::json::INVALID_NUMBER_LITERAL_VALUE) =>
             {
                 ApiError::invalid_request(format!(
                     "failed to unmarshal *api.{t}: json: {}",
@@ -520,6 +523,9 @@ impl Session {
             // value (owned JSON) is built.
             "parseCommandLine" => scratch(|| self.handle_parse_command_line(p))?,
             "readConfigFile" => scratch(|| self.handle_read_config_file(p))?,
+            "parseConfigFileTextToJson" => {
+                scratch(|| self.handle_parse_config_file_text_to_json(p))?
+            }
             "parseJsonConfigFileContent" => {
                 scratch(|| self.handle_parse_json_config_file_content(p))?
             }

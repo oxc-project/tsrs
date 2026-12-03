@@ -2245,7 +2245,7 @@ impl Checker {
             return members.lookup_hashed(key);
         }
         let lazy = get_lazy_state(t)?;
-        let index = lazy.layout.member_info_map.index_of_hashed(key)?;
+        let index = lazy.layout.members.index_of_hashed(key)?;
         self.get_property_at(t, index)
     }
 
@@ -2273,15 +2273,16 @@ impl Checker {
         let slots = lazy.get_slots();
         let mut member = slots[index].get();
         if member.is_none() {
-            let member_info = lazy.layout.member_infos.get()[index];
-            if member_info.base_index < 0 {
+            let symbol = lazy.layout.members.symbol_at(index);
+            let base_index = lazy.layout.base_indices.get()[index];
+            if base_index < 0 {
                 let symbol_count = self.symbol_count;
-                member = Some(self.instantiate_symbol(member_info.symbol, lazy.mapper.get()));
+                member = Some(self.instantiate_symbol(symbol, lazy.mapper.get()));
                 self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
             } else {
                 member = self.get_property_of_type(
-                    lazy.base_types.get()[member_info.base_index as usize],
-                    member_info.symbol.name(),
+                    lazy.base_types.get()[base_index as usize],
+                    symbol.name(),
                 );
             }
             slots[index].set(member);
@@ -2294,7 +2295,7 @@ impl Checker {
         if let Some(lazy) = get_lazy_state(t)
             && !lazy.properties_resolved.get()
         {
-            let count = lazy.layout.member_infos.get().len();
+            let count = lazy.layout.members.len();
             for i in 0..count {
                 self.get_property_at(t, i);
             }
@@ -2325,7 +2326,7 @@ pub(crate) fn peek_member_hashed(
     let Some(lazy) = get_lazy_state(t) else {
         return Some(None);
     };
-    let Some(index) = lazy.layout.member_info_map.index_of_hashed(key) else {
+    let Some(index) = lazy.layout.members.index_of_hashed(key) else {
         return Some(None);
     };
     lazy.slots.get().and_then(|slots| slots[index].get()).map(Some)
@@ -2339,7 +2340,7 @@ pub(crate) fn has_properties(t: P<Type>) -> bool {
     let Some(lazy) = get_lazy_state(t) else {
         return false;
     };
-    !lazy.layout.member_infos.get().is_empty()
+    !lazy.layout.members.is_empty()
 }
 
 // types.go:1215
@@ -2432,9 +2433,7 @@ impl LazyState {
     pub(crate) fn get_slots(&self) -> &'static [OvCell<Option<P<Symbol>>>] {
         self.slots.get().unwrap_or_else(|| {
             let slots = alloc_vec(
-                std::iter::repeat_with(OvCell::default)
-                    .take(self.layout.member_infos.get().len())
-                    .collect(),
+                std::iter::repeat_with(OvCell::default).take(self.layout.members.len()).collect(),
             );
             self.slots.set(Some(slots));
             slots
@@ -2444,19 +2443,10 @@ impl LazyState {
 
 /// Go `MemberLayout`.
 pub struct MemberLayout {
-    pub(crate) id: u32, // Unique identifier for the member layout
-    // Go `memberInfoMap`: the uninstantiated symbols keyed by property name, in `member_infos` order, so an entry's
-    // position is Go's `slotIndex`.
-    pub(crate) member_info_map: SymbolTable,
-    pub(crate) member_infos: ThinSlice<MemberInfo>, // MemberInfos in sorted order
-    pub(crate) layout_properties: OvOptionThinSliceCell<P<Symbol>>, // Lazily created list of layout properties (symbols corresponding to memberInfos)
-}
-
-/// Go `MemberInfo` (its `slotIndex` is the entry's position in `MemberLayout::member_info_map`).
-#[derive(Clone, Copy)]
-pub struct MemberInfo {
-    pub(crate) symbol: P<Symbol>, // Uninstantiated symbol
-    pub(crate) base_index: i32,   // Index of base type with symbol, or -1 if locally declared
+    pub(crate) id: u32,                      // Unique identifier for the member layout
+    pub(crate) members: SymbolTable, // Uninstantiated symbols keyed by property name; an entry's position is its slot
+    pub(crate) base_indices: ThinSlice<i32>, // Indices of base types for each member (-1 if locally declared)
+    pub(crate) layout_properties: OvOptionThinSliceCell<P<Symbol>>, // Lazily created list of layout properties (the symbols in members)
 }
 
 // InterfaceType (when generic, serves as reference to instantiation of itself)

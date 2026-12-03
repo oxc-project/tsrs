@@ -234,3 +234,36 @@ fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
     }
     assert_eq!(table.entries(), expected);
 }
+
+#[test]
+fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
+    // The member-layout scratch table: filled past the linear limit (indexed), cleared, refilled with other names.
+    let table = SymbolTable::with_capacity_value(0);
+    let name = |prefix: &str, i: usize| -> &'static str {
+        Box::leak(format!("{prefix}{i}").into_boxed_str())
+    };
+    let old: Vec<&'static str> = (0..40).map(|i| name("old", i)).collect();
+    for &n in &old {
+        table.set(n, Symbol::new(SymbolFlags::Property, n));
+    }
+    table.clear();
+    assert!(table.is_empty());
+    for (round, count) in [(0, 20), (1, 5)] {
+        let mut expected = Vec::new();
+        for i in 0..count {
+            let n = name(&format!("new{round}_"), i);
+            let symbol = Symbol::new(SymbolFlags::Property, n);
+            assert_eq!(table.insert_if_absent(n, symbol), Ok(i));
+            expected.push((n, symbol));
+        }
+        assert_eq!(table.entries(), expected);
+        assert_eq!(table.clone_value().entries(), expected);
+        for &(n, symbol) in &expected {
+            assert!(table.lookup(n) == Some(symbol), "{n}");
+        }
+        for &n in &old {
+            assert!(table.lookup(n).is_none(), "{n}");
+        }
+        table.clear();
+    }
+}

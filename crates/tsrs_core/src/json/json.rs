@@ -68,45 +68,18 @@ pub fn marshal_f64(f: f64) -> Result<String, String> {
     if !f.is_finite() {
         return Err(format!("json: cannot marshal invalid value: {f}"));
     }
+    // Go's encoder keeps the sign of negative zero (`strconv.AppendFloat` gives `-0`); ECMAScript prints `0`.
+    if f == 0.0 && f.is_sign_negative() {
+        return Ok("-0".to_owned());
+    }
     Ok(es6_number_string(f))
 }
 
-// ECMAScript Number::toString layout of the shortest round-trip digits.
+// ECMAScript Number::toString, the layout Go's encoder gives a float64. Its shortest digits are Go's: an exact tie
+// takes the even digit, where Rust's `{:e}` rounds up (1000000000000000.25 is 1000000000000000.2 in Go, .3 with
+// `{:e}`).
 fn es6_number_string(f: f64) -> String {
-    if f == 0.0 {
-        return "0".to_string();
-    }
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap();
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exp.parse::<i32>().unwrap() + 1;
-    let mut out = String::new();
-    if f < 0.0 {
-        out.push('-');
-    }
-    if k <= n && n <= 21 {
-        out.push_str(&digits);
-        out.extend(std::iter::repeat_n('0', (n - k) as usize));
-    } else if 0 < n && n <= 21 {
-        out.push_str(&digits[..n as usize]);
-        out.push('.');
-        out.push_str(&digits[n as usize..]);
-    } else if -6 < n && n <= 0 {
-        out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-n) as usize));
-        out.push_str(&digits);
-    } else {
-        out.push_str(&digits[..1]);
-        if k > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push('e');
-        out.push(if n > 0 { '+' } else { '-' });
-        out.push_str(&(n - 1).abs().to_string());
-    }
-    out
+    dragonbox_ecma::Buffer::new().format_finite(f).to_owned()
 }
 
 fn newline(out: &mut String, prefix: &str, indent: &str, depth: usize) {
@@ -128,7 +101,11 @@ fn write_value(
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         // An integral value below 1e21 prints as its digits (es6_number_string's first case); writing those directly
         // avoids the shortest-digits formatting and its allocations, which dominate large integer arrays.
-        Value::Number(n) if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 => {
+        Value::Number(n)
+            if n.fract() == 0.0
+                && n.abs() < 9_007_199_254_740_992.0
+                && !(*n == 0.0 && n.is_sign_negative()) =>
+        {
             write_i64(out, *n as i64);
         }
         Value::Number(n) => out.push_str(&marshal_f64(*n)?),

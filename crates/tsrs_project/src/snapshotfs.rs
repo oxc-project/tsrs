@@ -648,7 +648,7 @@ impl SnapshotFSBuilder {
                     return changes;
                 }
                 let filtered_changed: SyncSet<lsproto::DocumentUri> = SyncSet::default();
-                let wg = new_work_group(false);
+                let wg = new_work_group(0);
                 #[expect(
                     clippy::iter_over_hash_type,
                     reason = "per-entry reload plus a set insert; Go runs these in parallel"
@@ -945,8 +945,13 @@ impl FileHandleSource for SnapshotFSBuilder {
         self.get_file_by_path(file_name, &path)
     }
 
-    // snapshotfs.go:325
+    // snapshotfs.go:339
     fn get_file_by_path(&self, file_name: &str, path: &Path) -> Option<Arc<dyn FileHandle>> {
+        if let Some(file) = self.cache_files.load_clean(path)
+            && file.matches_disk_text()
+        {
+            return Some(Arc::clone(file.arc()) as Arc<dyn FileHandle>);
+        }
         if let Some(entry) = self.cache_files.load(path) {
             return self.reload_entry_if_needed(&entry);
         }
@@ -964,8 +969,13 @@ impl FileSource for SnapshotFSBuilder {
         &*self.fs
     }
 
-    // snapshotfs.go:312
+    // snapshotfs.go:323
     fn file_exists(&self, file_name: &str, path: &Path) -> bool {
+        if let Some(file) = self.cache_files.load_clean(path)
+            && file.matches_disk_text()
+        {
+            return true;
+        }
         if let Some(entry) = self.cache_files.load(path) {
             if entry.value().is_none() {
                 return false;
@@ -977,7 +987,7 @@ impl FileSource for SnapshotFSBuilder {
         self.fs.file_exists(file_name)
     }
 
-    // snapshotfs.go:336
+    // snapshotfs.go:353
     fn get_accessible_entries(&self, path: &str) -> Entries {
         let lower_entries = self.fs.get_accessible_entries(path);
         let Some(directory) = self.cache_directories.get(&(self.to_path)(path)) else {
@@ -988,6 +998,9 @@ impl FileSource for SnapshotFSBuilder {
             &lower_entries,
             &directory,
             |path| {
+                if self.cache_files.load_clean(path).is_some() {
+                    return true;
+                }
                 self.cache_files.load(path).is_some_and(|entry| entry.value().is_some())
                     || self.fs.file_exists(path)
             },
@@ -1162,13 +1175,23 @@ impl SourceFS {
         *self.tracking.write().unwrap() = false;
     }
 
-    // snapshotfs.go:796
+    // snapshotfs.go:852
     pub(crate) fn track(&self, file_name: &str) {
         if !*self.tracking.read().unwrap() {
             return;
         }
-        if let Some(seen_files) = self.seen_files() {
-            seen_files.store((self.to_path)(file_name), file_name.to_string());
+        self.track_path(file_name, &(self.to_path)(file_name));
+    }
+
+    // snapshotfs.go:859 `track` (the unexported form of `Track`, which takes the path already computed).
+    fn track_path(&self, file_name: &str, path: &Path) {
+        if !*self.tracking.read().unwrap() {
+            return;
+        }
+        if let Some(seen_files) = self.seen_files()
+            && seen_files.load(path).is_none()
+        {
+            seen_files.store(path.clone(), file_name.to_string());
         }
     }
 
@@ -1212,9 +1235,9 @@ impl FileHandleSource for SourceFS {
         self.source().get_file(file_name)
     }
 
-    // snapshotfs.go:835
+    // snapshotfs.go:903
     fn get_file_by_path(&self, file_name: &str, path: &Path) -> Option<Arc<dyn FileHandle>> {
-        self.track(file_name);
+        self.track_path(file_name, path);
         self.source().get_file_by_path(file_name, path)
     }
 }
@@ -1225,10 +1248,11 @@ impl FS for SourceFS {
         self.source().fs().use_case_sensitive_file_names()
     }
 
-    // snapshotfs.go:850
+    // snapshotfs.go:918
     fn file_exists(&self, path: &str) -> bool {
-        self.track(path);
-        self.source().file_exists(path, &(self.to_path)(path))
+        let path_key = (self.to_path)(path);
+        self.track_path(path, &path_key);
+        self.source().file_exists(path, &path_key)
     }
 
     // snapshotfs.go:861

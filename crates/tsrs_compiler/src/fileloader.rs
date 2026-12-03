@@ -26,7 +26,7 @@ use tsrs_tsoptions as tsoptions;
 use crate::file_include::{
     AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, SyntheticImportKind,
 };
-use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId};
+use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId, package_id_ref};
 use crate::host::CompilerHost;
 use crate::includeprocessor::FileIncludeData;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
@@ -490,7 +490,7 @@ impl FileLoader {
                     increase_depth: resolved.is_external_library_import,
                     elide_on_depth: false,
                     include_reason: P::new(reason),
-                    package_id: resolved.package_id,
+                    package_id: package_id_ref(&resolved.get().package_id),
                 });
             } else {
                 let mut reason =
@@ -1158,7 +1158,7 @@ pub(crate) struct PreparedSubTask {
     include_reason: P<FileIncludeReason>,
     increase_depth: bool,
     pub(crate) elide_on_depth: bool,
-    package_id: tsrs_module::PackageId,
+    package_id: Option<&'static tsrs_module::PackageId>,
 }
 
 // The parts of the file loader that the parallel prefetch reads (the loader itself is not Sync).
@@ -1332,7 +1332,7 @@ pub(crate) fn prefetch_resolutions(
                     );
                     prepared = Some(prepare_sub_task(
                         ctx,
-                        resolved,
+                        *resolved,
                         include_reason,
                         is_js_file_from_node_modules,
                     ));
@@ -1353,7 +1353,7 @@ pub(crate) fn prefetch_resolutions(
 // The sub task for a resolved import (what `add_sub_task_normalized` builds), from the tasks known before the round.
 fn prepare_sub_task(
     ctx: &PrefetchContext,
-    resolved: &ResolvedModule,
+    resolved: P<ResolvedModule>,
     include_reason: P<FileIncludeReason>,
     elide_on_depth: bool,
 ) -> PreparedSubTask {
@@ -1382,7 +1382,7 @@ fn prepare_sub_task(
         include_reason,
         increase_depth: resolved.is_external_library_import,
         elide_on_depth,
-        package_id: resolved.package_id,
+        package_id: package_id_ref(&resolved.get().package_id),
     }
 }
 
@@ -1441,7 +1441,7 @@ impl FileLoader {
             increase_depth: false,
             elide_on_depth: false,
             include_reason,
-            package_id: tsrs_module::PackageId::default(),
+            package_id: None,
         })
     }
 
@@ -1506,7 +1506,7 @@ impl FileLoader {
                         increase_depth: resolved.is_external_library_import,
                         elide_on_depth: false,
                         include_reason,
-                        package_id: resolved.package_id,
+                        package_id: package_id_ref(&resolved.get().package_id),
                     },
                     None,
                 );
@@ -1719,7 +1719,7 @@ impl FileLoader {
                                 increase_depth: resolved_module.is_external_library_import,
                                 elide_on_depth: is_js_file_from_node_modules,
                                 include_reason,
-                                package_id: resolved_module.package_id,
+                                package_id: package_id_ref(&resolved_module.get().package_id),
                             },
                             None,
                             None,

@@ -6,7 +6,7 @@ use tsrs_checker::Checker;
 use tsrs_core::P;
 
 // symbol_display.go:10
-#[repr(i32)]
+#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub enum ScriptElementKind {
     #[default]

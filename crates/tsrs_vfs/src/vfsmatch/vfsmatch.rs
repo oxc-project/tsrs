@@ -16,6 +16,9 @@ pub enum Usage {
 // UnlimitedDepth can be passed as the depth argument to indicate there is no depth limit.
 pub const UNLIMITED_DEPTH: usize = usize::MAX;
 
+// vfsmatch.go:37
+// ReadDirectory returns the files below path matching the include and exclude
+// patterns. Directories may be read concurrently.
 pub fn read_directory(
     host: &dyn FS,
     current_dir: &str,
@@ -34,6 +37,31 @@ pub fn read_directory(
         current_dir,
         depth,
         host,
+    )
+}
+
+// vfsmatch.go:43
+// ReadDirectorySingleThreaded is ReadDirectory with all directory reads on the
+// calling goroutine.
+pub fn read_directory_single_threaded(
+    host: &dyn FS,
+    current_dir: &str,
+    path: &str,
+    extensions: &[impl AsRef<str>],
+    excludes: &[impl AsRef<str>],
+    includes: &[impl AsRef<str>],
+    depth: usize,
+) -> Vec<String> {
+    match_files_with_prefetch(
+        path,
+        extensions,
+        excludes,
+        includes,
+        host.use_case_sensitive_file_names(),
+        current_dir,
+        depth,
+        host,
+        false,
     )
 }
 
@@ -757,8 +785,10 @@ struct GlobVisitor {
 // Directory listings `prefetch_listings` reads on the calling thread before the rest of the tree fans out on rayon.
 const INLINE_PREFETCH_LISTINGS: usize = 64;
 
-// A directory listing read ahead, with the matching that the visit of the directory does on it.
+// prefetch.go:12 `prefetchedDirectory`: a directory listing read ahead, with its real path and the matching that the
+// visit of the directory does on it.
 struct PrefetchedListing {
+    real_path: String,
     entries: Entries,
     // (include index, index in `entries.files`) of each file that has one of the extensions and matches, in order.
     files: Vec<(usize, usize)>,
@@ -768,11 +798,29 @@ struct PrefetchedListing {
 }
 
 impl GlobVisitor {
-    // tsrs-only: reads the listings of every directory the visit below will enter, in parallel, so that the
-    // sequential visit (whose order and symlink-cycle handling are unchanged) finds them ready. Symlinked
-    // directories are not followed here (the visit resolves them itself, with its cycle check), and neither is
-    // anything below a listing without symlink information. Each listing is also matched here, against the same
-    // matchers and with the same prefix as in the visit, which then only collects the results in its order.
+    // prefetch.go:33 `prefetchDirectories`
+    // prefetchDirectories reads the directories that globVisitor.visit is expected
+    // to walk, so the subsequent ordered walk does not wait on sequential directory
+    // reads. The walk remains the source of truth and reads anything missing from
+    // the result itself.
+    //
+    // Each directory is queued at most once. Base paths are all marked as queued
+    // before any is read, so a walk from an ancestor base path stops at a
+    // descendant base path rather than reading its subtree again.
+    //
+    // Symlinked directories are not followed. Every prefetched directory is then
+    // reached through its only non-aliased spelling below a base path, so the
+    // prefetch cannot cycle and its result does not depend on scheduling. The walk
+    // reads symlinked subtrees itself, exactly as it would without a prefetch.
+    //
+    // If the host panics, the remaining work is abandoned and the panic is
+    // re-raised on the calling goroutine.
+    //
+    // tsrs differs in how the reads are scheduled and in what is stored, not in what is read: Go runs every read on up
+    // to GOMAXPROCS workers, tsrs reads the first INLINE_PREFETCH_LISTINGS listings on the calling thread and the
+    // rest on rayon. Each listing is also matched here, against the same matchers and with the same prefix as in the
+    // visit, which then only collects the results in its order. A name with a root or a `\` is not followed either:
+    // the visit resolves it with Go's `ResolveDirectory`, which can leave the tree (vfsmatch.go:634).
     fn prefetch_listings(
         &mut self,
         host: &dyn FS,
@@ -785,17 +833,25 @@ impl GlobVisitor {
             extensions: &'a [&'a str],
             file_matcher: &'a GlobMatcher,
             directory_matcher: &'a GlobMatcher,
+            use_case_sensitive_file_names: bool,
+            scheduled: std::sync::Mutex<FxHashSet<String>>,
+            panicked: std::sync::atomic::AtomicBool,
             listings: std::sync::Mutex<FxHashMap<String, PrefetchedListing>>,
         }
-        // A directory to read, with its parent's live excludes (`GlobMatcher::live_excludes`; `None` for a base path).
+        // prefetch.go:67 `prefetchItem`, with its parent's live excludes (`GlobMatcher::live_excludes`; `None` for a
+        // base path).
         struct Pending {
             path: String,
+            // realPath is empty when it must be resolved with the host.
+            real_path: Option<String>,
             depth: usize,
             live: Option<(Vec<u32>, Vec<u32>)>,
         }
-        // Reads and matches one listing and returns the subdirectories to read next.
+        // prefetch.go:126 `fetch`, and the scheduling part of prefetch.go:91 `run`: reads and matches one listing and
+        // returns the subdirectories to read next that no other read has queued.
         fn read(w: &Walk<'_>, pending: Pending) -> Vec<Pending> {
-            let Pending { path, depth, live } = pending;
+            let Pending { path, real_path, depth, live } = pending;
+            let real_path = real_path.unwrap_or_else(|| w.host.realpath(&path));
             let (live_files, live_directories) = match &live {
                 Some((files, directories)) => {
                     (Some(files.as_slice()), Some(directories.as_slice()))
@@ -835,49 +891,81 @@ impl GlobVisitor {
                         )
                     })
                     .collect();
-                if let Some(symlinks) = &entries.symlinks {
-                    for (dir, &matched) in entries.directories.iter().zip(&directories) {
-                        // The visit resolves each name with Go's `ResolveDirectory` (vfsmatch.go:634), which appends
-                        // the name as text only if it has no root and no `\`. Any other name, such as `c:` or `a\..`,
-                        // can leave this tree, so it is not followed here, like a symlink.
-                        if matched
-                            && !symlinks.contains(dir)
-                            && tspath::get_root_length(dir) == 0
-                            && !dir.contains('\\')
-                        {
-                            children.push(Pending {
-                                path: format!("{prefix}{dir}"),
-                                depth: child_depth,
-                                live: Some((live_files.clone(), live_directories.clone())),
-                            });
-                        }
+                for (dir, &matched) in entries.directories.iter().zip(&directories) {
+                    if !matched || tspath::get_root_length(dir) != 0 || dir.contains('\\') {
+                        continue;
                     }
+                    let child_path = format!("{prefix}{dir}");
+                    let mut child_real_path = tspath::resolve_file(&real_path, dir);
+                    if let Some(symlinks) = &entries.symlinks {
+                        if symlinks.contains(dir) {
+                            continue;
+                        }
+                    } else {
+                        // The host does not report symlinks; resolve the child to find out.
+                        let resolved = w.host.realpath(&child_path);
+                        if tspath::get_canonical_file_name(
+                            &resolved,
+                            w.use_case_sensitive_file_names,
+                        ) != tspath::get_canonical_file_name(
+                            &child_real_path,
+                            w.use_case_sensitive_file_names,
+                        ) {
+                            continue;
+                        }
+                        child_real_path = resolved;
+                    }
+                    children.push(Pending {
+                        path: child_path,
+                        real_path: Some(child_real_path),
+                        depth: child_depth,
+                        live: Some((live_files.clone(), live_directories.clone())),
+                    });
                 }
             }
             w.listings
                 .lock()
                 .unwrap()
-                .insert(path, PrefetchedListing { entries, files, directories });
+                .insert(path, PrefetchedListing { real_path, entries, files, directories });
+            let mut scheduled = w.scheduled.lock().unwrap();
+            children.retain(|child| scheduled.insert(child.path.clone()));
             children
         }
+        // prefetch.go:91 `run`
         fn walk<'s>(s: &rayon::Scope<'s>, w: &'s Walk<'s>, pending: Pending) {
-            for child in read(w, pending) {
+            if w.panicked.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let children =
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(w, pending))) {
+                    Ok(children) => children,
+                    Err(payload) => {
+                        // Relaxed: the flag only lets later reads stop early; the panic itself reaches the caller
+                        // through the rayon scope.
+                        w.panicked.store(true, std::sync::atomic::Ordering::Relaxed);
+                        std::panic::resume_unwind(payload)
+                    }
+                };
+            for child in children {
                 s.spawn(move |s| walk(s, w, child));
             }
         }
+        let mut scheduled: FxHashSet<String> = FxHashSet::default();
+        let mut queue: std::collections::VecDeque<Pending> = base_paths
+            .iter()
+            .filter(|path| scheduled.insert((*path).clone()))
+            .map(|path| Pending { path: path.clone(), real_path: None, depth, live: None })
+            .collect();
         let w = Walk {
             host,
             extensions,
             file_matcher: &self.file_matcher,
             directory_matcher: &self.directory_matcher,
+            use_case_sensitive_file_names: self.use_case_sensitive_file_names,
+            scheduled: std::sync::Mutex::new(scheduled),
+            panicked: std::sync::atomic::AtomicBool::new(false),
             listings: std::sync::Mutex::new(FxHashMap::default()),
         };
-        let mut seen: FxHashSet<&str> = FxHashSet::default();
-        let mut queue: std::collections::VecDeque<Pending> = base_paths
-            .iter()
-            .filter(|path| seen.insert(path))
-            .map(|path| Pending { path: path.clone(), depth, live: None })
-            .collect();
         // `tsc -b` expands one small include per project on each builder, where a hand-off to the pool per project
         // costs more than the reads; only a larger tree fans out.
         let mut read_inline = 0;
@@ -914,10 +1002,12 @@ impl GlobVisitor {
         resolved_real_path: &str,
     ) {
         // Detect symlink cycles
-        let real_path = if resolved_real_path.is_empty() {
-            host.realpath(absolute_path)
-        } else {
+        let real_path = if !resolved_real_path.is_empty() {
             resolved_real_path.to_string()
+        } else if let Some(prefetched) = self.listings.get(absolute_path) {
+            prefetched.real_path.clone()
+        } else {
+            host.realpath(absolute_path)
         };
         let canonical_path =
             tspath::get_canonical_file_name(&real_path, self.use_case_sensitive_file_names);
@@ -927,7 +1017,7 @@ impl GlobVisitor {
         self.visited.insert(canonical_path);
 
         let (entries, prefetched) = match self.listings.remove(absolute_path) {
-            Some(PrefetchedListing { entries, files, directories }) => {
+            Some(PrefetchedListing { entries, files, directories, .. }) => {
                 (entries, Some((files, directories)))
             }
             None => (host.get_accessible_entries(absolute_path), None),
@@ -995,6 +1085,7 @@ impl GlobVisitor {
     }
 }
 
+// vfsmatch.go:667 `matchFileNames`
 pub fn match_files(
     path: &str,
     extensions: &[impl AsRef<str>],
@@ -1004,6 +1095,34 @@ pub fn match_files(
     current_directory: &str,
     depth: usize,
     host: &dyn FS,
+) -> Vec<String> {
+    match_files_with_prefetch(
+        path,
+        extensions,
+        excludes,
+        includes,
+        use_case_sensitive_file_names,
+        current_directory,
+        depth,
+        host,
+        true,
+    )
+}
+
+// vfsmatch.go:673 `matchFileNamesWithPrefetch`
+// matchFileNamesWithPrefetch is matchFileNames with prefetchWorkers concurrent
+// directory readers; zero disables the prefetch.
+// (tsrs reads ahead on the rayon pool, so `prefetch` only switches it on or off.)
+pub fn match_files_with_prefetch(
+    path: &str,
+    extensions: &[impl AsRef<str>],
+    excludes: &[impl AsRef<str>],
+    includes: &[impl AsRef<str>],
+    use_case_sensitive_file_names: bool,
+    current_directory: &str,
+    depth: usize,
+    host: &dyn FS,
+    prefetch: bool,
 ) -> Vec<String> {
     let path = tspath::normalize_path(path);
     let current_directory = tspath::normalize_path(current_directory);
@@ -1039,8 +1158,10 @@ pub fn match_files(
         .iter()
         .map(|base_path| tspath::combine_paths(&current_directory, &[base_path]))
         .collect();
-    let extension_strs: Vec<&str> = extensions.iter().map(AsRef::as_ref).collect();
-    v.prefetch_listings(host, &extension_strs, &absolute_base_paths, depth);
+    if prefetch {
+        let extension_strs: Vec<&str> = extensions.iter().map(AsRef::as_ref).collect();
+        v.prefetch_listings(host, &extension_strs, &absolute_base_paths, depth);
+    }
     for (base_path, abs) in base_paths.iter().zip(&absolute_base_paths) {
         v.visit(host, extensions, base_path, abs, depth, "");
     }

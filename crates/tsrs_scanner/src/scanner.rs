@@ -414,16 +414,16 @@ static BYTE_HANDLERS: [ByteHandler; 256] = {
 
 const RUNE_SELF: Rune = 0x80;
 
-/// `[A-Za-z0-9_$]` by byte.
-static ASCII_IDENTIFIER_PART: [bool; 256] = {
-    let mut t = [false; 256];
+/// `IS_ASCII_IDENTIFIER_PART` reports whether a byte is `[A-Za-z0-9_$]`, with one load instead of a chain of range
+/// checks.
+static IS_ASCII_IDENTIFIER_PART: [bool; 256] = {
+    let mut table = [false; 256];
     let mut b = 0;
-    while b < 128 {
-        let c = b as u8;
-        t[b] = c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
+    while b < table.len() {
+        table[b] = matches!(b as u8, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$');
         b += 1;
     }
-    t
+    table
 };
 
 static ASCII_JSDOC_COMMENT_TEXT: [[bool; 256]; 2] = {
@@ -836,6 +836,8 @@ impl Scanner {
         self.state.pos += i as u32;
     }
 
+    /// Go `s.scanASCIIWhile(func(b byte) bool { return isASCIIIdentifierPart[b] })`, in 32-byte batches: the table is
+    /// false for every byte from 0x80, so no byte needs a separate ASCII test, and a full batch needs no end test.
     #[inline]
     fn scan_ascii_identifier_parts(&mut self) {
         let text = &self.text.as_bytes()[self.state.pos as usize..self.end as usize];
@@ -843,7 +845,7 @@ impl Scanner {
         let mut scanned = 0;
         for batch in batches {
             for (i, &byte) in batch.iter().enumerate() {
-                if !ASCII_IDENTIFIER_PART[byte as usize] {
+                if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
                     self.state.pos += (scanned + i) as u32;
                     return;
                 }
@@ -851,7 +853,7 @@ impl Scanner {
             scanned += batch.len();
         }
         for &byte in tail {
-            if !ASCII_IDENTIFIER_PART[byte as usize] {
+            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
                 break;
             }
             scanned += 1;

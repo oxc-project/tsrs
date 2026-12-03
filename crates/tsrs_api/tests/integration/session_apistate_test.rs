@@ -631,3 +631,26 @@ fn open_projects_with_circular_extends_report_circularity() {
     session.close();
     project_session.close();
 }
+
+// session_apistate_test.go:548
+#[test]
+fn get_current_language_server_snapshot_close_project_retains_project_for_open_file() {
+    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+    const FILE_NAME: &str = "/home/projects/p/index.ts";
+    let (project_session, _) =
+        setup(&[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
+    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    get_current(
+        &session,
+        &format!(
+            r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"],"openFiles":["{FILE_NAME}"]}}}}"#
+        ),
+    )
+    .unwrap();
+
+    get_current(&session, &format!(r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#))
+        .unwrap();
+    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
+    session.close();
+    project_session.close();
+}

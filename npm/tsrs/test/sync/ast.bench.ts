@@ -135,7 +135,8 @@ export function runBenchmarks(options?: { filter?: string; singleIteration?: boo
     const configPath = "/tsconfig.json";
     const sourcePath = "/src/bench.ts";
     using api = new API({
-        cwd: repoRoot,        fs: createVirtualFileSystem({
+        cwd: repoRoot,
+        fs: createVirtualFileSystem({
             [configPath]: "{}",
             [sourcePath]: localTree.source,
         }),

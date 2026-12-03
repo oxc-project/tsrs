@@ -21,11 +21,11 @@ fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> 
 // (or batchRequests) recovers it as `panic: <value>\n<stack>`. The checks below reproduce the same
 // failure class and first line (recorded in testdata/go_probe/go_shapes_b85298b6.jsonl) without
 // actually panicking (no stack is attached).
-fn go_panic(message: impl std::fmt::Display) -> CheckerError {
+pub fn go_panic(message: impl std::fmt::Display) -> CheckerError {
     CheckerError { kind: CheckerErrorKind::Internal, message: format!("panic: {message}") }
 }
 
-const GO_NIL_DEREF: &str = "runtime error: invalid memory address or nil pointer dereference";
+pub const GO_NIL_DEREF: &str = "runtime error: invalid memory address or nil pointer dereference";
 
 /// Go's name for the `checker.TypeData` implementation behind a type.
 fn go_type_data_name(tag: TypeDataTag) -> &'static str {
@@ -301,6 +301,60 @@ pub fn type_op(
         }
     };
     s.opt_type_response(result)
+}
+
+/// Go `handleGetNullableType`.
+pub fn get_nullable_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let t = s.resolve_type(p.u32("type")?)?;
+    let flags = TypeFlags::from_bits_retain(p.i32("flags")? as u32);
+    let result = s.c().get_nullable_type_exported(t, flags);
+    s.type_response(result)
+}
+
+/// Go `handleGetStringLiteralType`.
+pub fn get_string_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let t = s.c().get_string_literal_type_exported(p.string("value")?);
+    s.type_response(t)
+}
+
+/// Go `handleGetNumberLiteralType`.
+pub fn get_number_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let value = super::json::number_literal_value_from_json(p.raw("value"))?;
+    let t = s.c().get_number_literal_type_exported(value);
+    s.type_response(t)
+}
+
+/// Go `handleGetBigIntLiteralType`.
+pub fn get_big_int_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let t = s.c().get_big_int_literal_type_exported(p.bool("negative")?, p.string("base10Value")?);
+    s.type_response(t)
+}
+
+/// Go `handleGetJsxIntrinsicTagNamesAt` (nil/empty → `[]`, json/v2's encoding of a nil slice).
+pub fn get_jsx_intrinsic_tag_names_at(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    let props = s.c().get_jsx_intrinsic_tag_names_at(node);
+    if props.is_empty() {
+        return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
+    }
+    s.symbols_response(props)
+}
+
+/// Go `handleGetPrivateIdentifierPropertyOfType`.
+pub fn get_private_identifier_property_of_type(
+    host: &dyn CheckerHost,
+    p: &Params,
+) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let t = s.resolve_type(p.u32("type")?)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    let symbol = s.c().get_private_identifier_property_of_type_exported(t, p.string("name")?, node);
+    s.opt_symbol_response(symbol)
 }
 
 #[derive(Clone, Copy)]
@@ -634,6 +688,8 @@ pub enum Intrinsic {
     BigInt,
     ESSymbol,
     NonPrimitive,
+    False,
+    True,
 }
 
 pub fn get_intrinsic_type(
@@ -656,6 +712,8 @@ pub fn get_intrinsic_type(
         Intrinsic::BigInt => c.get_big_int_type(),
         Intrinsic::ESSymbol => c.get_es_symbol_type(),
         Intrinsic::NonPrimitive => c.get_non_primitive_type(),
+        Intrinsic::False => c.get_false_type(),
+        Intrinsic::True => c.get_true_type(),
     };
     s.type_response(t)
 }

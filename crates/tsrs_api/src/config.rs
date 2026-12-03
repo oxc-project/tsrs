@@ -1,5 +1,6 @@
-// session.go handleParseCommandLine / handleReadConfigFile / handleParseJsonConfigFileContent /
-// handleParseConfigFile and proto.go NewConfigFileResponse / toProtocolJSONValue / jsonValueToAny.
+// session.go handleParseCommandLine / handleReadConfigFile / handleParseConfigFileTextToJson /
+// handleParseJsonConfigFileContent / handleParseConfigFile and proto.go NewConfigFileResponse /
+// toProtocolJSONValue / jsonValueToAny.
 
 use std::sync::Arc;
 
@@ -114,6 +115,43 @@ pub(crate) fn config_file_response(parsed: &ParsedCommandLine) -> Value {
         .build()
 }
 
+// rooted_path.go:29 `ToRootedPath`, which Go's `tspath.ToRootedFilePath` calls, with the assertions that
+// `tspath::to_rooted_path` does not port: where Go panics this returns the panic's value, which Go's server recovers
+// as the error `panic: <value>` and its stack.
+fn to_rooted_file_path(path: &str, current_directory: &str) -> Result<String, &'static str> {
+    if path.is_empty() {
+        return Err("path must not be empty");
+    }
+    if has_rooted_url_suffix(path) {
+        return Err("path must not contain a URL query or fragment");
+    }
+    if matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Relative)
+        && has_url_root(current_directory)
+        && path.contains(['?', '#'])
+    {
+        return Err("relative URL path must not contain a query or fragment");
+    }
+    let normalized = tspath::get_normalized_absolute_path(path, current_directory);
+    if matches!(tspath::get_encoded_root_length(&normalized), tspath::EncodedRootLength::Relative)
+        || has_rooted_url_suffix(&normalized)
+    {
+        return Err("path must be rooted");
+    }
+    Ok(tspath::ensure_rooted_path_root_separator(normalized))
+}
+
+// rooted_path.go:106
+fn has_rooted_url_suffix(path: &str) -> bool {
+    has_url_root(path)
+        && path.split_once("://").is_some_and(|(_, after_scheme)| after_scheme.contains(['?', '#']))
+}
+
+// rooted_path.go:114
+fn has_url_root(path: &str) -> bool {
+    matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Url(_))
+        && path.contains("://")
+}
+
 impl Session {
     pub(crate) fn handle_parse_command_line(&self, p: Params) -> ApiResult<Value> {
         let command_line = p.strings("commandLine")?;
@@ -140,6 +178,21 @@ impl Session {
             &config_file_name,
             self.to_path(&config_file_name),
             &content,
+        );
+        Ok(Obj::new()
+            .set("config", options_value_to_json(&config))
+            .set_opt("error", errors.first().map(|&d| diagnostic_response(d)))
+            .build())
+    }
+
+    pub(crate) fn handle_parse_config_file_text_to_json(&self, p: Params) -> ApiResult<Value> {
+        let json_text = p.str("jsonText")?;
+        let file_name = to_rooted_file_path(p.str("fileName")?, self.current_directory())
+            .map_err(|value| ApiError::internal(format!("panic: {value}")))?;
+        let (config, errors) = tsrs_tsoptions::parse_config_file_text_to_json(
+            &file_name,
+            self.to_path(&file_name),
+            json_text,
         );
         Ok(Obj::new()
             .set("config", options_value_to_json(&config))

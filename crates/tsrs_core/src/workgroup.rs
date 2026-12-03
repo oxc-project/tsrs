@@ -1,13 +1,14 @@
 use std::cell::{Cell, RefCell};
 
 // Sequential stand-in for Go's WorkGroup: queued functions run on the calling thread in
-// RunAndWait, last-queued first (like Go's single-threaded work group). Functions may queue more work.
+// RunAndWait, last-queued first (like Go's single-threaded work group, a concurrency of 1), whatever the
+// concurrency. Functions may queue more work.
 pub struct WorkGroup<'a> {
     done: Cell<bool>,
     fns: RefCell<Vec<Box<dyn FnOnce() + 'a>>>,
 }
 
-pub fn new_work_group<'a>(_single_threaded: bool) -> WorkGroup<'a> {
+pub fn new_work_group<'a>(_concurrency: usize) -> WorkGroup<'a> {
     WorkGroup { done: Cell::new(false), fns: RefCell::new(Vec::new()) }
 }
 

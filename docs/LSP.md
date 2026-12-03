@@ -51,9 +51,10 @@ Use these VS Code settings on Windows:
 
 On Windows ARM64, use `@tsrs/win32-arm64` (0.25.0 and later) in both places.
 
-The extension asks for workspace trust and consent before running a workspace SDK. Its automatic package
-resolver is specific to `@typescript` packages; pointing at the native package directory uses its executable
-discovery instead. The macOS/Linux `tsrs/tsdk` launcher delegates to the same platform binary, just like
+The extension asks for workspace trust and consent before running a workspace SDK. Its automatic workspace
+discovery looks only in `node_modules/typescript`, `node_modules/@typescript/native` and
+`node_modules/@typescript/native-preview` (since upstream `f1dfdaa8e`); pointing `js/ts.tsdk.path` at the native
+package directory uses its executable discovery instead. The macOS/Linux `tsrs/tsdk` launcher delegates to the same platform binary, just like
 `pnpm exec tsrs`. Neither layout adds a `tsgo` command to `node_modules/.bin`.
 
 For an older npm release or a local build on macOS/Linux, create a symlink instead:
@@ -65,9 +66,9 @@ mkdir -p ~/.tsrs-tsdk && ln -sf "$PWD/target/debug/tsrs" ~/.tsrs-tsdk/tsgo
 Then set `js/ts.tsdk.path` in user settings to that directory's absolute path, such as `/Users/<you>/.tsrs-tsdk`.
 Run "TypeScript 7: Restart Server" (or reload the window); the output channel names the executable it started.
 Content mappers (`js/ts.contentMappers.enabled`) run in trusted workspaces, as they do for `tsrs -p` and `tsrs -b`.
-The language server loads a mapper package only from a `node_modules` directory inside a workspace folder it was
-started with (the `file:` workspace folders, else the root URI or root path); any other package is reported as
-TS18124 and not loaded.
+The language server loads a mapper package only when its directory (before symlinks) is inside a workspace folder it
+was started with (the `file:` workspace folders, else the root URI or root path), such as a `node_modules` package or a
+relative `package` path in the workspace; any other package is reported as TS18124 and not loaded.
 
 **Neovim** (0.11+, built-in client):
 
@@ -297,7 +298,7 @@ retains the translated runner's historical results and verify-family breakdown.
 
 - A pending API session with no connected client is stopped by an explicit LSP `shutdown`, but EOF or context
   cancellation alone leaves its listener pending and its private Unix socket directory behind. This matches
-  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`042e0fb95749`).
+  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`a59fafb8e7b5`).
 - Automatic type acquisition, performance/project telemetry, profiling requests and localized messages are not
   ported. Request-failure telemetry, including flaky diagnostics, is sent when enabled.
 - Eight `@tsc` fixture groups use Go's `tsctests.GetFileMapWithBuild` before the Rust LSP session starts;

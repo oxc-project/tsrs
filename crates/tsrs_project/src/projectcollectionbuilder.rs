@@ -395,6 +395,22 @@ impl ProjectCollectionBuilder {
             }
         }
 
+        // Projects that are still the default for API-opened files must be retained.
+        let api_open_files: Vec<(Path, ApiOpenedFile)> = self
+            .api_state
+            .borrow()
+            .open_files
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (path, file) in &api_open_files {
+            if let Some(entry) = self.find_default_configured_project(&file.file_name, path)
+                && let Some(p) = &mut projects_to_close
+            {
+                p.remove(&entry.value().unwrap().config_file_path);
+            }
+        }
+
         if let Some(projects_to_close) = &projects_to_close {
             #[expect(
                 clippy::iter_over_hash_type,

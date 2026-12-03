@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through c0ca4744c917430282a7de06c3e8f22d2cb87353 (177 entries, same order).
+// tsc/internal/api/proto.go through e68e564039e9ed0a418018139573cac831cc99f9 (189 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 177] = [
+pub const METHODS: [MethodInfo; 189] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -59,6 +59,7 @@ pub const METHODS: [MethodInfo; 177] = [
     MethodInfo { name: "resolveModuleName", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "parseCommandLine", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "readConfigFile", owner: Owner::Core, status: Status::Supported },
+    MethodInfo { name: "parseConfigFileTextToJson", owner: Owner::Core, status: Status::Supported },
     MethodInfo {
         name: "parseJsonConfigFileContent",
         owner: Owner::Core,
@@ -191,6 +192,22 @@ pub const METHODS: [MethodInfo; 177] = [
     MethodInfo { name: "getAwaitedType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getBaseTypeOfLiteralType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getNonNullableType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getNullableType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getStringLiteralType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getNumberLiteralType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getBigIntLiteralType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getFalseType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getTrueType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
+        name: "getJsxIntrinsicTagNamesAt",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "getPrivateIdentifierPropertyOfType",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
     MethodInfo { name: "getTypeFromTypeNode", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getWidenedType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getParameterType", owner: Owner::Checker, status: Status::Partial },
@@ -305,6 +322,17 @@ pub const METHODS: [MethodInfo; 177] = [
     MethodInfo { name: "isArrayType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "isReadonlySymbol", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
+        name: "isImplementationOfOverload",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "getPropertySymbolOfDestructuringAssignment",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo { name: "getAmbientModules", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
         name: "getReferencesToSymbolInFile",
         owner: Owner::Checker,
         status: Status::Partial,
@@ -388,6 +416,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("resolveModuleName", Some("ResolveModuleNameParams")),
     ("parseCommandLine", Some("ParseCommandLineParams")),
     ("readConfigFile", Some("ReadConfigFileParams")),
+    ("parseConfigFileTextToJson", Some("ParseConfigFileTextToJsonParams")),
     ("parseJsonConfigFileContent", Some("ParseJsonConfigFileContentParams")),
     ("parseConfigFile", Some("ParseConfigFileParams")),
     ("createSourceFile", Some("CreateSourceFileParams")),
@@ -465,6 +494,14 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getAwaitedType", Some("CheckerTypeParams")),
     ("getBaseTypeOfLiteralType", Some("GetBaseTypeOfLiteralTypeParams")),
     ("getNonNullableType", Some("GetTypePropertyParams")),
+    ("getNullableType", Some("GetNullableTypeParams")),
+    ("getStringLiteralType", Some("GetStringLiteralTypeParams")),
+    ("getNumberLiteralType", Some("GetNumberLiteralTypeParams")),
+    ("getBigIntLiteralType", Some("GetBigIntLiteralTypeParams")),
+    ("getFalseType", Some("GetIntrinsicTypeParams")),
+    ("getTrueType", Some("GetIntrinsicTypeParams")),
+    ("getJsxIntrinsicTagNamesAt", Some("CheckerNodeParams")),
+    ("getPrivateIdentifierPropertyOfType", Some("GetPrivateIdentifierPropertyOfTypeParams")),
     ("getTypeFromTypeNode", Some("GetTypeFromTypeNodeParams")),
     ("getWidenedType", Some("GetWidenedTypeParams")),
     ("getParameterType", Some("GetParameterTypeParams")),
@@ -512,6 +549,9 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getDocumentationComment", Some("CheckerSymbolParams")),
     ("isArrayType", Some("CheckerTypeParams")),
     ("isReadonlySymbol", Some("CheckerSymbolParams")),
+    ("isImplementationOfOverload", Some("CheckerNodeParams")),
+    ("getPropertySymbolOfDestructuringAssignment", Some("CheckerNodeParams")),
+    ("getAmbientModules", Some("GetIntrinsicTypeParams")),
     ("getReferencesToSymbolInFile", Some("GetReferencesToSymbolInFileParams")),
     ("getReferencedSymbolsForNode", Some("GetReferencedSymbolsForNodeParams")),
     ("getSignatureUsages", Some("GetSignatureUsagesParams")),

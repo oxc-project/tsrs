@@ -149,7 +149,7 @@ impl View {
             let exports = search_fn(bucket);
             results.reserve(exports.len());
             results.extend(exports.into_iter().filter_map(|e| {
-                if e.module_id.as_file() == Some(self.importing_file.path().as_str()) {
+                if e.module_id.is_file(self.importing_file.path().as_str()) {
                     // Don't auto-import from the importing file itself
                     return None;
                 }

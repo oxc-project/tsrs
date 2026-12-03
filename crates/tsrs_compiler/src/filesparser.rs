@@ -41,7 +41,7 @@ pub struct ParseTask {
     pub(crate) increase_depth: bool,
     pub(crate) elide_on_depth: bool,
     pub(crate) include_reason: Option<P<FileIncludeReason>>,
-    pub(crate) package_id: PackageId,
+    pub(crate) package_id: Option<&'static PackageId>,
     loaded_task: Option<TaskId>,
     // Everything only a loaded (or metadata-prefetched) task fills, allocated on the first write: most tasks are
     // one per import edge and only point at the task that loads their file (`loaded_task`, filesParser::start).
@@ -98,7 +98,7 @@ impl ParseTask {
             increase_depth: false,
             elide_on_depth: false,
             include_reason: None,
-            package_id: PackageId::default(),
+            package_id: None,
             loaded_task: None,
             data: None,
             data_id: NO_DATA,
@@ -304,7 +304,7 @@ fn load(t: TaskId, loader: &mut FileLoader) {
                         increase_depth: false,
                         elide_on_depth: false,
                         include_reason,
-                        package_id: PackageId::default(),
+                        package_id: None,
                     },
                     Some(lib_file),
                 );
@@ -389,7 +389,17 @@ pub struct ResolvedRef {
     pub(crate) increase_depth: bool,
     pub(crate) elide_on_depth: bool,
     pub(crate) include_reason: P<FileIncludeReason>,
-    pub(crate) package_id: PackageId,
+    pub(crate) package_id: Option<&'static PackageId>,
+}
+
+// filesparser.go:220
+// packageIdRef returns id, or nil if id is empty. Pointing into an existing
+// resolution keeps the commonly empty ID out of every parse task.
+pub fn package_id_ref(id: &'static PackageId) -> Option<&'static PackageId> {
+    if id.name.is_empty() {
+        return None;
+    }
+    Some(id)
 }
 
 pub struct ParseTaskData {
@@ -762,9 +772,9 @@ impl FilesParser {
 
         // Propagate packageId to data if we have one and data doesn't yet
         if loader.files_parser.datas[data].package_id.name.is_empty()
-            && !loader.tasks[task].package_id.name.is_empty()
+            && let Some(&package_id) = loader.tasks[task].package_id
         {
-            loader.files_parser.datas[data].package_id = loader.tasks[task].package_id;
+            loader.files_parser.datas[data].package_id = package_id;
         }
 
         let current_depth = if loader.tasks[task].increase_depth { depth + 1 } else { depth };

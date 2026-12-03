@@ -2,8 +2,9 @@
 //
 // Go runs the per-file work on work groups and guards the handler state with sync maps; tsrs runs it on the
 // calling thread (tsrs_core's WorkGroup is sequential too), in a deterministic order (sorted paths) where Go's
-// order is random. The declaration signatures of the files referencing a changed file are computed a level at a
-// time with one emit per level, which runs each checker's files on that checker's thread (getFilesAffectedBy).
+// order is random. Go queues the declaration signature of each file referencing a changed file on a work group of
+// GOMAXPROCS goroutines; tsrs computes them a level at a time with one emit per level, which runs each checker's
+// files on that checker's thread (collectReferencingFiles).
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
@@ -181,9 +182,8 @@ impl AffectedFilesHandler<'_> {
         use_file_version_as_signature: bool,
         computed: Option<String>,
     ) -> bool {
-        // If we have cached the result for this file, that means hence forth we should assume file shape is uptodate
         if self.updated_signatures.borrow().contains_key(file.path()) {
-            return false;
+            return self.is_changed_signature(file.path());
         }
         self.updated_signatures.borrow_mut().insert(
             file.path().clone(),
@@ -218,89 +218,83 @@ impl AffectedFilesHandler<'_> {
         changed
     }
 
-    // affectedfileshandler.go:115
-    fn get_files_affected_by(&self, path: &Path) -> Vec<P<SourceFile>> {
+    // affectedfileshandler.go:113
+    fn collect_files_affected_by(&self, path: &Path, result: &mut FxHashSet<P<SourceFile>>) {
         let Some(file) = self.program.p().get_source_file_by_path(path) else {
-            return Vec::new();
+            return;
         };
 
         if !self.update_shape_signature(file, false) {
-            return vec![file];
+            result.insert(file);
+            return;
         }
 
         if self.program.snapshot.file_infos.load(file.path()).unwrap().affects_global_scope {
             self.has_all_files_excluding_default_library_file.set(true);
-            return self
-                .program
-                .snapshot
-                .get_all_files_excluding_default_library_file(self.program.p(), Some(file))
-                .to_vec();
+            result.extend(
+                self.program
+                    .snapshot
+                    .get_all_files_excluding_default_library_file(self.program.p(), Some(file))
+                    .iter()
+                    .copied(),
+            );
+            return;
         }
 
+        result.insert(file);
         if self.program.snapshot.options().isolated_modules.is_true() {
-            return vec![file];
+            return;
         }
 
-        // Now we need to if each file in the referencedBy list has a shape change as well.
-        // Because if so, its own referencedBy files need to be saved as well to make the
-        // emitting result consistent with files on disk.
-        //
-        // Go walks the referencing files depth first (forEachFileReferencedBy), computing each file's signature in
-        // turn. The files it visits are those reachable through files whose signature changed, and whether a file's
-        // signature changed does not depend on when it is computed, so the walk here goes level by level and
-        // computes each level's signatures with one emit, the checkers in parallel. The visited files and the
-        // signatures are the same.
-        let mut seen_file_names_map: FxHashMap<Path, Option<P<SourceFile>>> = FxHashMap::default();
-        seen_file_names_map.insert(file.path().clone(), Some(file));
-        let mut frontier =
-            sorted(self.program.snapshot.referenced_map.get_referenced_by(file.path()));
+        self.collect_referencing_files(file, result);
+    }
+
+    // affectedfileshandler.go:140
+    //
+    // Go queues each referencing file not yet in the result on the work group, which computes its signature and, if
+    // it changed, collects that file's referencing files the same way. The files it collects are those reachable
+    // through files whose signature changed, and whether a file's signature changed does not depend on when it is
+    // computed, so here the walk goes level by level and computes each level's signatures with one emit, the
+    // checkers in parallel. The collected files and the signatures are the same.
+    fn collect_referencing_files(
+        &self,
+        file: P<SourceFile>,
+        result: &mut FxHashSet<P<SourceFile>>,
+    ) {
+        let mut frontier = vec![file];
         while !frontier.is_empty() {
-            let mut level: Vec<Option<P<SourceFile>>> = Vec::new();
-            level.extend(frontier.into_iter().filter_map(|current_path| {
-                if let Entry::Vacant(entry) = seen_file_names_map.entry(current_path) {
-                    let current_file = self.program.p().get_source_file_by_path(entry.key());
-                    entry.insert(current_file);
-                    Some(current_file)
-                } else {
-                    None
+            let mut level: Vec<P<SourceFile>> = Vec::new();
+            for file in frontier {
+                for path in
+                    sorted(self.program.snapshot.referenced_map.get_referenced_by(file.path()))
+                {
+                    let Some(current_file) = self.program.p().get_source_file_by_path(&path) else {
+                        continue;
+                    };
+                    if result.insert(current_file) {
+                        level.push(current_file);
+                    }
                 }
-            }));
+            }
             let to_compute: Vec<P<SourceFile>> =
-                level.iter().flatten().copied().filter(|&f| self.needs_dts_signature(f)).collect();
+                level.iter().copied().filter(|&f| self.needs_dts_signature(f)).collect();
             let mut computed = if to_compute.len() > 1 {
                 self.compute_dts_signatures(to_compute)
             } else {
                 FxHashMap::default()
             };
-            let mut next: Vec<Path> = Vec::new();
-            // If the current file is not nil and has a shape change, we need to queue it for processing
-            next.extend(
-                level
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|current_file| {
-                        let signature = if computed.is_empty() {
-                            None
-                        } else {
-                            Some(computed.remove(&current_file).unwrap_or_default())
-                        };
-                        if self.update_shape_signature_with(current_file, false, signature) {
-                            Some(sorted(
-                                self.program
-                                    .snapshot
-                                    .referenced_map
-                                    .get_referenced_by(current_file.path()),
-                            ))
-                        } else {
-                            None
-                        }
-                    })
-                    .flatten(),
-            );
-            frontier = next;
+            frontier = level
+                .into_iter()
+                .filter(|&current_file| {
+                    let signature = if computed.is_empty() {
+                        None
+                    } else {
+                        Some(computed.remove(&current_file).unwrap_or_default())
+                    };
+                    self.update_shape_signature_with(current_file, false, signature)
+                })
+                .collect();
         }
-        // Return array of values that needs emit
-        seen_file_names_map.into_values().flatten().collect()
     }
 
     // affectedfileshandler.go:153
@@ -615,7 +609,7 @@ fn sorted(mut paths: Vec<Path>) -> Vec<Path> {
     paths
 }
 
-// affectedfileshandler.go:366
+// affectedfileshandler.go:361
 pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
     if program.snapshot.changed_files_set.size() == 0 {
         return;
@@ -632,14 +626,10 @@ pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
         seen_file_and_references: RefCell::new(FxHashMap::default()),
         precomputed: RefCell::new(FxHashMap::default()),
     };
-    let mut result: Vec<P<SourceFile>> = Vec::new();
-    let mut seen: FxHashSet<P<SourceFile>> = FxHashSet::default();
-    result.extend(
-        sorted(program.snapshot.changed_files_set.keys())
-            .into_iter()
-            .flat_map(|file| handler.get_files_affected_by(&file))
-            .filter(|&affected_file| seen.insert(affected_file)),
-    );
+    let mut result: FxHashSet<P<SourceFile>> = FxHashSet::default();
+    for file in sorted(program.snapshot.changed_files_set.keys()) {
+        handler.collect_files_affected_by(&file, &mut result);
+    }
 
     if ctx.err().is_some() {
         return;
@@ -648,6 +638,7 @@ pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
     // For all the affected files, get all the files that would need to change their dts or js files,
     // update their diagnostics
     let emit_kind = get_file_emit_kind(&program.snapshot.options());
+    let mut result: Vec<P<SourceFile>> = result.into_iter().collect();
     result.sort_by(|a, b| a.path().clone().cmp(b.path()));
     // When every file is affected, handle_dts_may_change_of_affected_file computes the declaration signature of each
     // one in turn, one emit per file. Compute them with one emit instead: each checker still emits its files in

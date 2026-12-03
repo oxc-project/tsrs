@@ -119,6 +119,27 @@ fn compiler_option_invalidation_paths_base_path() {
     }
 }
 
+// Go TestDisableDynamicImportExtensionRewritingInvalidation
+#[test]
+fn disable_dynamic_import_extension_rewriting_invalidation() {
+    let before = CompilerOptions {
+        disable_dynamic_import_extension_rewriting: Tristate::False,
+        ..Default::default()
+    };
+    let after = CompilerOptions {
+        disable_dynamic_import_extension_rewriting: Tristate::True,
+        ..Default::default()
+    };
+    assert!(
+        compiler_options_affect_semantic_diagnostics(Some(&before), Some(&after)),
+        "Changing dynamic import extension rewriting must invalidate cached diagnostics"
+    );
+    assert!(
+        !compiler_options_affect_semantic_diagnostics(Some(&after), Some(&after.clone())),
+        "Unchanged dynamic import extension rewriting must not invalidate cached diagnostics"
+    );
+}
+
 // Go TestCompilerOptionInvalidationStrictDefaults
 #[test]
 fn compiler_option_invalidation_strict_defaults() {

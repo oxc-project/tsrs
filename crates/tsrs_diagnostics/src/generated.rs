@@ -172,16 +172,6 @@ pub static AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_INITIALIZER: Message = Me
     reports_deprecated: false,
 };
 
-pub static AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION: Message = Message {
-    code: 1021,
-    category: Category::Error,
-    key: Key("An_index_signature_must_have_a_type_annotation_1021"),
-    text: "An index signature must have a type annotation.",
-    reports_unnecessary: false,
-    elided_in_compatibility_pyramid: false,
-    reports_deprecated: false,
-};
-
 pub static AN_INDEX_SIGNATURE_PARAMETER_MUST_HAVE_A_TYPE_ANNOTATION: Message = Message {
     code: 1022,
     category: Category::Error,
@@ -3392,7 +3382,7 @@ static PRESERVE_UNUSED_IMPORTED_VALUES_IN_THE_JAVA_SCRIPT_OUTPUT_THAT_WOULD_OTHE
     reports_deprecated: false,
 };
 
-pub static DYNAMIC_IMPORTS_CAN_ONLY_ACCEPT_A_MODULE_SPECIFIER_AND_AN_OPTIONAL_SET_OF_ATTRIBUTES_AS_ARGUMENTS: Message = Message { code: 1450, category: Category::Message, key: Key("Dynamic_imports_can_only_accept_a_module_specifier_and_an_optional_set_of_attributes_as_arguments_1450"), text: "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+pub static DYNAMIC_IMPORTS_CAN_ONLY_ACCEPT_A_MODULE_SPECIFIER_AND_AN_OPTIONAL_SET_OF_ATTRIBUTES_AS_ARGUMENTS: Message = Message { code: 1450, category: Category::Error, key: Key("Dynamic_imports_can_only_accept_a_module_specifier_and_an_optional_set_of_attributes_as_arguments_1450"), text: "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 pub static PRIVATE_IDENTIFIERS_ARE_ONLY_ALLOWED_IN_CLASS_BODIES_AND_MAY_ONLY_BE_USED_AS_PART_OF_A_CLASS_MEMBER_DECLARATION_PROPERTY_ACCESS_OR_ON_THE_LEFT_HAND_SIDE_OF_AN_IN_EXPRESSION: Message = Message { code: 1451, category: Category::Error, key: Key("Private_identifiers_are_only_allowed_in_class_bodies_and_may_only_be_used_as_part_of_a_class_member__1451"), text: "Private identifiers are only allowed in class bodies and may only be used as part of a class member declaration, property access, or on the left-hand-side of an 'in' expression", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
@@ -14071,6 +14061,8 @@ pub static ENSURE_TYPES_ARE_ORDERED_STABLY_AND_DETERMINISTICALLY_ACROSS_COMPILAT
         reports_deprecated: false,
     };
 
+pub static DISABLE_RUNTIME_REWRITING_OF_FILE_EXTENSIONS_IN_NON_LITERAL_IMPORT_AND_REQUIRE_CALLS_WHEN_REWRITE_RELATIVE_IMPORT_EXTENSIONS_IS_ENABLED: Message = Message { code: 6810, category: Category::Message, key: Key("Disable_runtime_rewriting_of_file_extensions_in_non_literal_import_and_require_calls_when_rewriteRel_6810"), text: "Disable runtime rewriting of file extensions in non-literal 'import()' and 'require()' calls when 'rewriteRelativeImportExtensions' is enabled.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
 static X_ONE_OF_COLON: Message = Message {
     code: 6900,
     category: Category::Message,
@@ -14852,6 +14844,17 @@ pub static A_MAPPED_TYPE_MAY_NOT_DECLARE_PROPERTIES_OR_METHODS: Message = Messag
     elided_in_compatibility_pyramid: false,
     reports_deprecated: false,
 };
+
+pub static INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE: Message =
+    Message {
+        code: 7062,
+        category: Category::Error,
+        key: Key("Index_signature_which_lacks_type_annotation_implicitly_has_an_any_type_7062"),
+        text: "Index signature, which lacks type annotation, implicitly has an 'any' type.",
+        reports_unnecessary: false,
+        elided_in_compatibility_pyramid: false,
+        reports_deprecated: false,
+    };
 
 pub static DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE: Message = Message { code: 7080, category: Category::Error, key: Key("Declaration_emit_elides_private_members_but_0_refers_to_a_private_member_Write_an_explicit_type_here_7080"), text: "Declaration emit elides private members, but '{0}' refers to a private member. Write an explicit type here.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
@@ -19276,7 +19279,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2230] = [
+pub static ALL_MESSAGES: [&Message; 2231] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -19294,7 +19297,6 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_ACCESSIBILITY_MODIFIER,
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_A_QUESTION_MARK,
     &AN_INDEX_SIGNATURE_PARAMETER_CANNOT_HAVE_AN_INITIALIZER,
-    &AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION,
     &AN_INDEX_SIGNATURE_PARAMETER_MUST_HAVE_A_TYPE_ANNOTATION,
     &X_READONLY_MODIFIER_CAN_ONLY_APPEAR_ON_A_PROPERTY_DECLARATION_OR_INDEX_SIGNATURE,
     &AN_INDEX_SIGNATURE_CANNOT_HAVE_A_TRAILING_COMMA,
@@ -20935,6 +20937,7 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &THIS_OPERATION_CAN_BE_SIMPLIFIED_THIS_SHIFT_IS_IDENTICAL_TO_0_1_2,
     &ENABLE_LIB_REPLACEMENT,
     &ENSURE_TYPES_ARE_ORDERED_STABLY_AND_DETERMINISTICALLY_ACROSS_COMPILATIONS,
+    &DISABLE_RUNTIME_REWRITING_OF_FILE_EXTENSIONS_IN_NON_LITERAL_IMPORT_AND_REQUIRE_CALLS_WHEN_REWRITE_RELATIVE_IMPORT_EXTENSIONS_IS_ENABLED,
     &X_ONE_OF_COLON,
     &X_ONE_OR_MORE_COLON,
     &X_TYPE_COLON,
@@ -21029,6 +21032,7 @@ pub static ALL_MESSAGES: [&Message; 2230] = [
     &THIS_SYNTAX_IS_RESERVED_IN_FILES_WITH_THE_MTS_OR_CTS_EXTENSION_USE_AN_AS_EXPRESSION_INSTEAD,
     &THIS_SYNTAX_IS_RESERVED_IN_FILES_WITH_THE_MTS_OR_CTS_EXTENSION_ADD_A_TRAILING_COMMA_OR_EXPLICIT_CONSTRAINT,
     &A_MAPPED_TYPE_MAY_NOT_DECLARE_PROPERTIES_OR_METHODS,
+    &INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE,
     &DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE,
     &YOU_CANNOT_RENAME_THIS_ELEMENT,
     &YOU_CANNOT_RENAME_ELEMENTS_THAT_ARE_DEFINED_IN_THE_STANDARD_TYPE_SCRIPT_LIBRARY,

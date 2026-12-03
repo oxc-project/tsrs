@@ -645,6 +645,8 @@ impl CommonJSModuleTransformer {
     pub(crate) fn visit_call_expression(&self, node: P<Node>) -> P<Node> {
         let mut needs_rewrite = false;
         if self.compiler_options.rewrite_relative_import_extensions.is_true()
+            && (!self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
+                || node.arguments().first().is_some_and(|&a| ast::is_string_literal_like(a)))
             && (ast::is_import_call(node) && !node.arguments().is_empty()
                 || ast::is_in_js_file(node)
                     && ast::is_require_call(node, false /*requireStringLiteralLikeArgument*/))
@@ -722,7 +724,7 @@ impl CommonJSModuleTransformer {
             external_module_name
         } else if first_argument.is_some() && rewrite_or_shim {
             let first_argument = first_argument.unwrap();
-            if ast::is_string_literal(first_argument) {
+            if ast::is_string_literal_like(first_argument) {
                 rewrite_module_specifier(
                     self.emit_context(),
                     Some(first_argument),

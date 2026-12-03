@@ -124,7 +124,7 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `042e0fb95749` (`typescript@7.1.0-dev.20261103.1`). The completed
+The SDK and compiler both follow `a59fafb8e7b5` (`typescript@7.1.0-dev.20261106.1`). The completed
 [#623 source upgrade](../notes/typescript-623-ports.md),
 [beta follow-up](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.

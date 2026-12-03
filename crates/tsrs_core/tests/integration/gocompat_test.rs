@@ -94,3 +94,41 @@ fn parse_int64_preserves_syntax_range_and_error_text() {
         Err("strconv.ParseInt: parsing \"\\xff\": invalid syntax".to_string()),
     );
 }
+
+#[test]
+fn format_float_g_matches_go_strconv() {
+    // strconv.FormatFloat(f, 'g', -1, 64) as Go 1.25 prints it.
+    for (f, go) in [
+        // Exactly between ...2 and ...3: Go takes the even digit (Rust's `{:e}` gives ...3). Written as a sum, which
+        // is exact, because Clippy's excessive_precision rounds the literal's tie up too.
+        (1e15 + 0.25, "1.0000000000000002e+15"),
+        (-(1e15 + 0.25), "-1.0000000000000002e+15"),
+        (0.1, "0.1"),
+        (0.3, "0.3"),
+        (4.35, "4.35"),
+        (2.5, "2.5"),
+        (2.000_000_000_000_000_4, "2.0000000000000004"),
+        (1e6, "1e+06"),
+        (123_456.0, "123456"),
+        (100_000.0, "100000"),
+        (999_999.5, "999999.5"),
+        (1_234_567.0, "1.234567e+06"),
+        (0.0001, "0.0001"),
+        (1e-5, "1e-05"),
+        (1e-7, "1e-07"),
+        (1e20, "1e+20"),
+        (1e21, "1e+21"),
+        (8.41e21, "8.41e+21"),
+        (1.5e300, "1.5e+300"),
+        (5e-324, "5e-324"),
+        (f64::MAX, "1.7976931348623157e+308"),
+        (9_007_199_254_740_992.0, "9.007199254740992e+15"),
+        (0.0, "0"),
+        (-0.0, "-0"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "+Inf"),
+        (f64::NEG_INFINITY, "-Inf"),
+    ] {
+        assert_eq!(format_float_g(f), go, "{f:?}");
+    }
+}

@@ -153,7 +153,7 @@ const SURFACE = [
     ["","fn","CallExpression","clone_node for_each_child visit_each_child"],
     ["","fn","CallSignatureDeclaration","clone_node for_each_child visit_each_child"],
     ["","fn","CaseBlock","clone_node for_each_child visit_each_child"],
-    ["","fn","CaseOrDefaultClause","clone_node for_each_child visit_each_child"],
+    ["","fn","CaseClause","clone_node for_each_child visit_each_child"],
     ["","fn","CatchClause","clone_node for_each_child visit_each_child"],
     ["","fn","ClassDeclaration","clone_node for_each_child set_modifiers visit_each_child"],
     ["","fn","ClassExpression","clone_node for_each_child set_modifiers visit_each_child"],
@@ -167,6 +167,7 @@ const SURFACE = [
     ["","fn","ContinueStatement","clone_node for_each_child visit_each_child"],
     ["","fn","DebuggerStatement","clone_node"],
     ["","fn","Decorator","clone_node for_each_child visit_each_child"],
+    ["","fn","DefaultClause","clone_node for_each_child visit_each_child"],
     ["","fn","DeleteExpression","clone_node for_each_child visit_each_child"],
     ["","fn","DoStatement","clone_node for_each_child visit_each_child"],
     ["","fn","ElementAccessExpression","clone_node for_each_child visit_each_child"],
@@ -1019,6 +1020,9 @@ function genNewFactory(node: NodeType) {
             if (kinds.length === 0) throw new Error(`${node.name}: no canonical kinds`);
             w(`        assert!(matches!(kind, ${kinds.map(kind => `Kind::${kind}`).join(" | ")}), "Invalid node kind for ${node.name}");`);
         }
+        if (node.name === "ArrowFunction") {
+            w(`        let equals_greater_than_token = equals_greater_than_token.or_else(|| Some(self.new_token(Kind::EqualsGreaterThanToken)));`);
+        }
         const values = new Map<string, string>();
         for (const p of params) {
             if (p.m.isKindParam() || isNodeFlagsMember(p.m)) continue;
@@ -1410,6 +1414,7 @@ function genNodeImpl() {
     // The flow node of every kind is read and written through `Node::flow_node()` / `set_flow_node()`
     // (identifiers keep theirs packed, without a `FlowNodeBase`), so this one is crate-private.
     const baseAccessors: [string, string][] = [
+        ["case_or_default_clause_data", "CaseOrDefaultClauseBase"],
         ["flow_node_base", "FlowNodeBase"],
         ["declaration_data", "DeclarationBase"],
         ["exportable_data", "ExportableBase"],

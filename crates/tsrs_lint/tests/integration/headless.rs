@@ -1274,9 +1274,8 @@ fn a_type_error_is_reported_with_its_message_chain() {
 }
 
 #[test]
-fn a_type_error_with_the_message_category_is_reported() {
-    // Suggestions stay out of the type check, but the checker reports some grammar errors, such as TS1450, with the
-    // message category, and `tsc` fails on them.
+fn a_grammar_error_from_the_checker_is_reported() {
+    // Suggestions stay out of the type check; grammar errors the checker reports, such as TS1450, stay in.
     let base = std::env::current_dir().unwrap().join("target/lint-message-category");
     let file = base.join("a.ts").to_string_lossy().into_owned();
     let config = base.join("tsconfig.json").to_string_lossy().into_owned();
@@ -1333,7 +1332,9 @@ fn type_check_diagnostic_includes_category() {
 }
 
 #[test]
-fn message_category_diagnostic_includes_category() {
+fn dynamic_import_argument_diagnostic_is_an_error() {
+    // TS1450 was the only checker diagnostic in the Message category until upstream 85b810856 made it an error;
+    // the frame carries the diagnostic's own category.
     let base = std::env::current_dir().unwrap().join("target/lint-message-category-field");
     let file = base.join("a.ts").to_string_lossy().into_owned();
     let config = base.join("tsconfig.json").to_string_lossy().into_owned();
@@ -1354,7 +1355,9 @@ fn message_category_diagnostic_includes_category() {
     assert_eq!(frames.len(), 1, "{frames:?}");
     let Value::Object(ref diagnostic) = frames[0].1 else { panic!("{frames:?}") };
     assert_eq!(diagnostic["kind"], Value::Number(1.0));
-    assert_eq!(diagnostic["category"], Value::String("message".into()));
+    assert_eq!(diagnostic["category"], Value::String("error".into()));
+    let Value::Object(ref message) = diagnostic["message"] else { panic!("{frames:?}") };
+    assert_eq!(message["id"], Value::String("TS1450".into()));
 }
 
 #[test]

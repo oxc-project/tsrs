@@ -646,3 +646,31 @@ fn a_declaration_piece_returns_its_cached_diagnostics() {
         [(Some(types), name_pos("Service"), 2430), (Some(types), name_pos("Options"), 2428),]
     );
 }
+
+// program_test.go: TestUpdateProgramCommonJSFile
+#[test]
+fn update_program_common_js_file() {
+    let config_file = r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#;
+    let files = [("/src/tsconfig.json", config_file), ("/src/index.js", "exports.a = 1;")];
+    let mut program = new_program(ProgramOptions::new(config_for(&files), host_for(&files)));
+    program.bind_source_files();
+
+    let mut update = |content: &str| {
+        let files = [("/src/tsconfig.json", config_file), ("/src/index.js", content)];
+        let (updated, _, reused) =
+            program.update_program(&Path::from("/src/index.js"), host_for(&files), None, None);
+        program = updated;
+        program.bind_source_files();
+        reused
+    };
+
+    assert!(update("exports.a = 2;"), "editing a CommonJS file should reuse the program");
+    assert!(
+        !update("var a = 2;"),
+        "a CommonJS file becoming a script should not reuse the program"
+    );
+    assert!(
+        !update("exports.a = 2;"),
+        "a script becoming a CommonJS file should not reuse the program"
+    );
+}

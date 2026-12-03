@@ -28,11 +28,10 @@ impl ModuleID {
         }
     }
 
-    pub(crate) fn as_file(&self) -> Option<&str> {
-        match self {
-            Self::File(path) => Some(path),
-            _ => None,
-        }
+    // export.go:52
+    // IsFile reports whether m identifies the file module at path.
+    pub(crate) fn is_file(&self, path: &str) -> bool {
+        matches!(self, Self::File(file) if file == path)
     }
 
     pub(crate) fn as_ambient(&self) -> Option<&str> {

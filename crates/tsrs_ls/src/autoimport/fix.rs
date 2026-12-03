@@ -1504,25 +1504,26 @@ impl View {
         if !comparison.is_eq() {
             return comparison;
         }
-        if a.module_specifier_kind == ResultKind::Ambient
-            && b.module_specifier_kind == ResultKind::Ambient
-        {
-            let comparison =
-                self.compare_node_core_module_specifiers(&a.module_specifier, &b.module_specifier);
-            if !comparison.is_eq() {
-                return comparison;
-            }
+        let comparison =
+            self.compare_node_core_module_specifiers(&a.module_specifier, &b.module_specifier);
+        if !comparison.is_eq() {
+            return comparison;
         }
-        if a.module_specifier_kind == ResultKind::Relative
-            && b.module_specifier_kind == ResultKind::Relative
-        {
-            let comparison = tsrs_core::compare_booleans(
-                is_fix_possibly_re_exporting_importing_file(a, self.importing_file.file_name()),
-                is_fix_possibly_re_exporting_importing_file(b, self.importing_file.file_name()),
-            );
-            if !comparison.is_eq() {
-                return comparison;
-            }
+        let use_case_sensitive_file_names = self.program.use_case_sensitive_file_names();
+        let comparison = tsrs_core::compare_booleans(
+            is_fix_possibly_re_exporting_importing_file(
+                a,
+                self.importing_file.file_name(),
+                use_case_sensitive_file_names,
+            ),
+            is_fix_possibly_re_exporting_importing_file(
+                b,
+                self.importing_file.file_name(),
+                use_case_sensitive_file_names,
+            ),
+        );
+        if !comparison.is_eq() {
+            return comparison;
         }
         let comparison = tspath::compare_number_of_directory_separators(
             &a.module_specifier,
@@ -1587,12 +1588,18 @@ impl View {
 // E.g., do not `import { Foo } from ".."` when you could `import { Foo } from "../Foo"`.
 // This can produce false positives or negatives if re-exports cross into sibling directories
 // (e.g. `export * from "../whatever"`) or are not named "index". Technically this should do
-// a tspath.Path comparison, but it's not worth it to run a heuristic in such a hot path.
-fn is_fix_possibly_re_exporting_importing_file(fix: &Fix, importing_file_name: &str) -> bool {
+// a tspath.PathKey comparison, but it's not worth it to run a heuristic in such a hot path.
+fn is_fix_possibly_re_exporting_importing_file(
+    fix: &Fix,
+    importing_file_name: &str,
+    use_case_sensitive_file_names: bool,
+) -> bool {
     if fix.is_re_export && is_index_file_name(&fix.module_file_name) {
-        let re_export_dir = tspath::get_directory_path(&fix.module_file_name);
-        return importing_file_name
-            .starts_with(&tspath::ensure_trailing_directory_separator(&re_export_dir));
+        return tspath::starts_with_directory(
+            importing_file_name,
+            &tspath::get_directory_path_cow(&fix.module_file_name),
+            use_case_sensitive_file_names,
+        );
     }
     false
 }

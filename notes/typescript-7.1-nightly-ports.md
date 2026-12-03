@@ -2006,3 +2006,48 @@ tsrs tool reads upstream's `.github/` tree; upstream fixtures and fourslash test
 upstream `tsc/` tree (`34959aa2c36a`) and `packages/typescript/` tree (`5fa14774dc28`) are identical before and after
 the commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of gate
 `g61-e8bd19f8b` applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 63. `042e0fb957` — Make auto-import fix ranking a consistent order
+
+Upstream `042e0fb9574980bd67964165df295e629f834fe3` (#65117) fixes the order of the module specifiers offered by
+auto-import code fixes and completions when fixes of different kinds compete. `compareModuleSpecifiersForRanking`
+compared `node:` against bare node core modules only when both specifiers were ambient, and penalized a barrel
+`index` that may re-export the importing file only when both were relative; across kinds it fell through to the
+directory-separator count, so the comparator was not a consistent order (with `example`, `./a` and the barrel `.`:
+`./a` beats `.`, `.` ties `example` in rank and wins on spelling, but `example` beats `./a` on depth), and the list
+depended on how the sort happened to visit the fixes. Both checks now apply to every pair, so `node:fs` outranks `fs` and `lodash` in a
+file that already imports `node:` modules (and comes last in one that doesn't), and the barrel `.` ranks after the
+ambient `example` and `./a`. Two Go fourslash tests are added for these cases
+(`TestImportNameCodeFix_barrelExportMixedModuleKinds`, `TestImportNameCodeFix_uriStyleMixedModuleKinds`). No compiler
+fixture, baseline or `packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+tsrs follows it in `View::compare_module_specifiers_for_ranking` (tsrs_ls `autoimport/fix.rs`), which drops the same
+two `ResultKind` guards; the comparison order is unchanged. Its callers already sort through
+`tsrs_core::goslices::sort_func`, the port of Go's `slices.SortFunc`, so they need no change. Because the barrel
+check now runs for every pair, tsrs's `is_fix_possibly_re_exporting_importing_file` also takes Go's comparison: it
+used a case-sensitive prefix test (Go's before #64159, strongly typed paths, not ported; listed in
+`notes/upstream-gaps-2026-10-08.md`), where Go has called `CaseSensitivity.StartsWithDirectory` with the program's case
+sensitivity since then. On a case-insensitive file system, an importing file `/Repo/src/main.ts` and a barrel
+`/repo/src/index.ts` are in the same directory to Go but not to the old prefix test, so tsrs ranked that barrel too
+high. It now calls `tspath::starts_with_directory` with `Program::use_case_sensitive_file_names`, which gives Go's
+answer for the absolute paths a program holds. Go's rooted-path version also compares a Windows drive letter
+case-insensitively and a dynamic `^/` name case-sensitively; tsrs's helper does neither, which matters only for a
+drive letter spelled two ways on a case-sensitive file system or an unsaved editor file named `index`. An independent
+review of the batch found this. No other deviation from Go. The published pin is unchanged.
+
+Checked with a throwaway Go fourslash test (not committed; upstream has no case-insensitive barrel test) built on
+upstream's `TestImportNameCodeFix_barrelExport`: `// @useCaseSensitiveFileNames: false`, `/repo/src/a.ts`
+(`export const A = 0;`), `/repo/src/index.ts` (`export * from "./a";`) and the importing file `/Repo/src/b.ts`, asking
+for the import fixes for `A`. Go's own language server gives `[./a .]`; through `tools/go-fourslash/run.mjs`, tsrs gave
+`[. ./a]` before the case change and gives `[./a .]` after it. The same test with `/repo/src/b.ts` gives `[./a .]`
+from all three. The gate after the case change, `f63-042e0fb95`, is in the review section at the end of this file.
+
+Locally, run at this commit through `tools/go-fourslash/run.mjs` (reference extracted at `042e0fb95`), both new tests
+fail against the fourslash server built before the change (`[./a . example]` and `[fs lodash node:fs]`) and pass
+against the one built from this commit, and all 483 auto-import and import-fix groups (`AutoImport*`,
+`ImportNameCodeFix*`, `CompletionsImport*`, `*ImportFix*`, `*MissingImport*`, `ImportStatementCompletions*`,
+`*ModuleSpecifier*`, matched case-insensitively) give 402 passed, none failed and 81 skipped (upstream's own known
+failing and unsupported-option skips). The `tsrs_ls` auto-import integration tests (10), warnings-denied Clippy and
+rustfmt on `tsrs_ls`, and the source lint pass. The gate's fourslash stage should gain the two new groups and lose
+none; with no fixture changes, no conformance pass-list change, and tsctests unchanged. Gate: `g63-042e0fb95`; results
+in the batch 2 gate table at the end of this file.

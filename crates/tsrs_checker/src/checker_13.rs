@@ -2522,11 +2522,13 @@ impl Checker {
     /// with the same object type, index type and flags. The store rule is the union front cache's
     /// (unioncache.rs): a call is stored only if it created no type but the one it returns, instantiated nothing,
     /// took no impure union reduction, added no diagnostic and did not return `errorType`; such a call reads only
-    /// caches that grow and resolved members, so a later identical call returns the same answer. The members of a
-    /// class or interface are reset in two places (`get_base_types` and, under `--fast`,
-    /// `canonicalize_base_type_cycles`), and TypeScript then reads them again: both empty the memo
-    /// (`forget_indexed_access_memo`), and a call during which that happened is not stored. `TSRS_IA_MEMO=0` turns it
-    /// off, `=shadow` computes every hit again and panics on a different answer.
+    /// caches that grow and resolved members, so a later identical call returns the same answer. Members are final
+    /// only outside a member resolution: a resolver installs an empty member table before the real one, and a lazy
+    /// mapped-type lookup shows no member while it creates one, so the memo is neither read nor written while one is
+    /// in progress (`members_resolving`). The members of a class or interface are also reset in two places
+    /// (`get_base_types` and, under `--fast`, `canonicalize_base_type_cycles`), and TypeScript then reads them again:
+    /// both empty the memo (`forget_indexed_access_memo`), and a call during which that happened is not stored.
+    /// `TSRS_IA_MEMO=0` turns it off, `=shadow` computes every hit again and panics on a different answer.
     fn get_indexed_access_type_by_union_memoized(
         &mut self,
         object_type: P<Type>,
@@ -2534,7 +2536,7 @@ impl Checker {
         access_flags: AccessFlags,
     ) -> Option<P<Type>> {
         let mode = crate::unioncache::indexed_access_memo_mode();
-        if mode == crate::unioncache::UnionCacheMode::Off {
+        if mode == crate::unioncache::UnionCacheMode::Off || self.members_resolving != 0 {
             return self.get_indexed_access_type_or_undefined_inner(
                 object_type,
                 index_type,

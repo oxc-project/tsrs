@@ -1312,7 +1312,9 @@ pub struct Checker {
     pub(crate) intersection_recursion_ids: FxHashMap<P<Type>, &'static [u64]>,
     /// Bumped whenever a type's resolved members are reset (`get_base_types`, `canonicalize_base_type_cycles`).
     pub(crate) members_reset_epoch: u32,
-    /// Structured type member resolutions in progress: while any is, a member table may be incomplete.
+    /// Structured type member resolutions in progress, counting a lazy mapped-type member or index-info lookup
+    /// (`get_lazy_mapped_type_member`, `get_lazy_mapped_type_index_infos`) as one: while any is, a member table may be
+    /// incomplete.
     pub(crate) members_resolving: u32,
     /// The last `program.get_emit_module_format_of_file` answer (`emit_module_format_of_file`).
     pub(crate) last_emit_module_format: Option<(P<SourceFile>, ModuleKind)>,

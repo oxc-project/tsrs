@@ -826,7 +826,8 @@ function spawnAPI(files: Record<string, string> = {
     "/src/foo.ts": `export const foo = 42;`,
 }) {
     return new API({
-        cwd: fileURLToPath(new URL("../../../../", import.meta.url).toString()),        fs: createVirtualFileSystem(files),
+        cwd: fileURLToPath(new URL("../../../../", import.meta.url).toString()),
+        fs: createVirtualFileSystem(files),
     });
 }
 

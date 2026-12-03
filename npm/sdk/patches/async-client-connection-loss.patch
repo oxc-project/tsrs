@@ -1,4 +1,4 @@
-tsrs patch to microsoft/TypeScript@622d4f779368 packages/typescript/src/api/async/client.ts
+tsrs patch to microsoft/TypeScript@ead7bceebb0c packages/typescript/src/api/async/client.ts
 (applied by npm/sdk/sync-upstream.mjs; the selected original is recorded in npm/tsrs/UPSTREAM.json "patchedFiles").
 
 Upstream, if the API server process dies or closes the connection while the async client is open, vscode-jsonrpc

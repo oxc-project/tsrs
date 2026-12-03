@@ -2814,3 +2814,59 @@ failures (errors, types, symbols, JS), and warnings-denied Clippy on `tsrs_binde
 Expected at the gate: in both histories, one gained variant (the new fixture) in the diagnostics, types, symbols and JS
 pass lists, no losses, and no tsc/tsbuild/watch scenario change.
 Gate: `g80-b8cc69cf1`; results in the batch 3 gate table at the end of this file.
+
+### 81. `ead7bceebb` — Flip files from CRLF to LF
+
+Upstream `ead7bceebb0c069e9fd4b0a46a1972c910946810` (#64046) converts the repository's text files from CRLF to LF and
+has git keep them that way (`.gitattributes` `* text=auto eol=lf`, `tsc/testdata/**` left byte for byte, and a new
+`.editorconfig`). What reaches tsrs's output is the bundled lib text: each lib file loses the extra blank line after
+the copyright notice (`generate.go` now requires the notice followed by exactly one blank line, and drops its
+LF-only and final-newline checks), so every lib position after the header moves up one line and one byte, and the
+lib files' content hashes change. Three lib files (`lib.es2026.iterator.d.ts`, `lib.es2026.json.d.ts`,
+`lib.esnext.iterator.d.ts`) are also reformatted (a `;` after the last member of an inline type literal, a
+conditional type and an intersection split over lines), with the same declarations. Five call hierarchy Fourslash
+baselines move their lib line numbers. The locale handback importer (`tools/cmd/import-localization`) and the
+handback check in `diagnostics_test.go` now use LF JSON with a final newline instead of CRLF without one, and the 13
+handbacks are converted. Five compiler test cases change from UTF-16 to UTF-8 with no baseline change. Everything
+else changes only line endings: the diagnostic message catalog, the SDK sources, generator scripts
+(`generate-unicode-data.mts`; `generate-ts-ast.ts` now emits LF for the SDK's generated AST code, which tsrs copies),
+and files tsrs does not port (CI, dprint, editor and git settings, Herebyfile, the VS Code extension, skills,
+LICENSE/NOTICE, READMEs).
+
+tsrs follows Go. `tools/gen-libs/gen.mjs` checks the libs as `readLibs` now does (the notice with its trailing
+newlines trimmed, plus one blank line, must start each file) and the regenerated `crates/tsrs_vfs/libs` (110 of 116
+files change) are byte-identical to Go's. `tools/gen-diagnostics/import_localization.mjs`, `check_localizations.mjs`
+and `test_import_localization.mjs` follow `importLocalization`, `validateLocaleFile` and the importer test, and the
+13 `crates/tsrs_diagnostics/loc/*.generated.json` handbacks are copied byte for byte again (the gzip archives do not
+change); the `--locale` row of `docs/COMPATIBILITY.md` says so, while `tools/gen-diagnostics/README.md` still says
+the importer writes CRLF (README edits wait for a maintainer). The diagnostic, stringutil and other generators
+produce no other diff. The SDK copy is synced to this commit and `npm/tsrs/UPSTREAM.json` records it; the hunks of
+`npm/sdk/patches/async-client-connection-loss.patch` were CRLF and are now LF (header names this commit), and two
+test files lose a stray CR that the copy's test edits had left. Goldens recorded from Go, each recorded at this
+commit and at its parent from Go sources taken with `git archive`: the Go API session (the `regen.sh` probe) differs
+in one of 84 shape responses, `shape:properties.empty`, only in the lib files' content hashes, which is the new
+override `go_shapes_ead7bcee_libs.jsonl`, read after the f0accfdf one in `session_tests.rs` (the 71 probe and 17
+flags responses do not change); the `refs_smoke2` LSP expectation, recorded with the Go server's `drive.mjs`, moves
+its four `lib.es5.d.ts` reference ranges up one line (`refs_smoke` and `refs_smoke_vs` do not change); and the Node
+API parity golden `build.soft.json` `first.buildinfo.c.text`, recorded with `run-upstream.mjs --record`, changes 87
+of its 92 file versions, all lib files this commit changes (three of them, `lib.es2023.intl.d.ts`,
+`lib.es2026.json.d.ts` and `lib.decorators.d.ts`, were already out of date in the October recording, as the parent
+recording shows; it is a soft golden, reported but not failed). `crates/tsrs_api/src/checker/README.md` still lists
+the older override files. Not ported: tsrs's own CRLF files (crate `LICENSE` copies, `tools/gen-ast/schema.ts`, a
+codec fixture) stay as they are, and tsrs's `.gitattributes` is its own. No deviation from Go. The published pin is
+unchanged.
+
+Validation: before the golden updates, `session_responses_match_go_with_overrides` and
+`references_rename_classes_exports_destructuring` (refs_smoke2) fail on the new lib text; with them, all 139
+`tsrs_api`, 82 `tsrs_ls` and 94 `tsrs_vfs` integration tests pass. With the Go Fourslash reference extracted at this
+commit, the 40 call hierarchy groups pass (including the five with moved lib lines), as do the 518 definition, type
+definition, implementation, references and document highlight groups (515 passed, 3 skipped by upstream). The five
+re-encoded compiler fixtures pass every baseline they have in both modes (`instanceofOperator(target=es5)` is
+skipped, as before). The Node API parity suite gives 49 passed, 0 failed for both the Go oracle and tsrs (Go has no soft
+mismatch; tsrs's three, CPU profiling, which it does not implement, and the error text for an oversized message
+header, do not involve libs), all 89 regressions pass, and the localization check, its
+tests, warnings-denied Clippy on `tsrs_api` and `tsrs_vfs`, rustfmt and the source lint pass. Expected at the gate:
+no pass-list change in either history (conformance baselines mask lib positions) or in the tsc/tsbuild/watch
+scenarios (their libs are synthetic), with `--fourslash` the five call hierarchy groups passing against their new
+baselines, and with `--node-api` the SDK copy recorded at `ead7bceeb` and the same results as before.
+Gate: `g81-ead7bceeb`; results in the batch 3 gate table at the end of this file.

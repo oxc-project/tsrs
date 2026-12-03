@@ -8,6 +8,8 @@
 // differ from a recording at its parent. Upstream f0accfdf (member layouts in insertion order) moves the
 // late-bound `[Symbol.iterator]` member to the end of `String`'s properties; that one response, from an
 // exact-source f0accfdf recording, is in go_shapes_f0accfdf_layouts.jsonl and replaces the 6b2907c5 line.
+// Upstream ead7bcee (bundled lib text without the blank line after the copyright notice) changes the lib
+// files' content hashes in that response; an exact-source ead7bcee recording is in go_shapes_ead7bcee_libs.jsonl.
 //
 // Compared as JSON values after one normalization: ids that are per-process or per-checker counters
 // (type / signature / symbol ids, source-file node ids, also inside node handles, project handles) are
@@ -57,6 +59,10 @@ const GO_SHAPES_PROJECT_HANDLES: &str = include_str!(concat!(
 const GO_SHAPES_MEMBER_LAYOUTS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/checker/testdata/go_probe/go_shapes_f0accfdf_layouts.jsonl"
+));
+const GO_SHAPES_LIB_TEXT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_ead7bcee_libs.jsonl"
 ));
 
 const ID_KEYS: &[&str] = &[
@@ -882,17 +888,21 @@ fn shapes() -> Vec<(String, Value)> {
 fn session_responses_match_go_with_overrides() {
     let ours: FxHashMap<String, Value> = shapes().into_iter().collect();
     // Later files win: each holds the responses a later upstream commit changed.
-    let overrides: FxHashMap<String, Value> =
-        [GO_SHAPES_SOURCE31_DOCID, GO_SHAPES_PROJECT_HANDLES, GO_SHAPES_MEMBER_LAYOUTS]
-            .into_iter()
-            .flat_map(str::lines)
-            .filter(|line| !line.is_empty())
-            .map(|line| {
-                let value = json::unmarshal(line).unwrap();
-                let Value::String(query) = get(&value, "q") else { panic!() };
-                (query, get(&value, "r"))
-            })
-            .collect();
+    let overrides: FxHashMap<String, Value> = [
+        GO_SHAPES_SOURCE31_DOCID,
+        GO_SHAPES_PROJECT_HANDLES,
+        GO_SHAPES_MEMBER_LAYOUTS,
+        GO_SHAPES_LIB_TEXT,
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter(|line| !line.is_empty())
+    .map(|line| {
+        let value = json::unmarshal(line).unwrap();
+        let Value::String(query) = get(&value, "q") else { panic!() };
+        (query, get(&value, "r"))
+    })
+    .collect();
     if let Ok(out) = std::env::var("TSRS_CHECKER_SHAPES_OUT") {
         let mut text = String::new();
         text = ours.iter().fold(text, |mut text, (q, r)| {

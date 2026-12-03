@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_module"
-version = "7.1.0-beta.tsrs8"
+version = "7.1.0-beta.tsrs9"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

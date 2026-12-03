@@ -2518,13 +2518,13 @@ impl Checker {
         if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.computed_name_links.get(node);
-            if let Some(has_name) = links.has_name.get() {
-                return (links.name.get().to_string(), has_name);
+            if !links.has_name.get().is_unknown() {
+                return (links.name.get().to_string(), links.has_name.get().is_true());
             }
             let expr_type = self.get_type_of_expression(node.expression().unwrap());
             let (name, exists) = Self::try_get_name_from_type(expr_type);
             links.name.set(alloc_str(&name));
-            links.has_name.set(Some(exists));
+            links.has_name.set(bool_to_tristate(exists));
             return (name, exists);
         }
         (String::new(), false)

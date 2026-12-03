@@ -1627,3 +1627,28 @@ change: emit runs on the checker the type-check pass gave a stolen file. The `ts
 pass. The gate should show `noFlakyDeclarationEmitSharedCheckerOrder` gained in each history's error, `.types`,
 `.symbols` and `.js` lists (8 entries) and no losses; the three `generateTrace` tsc scenarios keep failing as before
 (tracing is not ported). Gate: `g51-f995d487a`; results in the batch 2 gate table at the end of this file.
+
+### 52. `6161772c13` — Avoid allocating a bool for cached computed names
+
+Upstream `6161772c1370bdd4a82f808e6823bd755eb1870d` (#65067) stops Go's checker from allocating a `bool` on the heap
+each time it caches the name of a computed property name: `ComputedNameNodeLinks.hasName` changes from `*bool` (nil
+meaning not yet computed) to a `core.Tristate`, and `getEffectivePropertyNameForPropertyNameNode` tests
+`IsUnknown()` and returns `IsTrue()` on a hit and stores `BoolToTristate(exists)` on a miss. The same names are cached
+and returned, so nothing users see changes; no fixture, baseline or `packages/typescript/` file changes, so the SDK
+copy stays recorded at its earlier commit.
+
+tsrs had no allocation to remove: its `has_name` was a `Cell<Option<bool>>`, one byte stored inline in the link
+record, with `None` standing for Go's nil. It did mirror Go's old `*bool` shape, though, so it now follows Go's new
+one, with docs/PORTING.md's `Tristate` mapping: `ComputedNameNodeLinks.has_name` (types.rs) is a `Cell<Tristate>`
+(also one byte, `Unknown` by default, still copied bitwise into a checker fork), and
+`get_effective_property_name_for_property_name_node` (checker_09.rs) checks `is_unknown()`, returns `is_true()` and
+stores `bool_to_tristate(exists)`. `None`, `Some(false)` and `Some(true)` map one to one onto `Unknown`, `False` and
+`True`, so the same lookups happen in the same order and no counter can move. No deviation from Go. The published pin
+is unchanged.
+
+Locally the 333 compiler and conformance variants matching computedProperty, ComputedPropertyName, staticProperty,
+uniqueSymbol, duplicateProperties, duplicateObjectLiteralProperty or objectLiteralDuplicate (the two callers check
+static property name conflicts and duplicate object literal members) pass every baseline kind they have in Go history
+and in fast mode (`TSRS_FAST=1`); the `tsrs_checker` integration tests (25), warnings-denied Clippy and rustfmt on
+`tsrs_checker` and the source lint pass. Upstream adds and changes no fixtures or baselines, so the gate should show no
+pass-list change in either history. Gate: `g52-6161772c1`; results in the batch 2 gate table at the end of this file.

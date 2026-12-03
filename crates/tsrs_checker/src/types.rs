@@ -759,8 +759,8 @@ const _: () = assert!(std::mem::size_of::<TypeNodeLinks>() == 8);
 
 #[derive(Default)]
 pub struct ComputedNameNodeLinks {
-    pub(crate) has_name: Cell<Option<bool>>, // If the node has a computable name (Go *bool: nil = not computed)
-    pub(crate) name: Cell<&'static str>,     // Resolved name associated with the type of the node
+    pub(crate) has_name: Cell<Tristate>, // If the node has a computable name
+    pub(crate) name: Cell<&'static str>, // Resolved name associated with the type of the node
 }
 
 // Links for enum members

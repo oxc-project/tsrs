@@ -817,3 +817,23 @@ upstream's `.github/` tree. The upstream `tsc/` tree (`40fb9fc24c35`) and `packa
 (`668cc62e67ef`) are identical before and after the commit and nothing outside `.github/workflows/` changes, so no
 compiler, SDK, fixture or generated input changes: the result of gate `c30-2567eb917` applies unchanged and this commit
 gets no gate of its own. The published pin is unchanged.
+
+### 32. `96cbb3af6c` — Keep the `JSON.parse` reviver optional in es2026
+
+Upstream `96cbb3af6c84ad1ca27c15e13556634b3e33502d` (#65012) makes the `reviver` parameter of the `JSON.parse`
+overload that `lib.es2026.json.d.ts` adds (the one whose reviver receives a `context` with the source text) optional,
+like the es5 overload. Before, that overload was the last one, so `Parameters<typeof JSON.parse>` required a reviver:
+spreading those parameters, calling through `JSON.parse.call`, `apply` or `bind` with only the text, and passing a
+reviver that may be `undefined` all reported TS2554, TS2345 or TS2769. tsrs follows with `tools/gen-check.sh
+--write`, which copies the upstream lib byte for byte into `crates/tsrs_vfs/libs/lib.es2026.json.d.ts` (the only file
+it changed; the libs are embedded with `include_str!`, so no registry or Rust code changes). No deviation from Go. The
+published pin is unchanged.
+
+Locally, the extended upstream fixture `jsonParseWithSource` (`--lib es2025,es2026.json`, which adds the calls above
+plus `JSON.parse(text)`, an explicit `undefined` reviver and a conditional reviver) passes its error, `.types` and
+`.symbols` baselines in Go history and fast mode; with the old lib it fails all three (eight errors, including the
+TS2554, TS2345 and TS2769 above). The 13 compiler and conformance cases that use `JSON.parse`, `JSON.rawJSON` or the
+other es2026 libs pass every baseline kind they have in both modes, and the `tsrs_vfs` bundled-lib integration tests
+and warnings-denied Clippy on `tsrs_vfs` pass. The fixture already passed before this commit in its shorter form, and
+no other upstream baseline changes, so the gate should show identical pass lists in both histories and a clean
+generated-code stage. Gate: `c32-96cbb3af6`; results in the batch 1 gate table at the end of this file.

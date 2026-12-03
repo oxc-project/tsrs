@@ -302,7 +302,26 @@ impl TypeMapper {
         self.second.set(self.second.get() | ESCAPED);
     }
 
+    /// Maps `t`. The simple and array mappers (most calls) are mapped inline: they call nothing, so they need no
+    /// stack frame, and the other kinds go to `map_other`.
+    #[inline]
     pub(crate) fn map(&self, c: &mut Checker, t: P<Type>) -> P<Type> {
+        if matches!(self.first & TAG_MASK, TAG_SIMPLE | TAG_ARRAY) {
+            match self.data() {
+                TypeMapperData::Simple { source, target } => {
+                    return if t == source { target } else { t };
+                }
+                TypeMapperData::Array { sources, targets } => {
+                    return sources.iter().position(|&s| s == t).map_or(t, |i| targets[i]);
+                }
+                _ => {}
+            }
+        }
+        self.map_other(c, t)
+    }
+
+    #[inline(never)]
+    fn map_other(&self, c: &mut Checker, t: P<Type>) -> P<Type> {
         let mut ordered = false;
         match self.data_with_array_order(&mut ordered) {
             TypeMapperData::Simple { source, target } => {

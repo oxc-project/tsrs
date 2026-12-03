@@ -3873,3 +3873,13 @@ generators run through `tools/gen-check.sh`, which CI uses to verify the checked
 (`6e73be867c03`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the commit, so no
 compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate on entry 111
 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 115. `bbcbce924a` — Fix PR package publishing
+
+Upstream `bbcbce924a13164ca05f0276f34433925954971c` (#65416) follows up entry 112: the pull-request build workflow's
+GitHub App token gets `pull-requests: write`, and `packages/typescript-wasip1-wasm/package.json` gains the `repository`
+field npm's provenance check requires. tsrs has neither the workflow nor that package (its WebAssembly build is
+`crates/tsrs_wasm` and `npm/tsrs-wasm`). The upstream `tsc/` tree (`6e73be867c03`) and `packages/typescript/` tree
+(`a6dfd1585ed9`) are identical before and after the commit, so no compiler, SDK, fixture or generated input changes:
+this is an evidence-only entry, the result of the gate on entry 111 applies unchanged, and the commit gets no gate of
+its own. The published pin is unchanged.

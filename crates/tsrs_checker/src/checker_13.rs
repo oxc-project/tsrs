@@ -1436,6 +1436,31 @@ impl Checker {
         let mut intersections: Vec<P<Type>> = Vec::new();
         // Every iteration overwrites each union position; the others keep `types[j]`.
         let mut constituents = types.to_vec();
+        // tsrs-only: one union among literal operands: `intersect_literal_types` of the operands that stay, once, so
+        // each literal member costs a comparison.
+        let mut unions = (0..types.len()).filter(|&k| types[k].flags().intersects(TypeFlags::Union));
+        if let (Some(j), None) = (unions.next(), unions.next()) {
+            let others: SmallVec<[P<Type>; 4]> =
+                types.iter().enumerate().filter(|&(k, _)| k != j).map(|(_, &t)| t).collect();
+            if let Some(fixed) = self.intersect_literal_types(&others) {
+                for &s in types[j].types() {
+                    let t = if s.flags().intersects(TypeFlags::Literal) {
+                        if self.get_regular_type_of_literal_type(s) == fixed {
+                            fixed
+                        } else {
+                            self.never_type
+                        }
+                    } else {
+                        constituents[j] = s;
+                        self.get_intersection_type_ex(&constituents, flags, AliasArg::None)
+                    };
+                    if !t.flags().intersects(TypeFlags::Never) {
+                        intersections.push(t);
+                    }
+                }
+                return intersections;
+            }
+        }
         for i in 0..count {
             let mut n = i;
             for j in (0..types.len()).rev() {

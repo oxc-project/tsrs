@@ -112,7 +112,12 @@ fn incremental_build_after_up_to_date_references() {
     let out = build(&dir, &["--verbose"]);
     let text = stdout(&out);
     assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(text.contains("Project 'a/tsconfig.json' is up to date"), "{text}");
+    // A build that names no tsrs commit reuses no build info, so it builds a as well.
+    if tsrs_incremental::reuses_own_build_info() {
+        assert!(text.contains("Project 'a/tsconfig.json' is up to date"), "{text}");
+    } else {
+        assert!(text.contains("Building project 'a/tsconfig.json'"), "{text}");
+    }
     assert!(text.contains("Building project 'b/tsconfig.json'"), "{text}");
     assert!(text.contains("Building project 'c/tsconfig.json'"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);

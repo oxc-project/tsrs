@@ -28,6 +28,9 @@ tsrs_lint.workspace = true
 mimalloc-safe.workspace = true
 libc.workspace = true
 
+[dev-dependencies]
+tsrs_incremental.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 rustix.workspace = true
 

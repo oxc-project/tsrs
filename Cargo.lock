@@ -1087,6 +1087,7 @@ dependencies = [
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_execute",
+ "tsrs_incremental",
  "tsrs_lint",
  "tsrs_lsp",
  "tsrs_vfs",

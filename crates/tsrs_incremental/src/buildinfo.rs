@@ -681,6 +681,15 @@ pub struct BuildInfo {
 // any other build, or by tsgo, is not reused.
 pub const TSRS_VERSION: &str = env!("TSRS_BUILD_VERSION");
 
+// Ends the identity of a build that cannot name its tsrs commit (build/identity.rs).
+const UNKNOWN_BUILD: &str = ".unknown";
+
+// Whether this build reuses build info it wrote itself. A build that cannot name its tsrs commit, such as one from a
+// source archive, reuses none, so a test of reuse from a file expects a fresh check from it.
+pub fn reuses_own_build_info() -> bool {
+    !TSRS_VERSION.ends_with(UNKNOWN_BUILD)
+}
+
 impl BuildInfo {
     pub(crate) fn performance_mode(canonical: bool) -> &'static str {
         match (canonical, tsrs_core::lazymembers::enabled()) {
@@ -950,7 +959,7 @@ impl BuildInfo {
     // Whether the tsrs build `build` wrote this file. A build whose identity ends in `.unknown` could not name its tsrs
     // commit (build/identity.rs), so another build of the same release has the same identity: it matches no file.
     pub fn written_by(&self, build: &str) -> bool {
-        self.tsrs_version == build && !build.ends_with(".unknown")
+        self.tsrs_version == build && !build.ends_with(UNKNOWN_BUILD)
     }
 
     // The written and current versions that `--build --verbose` reports when `is_valid_version` fails: TypeScript's,

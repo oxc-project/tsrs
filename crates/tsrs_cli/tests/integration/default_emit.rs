@@ -151,11 +151,14 @@ fn incremental_rebuild_reuses_build_info() {
         build_info.starts_with("{\"version\":") && build_info.contains("\"root\":["),
         "{build_info}"
     );
-    // A second run reads it back and has nothing to do: neither the build info nor the outputs are rewritten.
+    // A second run reads it back and has nothing to do: neither the build info nor the outputs are rewritten. A build
+    // that names no tsrs commit reuses no build info and checks everything again.
     let m_time = |f: &str| std::fs::metadata(dir.join(f)).unwrap().modified().unwrap();
     let (bi, js) = (m_time("tsconfig.tsbuildinfo"), m_time("out/a.js"));
     ok(&tsrs(&["-p", "."], &dir, None));
-    assert_eq!((m_time("tsconfig.tsbuildinfo"), m_time("out/a.js")), (bi, js));
+    if tsrs_incremental::reuses_own_build_info() {
+        assert_eq!((m_time("tsconfig.tsbuildinfo"), m_time("out/a.js")), (bi, js));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -167,8 +170,14 @@ fn build_mode_builds_without_env() {
     assert_eq!(outputs(&dir), ALL);
     let out = tsrs(&["-b", ".", "--verbose"], &dir, None);
     ok(&out);
+    // A build that names no tsrs commit reuses no build info, not even its own.
+    let status = if tsrs_incremental::reuses_own_build_info() {
+        "is up to date"
+    } else {
+        "is out of date because output for it was generated with version"
+    };
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("is up to date"),
+        String::from_utf8_lossy(&out.stdout).contains(status),
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );

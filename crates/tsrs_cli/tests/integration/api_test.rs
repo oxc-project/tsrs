@@ -151,11 +151,12 @@ fn build_orchestrator_builds_references_and_cleans() {
     assert_eq!(get(get(&r, "statistics"), "Projects"), &Value::Number(2.0));
     assert!(dir.join("app/out/main.js").exists());
 
-    // Second build: everything is up to date.
+    // Second build: everything is up to date, unless this build names no tsrs commit and so reuses no build info.
     let r = call(&s, "build", &format!("{{\"buildOrchestratorID\":{id}}}"));
+    let rebuilt = if tsrs_incremental::reuses_own_build_info() { 0.0 } else { 2.0 };
     assert_eq!(
         get(get(&r, "statistics"), "ProjectsBuilt"),
-        &Value::Number(0.0),
+        &Value::Number(rebuilt),
         "{}",
         json::marshal(&r).unwrap()
     );

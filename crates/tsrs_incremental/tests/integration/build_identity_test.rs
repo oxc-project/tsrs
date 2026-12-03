@@ -163,8 +163,7 @@ fn assert_follows_head(krate: &Path, branch: &str) {
 fn ref_formats() -> Vec<Vec<&'static str>> {
     // `git version 2.56.1`, `git version 2.54.0 (Apple Git-157)`, `git version 2.45.1.windows.1`
     let version = git(&std::env::temp_dir(), &["--version"]);
-    let mut numbers =
-        version.split_whitespace().nth(2).unwrap().split('.').map(|n| n.parse::<u32>());
+    let mut numbers = version.split_whitespace().nth(2).unwrap().split('.').map(str::parse::<u32>);
     let (Some(Ok(major)), Some(Ok(minor))) = (numbers.next(), numbers.next()) else {
         panic!("{version}");
     };

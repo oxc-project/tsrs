@@ -1898,3 +1898,36 @@ baseline (`findAllRefsRootOfReferencedProjectDeclarationMaps`) shows build info 
 `@tsc` build, which tsrs does not run, and no compiler fixture reads the changed option flags, so the gate should show
 no conformance or fourslash pass-list change, and tsctests at 731 of 765 with those four lost and 212 gained.
 Gate: `g58-ba6c27b2f`; results in the batch 2 gate table at the end of this file.
+
+### 59. `988d468c21` — Lint missing diagnostic formatting arguments
+
+Upstream `988d468c21c867641ccfba3e309a092106a3987e` (#65103) adds a Go analyzer to `tools/customlint`
+(`diagnosticargs.go`, with testdata) that counts the `{N}` placeholders of every `diagnostics.Message` and reports a
+call that passes the message directly before its variadic arguments, or calls `Localize` on it, with fewer arguments
+than that. It found one call in Go: `checkTypeArguments` chained "Type '{0}' does not satisfy the constraint '{1}'."
+(TS2344) over the first elaboration with no arguments when a head message is given, so the chain would have shown the
+raw placeholders. The fix hoists the instantiated constraint (the result of `getTypeWithThisArgument`) into a local and
+passes `typeToString` of the type argument and of that constraint. The new compiler fixture
+`typeArgumentConstraintDiagnostic` (a plain constraint, one that depends on a later type parameter, and an object
+constraint with an elaboration) records TS2344 at three type arguments; no `packages/typescript/` file changes, so the
+SDK copy stays recorded at its earlier commit.
+
+tsrs follows in `check_type_arguments` (crates/tsrs_checker/src/checker_05.rs): the `get_type_with_this_argument`
+result is now the `instantiated_constraint` local that the assignability check uses, and the chained TS2344 gets the
+two `type_to_string` arguments. Only `resolveDecorator` passes a head message to `resolveCall`, and `resolveCall`
+collects type arguments only for non-decorators, so `candidateForTypeArgumentError` is never set when a head message
+is given: the fixed branch is unreachable from source code in Go and in tsrs, no counter can move, and the fixture's
+three errors come from the relater formatting TS2344 as the head message, which tsrs already matched. The analyzer and
+its testdata are Go repo tooling with no tsrs counterpart, as for entries 35 and 43. tsrs has no check of its own for
+this either: like Go's `Format`, `format_strings` (tsrs_diagnostics) returns the text unchanged when no arguments are
+given and panics ("Invalid formatting placeholder") only when some but too few are. A one-off scan with the analyzer's
+rule (every call whose trailing `&[...]` argument slice follows a generated message, every `.localize`/`.format` on
+one, and the `trace!`/option diagnostic macros: 1,293 calls) finds no other tsrs call with too few arguments, and
+flags this call before the change. No deviation from Go. The published pin is unchanged.
+
+Locally `compiler/typeArgumentConstraintDiagnostic` passes its errors, `.types` and `.symbols` baselines (and `.js`)
+in Go history (`TSRS_FAST=0`) and fast mode (`TSRS_FAST=1`), before and after this change; the 693 compiler and
+conformance variants matching typeArgument or decorator give identical results with the binaries from before and
+after (no failures); warnings-denied Clippy and rustfmt on `tsrs_checker` and the source lint pass. The gate should
+show `typeArgumentConstraintDiagnostic` gained in the error, `.types`, `.symbols` and `.js` lists of both histories
+and no other pass-list change. Gate: `g59-988d468c2`; results in the batch 2 gate table at the end of this file.

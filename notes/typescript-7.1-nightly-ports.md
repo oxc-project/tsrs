@@ -1253,3 +1253,23 @@ and builder-chain generics: diagnostics and the Symbols, Types and Instantiation
 with four checkers, and with `--fast --singleThreaded` (the multi-threaded `--fast` counts vary from run to run with
 work stealing in both builds alike). Upstream adds and changes no fixtures or baselines, so the gate should show no
 pass-list change in either history. Gate: `g40-c7d9c73e9`; results in the batch 2 gate table at the end of this file.
+
+### 41. `b2cfccf252` — Update localization files
+
+Upstream `b2cfccf25228f86f3affef2c8877a036fb3db95d` (#65050) is an automated translation handback that removes one
+obsolete entry from each of the 13 locale catalogs: the translation of TS18066's old English key
+(`Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper_18066`), stale
+since entry 30 (`2567eb917`, #64921) reworded that message. The runtime `<locale>.json.gz` archives do not change
+(entry 30 already regenerated them without the stale entry), so no locale's loaded messages change. tsrs keeps these
+files only as validated data (the compiler ignores `--locale` and does not load them) and has no generator for them:
+as in entries 18 and 30, it copies the 13 `<locale>.generated.json` handbacks from upstream byte for byte, and all 26
+files in `crates/tsrs_diagnostics/loc/` again match upstream's `tsc/internal/diagnostics/loc/` blobs
+(`git hash-object`). `tools/gen-diagnostics/README.md` and the `--locale` row of `docs/COMPATIBILITY.md` now name this
+commit as the catalogs' source. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Locally, `tools/gen-check.sh --write` changes nothing beyond the copied handbacks, and its locale check validates all 13
+pairs against the 2,230 Rust diagnostics (before this commit the stale key passed only because the checker skips keys
+with no English counterpart); the importer unit tests and the `tsrs_diagnostics` integration tests pass. No compiler
+input, fixture or baseline changes, so the gate should show identical pass lists in both histories, the same
+tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate: `g41-b2cfccf25`; results in the batch 2 gate
+table at the end of this file.

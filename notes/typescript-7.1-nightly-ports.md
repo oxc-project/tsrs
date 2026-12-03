@@ -2581,3 +2581,29 @@ fourslash test names a class `eval` or `arguments`. Warnings-denied Clippy and r
 Expected at the gate: in both histories, two gained variants (the new fixtures) in each of the diagnostics, types,
 symbols and JS pass lists, no losses, and no tsc/tsbuild/watch scenario change.
 Gate: `g72-fcf9a048a`; results in the batch 3 gate table at the end of this file.
+
+### 73. `bc4b3037a7` — Erase decorated abstract properties under experimentalDecorators with define semantics
+
+Upstream `bc4b3037a731fe32a7a562ba041a73061890a5fa` (#64982) stops emitting a class field for an `abstract` property
+that has a legacy decorator when `experimentalDecorators` and `useDefineForClassFields` are on: the decorator call
+(`__decorate([dec], Base.prototype, "data", void 0)`) is still emitted, but `Base` no longer gets a `data;` field that
+would shadow what the decorator defined on the prototype, and a computed name such as `[sym]` is passed straight to
+`__decorate` as it already was for a `declare` property. Go's type eraser keeps a decorated `declare`/`abstract`
+property for the decorator transform, and the rebuilt node lost the `abstract` modifier, so the decorator transform
+kept it as a field; the type eraser now marks that rebuilt node `NodeFlagsAmbient` when it was abstract rather than
+declared, and the decorator transform already erases ambient-flagged properties and skips the temporary for their
+computed names.
+
+tsrs makes the same change in the PropertyDeclaration arm of the type eraser
+(`crates/tsrs_transformers/src/tstransforms/typeeraser.rs`); the decorator transform already matched Go. No deviation
+from Go. No checker, generated code or SDK change. The published pin is unchanged.
+
+Validation: upstream's two new compiler fixtures, `legacyDecoratorAbstractPropertyDefine` (a decorated abstract
+property overridden by a `declare` property in a subclass) and `legacyDecoratorAbstractComputedProperty` (decorated
+abstract properties with a unique-symbol and a string-literal computed name), pass errors and JS in the default run
+and in fast mode with canonical history (types and symbols are off via `@noTypesAndSymbols`); before this change both
+JS baselines fail. All 689 compiler and conformance variants whose names contain "decorat" pass or skip with no
+failures on the JS baselines, and the `tsrs_transformers` integration tests, warnings-denied Clippy and rustfmt on
+`tsrs_transformers` pass. Expected at the gate: in both histories, two gained variants in the diagnostics and JS pass
+lists (the new fixtures), no losses, and no tsc/tsbuild/watch scenario change.
+Gate: `g73-bc4b3037a`; results in the batch 3 gate table at the end of this file.

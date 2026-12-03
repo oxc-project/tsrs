@@ -837,3 +837,33 @@ other es2026 libs pass every baseline kind they have in both modes, and the `tsr
 and warnings-denied Clippy on `tsrs_vfs` pass. The fixture already passed before this commit in its shorter form, and
 no other upstream baseline changes, so the gate should show identical pass lists in both histories and a clean
 generated-code stage. Gate: `c32-96cbb3af6`; results in the batch 1 gate table at the end of this file.
+
+### 33. `b59ba46580` — Reuse the token lookup visitor across AST descent
+
+Upstream `b59ba46580a54ae0762c1f7a2d4288968fe63c58` (#64928) makes `getTokenAtPosition` (behind `GetTokenAtPosition`,
+`GetTouchingToken` and `GetTouchingPropertyName`, which most editor queries start from) build its node visitor once per
+call instead of once for every level it descends, with no change in output. `VisitEachChildAndJSDoc` keeps its
+signature and now wraps a new unexported `visitEachChildAndJSDoc` that takes a ready visitor; the descent loop calls
+that with the visitor it built before the loop. Upstream also adds `BenchmarkGetTokenAtPositionNested`, a lookup of the
+identifier inside 24 nested calls. tsrs follows in `crates/tsrs_astnav/src/tokens.rs`: `get_token_at_position_worker`
+builds the visitor with `get_node_visitor` before its loop and calls the new private
+`visit_each_child_and_jsdoc_worker(node, source_file, &mut NodeVisitor)`, which `visit_each_child_and_jsdoc` now wraps.
+Go's two functions differ only in capitalization, so the unexported one takes the `_worker` suffix, as
+`get_token_at_position_worker` already does for Go's `getTokenAtPosition` in the same file. Each level no longer
+allocates a visitor (the visitor, its default node factory's two counters and four callback closures, seven small
+allocations). The visitor holds no state between visits, so results are the same. Go's benchmark is not ported: tsrs
+has no home for Go's package benchmarks (as in entry 06). The other `visit_each_child_and_jsdoc` callers are unchanged,
+as in Go. No deviation from Go. The published pin is unchanged.
+
+Locally the 11 `tsrs_ls` astnav integration tests pass, including the per-position comparisons of `GetTokenAtPosition`,
+`GetTouchingPropertyName`, `FindPrecedingToken` and `FindNextToken` against Go's reference JSON baselines and, with
+`TSRS_TYPESCRIPT_JS` set to the TypeScript 6.0.3 in `ts-ref`, against the JS implementation; so do all 81 `tsrs_ls`
+integration tests, the 43 `tsrs_api` checker integration tests (which find nodes with `get_touching_property_name`),
+warnings-denied Clippy on `tsrs_astnav` and the source lint. Of the 1,030 Go fourslash groups matching `QuickInfo`,
+`SignatureHelp`, `GoToDefinition`, `FindAllRef`, `Rename` or `DocumentHighlight` (run from the pinned beta's tests), 964
+pass, 64 are skipped upstream and two fail: `TestQuickInfoOnJsxIntrinsicDeclaredUsingCatchCallIndexSignature` and
+`...UsingTemplateLiteralTypeSignatures`, whose tsrs output matches this commit's upstream baselines byte for byte; they
+changed with entry 05's index-signature hover details and only differ from the older pinned baselines. The
+command-line compiler does not use this lookup, and upstream adds and changes no fixtures or baselines, so the gate
+should show no pass-list change in either history and, with `--fourslash`, no fourslash change. Gate:
+`c33-b59ba4658`; results in the batch 1 gate table at the end of this file.

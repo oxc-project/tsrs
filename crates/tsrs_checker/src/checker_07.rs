@@ -2142,20 +2142,27 @@ impl Checker {
 
     // checker.go:14289
     pub fn is_deprecated_symbol(&mut self, symbol: P<Symbol>) -> bool {
-        let parent_symbol = self.get_parent_of_symbol(symbol);
         let declarations = symbol.declarations();
-        if let Some(parent_symbol) = parent_symbol
-            && declarations.len() > 1
+        if declarations.len() > 1
+            && let Some(parent_symbol) = self.get_parent_of_symbol(symbol)
         {
             if parent_symbol.flags().intersects(SymbolFlags::Interface) {
                 return declarations.iter().any(|&d| self.is_deprecated_declaration(d));
             }
             return declarations.iter().all(|&d| self.is_deprecated_declaration(d));
         }
-        symbol.value_declaration().is_some()
-            && self.is_deprecated_declaration(symbol.value_declaration().unwrap())
-            || !declarations.is_empty()
-                && declarations.iter().all(|&d| self.is_deprecated_declaration(d))
+        let value_declaration = symbol.value_declaration();
+        if let Some(vd) = value_declaration
+            && self.is_deprecated_declaration(vd)
+        {
+            return true;
+        }
+        match declarations {
+            [] => false,
+            // The sole declaration is the value declaration, just found not deprecated.
+            &[d] if value_declaration == Some(d) => false,
+            _ => declarations.iter().all(|&d| self.is_deprecated_declaration(d)),
+        }
     }
 
     // checker.go:14301

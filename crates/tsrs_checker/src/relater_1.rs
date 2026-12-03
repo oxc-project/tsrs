@@ -4607,7 +4607,13 @@ impl Checker {
                 let mut s = seg;
                 let mut p = pos;
                 loop {
-                    if let Some(d) = get_source_text(s)[p..].find(delim) {
+                    let rest = &get_source_text(s)[p..];
+                    // A one-byte delimiter is ASCII: a byte search, without setting up a substring searcher.
+                    let found = match delim.as_bytes() {
+                        &[b] => rest.find(char::from(b)),
+                        _ => rest.find(delim),
+                    };
+                    if let Some(d) = found {
                         p += d;
                         break;
                     }

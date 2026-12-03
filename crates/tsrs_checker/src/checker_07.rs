@@ -1816,10 +1816,13 @@ impl Checker {
         } else if crate::is_type_assertion(node) {
             t
         } else {
-            // tsrs-only: the contextual type isConstContext computed, if it did; nothing between changes it.
+            // tsrs-only: the contextual type isConstContext computed, if it did; nothing between changes it. Go computes
+            // it again, and Go-compatible history does too: the instantiations it makes count toward the TS2589 budget.
             let contextual_type = match node_contextual_type {
-                Some(contextual_type) => contextual_type,
-                None => self.get_contextual_type(node, ContextFlags::None),
+                Some(contextual_type) if !tsrs_core::compat::go_compatible_history() => {
+                    contextual_type
+                }
+                _ => self.get_contextual_type(node, ContextFlags::None),
             };
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::None);

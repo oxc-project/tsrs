@@ -1,9 +1,7 @@
 // Small JSON object builder mirroring Go encoding/json tags (`omitempty`, `omitzero`).
 
-use std::fmt::Write;
-
 use tsrs_checker::LiteralValue;
-use tsrs_core::gocompat::{QuoteStyle, quote};
+use tsrs_core::gocompat::{QuoteStyle, format_float_g, quote};
 use tsrs_core::jsnum::Number;
 use tsrs_core::json::{JsonMap, Value};
 
@@ -98,6 +96,11 @@ pub(crate) fn literal_value_to_json(value: Option<LiteralValue>) -> Value {
     }
 }
 
+/// The start of Go's one `ErrInvalidRequest` that a handler returns after its params decoded.
+///
+/// Dispatch reports it as is, not as an unmarshal error of the params struct.
+pub(crate) const INVALID_NUMBER_LITERAL_VALUE: &str = "invalid number literal value ";
+
 // numberLiteralValueFromJSON decodes a request-direction number literal value
 // encoded by the API client, reversing literalValueToJSON's NaN/Infinity string
 // encoding for the number case (JSON itself cannot represent those values).
@@ -110,12 +113,12 @@ pub(crate) fn number_literal_value_from_json(value: Option<&Value>) -> CheckerRe
             "-Infinity" => Ok(Number(f64::NEG_INFINITY)),
             "NaN" => Ok(Number(f64::NAN)),
             _ => Err(CheckerError::invalid(format!(
-                "invalid number literal value {}",
+                "{INVALID_NUMBER_LITERAL_VALUE}{}",
                 quote(v.as_bytes(), QuoteStyle::Go)
             ))),
         },
         _ => Err(CheckerError::invalid(format!(
-            "invalid number literal value {}",
+            "{INVALID_NUMBER_LITERAL_VALUE}{}",
             GoValue(value.unwrap_or(&Value::Null))
         ))),
     }
@@ -130,8 +133,8 @@ impl std::fmt::Display for GoValue<'_> {
         match self.0 {
             Value::Null => f.write_str("<nil>"),
             Value::Bool(b) => write!(f, "{b}"),
-            Value::Number(n) => f.write_str(&go_format_float(*n)),
-            Value::Integer(n) => f.write_str(&go_format_float(*n as f64)),
+            Value::Number(n) => f.write_str(&format_float_g(*n)),
+            Value::Integer(n) => f.write_str(&format_float_g(*n as f64)),
             Value::String(s) => f.write_str(s),
             Value::Array(items) => {
                 f.write_str("[")?;
@@ -158,43 +161,4 @@ impl std::fmt::Display for GoValue<'_> {
             }
         }
     }
-}
-
-/// `strconv.FormatFloat(f, 'g', -1, 64)`, which `%v` uses for a float64 (finite: decoded from JSON).
-fn go_format_float(f: f64) -> String {
-    if f == 0.0 {
-        return if f.is_sign_negative() { "-0" } else { "0" }.to_string();
-    }
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap();
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exp: i32 = exp.parse().unwrap();
-    let mut out = String::new();
-    if f < 0.0 {
-        out.push('-');
-    }
-    // Shortest formatting decides between %e and %f with precision 6.
-    if !(-4..6).contains(&exp) {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        let _ = write!(out, "e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
-    } else if exp < 0 {
-        out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-exp - 1) as usize));
-        out.push_str(&digits);
-    } else {
-        let point = exp as usize + 1;
-        if digits.len() <= point {
-            out.push_str(&digits);
-            out.extend(std::iter::repeat_n('0', point - digits.len()));
-        } else {
-            out.push_str(&digits[..point]);
-            out.push('.');
-            out.push_str(&digits[point..]);
-        }
-    }
-    out
 }

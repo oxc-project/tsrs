@@ -966,6 +966,60 @@ fn session_responses_match_go_with_overrides() {
 /// reports the exact number), and small handles keep working. Recorded against pinned Go with
 /// `testdata/node/numeric_ids_raw.mjs` over raw sync/async payloads.
 #[test]
+fn invalid_number_literal_values_keep_gos_handler_error() {
+    let s = session();
+    let sp = format!(
+        r#""snapshot":{},"project":{}"#,
+        json::marshal(&n(s.snapshot)).unwrap(),
+        json::marshal(&n(s.project)).unwrap()
+    );
+    // Go returns these from the handler, after the params decoded: no `failed to unmarshal` wrapping. The last
+    // is exactly between ...2 and ...3, and Go's %v takes the even digit.
+    let cases = [
+        (r#""Infinity""#, r#"invalid number literal value "Infinity""#),
+        ("true", "invalid number literal value true"),
+        ("[1000000000000000.25]", "invalid number literal value [1.0000000000000002e+15]"),
+    ];
+    for (value, message) in cases {
+        assert_eq!(
+            s.call_raw("getNumberLiteralType", &format!(r#"{{{sp},"value":{value}}}"#)),
+            Err(format!("api: invalid request: {message}")),
+            "{value}"
+        );
+    }
+    // The same inside a batch.
+    let items: Vec<String> = cases
+        .iter()
+        .map(|(value, _)| {
+            format!(r#"{{"method":"getNumberLiteralType","params":{{{sp},"value":{value}}}}}"#)
+        })
+        .collect();
+    let batch =
+        s.call_raw("batchRequests", &format!(r#"{{"requests":[{}]}}"#, items.join(","))).unwrap();
+    let errors: Vec<Value> = array_value(&get(&batch, "responses"))
+        .iter()
+        .map(|response| get(response, "error"))
+        .collect();
+    let expected: Vec<Value> = cases
+        .iter()
+        .map(|(_, message)| Value::String(format!("api: invalid request: {message}")))
+        .collect();
+    assert_eq!(errors, expected);
+    // A wrong-typed field is still an unmarshal error of the params struct.
+    let params = format!(
+        r#"{{"snapshot":"s","project":{},"value":1}}"#,
+        json::marshal(&n(s.project)).unwrap()
+    );
+    let e = s.call_raw("getNumberLiteralType", &params);
+    assert!(
+        e.as_ref().is_err_and(|e| e.starts_with(
+            "api: invalid request: failed to unmarshal *api.GetNumberLiteralTypeParams: "
+        )),
+        "{e:?}"
+    );
+}
+
+#[test]
 fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
     let s = session();
     let raw = |method: &str, params: String| s.call_raw(method, &params);

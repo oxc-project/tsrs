@@ -460,9 +460,11 @@ impl Session {
         let go_type = crate::methods::params_type(method);
         let typed = |e: ApiError| match (e.kind.clone(), go_type) {
             // Field-level decode errors are Go unmarshal errors of the params struct (the exact jsontext wording
-            // for nested type mismatches is not reproduced).
+            // for nested type mismatches is not reproduced). Go's invalid number literal value comes from the
+            // handler, after the params decoded, so it keeps its own wording.
             (crate::handler::ErrorKind::InvalidRequest, Some(t))
-                if !e.message.starts_with("failed to unmarshal") =>
+                if !e.message.starts_with("failed to unmarshal")
+                    && !e.message.starts_with(checker::json::INVALID_NUMBER_LITERAL_VALUE) =>
             {
                 ApiError::invalid_request(format!(
                     "failed to unmarshal *api.{t}: json: {}",

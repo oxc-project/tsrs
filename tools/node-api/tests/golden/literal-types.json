@@ -1,0 +1,33 @@
+{
+  "bigintLiteral.repeat": {
+    "same": true,
+    "type": "-123456789012345678901234567890n",
+    "other": "123456789012345678901234567890n"
+  },
+  "numberLiteral.outcomes": [
+    {
+      "ok": false,
+      "error": "api: invalid request: invalid number literal value \"Infinity\""
+    },
+    {
+      "ok": false,
+      "error": "api: invalid request: invalid number literal value [1.0000000000000002e+15]"
+    },
+    {
+      "ok": false,
+      "error": "api: invalid request: invalid number literal value true"
+    },
+    {
+      "ok": false,
+      "error": "api: invalid request: invalid number literal value <nil>"
+    },
+    {
+      "ok": false,
+      "error": "api: invalid request: invalid number literal value map[a:<nil> b:-2.5]"
+    },
+    {
+      "ok": true,
+      "type": "1000000000000000.2"
+    }
+  ]
+}

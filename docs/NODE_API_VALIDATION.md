@@ -112,6 +112,8 @@ More gates, all oracle-recorded:
 - Methods no upstream test sends (`gaps.test.ts`): `getExportSymbolOfSymbol`,
   `getOuterTypeParametersOfType`, `getConstraintOfType`, `getCurrentLanguageServerSnapshot` and the profiling
   methods.
+- Literal types (`literal-types.test.ts`): Go's exact error for number literal values the client sends
+  unencoded, including a value exactly between two shortest decimals, and repeated bigint requests.
 
 ### Upstream defects found (tests marked todo, reported as failing, never counted as passes)
 

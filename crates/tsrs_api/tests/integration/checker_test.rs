@@ -2032,6 +2032,11 @@ fn literal_nullable_and_boolean_type_getters() {
             "invalid number literal value [1e+06 123456 0.0001 1e-05 x]",
         ),
         (r#""value":{"b":-2.5,"a":null}"#, "invalid number literal value map[a:<nil> b:-2.5]"),
+        // Exactly between ...2 and ...3: Go's %v takes the even digit.
+        (
+            r#""value":[1000000000000000.25]"#,
+            "invalid number literal value [1.0000000000000002e+15]",
+        ),
     ] {
         let err = h.call("getNumberLiteralType", &h.sp(params)).unwrap_err();
         assert_eq!(err.kind, CheckerErrorKind::InvalidRequest, "{params}");

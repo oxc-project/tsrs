@@ -237,3 +237,44 @@ fn test_lookup_keyword_matches_keyword_map() {
         assert_eq!(get_identifier_token(text), Kind::Identifier, "{text}");
     }
 }
+
+// https://github.com/microsoft/TypeScript/issues/65076
+// A literal U+FFFD in a regex character-class range must not be mistaken for
+// utf8.RuneError (which is the same code point, but only signals invalid UTF-8
+// when DecodeRune returns size 1).
+#[test]
+fn test_reg_exp_literal_replacement_character_in_class_range() {
+    let fffd = "\u{FFFD}"; // U+FFFD, encoded as the 3-byte UTF-8 sequence
+    assert_eq!(fffd.len(), 3);
+
+    let tests = [
+        ("range ending in literal U+FFFD", format!(r"export const r = /[￹-{fffd}]/;")),
+        ("range ending in literal U+FFFD with u flag", format!(r"export const r = /[￹-{fffd}]/u;")),
+        ("escaped U+FFFD range end", r"export const r = /[￹-�]/;".to_string()),
+        ("lone literal U+FFFD", format!("export const r = /{fffd}/;")),
+        ("range starting with literal U+FFFD", format!(r"export const r = /[{fffd}-￿]/;")),
+    ];
+
+    for (name, text) in tests {
+        let mut s = Scanner::new();
+        s.set_on_error(true);
+        s.set_text(alloc_str(&text));
+        let mut codes = Vec::new();
+        loop {
+            let mut tok = s.scan();
+            if tok == Kind::SlashToken || tok == Kind::SlashEqualsToken {
+                tok = s.re_scan_slash_token(true);
+            }
+            codes.extend(s.take_errors().iter().map(|e| e.message.code()));
+            if tok == Kind::EndOfFile {
+                break;
+            }
+        }
+        for &code in &codes {
+            assert!(
+                code != 1516 && code != 1517,
+                "{name}: unexpected regex character-class diagnostic {code} for {text:?} (got {codes:?})"
+            );
+        }
+    }
+}

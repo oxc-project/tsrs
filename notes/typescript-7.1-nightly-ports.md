@@ -1667,3 +1667,59 @@ pinned Go compiler's output, and the full 40-level file runs in the `tsrs_cli` i
 [typescript-post-beta-speedups.md](typescript-post-beta-speedups.md) has the details and timings. With `ts-ref` at this
 commit the conformance suite gains upstream's `sharedInterfaceBaseTypes` fixture, which passes in both histories. No
 Rust, test or generated code changes here. The published pin is unchanged.
+
+### 54. `e4b2d9af2f` — Treat a literal U+FFFD as a real character in regular expression classes
+
+Upstream `e4b2d9af2fe098367dc2101f420835f8c0d3a048` (#65080, issue #65076) stops the regular expression scanner from
+taking a literal U+FFFD (the replacement character) in a regex for invalid UTF-8, which made valid ranges such as
+`/[￹-<U+FFFD>]/u` report "A character class range must not be bounded by another character class" (TS1516) or,
+without a Unicode flag, "Range out of order in character class" (TS1517). Go's `utf8.DecodeRuneInString` returns
+`utf8.RuneError`, which is U+FFFD, both for a real U+FFFD (size 3) and for an invalid byte (size 1), and
+`scanSourceCharacter` tested only the rune: in non-Unicode mode it consumed the character one byte at a time, in
+Unicode mode it skipped it as an empty atom. Both branches now also require size 1; the non-Unicode branch returns
+an empty atom at size 0 and the Unicode branch consumes one byte instead of `size`. New Go test
+`TestRegExpLiteralReplacementCharacterInClassRange`.
+
+tsrs follows both checks in `scan_source_character` (regexp.rs), with Go's comment. The old non-Unicode branch had a
+tsrs-only special case for the first byte of a real U+FFFD (Go returned that byte, which a Rust `str` cannot slice,
+so tsrs returned U+FFFD); it is gone, and the size-1 branch now returns Go's `string(byte)`, the byte's value as a
+code point. That branch cannot run in tsrs: source text is valid UTF-8 because files are read lossily on purpose
+(invalid bytes become U+FFFD, docs/RUST.md), so `decode_rune` never reports size 1 there.
+
+Known gap, not fixed: in a file that really holds invalid UTF-8 at the end of a character class range in a regular
+expression with the `u` or `v` flag, Go sees an invalid character and tsrs a real U+FFFD. Measured with the published
+Go compiler `7.1.0-dev.20261103.1` and tsrs at this batch's pin commit, both run as `-p . --pretty false
+--singleThreaded` on a project whose `a.ts` is one line (`<0x80>` is one raw byte):
+
+- `const re = /[a-<0x80>]/u;`: Go prints `a.ts(1,16): error TS1516: A character class range must not be bounded by
+  another character class.` and exits 2; tsrs prints nothing and exits 0, by default and with `--fast`. The two
+  invalid bytes `<0xE2><0x82>` in the same place give the same result.
+- `const re = /[<0x80>-a]/u;`: Go prints TS1516 at `(1,14)`; tsrs prints `a.ts(1,14): error TS1517: Range out of order
+  in character class.` Both exit 2.
+- A real U+FFFD in either place, and the invalid byte in a regex without a Unicode flag (`/[<0x80>-a]/`, TS1517), give
+  the same output from both.
+
+tsrs matched Go on the first two cases before this entry only because it treated every U+FFFD as invalid, which is
+the bug this entry fixes; the one fixture with an invalid byte in a regex, `regexInvalidUtf8WithUnicodeFlag`
+(`/<0x80>/u`, no class), still passes. Matching Go would mean telling an invalid byte from a real U+FFFD after the file
+is read: the replaced positions would have to travel from the file reader to the checker's regular expression check,
+through a new method on the file-system trait and its implementations (about 20), the conformance harness's own
+decoder, a new `SourceFile` field and the language server's parse cache, which keys files by their decoded text and
+would otherwise give a file holding the byte and one holding a real U+FFFD the same entry. Go also reads
+`<0xE2><0x82>` as two invalid characters where tsrs's decoding makes one U+FFFD, which needs the same plumbing. That
+is out of proportion for this case, so it stays a known difference, listed with the other effects of reading invalid
+UTF-8 (emitted bytes, columns) in docs/DEFAULTS.md. An independent review of the batch reported it. No other deviation
+from Go. The published pin is unchanged.
+
+`test_reg_exp_literal_replacement_character_in_class_range` in `tsrs_scanner`'s scanner_test.rs ports the Go test
+(five regex literals with a literal or escaped U+FFFD at either end of a range or alone, with and without `u`,
+scanned with `re_scan_slash_token`, expecting no TS1516 or TS1517); it fails on the old code (TS1516 for the `u`
+range) and passes now. A file of 30 regex literals with U+FFFD in classes and ranges (either end, both ends, `u` and
+`v` flags, escaped, in a named group, next to an astral character, in `\q{}`, in set subtraction and intersection)
+gives the same 10 diagnostics (TS1517, TS1005, TS1535) from tsrs and from Go's tsc built from ts-ref at this commit.
+Locally the 42 compiler and conformance variants matching regex, RegExp or regularExpression or holding a U+FFFD
+(parseReplacementCharacter, corrupted, TransportStream) pass every baseline kind they have in Go history and in fast
+mode (`TSRS_FAST=1`; 39 run, the 3 `target=es5` variants are skipped as before); the `tsrs_scanner`
+integration tests (11), warnings-denied Clippy and rustfmt on `tsrs_scanner` and the source lint pass. Upstream adds
+and changes no fixtures or baselines, so the gate should show no pass-list change in either history. Gate:
+`g54-e4b2d9af2`; results in the batch 2 gate table at the end of this file.

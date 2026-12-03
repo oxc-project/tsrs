@@ -867,3 +867,38 @@ changed with entry 05's index-signature hover details and only differ from the o
 command-line compiler does not use this lookup, and upstream adds and changes no fixtures or baselines, so the gate
 should show no pass-list change in either history and, with `--fourslash`, no fourslash change. Gate:
 `c33-b59ba4658`; results in the batch 1 gate table at the end of this file.
+
+### 34. `996ab71760` — Release unused language server projects during idle cleanup
+
+Upstream `996ab71760ec39ab03b989591ad09d291d2758ef` (#64603) makes the language server's idle cleanup, which runs
+after 30 seconds without file events, also unload configured projects that no open file needs. Before, a configured
+project stayed loaded after its last file closed until another file open swept it, so its program, source files and
+extended configs stayed in memory. Now the idle snapshot update (reason `UpdateReasonIdleCleanDiskCache`) calls
+`cleanupConfiguredProjects` with an empty retain set right after the API request is handled in `Snapshot.Clone`:
+projects that are the default project of an open file (with their references and ancestor configs), and projects or
+files opened through the API, stay; every other configured project is deleted, the inferred project roots are
+recomputed and the config file registry is cleaned. A project that is reopened before the timer fires keeps its
+program. Upstream also updates the comments on the update reason, the idle timer and `cleanupConfiguredProjects`, and
+adds three `TestSnapshot` subtests. tsrs follows in `crates/tsrs_project/src/snapshot.rs` `clone_snapshot` (the same
+block in the same place, with `Some(&retain)` for Go's pointer to an empty set) and makes
+`cleanup_configured_projects` in projectcollectionbuilder.rs `pub(crate)` so the snapshot can call it; the three
+comments are updated in session.rs and projectcollectionbuilder.rs. No deviation from Go. The published pin is
+unchanged.
+
+The three subtests are ported to `crates/tsrs_project/tests/integration/snapshot_test.rs`:
+`idle_cleanup_releases_unused_configured_projects` (closing a file keeps its project, reopening reuses the program, an
+idle cleanup unloads the project, its config, cached file and extended `base.json` entry while a retained in-flight
+snapshot keeps its parse-cache entries until it is released, and a second cleanup after the last close leaves no
+projects, configs, cached files or counted programs), `idle_cleanup_retains_api_projects_and_files` (both the
+project-open and file-open API cases) and `idle_cleanup_retains_referenced_projects`. As Go's in-package test does,
+they run the idle timer's body directly, so the items they reach are made `pub` (AGENTS.md "Tests"): the session's
+`snapshot_update_mu`, `cancel_scheduled_snapshot_update`, `flush_changes` and `update_snapshot` (Go's
+`UpdateSnapshot` is exported), five `SnapshotChange` fields, `Snapshot::fs` and `overlays`, `SnapshotFS::cache_files`,
+`SnapshotHost::extended_config_cache`, and `OwnerCache::entries` with its entry type. Locally the first test fails
+without the port (the project is still loaded) and all three pass with it; all 161 `tsrs_project` integration tests,
+warnings-denied Clippy on `tsrs_project`, the source lint and the 29 Go fourslash groups with project state baselines
+(rename, find-all-references, implementations, call hierarchy, code lens, declaration maps and the solution-config
+file rename) pass. The change fires only after 30 idle seconds, which no compiler fixture uses and no fourslash case
+or Node API suite waits for, and upstream changes no fixtures or baselines, so the gate should show identical pass
+lists in both histories and, with `--fourslash`, no fourslash change. Gate: `c34-996ab7176`; results in the batch 1
+gate table at the end of this file.

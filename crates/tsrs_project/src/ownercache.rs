@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use rustc_hash::FxHashSet;
 use tsrs_core::collections::SyncMap;
 
-struct OwnerCacheEntry<V> {
+pub struct OwnerCacheEntry<V> {
     mu: Mutex<OwnerCacheEntryState<V>>,
 }
 
@@ -27,7 +27,7 @@ pub trait LoadArgs {
 }
 
 pub struct OwnerCache<K: Hash + Eq, V, A: LoadArgs> {
-    entries: SyncMap<K, Arc<OwnerCacheEntry<V>>>,
+    pub entries: SyncMap<K, Arc<OwnerCacheEntry<V>>>,
 
     is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync>>,
     parse: Box<dyn for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync>,

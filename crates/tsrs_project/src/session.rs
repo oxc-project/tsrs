@@ -53,6 +53,7 @@ pub enum UpdateReason {
     RequestedLanguageServiceProjectDirty,
     RequestedLoadProjectTree,
     RequestedLanguageServiceWithAutoImports,
+    // Unloads unused configured projects and cleans the file cache.
     IdleCleanDiskCache,
     DidChangeConfigFile,
     DidChangeContentMapperContributions,
@@ -189,7 +190,7 @@ pub struct Session {
 
     // snapshot is the current immutable state of all projects.
     snapshot: RwLock<Option<Arc<Snapshot>>>,
-    snapshot_update_mu: Mutex<()>,
+    pub snapshot_update_mu: Mutex<()>,
 
     // scheduledSnapshotUpdateCancel is the cancelation function for a scheduled
     // snapshot update. Snapshot updates are scheduled and debounced after file closes.
@@ -217,9 +218,9 @@ pub struct Session {
     // requests, and when the session closes.
     warm_auto_import_cancel: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 
-    // idleCacheCleanTimer is a resettable timer for scheduling idle disk
-    // cache cleans. The timer resets on any file event (open, close,
-    // change, save, watch) and fires after 30 seconds of inactivity.
+    // idleCacheCleanTimer is a resettable timer for unloading unused projects
+    // and cleaning the file cache. The timer resets on any file event (open,
+    // close, change, save, watch) and fires after 30 seconds of inactivity.
     idle_cache_clean: Mutex<IdleCacheCleanState>,
     idle_cache_clean_done: Condvar,
 
@@ -772,7 +773,7 @@ impl Session {
     }
 
     // session.go:639
-    fn cancel_scheduled_snapshot_update(&self) {
+    pub fn cancel_scheduled_snapshot_update(&self) {
         let mut st = self.scheduled_snapshot_update.lock().unwrap();
         if let Some(cancel) = st.cancel.take() {
             cancel.call();
@@ -1492,7 +1493,7 @@ impl Session {
     }
 
     // session.go:1344
-    fn update_snapshot(&self, ctx: &Context, overlays: OverlayMap, change: SnapshotChange) {
+    pub fn update_snapshot(&self, ctx: &Context, overlays: OverlayMap, change: SnapshotChange) {
         self.update_snapshot_with(ctx, overlays, change, false);
     }
 
@@ -1995,7 +1996,7 @@ impl Session {
     }
 
     // session.go:1698
-    fn flush_changes(
+    pub fn flush_changes(
         &self,
         ctx: &Context,
     ) -> (FileChangeSummary, OverlayMap, FxHashMap<ID, Arc<ATAStateChange>>, Option<UserPreferences>)

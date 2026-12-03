@@ -54,7 +54,7 @@ pub struct Snapshot {
     converters: Arc<Converters>,
 
     // Immutable state, cloned between snapshots
-    pub(crate) fs: Arc<SnapshotFS>,
+    pub fs: Arc<SnapshotFS>,
     pub project_collection: Arc<ProjectCollection>,
     pub config_file_registry: Arc<ConfigFileRegistry>,
     pub(crate) auto_imports: Option<Arc<autoimport::Registry>>,
@@ -259,25 +259,25 @@ pub struct ResourceRequest {
 pub struct SnapshotChange {
     // Go embeds ResourceRequest.
     pub(crate) resource_request: ResourceRequest,
-    pub(crate) reason: UpdateReason,
+    pub reason: UpdateReason,
     // fs overrides the session filesystem for this snapshot. It is used by API
     // snapshots that supply their own memory or cache filesystem.
     pub(crate) fs: Option<FsRef>,
     pub(crate) file_system_override: bool,
     pub(crate) replace_file_system: bool,
     // fileChanges are the changes that have occurred since the last snapshot.
-    pub(crate) file_changes: FileChangeSummary,
+    pub file_changes: FileChangeSummary,
     // compilerOptionsForInferredProjects is the compiler options to use for inferred projects.
     // It should only be set the value in the next snapshot should be changed. If nil, the
     // value from the previous snapshot will be copied to the new snapshot.
     pub(crate) compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
     pub(crate) content_mapper_contributions: Option<ContentMapperContributions>,
-    pub(crate) new_config: Option<UserPreferences>,
+    pub new_config: Option<UserPreferences>,
     // ataChanges contains ATA-related changes to apply to projects in the new snapshot.
-    pub(crate) ata_changes: FxHashMap<ID, Arc<ATAStateChange>>,
+    pub ata_changes: FxHashMap<ID, Arc<ATAStateChange>>,
     pub(crate) api_request: Option<Arc<APISnapshotRequest>>,
     // cleanFileCache triggers cleaning of cached files not referenced by any open project.
-    pub(crate) clean_file_cache: bool,
+    pub clean_file_cache: bool,
 }
 
 // ATAStateChange represents a change to a project's ATA state.
@@ -310,7 +310,7 @@ impl Drop for LogOnPanic<'_> {
 
 impl Snapshot {
     // snapshot.go:115
-    pub(crate) fn overlays(&self) -> OverlayMap {
+    pub fn overlays(&self) -> OverlayMap {
         snapshot_overlays(&self.fs)
     }
 
@@ -754,6 +754,14 @@ impl Snapshot {
                 api_error = project_collection_builder
                     .handle_api_request(api_request, &logger.fork("HandleAPIRequest"))
                     .err();
+            }
+
+            if change.reason == UpdateReason::IdleCleanDiskCache {
+                let retain: Set<Path> = Set::default();
+                project_collection_builder.cleanup_configured_projects(
+                    Some(&retain),
+                    &logger.fork("cleanupConfiguredProjects"),
+                );
             }
 
             for uri in &change.resource_request.documents {

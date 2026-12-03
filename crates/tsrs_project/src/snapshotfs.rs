@@ -144,7 +144,7 @@ pub type CacheDirectories = SharedMap<Path, CloneableMap<Path, String>>;
 pub struct SnapshotFS {
     to_path: ToPath,
     pub(crate) fs: Arc<dyn LayeredFileSystem>,
-    pub(crate) cache_files: SharedMap<Path, CachedFile>,
+    pub cache_files: SharedMap<Path, CachedFile>,
     pub(crate) cache_directories: CacheDirectories,
     read_files: SyncMap<Path, MemoizedCachedFile>,
     // nodeModulesRealpathAliases maps realpath-based keys to sets of symlink-based keys,

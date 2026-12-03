@@ -1307,10 +1307,10 @@ pub struct Checker {
     /// `members_reset_epoch` it was computed in and the positions of the constituents that can contribute.
     pub(crate) contextual_relevant:
         FxHashMap<(P<Type>, u32), Vec<(&'static str, u32, std::rc::Rc<[u32]>)>>,
-    /// `discriminant_property_types` (`relater_1.rs`): per (union, name hash), the name, the
-    /// `members_reset_epoch` it was computed in and, by constituent, the property type when known for good.
+    /// `discriminant_property_types` (`relater_1.rs`): per (union, name hash), the name (a checker-owned copy),
+    /// the `members_reset_epoch` it was computed in and, by constituent, the property type when known for good.
     pub(crate) discriminant_property_types:
-        FxHashMap<(P<Type>, u32), Vec<(&'static str, u32, std::rc::Rc<[Option<Option<P<Type>>>]>)>>,
+        FxHashMap<(P<Type>, u32), Vec<(&'static str, u32, DiscriminantPropertyTypes)>>,
     /// `constituent_flags` (`checker_13.rs`): the flags of the constituents of a large union or intersection,
     /// nested ones included.
     pub(crate) constituent_flags: FxHashMap<P<Type>, TypeFlags>,

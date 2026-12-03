@@ -3691,11 +3691,12 @@ impl Checker {
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
             let flags = t.object_flags.get_lazy();
             t.object_flags.set(flags & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo));
+            // Nearly always the members are not resolved yet, and nothing is reset.
             if flags.intersects(ObjectFlags::MembersResolved) {
                 self.forget_indexed_access_memo();
+                self.members_reset_epoch += 1;
+                self.augment_filter = None; // t may be one of the filter's four types: its members are resolved again
             }
-            self.members_reset_epoch += 1;
-            self.augment_filter = None; // t may be one of the filter's four types: its members are resolved again
             data.base_types_resolved.set(true);
             if canonical {
                 self.base_types_depth -= 1;

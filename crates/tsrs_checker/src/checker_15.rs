@@ -2243,7 +2243,7 @@ impl Checker {
         // parameter type 'T extends string | undefined' with a contextual type 'string', we substitute
         // 'string | undefined' to give control flow analysis the opportunity to narrow to type 'string'.
         let substitute_constraints = !check_mode.intersects(CheckMode::Inferential)
-            && some_type(self, t, super::checker::Checker::is_generic_type_with_union_constraint)
+            && self.some_generic_type_with_union_constraint(t)
             && (self.is_constraint_position(t, reference)
                 || self.has_contextual_type_with_no_generic_types(reference, check_mode));
         if substitute_constraints {
@@ -2263,8 +2263,7 @@ impl Checker {
         if Self::is_no_infer_type(t) {
             t = t.as_substitution_type().base_type.get().unwrap();
         }
-        let position_read =
-            some_type(self, t, super::checker::Checker::is_generic_type_with_union_constraint);
+        let position_read = self.some_generic_type_with_union_constraint(t);
         let substitute_constraints = position_read
             && (self.is_constraint_position(t, reference)
                 || self.has_contextual_type_with_no_generic_types(reference, CheckMode::Normal));
@@ -2299,6 +2298,23 @@ impl Checker {
                     );
                     self.is_generic_index_type(index_type)
                 })
+    }
+
+    /// `someType(t, isGenericTypeWithUnionConstraint)`. tsrs: a union of primitives has no instantiable or
+    /// intersection constituent, and the others are skipped by their flags before the call.
+    #[inline]
+    fn some_generic_type_with_union_constraint(&mut self, t: P<Type>) -> bool {
+        const GENERIC_OR_INTERSECTION: TypeFlags =
+            TypeFlags::Instantiable.union(TypeFlags::Intersection);
+        if t.flags().intersects(TypeFlags::Union) {
+            return !t.object_flags().intersects(ObjectFlags::PrimitiveUnion)
+                && t.types().iter().any(|&t| {
+                    t.flags().intersects(GENERIC_OR_INTERSECTION)
+                        && self.is_generic_type_with_union_constraint(t)
+                });
+        }
+        t.flags().intersects(GENERIC_OR_INTERSECTION)
+            && self.is_generic_type_with_union_constraint(t)
     }
 
     // checker.go:32008

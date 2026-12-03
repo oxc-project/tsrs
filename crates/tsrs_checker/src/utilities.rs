@@ -1814,9 +1814,19 @@ pub(crate) fn for_each_yield_expression(
             Kind::EnumDeclaration
             | Kind::InterfaceDeclaration
             | Kind::ModuleDeclaration
-            | Kind::TypeAliasDeclaration => {
-                // These are not allowed inside a generator now, but eventually they may be allowed
+            | Kind::TypeAliasDeclaration
+            | Kind::Identifier
+            | Kind::StringLiteral
+            | Kind::NumericLiteral
+            | Kind::NoSubstitutionTemplateLiteral
+            | Kind::ThisKeyword
+            | Kind::TrueKeyword
+            | Kind::FalseKeyword
+            | Kind::NullKeyword => {
+                // The declarations are not allowed inside a generator now, but eventually they may be allowed
                 // as local types. Regardless, skip them to avoid the work.
+                // tsrs: the other kinds have no children (most visited nodes), so `is_part_of_type_node` cannot
+                // change the answer.
             }
             _ => {
                 if ast::is_function_like(node) {

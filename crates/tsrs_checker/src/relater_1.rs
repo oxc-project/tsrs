@@ -303,7 +303,8 @@ impl Checker {
 
         // Two structured or instantiable types (most of the other calls, from is_type_related_to and
         // is_related_to_ex) pass none of the worker's flag tests; only the last one, a target union of undefined,
-        // null and {}, can answer true.
+        // null and {}, can answer true. Template literal and string mapping sources only meet a `string` target's
+        // test. With a plain union target (no enum or boolean flags), only any and never sources pass another test.
         const STRUCTURED: TypeFlags = TypeFlags::Object
             .union(TypeFlags::Union)
             .union(TypeFlags::Intersection)
@@ -311,7 +312,9 @@ impl Checker {
             .union(TypeFlags::Index)
             .union(TypeFlags::IndexedAccess)
             .union(TypeFlags::Conditional)
-            .union(TypeFlags::Substitution);
+            .union(TypeFlags::Substitution)
+            .union(TypeFlags::TemplateLiteral)
+            .union(TypeFlags::StringMapping);
 
         let s = source.flags();
         let t = target.flags();
@@ -323,7 +326,9 @@ impl Checker {
                     error_reporter,
                 );
         }
-        if STRUCTURED.contains(s | t) {
+        if STRUCTURED.contains(s | t)
+            || t == TypeFlags::Union && !s.intersects(TypeFlags::Any | TypeFlags::Never)
+        {
             return t.intersects(TypeFlags::Union)
                 && (relation == self.assignable_relation || relation == self.comparable_relation)
                 && self.is_unknown_like_union_type(target);

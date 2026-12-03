@@ -3607,10 +3607,11 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
-            t.object_flags.set(
-                t.object_flags.get_lazy()
-                    & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo),
-            );
+            let flags = t.object_flags.get_lazy();
+            t.object_flags.set(flags & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo));
+            if flags.intersects(ObjectFlags::MembersResolved) {
+                self.forget_indexed_access_memo();
+            }
             self.members_reset_epoch += 1;
             self.augment_filter = None; // t may be one of the filter's four types: its members are resolved again
             data.base_types_resolved.set(true);
@@ -3673,6 +3674,9 @@ impl Checker {
         }
         self.members_reset_epoch += 1;
         self.augment_filter = None; // as in get_base_types
+        // Accesses resolved during the first pass (a heritage clause's `B["a" | "b"]`) read the base types and members
+        // reset here.
+        self.forget_indexed_access_memo();
         // Each pass resolves `first` for good, so a later reset (another cycle) covers fewer types and this ends.
         self.get_base_types(first);
         self.get_base_types(t);

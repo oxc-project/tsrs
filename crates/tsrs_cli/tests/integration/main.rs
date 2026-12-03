@@ -8,6 +8,7 @@ mod api_memory_test;
 mod api_test;
 mod async_generator_missing_yield_type;
 mod base_type_cycle_entry;
+mod base_type_cycle_reset_indexed_access;
 mod broken_pipe;
 mod build_checker_defaults;
 mod build_free_programs;

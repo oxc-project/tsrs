@@ -3694,3 +3694,19 @@ clients (now on vscode-jsonrpc 10.0.0) passes, and the connection-loss repro aga
 settles all five cases with no unhandled rejection, without the retired patch. The gate should run `--fourslash` and
 `--node-api` and show no pass-list change. Gate: `g104-a3a207046`; results in the batch 4 gate table at the end of this
 file.
+
+### 105. `f7973164a5` — Fall back to inotify when fanotify rejects a mount with EXDEV
+
+Upstream `f7973164a5f079a2d8b88d0fdb39347222549124` (#65325) makes Go's Linux file watcher use inotify for a directory
+whose mount fanotify rejects with `EXDEV`, instead of failing the watch:
+`maybeWrapUnsupportedFilesystem` (`fswatch/fanotify_linux.go`) now tags `EXDEV`, like `EOPNOTSUPP`, `ENOTSUP` and
+`ENODEV`, with `ErrFilesystemUnsupported`, which the fallback watcher answers by switching that directory to inotify.
+Its test adds `EXDEV` and checks bare as well as wrapped errnos. Only those two files change; the `packages/typescript/`
+tree is identical.
+
+tsrs has no fanotify backend (`crates/tsrs_fswatch` documents `fanotify_linux.go` as not ported: its fanotify watcher
+reports itself unavailable, so Linux always uses inotify, the watcher Go now falls back to here), so there is nothing
+to port and no Go test with a tsrs home: this is an evidence-only entry. The published pin is unchanged.
+
+Validation, on the dev box (Linux): the 42 `tsrs_fswatch` integration tests pass. The commit gets no gate of its own;
+the gate on entry 104 covers it.

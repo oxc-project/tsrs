@@ -1173,3 +1173,28 @@ fixtures are new, so the next gated commit should show them as gained passes in 
 `.types` and `.symbols` lists and 15 in the `.js` lists, 126 entries in all) and no losses. No Rust, test or generated
 code changes, so this commit gets no gate of its own; the next gated commit's conformance runs cover the new
 baselines. The published pin is unchanged.
+
+### 38. `cb5f346256` — Size new arena chunks from the previous chunk's capacity
+
+Upstream `cb5f3462563e8441f6903259773177b8da4b6b46` (#65031) changes how Go's generic `core.Arena[T]` sizes its next
+chunk: `nextArenaSize` now starts from `cap(a.data)`, the full chunk's capacity (which `slices.Grow` may round up past
+the requested size), instead of `len(a.data)`, the number of values used. `New` grows only when the chunk is full
+(`len == cap`), so it behaves the same; the change is in `NewSlice` (and `NewSlice1` and `Clone`, which call it). When a
+slice does not fit in a partly used chunk, the next chunk is now twice the old chunk's capacity rather than twice its
+used length (still capped at 256 values and about 512 bytes). The same capacity-based size also decides when a slice is
+too large for a chunk and gets an allocation of its own. Only Go's memory behavior changes: no output, fixture,
+baseline or `packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+This is an evidence-only entry: tsrs has no counterpart of `core.Arena[T]`. Go's typed per-kind arenas (AST nodes,
+binder symbols and flow nodes, checker types and signatures, parser node slices, printer state, source map mappings)
+are `P::new` and `alloc_slice` allocations in tsrs's per-thread bump arena (`tsrs_core::arena`). That arena sizes
+chunks in bytes, and already from capacity rather than use: `Arena::alloc_layout_slow` makes a thread arena's next
+chunk twice the current chunk's size (`end - start`, capped at 64 MiB with compressed pointers), grows a region by a
+quarter of its total `capacity` (at least 4 KiB), and gives a request larger than that a chunk sized to fit. There is
+no value-counted chunk or length-based size to switch, and Go's 256-value/512-byte per-type limit, which bounds what
+an interior pointer keeps alive for Go's garbage collector, has no Rust counterpart; the previous catch-up recorded
+the same for the change that introduced that limit (#64802, entry 95 of notes/typescript-623-ports.md). Copying the
+rule literally would mean adding typed per-type arenas to tsrs, a design change rather than a port. With `ts-ref` at
+this commit, upstream's three arena tests (`go test ./internal/core -run Arena`) pass. No Rust, test or generated code
+changes, so the release binaries are unchanged and this commit gets no gate of its own. The published pin is
+unchanged.

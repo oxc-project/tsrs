@@ -65,6 +65,13 @@ impl NodeIdGenerator {
         if id != 0 {
             return NodeId(decode_id(id));
         }
+        self.assign(node)
+    }
+
+    // Out of line: keeps the block reservation and the CAS out of every link-store lookup that inlines this.
+    #[cold]
+    #[inline(never)]
+    fn assign(&self, node: P<Node>) -> NodeId {
         let candidate = next_block_id(&NEXT_NODE_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the node's one immutable id.
         let id = match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed)
@@ -84,6 +91,13 @@ impl SymbolIdGenerator {
         if id != 0 {
             return SymbolId(decode_id(id));
         }
+        self.assign(symbol)
+    }
+
+    // Out of line, as `NodeIdGenerator::assign`.
+    #[cold]
+    #[inline(never)]
+    fn assign(&self, symbol: P<Symbol>) -> SymbolId {
         let candidate = next_block_id(&NEXT_SYMBOL_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the symbol's one immutable id.
         let id =

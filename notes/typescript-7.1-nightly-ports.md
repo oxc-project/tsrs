@@ -684,3 +684,22 @@ passed every kind in both histories, reproducing the harness's handling of the d
 passes before and after and no pass list should change. No Rust, test or generated code changes, so this commit gets
 no gate of its own; the next gated commit's conformance runs cover the new baselines. The published pin is
 unchanged.
+
+### 26. `cc8253043e` — Add a regression test for narrowing `NoInfer` union constituents of non-generic aliases
+
+Upstream `cc8253043e2f032464a1a21fadf7560a58f8a83b` (#64969) adds the compiler fixture `narrowingNoInfer2.ts` with
+its `.symbols` and `.types` baselines (no errors expected). It checks that a discriminant test narrows a union whose
+members come from `NoInfer<A | B> | C` in a non-generic type alias, both used directly and through a property of a
+generic interface (`Box<string>`): `u.kind === "a"` must narrow `u` to `{ kind: "a"; a: number; }`, so `u.a` is
+`number`. No Go source changes: the commit touches only the fixture and its two baselines, and upstream's
+`packages/typescript/` tree is identical before and after, so the SDK copy stays recorded at the preceding commit.
+
+This is an evidence-only entry: tsrs already produces the new baselines, because `get_no_infer_type` (checker_13.rs)
+follows Go's `getNoInferType` and returns a non-generic argument unchanged, so the alias is an ordinary union. No tsrs
+file names the fixture. Locally, with `ts-ref` at this commit, `compiler/narrowingNoInfer2` passes its errors,
+`.types`, `.symbols` and `.js` baselines in Go history (`TSRS_FAST=0`) and in fast mode (`TSRS_FAST=1`,
+`TS_TEST_PROGRAM_SINGLE_THREADED=false`), with source maps skipped as the fixture emits none; all four `noInfer`
+cases pass every baseline kind they have in both histories. The fixture is new, so the next gated commit should show
+`compiler/narrowingNoInfer2` as a gained pass in both histories (suite, `.types`, `.symbols` and `.js` lists) and no
+losses. No Rust, test or generated code changes, so this commit gets no gate of its own; the next gated commit's
+conformance runs cover the new baselines. The published pin is unchanged.

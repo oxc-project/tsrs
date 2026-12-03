@@ -557,3 +557,32 @@ subset or enum pass every baseline kind they have in Go history and fast mode; a
 integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. Upstream adds and changes no
 fixtures or baselines, so the gate should show no pass-list change in either history. Gate: `c21-97aedd3b7`; results
 in the batch 1 gate table at the end of this file.
+
+### 22. `4a4b24d5dc` — Run code generation on build
+
+Upstream `4a4b24d5dc96d148641ec6a39c4f5bbf023cbb2f` (#64400) changes only its build tooling: `hereby build` and the API
+and package builds now run the incremental `generate` task first, each generator exports its `outputs` for that task
+graph, up-to-date generators stop printing status lines, the LSP model fetch gets a cached `ensureModel` wrapper, the
+AST generators' schema can be re-read within one process (`reloadSchema`), and `CONTRIBUTING.md` describes the new
+workflow. No generator's emitted text changes, and the commit touches no Go source, fixture, baseline, `ast.json` or
+generated file: its only changes under `tsc/` and `packages/typescript/` are in the unicode-table generator script
+(`tsc/internal/stringutil/_scripts/generate-unicode-data.mts`, an `outputs` export and one log line) and two log lines
+in `packages/typescript/scripts/generateSync.ts`. tsrs's own stringutil generator reads neither (it downloads the same
+pinned Unicode package), `npm/sdk/sync-upstream.mjs` does not copy `scripts/`, and the Go files that
+`tools/port/generated.mjs` reads are unchanged.
+
+tsrs mirrors two touched files. `tools/gen-ast/schema.ts`, the verbatim copy of upstream's
+`tools/scripts/tsc/schema.ts` through which `gen-ast.ts` and the API codec generator read `ast.json`, now builds `api`
+with upstream's `readSchema` and exports `reloadSchema`; it still differs from upstream only in how it finds the
+checkout root. The SDK copy is re-synced to this commit: none of its 194 copied files change, only the commit recorded
+in `npm/tsrs/UPSTREAM.json`, so later SDK checks, which compare `packages/typescript` from the recorded commit, do not
+trip on `generateSync.ts`. The LSP model fetcher port (`tools/gen-lsproto/fetchModel.mts`) keeps fetching by hand
+into committed files and has no use for `ensureModel`; the codec generator's ports of the `generate-encoder.ts`
+classification functions follow code upstream did not change; `Herebyfile.mjs`, `tools/scripts/gen/` and upstream's
+tool tests have no tsrs counterpart. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Locally `tools/gen-check.sh --write` reran all eight generators with no change to any generated file,
+`sync-upstream.mjs --check --source-commit` matches all 194 files, and `tools/check-scripts.mjs` and the source lint
+pass. No compiler input changes, so the gate should show identical pass lists in both histories, an unchanged
+generated-code stage and, with `--node-api`, a passing SDK copy check and unchanged Node API results. Gate:
+`c22-4a4b24d5d`; results in the batch 1 gate table at the end of this file.

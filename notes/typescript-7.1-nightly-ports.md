@@ -2764,3 +2764,31 @@ the source lint pass; the 28 `contentMapper` conformance variants stay skipped (
 fixtures). Upstream changes no fixtures or baselines, so the gate should show no conformance pass-list change in either
 history, no tsc/tsbuild/watch scenario change and, with `--fourslash`, an unchanged fourslash result.
 Gate: `g78-ce8b744a0`; results in the batch 3 gate table at the end of this file.
+
+### 79. `e2bc2bcb83` — Preserve single evaluation of wrapped compound assignment targets
+
+Upstream `e2bc2bcb838e60fd44c02f0b224b8201a4d7ff5b` (#65297) fixes downlevel emit of `**=` (below ES2016) and of
+`||=`, `&&=` and `??=` (below ES2021) when the target is wrapped in a type-only expression such as `x!`, `x as T`,
+`x satisfies T` or `<T>x`: the object and element expressions of `getObject()[++key]!` are now captured in temporaries
+and evaluated once, as for an unwrapped target, instead of being emitted twice. Both transforms now strip parentheses
+and partially emitted expressions (what the type eraser leaves for those wrappers) from the visited left operand,
+where they stripped only parentheses (logical assignment) or nothing (exponentiation). The exponentiation transform
+also hoists the shared temporary for property and element access, and uses `super` directly instead of copying it into
+a temporary, so `super.x **= 2` emits `super.x = Math.pow(super.x, 2)` and parenthesized targets lose their redundant
+parentheses.
+
+tsrs makes the same changes in `visit_exponentiation_assignment_expression`
+(`crates/tsrs_transformers/src/estransforms/exponentiation.rs`) and `visit_binary_expression`
+(`crates/tsrs_transformers/src/estransforms/logicalassignment.rs`). No deviation from Go. Emit only: no checker,
+generated code or SDK change. The published pin is unchanged.
+
+Validation: upstream's new compiler fixture `compoundAssignmentWithTypeOnlyExpressions` (targets es2015, es2020 and
+es2021; types and symbols off) and the two changed conformance baselines
+`compoundExponentiationAssignmentLHSIsReference` and `compoundExponentiationAssignmentLHSIsValue` pass errors and JS in
+the default run and in fast mode; without this change the es2015 and es2020 variants and both conformance baselines fail
+JS. All 148 compiler and conformance variants whose names mention exponentiation, logical, compound or nullish
+assignment, or super property or element access pass or skip with no JS failures, and the `tsrs_transformers`
+integration tests, warnings-denied Clippy, rustfmt and the source lint pass. Expected at the gate: in both histories,
+three gained variants (the new fixture) in the diagnostics and JS pass lists, no losses, and no tsc/tsbuild/watch
+scenario change.
+Gate: `g79-e2bc2bcb8`; results in the batch 3 gate table at the end of this file.

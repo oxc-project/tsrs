@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, Once, RwLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::collections::{Set, SyncMap};
+use tsrs_core::stringutil;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_ls::lsconv;
 use tsrs_lsproto as lsproto;
@@ -102,7 +103,7 @@ impl WatchRegistry {
 pub struct PatternsAndIgnored {
     pub directories_outside_workspace: Vec<String>,
     pub patterns_inside_workspace: Vec<String>,
-    pub(crate) ignored: FxHashSet<String>,
+    pub ignored: FxHashSet<String>,
 }
 
 // watch.go:119
@@ -538,7 +539,7 @@ pub(crate) fn get_typings_locations_globs(
 }
 
 // watch.go:424
-pub(crate) fn get_path_components_for_watching(path: &str, current_directory: &str) -> Vec<String> {
+pub fn get_path_components_for_watching(path: &str, current_directory: &str) -> Vec<String> {
     let components = tspath::get_path_components(path, current_directory);
     let root_length = perceived_os_root_length_for_watching(&components);
     if root_length <= 1 {
@@ -571,8 +572,8 @@ fn perceived_os_root_length_for_watching(path_components: &[String]) -> usize {
         }
         return 1;
     }
-    if path_components[1] == "home" {
-        // Group /home/username into a single component
+    if path_components[1] == "home" || stringutil::equal_fold(&path_components[1], "Users") {
+        // Group /home/username or /Users/username into a single component
         return 3.min(length);
     }
     1
@@ -597,7 +598,7 @@ fn recursive_directory_glob_pattern(directory: &str, use_relative_pattern: bool)
 // newRecursiveDirectoryWatcher creates a FileSystemWatcher for recursively
 // watching a directory. When useRelativePattern is true, a RelativePattern with
 // a file:// base URI is used; otherwise a plain glob Pattern is used.
-fn new_recursive_directory_watcher(
+pub fn new_recursive_directory_watcher(
     directory: &str,
     kind: lsproto::WatchKind,
     use_relative_pattern: bool,

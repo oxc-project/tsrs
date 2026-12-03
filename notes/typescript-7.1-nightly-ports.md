@@ -3781,3 +3781,28 @@ ported (`docs/PORTING.md`; `--pprofDir` only prints Go's message and writes no p
 save-heap-profile and save-allocation-profile requests answer as not ported, `crates/tsrs_lsp/src/server.rs`), as in
 entry 96. This is an evidence-only entry and the commit gets no gate of its own; the gate on entry 107 covers it. The
 published pin is unchanged.
+
+### 109. `24e587ab1a` — Avoid recursive LSP watches on macOS home-directory roots
+
+Upstream `24e587ab1a1d5cf50e4fbfe5f5e289857b2f0548` (#65393) stops the language server from asking the editor to watch
+all of `/Users` (or one user's whole home directory) recursively when module resolution looked up files such as
+`/Users/package.json` and `/Users/name/package.json` outside the workspace. `perceivedOsRootLengthForWatching`
+(`project/watch.go`) now treats `/Users/<name>` as one root component, as it already did `/home/<name>` and
+`C:/Users/<name>`, so those lookups fall below the minimum watch depth and are ignored rather than merged into a
+`/Users` watcher. The check is on the path, not the platform: `pathComponents[1] == "home" ||
+strings.EqualFold(pathComponents[1], "Users")`, on every OS and in any letter case. Upstream adds three `/Users`
+cases to `TestGetPathComponentsForWatching` and a new `TestResolutionLookupWatcherOmitsMacOSHomeDirectories`.
+
+tsrs follows in `perceived_os_root_length_for_watching` (`crates/tsrs_project/src/watch.rs`), with the same condition
+(`stringutil::equal_fold`, tsrs's port of Go's `strings.EqualFold`). Both Go tests are ported to
+`crates/tsrs_project/tests/integration/watch_test.rs`: `get_path_components_for_watching`, all of Go's cases (the
+test had no tsrs counterpart before), and `resolution_lookup_watcher_omits_macos_home_directories`, for both case
+sensitivities. To reach them from the integration tests, `get_path_components_for_watching`,
+`new_recursive_directory_watcher` and `PatternsAndIgnored::ignored` become `pub`. No other deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 166 `tsrs_project` integration tests pass, including the
+two new ones, which both fail with the condition reverted; the `tsrs_lsp` watch tests, warnings-denied Clippy on
+`tsrs_project`, rustfmt and the source lint pass too. No compiler fixture or baseline changes upstream, so the gate
+should show no pass-list change in either history or the scenario replay; it runs `--fourslash` because the language
+server's project watching changes. Gate: `g109-24e587ab1`; results in the batch 4 gate table at the end of this file.

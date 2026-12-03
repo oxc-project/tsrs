@@ -1957,3 +1957,42 @@ commit pass against tsrs (931 of 931), the launcher's spawn fallback (run with `
 passes on its exit code, and the source lint and script checks pass. The gate should show identical pass lists in both
 histories and, with `--node-api`, a matching SDK copy recorded at `622d4f779` and unchanged Node API results on both
 servers. Gate: `g60-622d4f779`; results in the batch 2 gate table at the end of this file.
+
+### 61. `e8bd19f8b4` — Preserve list and paths options in cached build info
+
+Upstream `e8bd19f8b4ca6ec609dc4d9ef2383955949248f0` (#65116) fixes the `-b --watch` regression of entry 58: a project's
+next build reads the build info its previous build wrote from the task's in-memory cache, whose option values are still
+Go-typed, and `ParseStringArray`/`parseStringMap` accepted only decoded JSON, so `types`, `paths` and the other list
+options except `lib` (whose parse case already took a `[]string`) came back unset, the option comparison saw a change,
+and the whole project was rechecked and its unchanged JavaScript rewritten. `ParseStringArray` now returns a `[]string`
+as it is and `parseStringMap` an `*OrderedMap[string, []string]`, which removes those rechecks and rewrites from the four
+`tsbuildWatch` baselines entry 58 lists. The new Go test `TestBuildInfoCompilerOptionsCachedRoundTrip` checks that the
+options of a build info just built from a program read back like the ones decoded from its JSON, with values and with
+empty lists. No `packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+tsrs already had the round trip right, so its output does not change. `BuildInfo::options` is a `JsonMap`:
+`set_compiler_options` (`snapshottobuildinfo.rs`) stores every value through `option_value_to_json`, so the build info
+a build task keeps for the next build (`on_build_info_emit`/`load_or_store_build_info` in tsrs_execute's
+`build/buildtask.rs`) holds the same JSON values as one read from disk, and `BuildInfo::get_compiler_options` decodes
+both through `json_to_option_value` into the `Array` and `Object` values that `parse_string_array` and `parse_string_map`
+always read; that is why the four baselines already matched. The Go change is ported anyway: `parse_string_array`
+(tsrs_tsoptions `parsinghelpers.rs`) returns a `StringArray` value (tsrs's Go `[]string`) as it is. `parse_string_map`
+needs no new branch: tsrs has no counterpart of a typed `*OrderedMap[string, []string]` value, since a typed `paths`
+value (`ToOptionsValue`) is an `Object` of `StringArray`s, which the existing `Object` branch now reads through
+`parse_string_array` (a comment there says so). The one typed list that reaches option parsing in tsrs, as in Go, is the
+empty list the command-line parser records for a list option given last without its argument (`tsc --types`), which now
+parses as an empty list instead of unset in both. Go's test is ported as `build_info_compiler_options_cached_round_trip`
+(tsrs_incremental `programtosnapshot_test.rs`, beside the other tests built on Go's `newDeletionTestProgram`, ported here
+as `deletion_test_program_with_options`); tsrs_incremental re-exports `snapshot_to_build_info` for it, as entry 58 did
+`global_file_order_changed`. It passes with and without the `parse_string_array` change. No deviation from Go. The
+published pin is unchanged.
+
+Locally the Go scenario tables dumped at this commit (765 scenarios) replay group by group (`tsbuild` one subgroup at a
+time, since its 300 scenarios in one process exhaust the debug build's arena address range) with 735 passing:
+`tsbuildWatch` 65 of 65, including the four scenarios lost at entries 58 to 60, `tsbuild` 297 of 300, `tscWatch` 40 of
+42 and `tsc` 333 of 358; the 30 failures are the known ones. The `tsrs_tsoptions` (64), `tsrs_incremental` (25) and
+non-scenario `tsrs_execute` (16) integration tests, the `tsrs_cli` build, build-info, incremental, watch and option-name
+tests (except the macOS-only idle-wakeup test, which counts 4 wakeups on this loaded laptop as in entry 58),
+warnings-denied Clippy and rustfmt on the two crates, the source lint and `tools/check-scripts.mjs` pass. The gate should
+show no conformance pass-list change and tsctests at 735 of 765: compared with entries 58 to 60, the four `tsbuildWatch`
+scenarios gained back and nothing lost. Gate: `g61-e8bd19f8b`; results in the batch 2 gate table at the end of this file.

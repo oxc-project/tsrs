@@ -1808,3 +1808,31 @@ Instantiations gaps, 402 and 137, are unchanged); on the benchmark suite's Compi
 either. The gate should show `circularDeclaredPropertyAccess` gained in the error, `.types`, `.symbols` and `.js`
 lists of both histories and no other pass-list change. Gate: `g56-059d4c034`; results in the batch 2 gate table at
 the end of this file.
+
+### 57. `4e5836fb6c` — Fill the config cycle into the TS18000 circularity message
+
+Upstream `4e5836fb6c093d96a3dfe21e5507fe4860ae7345` (#65091) fills in the argument of "Circularity detected while
+resolving configuration: {0}" (TS18000), which Go reported with nothing after the colon: the message now names the
+cycle, the configs from the first one on the `extends` resolution stack that repeats to the end of the stack, then that
+config again, joined with ` -> ` (for `tsconfig.json` → `a.json` → `b.json` → `a.json`, it is `/project/a.json ->
+/project/b.json -> /project/a.json`). The paths are the resolution stack's path keys, so on a case-insensitive file
+system they are lowercased. Go's new test `TestParseJsonSourceFileConfigFileContentReportsCircularExtendsChain`
+checks that message argument; no fixture, baseline or `packages/typescript/` file changes, so the SDK copy stays
+recorded at its earlier commit.
+
+tsrs follows in `parse_config` (crates/tsrs_tsoptions/src/tsconfigparsing.rs): the `contains` test becomes a
+`position` lookup on the resolution stack, and the slice from there plus the resolved path, joined with ` -> `, is the
+diagnostic's argument. The stack holds `Path`s built by `tspath::to_path` with the host's case sensitivity, the
+counterpart of Go's `PathKey`, so the text matches Go's. The Go test is ported as
+`test_parse_json_source_file_config_file_content_reports_circular_extends_chain` in the `tsrs_tsoptions` integration
+tests (tsconfigparsing_test.rs). No deviation from Go. The published pin is unchanged.
+
+Locally the new test and the other `tsrs_tsoptions` integration tests (61 passed with the new one, 1 ignored as before), warnings-denied
+Clippy and rustfmt on `tsrs_tsoptions` and the source lint pass. On macOS, Go's tsc built from ts-ref and tsrs print
+byte-identical output and exit codes for a two-config cycle (`tsconfig.json` ↔ `a.json`), a three-config cycle
+reached through a non-cyclic root (`tsconfig.json` → `a.json` → `b.json` → `c.json` → `a.json`), a config extending
+itself and a mixed-case `tsconfig.json` ↔ `Sub/Base.json` cycle (both lowercase the paths), each with `-p`, `--build`,
+`--build --verbose` and `--build --dry`, and write the same `.tsbuildinfo`; `--showConfig` reports no diagnostic in
+either. No upstream compiler fixture, config baseline or tsc/tsbuild scenario reaches TS18000 (the `tsrs_api`
+integration tests that do check only its code), so the gate should show no pass-list change in either history.
+Gate: `g57-4e5836fb6`; results in the batch 2 gate table at the end of this file.

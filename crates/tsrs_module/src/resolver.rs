@@ -745,6 +745,20 @@ impl DefaultResolver<'_> {
             self,
             None,
         );
+        if tspath::is_external_module_name_relative(module_name) {
+            // Go `containingDirectory.ResolveDirectory(moduleName)` (`rooted_path.go:784`).
+            let package_directory = tspath::ensure_rooted_path_root_separator(
+                tspath::get_normalized_absolute_path(module_name, &containing_directory),
+            );
+            if self.host.fs().directory_exists(&package_directory) {
+                let (original_path, resolved_path) =
+                    state.get_original_and_resolved_file_name(&package_directory);
+                return Some(P::new(state.create_resolved_module_handling_symlink(Some(
+                    Resolved { path: resolved_path, original_path, ..Default::default() },
+                ))));
+            }
+            return None;
+        }
         state.resolve_package_directory_only = true;
         let result =
             state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);

@@ -2725,3 +2725,42 @@ lists gain the ten new variant names and lose `compiler/rewriteRelativeImportExt
 upstream renames into its two variants; types and symbols lists unchanged; no tsc/tsbuild/watch scenario change; and,
 with `--node-api`, the SDK copy recorded at `b5f1effdc` with unchanged upstream and parity results.
 Gate: `g77-b5f1effdc`; results in the batch 3 gate table at the end of this file.
+
+### 78. `ce8b744a00` — Resolve relative content mapper packages, always resolve from the config that declares the mapper
+
+Upstream `ce8b744a00ec47dc5d0e76d19423cc0a3084916d` (#65105) lets a `contentMappers` entry name its package by a
+relative or absolute directory path (`./mapper`, `../mapper`, `.\mapper`, `/opt/mapper`, `C:\mapper`) as well as by a
+package name looked up in `node_modules`, and resolves every mapper package from the config file that declares the
+list: a list inherited through `extends` now resolves both kinds from the extended config's directory, not from the
+extending config's. The language server, which loads mapper packages only from inside its workspace folders, now also
+accepts a package whose directory (before symlinks) is inside a workspace folder, not only one under a `node_modules`
+directory there.
+
+tsrs follows it. `Resolver::resolve_package_directory` (`crates/tsrs_module/src/resolver.rs`) resolves a relative or
+rooted name to the directory it names when that exists, with Go's symlink handling (the logical path goes in
+`original_path`); the program's package.json dependency lookup in `program.rs` calls it too, as in Go. In
+`crates/tsrs_tsoptions/src/tsconfigparsing.rs`, `ParsedTsconfig` and `ExtendsResult` gain `content_mappers_config_file`:
+both own-config parsers set it, it travels with an inherited `contentMappers` list, and
+`parse_json_config_file_content_worker` resolves the mappers from it (falling back to the config file name, then
+`<base>/tsconfig.json`, as before). One adaptation: Go's `ParseExtendedConfig` passes the extended config's full name,
+while tsrs's `parse_extended_config` passes its base name with its directory as the base path, so the new helper
+`declaring_config_file` joins and normalizes them (an empty name stays empty); this also normalizes the main config's
+name, as Go's rooted path is. `ConfigFileRegistryBuilder::is_content_mapper_package_allowed` (`crates/tsrs_project`)
+checks the package directory against the workspace roots before the `node_modules` check. The `contentmappers.rs`
+comment follows Go's, and `docs/LSP.md` and `docs/COMPATIBILITY.md` describe the new rule. No deviation from Go. The
+published pin is unchanged.
+
+Validation: Go's new tests are ported: `TestResolveContentMapperManifestPaths` (eight path forms, each denied then
+allowed) and `TestResolveContentMapperManifestMissingPaths` (six) to `tsrs_tsoptions`'s `contentmappers_test.rs`,
+`TestInheritedContentMapperPackagePathIsResolvedFromDeclaringConfig` (both parse APIs) to `tsconfigparsing_test.rs`,
+and the three new `TestContentMapperPackageMustBeInWorkspace` cases and
+`TestRelativeSymlinkedContentMapperPackageManifestChangeReloadsConfig` to `tsrs_project`'s `contentmapper_test.rs`. The
+three tsoptions tests fail without the resolver and parser changes, and the workspace test fails on "directory mapper
+in workspace" without the registry change. Locally, the `tsrs_tsoptions` (68, 1 ignored) and `tsrs_module` (45, 1
+ignored) integration tests, the 23 `tsrs_project` and 12 `tsrs_compiler` content-mapper tests,
+`tools/contentmapper-e2e.sh` (both cases), the 58 Go `TestContentMapper*` fourslash groups through
+`tools/go-fourslash/run.mjs`, warnings-denied Clippy on `tsrs_module`, `tsrs_tsoptions` and `tsrs_project`, rustfmt and
+the source lint pass; the 28 `contentMapper` conformance variants stay skipped (the runner skips `runExternalCode`
+fixtures). Upstream changes no fixtures or baselines, so the gate should show no conformance pass-list change in either
+history, no tsc/tsbuild/watch scenario change and, with `--fourslash`, an unchanged fourslash result.
+Gate: `g78-ce8b744a0`; results in the batch 3 gate table at the end of this file.

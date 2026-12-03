@@ -48,6 +48,7 @@ struct ExtendsResult {
     exclude: Option<Vec<CompilerOptionsValue>>,
     files: Option<Vec<CompilerOptionsValue>>,
     content_mappers: Option<Vec<CompilerOptionsValue>>,
+    content_mappers_config_file: String,
     compile_on_save: bool,
     extended_source_files: FxHashSet<String>,
 }
@@ -247,6 +248,8 @@ pub struct ParsedTsconfig {
     type_acquisition: Option<TypeAcquisition>,
     // Note that the case of the config path has not yet been normalized, as no files have been imported into the project yet
     extended_config_path: Option<Vec<String>>,
+    // The config file that declares `contentMappers`: this one, or the extended config the list is inherited from.
+    content_mappers_config_file: String,
 }
 
 fn parse_own_config_of_json_source_file(
@@ -388,9 +391,21 @@ fn parse_own_config_of_json_source_file(
             options: Some(compiler_options),
             type_acquisition: Some(type_acquisition),
             extended_config_path,
+            content_mappers_config_file: declaring_config_file(config_file_name, base_path),
         },
         errors,
     )
+}
+
+// Go stores the rooted `configFileName` (tsconfigparsing.go:208 and :911). Go's `ParseExtendedConfig` passes an
+// extended config's full name (tsconfigparsing.go:995); tsrs's `parse_extended_config` passes its base name and its
+// directory as `base_path`, so join them: an inherited `contentMappers` list resolves its packages from the config
+// that declares it.
+fn declaring_config_file(config_file_name: &str, base_path: &str) -> String {
+    if config_file_name.is_empty() {
+        return String::new();
+    }
+    tspath::get_normalized_absolute_path(config_file_name, base_path)
 }
 
 fn initializer_of(property_assignment: P<Node>) -> P<Node> {
@@ -1503,6 +1518,7 @@ fn parse_own_config_of_json(
         options: Some(options),
         type_acquisition: Some(type_acquisition),
         extended_config_path: Some(extended_config_path),
+        content_mappers_config_file: declaring_config_file(config_file_name, base_path),
     };
     (parsed_config, errors)
 }
@@ -1680,6 +1696,7 @@ fn parse_config(
                 options: None,
                 type_acquisition: None,
                 extended_config_path: None,
+                content_mappers_config_file: String::new(),
             }
         } else {
             let (raw_result, err) = convert_to_object(source_file.unwrap().source_file);
@@ -1689,6 +1706,7 @@ fn parse_config(
                 options: None,
                 type_acquisition: None,
                 extended_config_path: None,
+                content_mappers_config_file: String::new(),
             }
         };
         return (result, errors);
@@ -1724,6 +1742,7 @@ fn parse_config(
             exclude: None,
             files: None,
             content_mappers: None,
+            content_mappers_config_file: String::new(),
             compile_on_save: false,
             extended_source_files: FxHashSet::default(),
         };
@@ -1754,6 +1773,7 @@ fn parse_config(
             && !raw.contains_key(&"contentMappers".to_string())
         {
             raw.insert("contentMappers".to_string(), CompilerOptionsValue::Array(content_mappers));
+            own_config.content_mappers_config_file = result.content_mappers_config_file;
         }
         if result.compile_on_save && !raw.contains_key(&"compileOnSave".to_string()) {
             raw.insert(
@@ -1880,6 +1900,7 @@ fn apply_extended_config(
             Some(CompilerOptionsValue::Array(a)) => Some(a.clone()),
             _ => None,
         };
+        result.content_mappers_config_file.clone_from(&extended_config.content_mappers_config_file);
     }
     if let CompilerOptionsValue::Object(extended_raw_map) = extends_raw
         && extended_raw_map.contains_key("compileOnSave")
@@ -2280,11 +2301,14 @@ fn parse_json_config_file_content_worker(
     } else if !content_mappers.is_empty() {
         // Resolve each mapper's package.json now so its name, version, and run command are available to
         // everything downstream (diagnostics, build-info staleness) without executing anything.
-        let containing_file = if config_file_name.is_empty() {
-            tspath::combine_paths(&base_path_for_file_names, &["tsconfig.json"])
-        } else {
-            config_file_name.to_string()
-        };
+        let mut containing_file = parsed_config.content_mappers_config_file.clone();
+        if containing_file.is_empty() {
+            containing_file = config_file_name.to_string();
+            if containing_file.is_empty() {
+                containing_file =
+                    tspath::combine_paths(&base_path_for_file_names, &["tsconfig.json"]);
+            }
+        }
         let mut resolved_content_mappers: Vec<Mapper> = Vec::with_capacity(content_mappers.len());
         for (j, mut mapper) in content_mappers.into_iter().enumerate() {
             let (manifest, package_directory, diagnostic) =

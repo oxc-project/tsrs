@@ -486,6 +486,7 @@ struct PackageMustBeInWorkspaceCase {
     name: &'static str,
     project_directory: &'static str,
     workspace_roots: &'static [&'static str],
+    mapper_package: &'static str,
     mapper_path: &'static str,
     mapper_target: &'static str,
     allowed: bool,
@@ -499,14 +500,43 @@ fn content_mapper_package_must_be_in_workspace() {
             name: "trusted workspace",
             project_directory: "/home/trusted",
             workspace_roots: &["/home/trusted"],
+            mapper_package: "",
             mapper_path: "/home/trusted/node_modules/mapper/package.json",
             mapper_target: "",
             allowed: true,
         },
         PackageMustBeInWorkspaceCase {
+            name: "directory mapper in workspace",
+            project_directory: "/home/trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_package: "./mapper",
+            mapper_path: "/home/trusted/mapper/package.json",
+            mapper_target: "",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "workspace directory mapper symlinked outside",
+            project_directory: "/home/trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_package: "./mapper",
+            mapper_path: "/home/trusted/mapper",
+            mapper_target: "/home/outside/mapper",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "directory mapper outside workspace",
+            project_directory: "/home/untrusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_package: "./mapper",
+            mapper_path: "/home/untrusted/mapper/package.json",
+            mapper_target: "",
+            allowed: false,
+        },
+        PackageMustBeInWorkspaceCase {
             name: "loose file outside workspace",
             project_directory: "/home/untrusted",
             workspace_roots: &["/home/trusted"],
+            mapper_package: "",
             mapper_path: "/home/untrusted/node_modules/mapper/package.json",
             mapper_target: "",
             allowed: false,
@@ -515,6 +545,7 @@ fn content_mapper_package_must_be_in_workspace() {
             name: "no workspace",
             project_directory: "/home/project",
             workspace_roots: &[],
+            mapper_package: "",
             mapper_path: "/home/project/node_modules/mapper/package.json",
             mapper_target: "",
             allowed: false,
@@ -523,6 +554,7 @@ fn content_mapper_package_must_be_in_workspace() {
             name: "second multi-root workspace",
             project_directory: "/home/second",
             workspace_roots: &["/home/first", "/home/second"],
+            mapper_package: "",
             mapper_path: "/home/second/node_modules/mapper/package.json",
             mapper_target: "",
             allowed: true,
@@ -531,6 +563,7 @@ fn content_mapper_package_must_be_in_workspace() {
             name: "trusted node_modules symlinked outside",
             project_directory: "/home/trusted",
             workspace_roots: &["/home/trusted"],
+            mapper_package: "",
             mapper_path: "/home/trusted/node_modules/mapper",
             mapper_target: "/home/outside/mapper",
             allowed: true,
@@ -539,6 +572,7 @@ fn content_mapper_package_must_be_in_workspace() {
             name: "untrusted node_modules symlinked inside",
             project_directory: "/home/untrusted",
             workspace_roots: &["/home/trusted"],
+            mapper_package: "",
             mapper_path: "/home/untrusted/node_modules/mapper",
             mapper_target: "/home/trusted/mapper",
             allowed: false,
@@ -551,14 +585,17 @@ fn content_mapper_package_must_be_in_workspace() {
         let main_path = format!("{}/main.ts", test.project_directory);
         let box_path = format!("{}/app.box", test.project_directory);
         let package_json = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
+        let mapper_package =
+            if test.mapper_package.is_empty() { "mapper" } else { test.mapper_package };
         let mut files = vec![
             (
                 config_path,
-                r#"{
-					"compilerOptions": { "target": "es2020", "module": "esnext", "moduleResolution": "bundler" },
-					"contentMappers": [ { "package": "mapper", "extensions": [".box"] } ]
-				}"#
-                .to_string(),
+                format!(
+                    r#"{{
+					"compilerOptions": {{ "target": "es2020", "module": "esnext", "moduleResolution": "bundler" }},
+					"contentMappers": [ {{ "package": "{mapper_package}", "extensions": [".box"] }} ]
+				}}"#
+                ),
             ),
             (
                 main_path.clone(),
@@ -699,6 +736,76 @@ fn content_mapper_package_manifest_change_reloads_config() {
     let fixed_manifest = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER)
         .replacen(r#""version": "1.0.0""#, r#""version": "2.0.0""#, 1);
     assert!(fixed_manifest.contains(r#""version": "2.0.0""#));
+    utils.fs().write_file(PACKAGE_JSON_PATH, &fixed_manifest).unwrap();
+    session.did_change_watched_files(&ctx, &[changed(PACKAGE_JSON_PATH)]);
+
+    let language_service = session.get_language_service(&ctx, &main).unwrap();
+    let box_file = language_service.get_program().get_source_file("/home/project/app.box");
+    assert!(box_file.is_some(), "expected app.box in the rebuilt program");
+    let text = box_file.unwrap().text();
+    assert!(
+        text.contains("export const version = 7;"),
+        "expected fixed mapper manifest to be reloaded: {text:?}"
+    );
+    session.close();
+}
+
+// contentmapper_test.go:523
+#[test]
+fn relative_symlinked_content_mapper_package_manifest_change_reloads_config() {
+    const PACKAGE_JSON_PATH: &str = "/home/mapper/package.json";
+    let files = [
+        (
+            "/home/project/tsconfig.json",
+            r#"{
+			"compilerOptions": { "target": "es2020", "module": "esnext", "moduleResolution": "bundler" },
+			"contentMappers": [{ "package": "./mapper", "extensions": [".box"] }]
+		}"#,
+        ),
+        ("/home/project/mapper", "symlink:/home/mapper"),
+        (
+            PACKAGE_JSON_PATH,
+            r#"{
+			"name": "mapper",
+			"version": "1.0.0",
+			"typescript": { "contentMapper": { "exec": ["compiler-test-mapper"] } }
+		}"#,
+        ),
+        ("/home/project/app.box", "export const version = #{target};\n"),
+        ("/home/project/main.ts", "import { version } from \"./app.box\";\n"),
+    ];
+    let mut caps = lsproto::ResolvedClientCapabilities::default();
+    caps.workspace.did_change_watched_files.relative_pattern_support = true;
+    let ctx = lsproto::with_client_capabilities(&ctx(), Arc::new(caps));
+    let (mut init, utils) = get_session_init_options(
+        &files,
+        Some(SessionOptions { watch_enabled: true, ..session_options("/home/project", true) }),
+    );
+    init.background_ctx = ctx.clone();
+    init.spawner = Some(contentmappertest::new_spawner());
+    let session = new_session(&init);
+
+    let main = uri("file:///home/project/main.ts");
+    session.did_open_file(
+        &ctx,
+        main.clone(),
+        1,
+        file(&files, "/home/project/main.ts").to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.get_language_service(&ctx, &main).unwrap();
+    let configured_project = session.snapshot().get_default_project(&main);
+    assert!(configured_project.is_some());
+    let mappers = configured_project.unwrap().command_line.unwrap().get().content_mappers();
+    assert_eq!(mappers.len(), 1);
+    assert_eq!(mappers[0].package_directory, "/home/mapper");
+    session.wait_for_background_tasks();
+    assert!(
+        utils.watches_file(PACKAGE_JSON_PATH),
+        "expected the mapper package manifest to be watched"
+    );
+
+    let fixed_manifest = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
     utils.fs().write_file(PACKAGE_JSON_PATH, &fixed_manifest).unwrap();
     session.did_change_watched_files(&ctx, &[changed(PACKAGE_JSON_PATH)]);
 

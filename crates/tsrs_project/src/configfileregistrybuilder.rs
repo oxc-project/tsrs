@@ -1061,12 +1061,22 @@ impl ParseConfigHost for ConfigFileRegistryBuilder {
         let Some(initial_workspace_roots) = &self.session_options.initial_workspace_roots else {
             return true;
         };
+        let use_case_sensitive_file_names = self.fs.use_case_sensitive_file_names();
+        if initial_workspace_roots.iter().any(|root| {
+            tspath::relative_file_path_from_directory(
+                root,
+                package_directory,
+                use_case_sensitive_file_names,
+            )
+            .is_some()
+        }) {
+            return true;
+        }
         let Some((_, node_modules_path)) =
             tspath::split_at_last_component(package_directory, "node_modules")
         else {
             return false;
         };
-        let use_case_sensitive_file_names = self.fs.use_case_sensitive_file_names();
         initial_workspace_roots.iter().any(|root| {
             tspath::relative_file_path_from_directory(
                 root,

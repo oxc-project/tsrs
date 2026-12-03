@@ -85,6 +85,72 @@ fn token_factory_uses_canonical_payloads() {
 }
 
 #[test]
+fn arrow_function_token() {
+    let f = NodeFactory::default();
+    let parameters = f.new_node_list(vec![]);
+    let body = f.new_block(f.new_node_list(vec![]), false);
+    let arrow = f.new_arrow_function(None, None, Some(parameters), None, None, None, Some(body));
+    let token = arrow.as_arrow_function().equals_greater_than_token.unwrap();
+    assert_eq!(token.kind(), Kind::EqualsGreaterThanToken);
+    assert_eq!(arrow.clone_node(&f).as_arrow_function().equals_greater_than_token, Some(token));
+
+    let explicit_token = f.new_token(Kind::EqualsGreaterThanToken);
+    let explicit = f.new_arrow_function(
+        None,
+        None,
+        Some(parameters),
+        None,
+        None,
+        Some(explicit_token),
+        Some(body),
+    );
+    assert_eq!(explicit.as_arrow_function().equals_greater_than_token, Some(explicit_token));
+    let updated = f.update_arrow_function(
+        explicit,
+        None,
+        None,
+        Some(parameters),
+        None,
+        None,
+        None,
+        Some(body),
+    );
+    let updated_token = updated.as_arrow_function().equals_greater_than_token.unwrap();
+    assert_eq!(updated_token.kind(), Kind::EqualsGreaterThanToken);
+}
+
+#[test]
+fn clause_node_accessors() {
+    let f = NodeFactory::default();
+    let expression = f.new_identifier("value");
+    let statements = f.new_node_list(vec![f.new_break_statement(None)]);
+    let case_clause = f.new_case_clause(expression, statements);
+    let default_clause = f.new_default_clause(statements);
+
+    assert_eq!(case_clause.expression(), Some(expression));
+    for clause in [case_clause, default_clause] {
+        assert_eq!(clause.statement_list(), Some(statements));
+        assert_eq!(clause.case_or_default_clause_data().unwrap().statements, statements);
+        let mut children = Vec::new();
+        clause.for_each_child(&mut |child| {
+            children.push(child);
+            false
+        });
+        if clause.kind() == Kind::CaseClause {
+            assert_eq!(children, vec![expression, statements.nodes()[0]]);
+        } else {
+            assert_eq!(children, statements.nodes());
+        }
+        let clone = clause.clone_node(&f);
+        assert_eq!(clone.kind(), clause.kind());
+        if clause.kind() == Kind::CaseClause {
+            assert_eq!(clone.expression(), Some(expression));
+        }
+        assert_eq!(clone.statement_list(), Some(statements));
+    }
+}
+
+#[test]
 fn factory_kind_parameters_reject_noncanonical_kinds() {
     let f = NodeFactory::default();
     let leaf = f.new_identifier("name");
@@ -92,9 +158,6 @@ fn factory_kind_parameters_reject_noncanonical_kinds() {
 
     for kind in [Kind::ForInStatement, Kind::ForOfStatement] {
         f.new_for_in_or_of_statement(kind, None, leaf, leaf, leaf).as_for_in_or_of_statement();
-    }
-    for kind in [Kind::CaseClause, Kind::DefaultClause] {
-        f.new_case_or_default_clause(kind, None, list).as_case_or_default_clause();
     }
     for kind in [Kind::ArrayBindingPattern, Kind::ObjectBindingPattern] {
         f.new_binding_pattern(kind, list).as_binding_pattern();
@@ -136,9 +199,6 @@ fn factory_kind_parameters_reject_noncanonical_kinds() {
     let before_invalid = f.node_count();
     rejects(&|| {
         f.new_for_in_or_of_statement(Kind::FunctionDeclaration, None, leaf, leaf, leaf);
-    });
-    rejects(&|| {
-        f.new_case_or_default_clause(Kind::FunctionDeclaration, None, list);
     });
     rejects(&|| {
         f.new_binding_pattern(Kind::FunctionDeclaration, list);

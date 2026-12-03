@@ -2289,3 +2289,53 @@ first. No conformance, fourslash or Node API input changes, so the gate should s
 change there; upstream changes no tsc/tsbuild scenario baseline, so the scenario pass list should stay as it is (a
 scenario of this global-scope shape could only gain).
 Gate: `g64-cf567eb67`; results in the batch 3 gate table at the end of this file.
+
+### 65. `1b86397ef5` — Fix AST optionality
+
+Upstream `1b86397ef5651ec53c36e3e60409f8d86c24e004` (#65063) corrects which AST children the schema (`ast.json`) and
+the JS API's types treat as optional. `CaseOrDefaultClause` splits into `CaseClause` (a required `Expression`) and
+`DefaultClause` (no `Expression`), which share a new `CaseOrDefaultClauseBase` (statements, fallthrough flow node)
+reached through a new `Node.CaseOrDefaultClauseData()` accessor. The children the parser leaves nil become optional
+(`ExportAssignment.Type`, `PropertySignatureDeclaration.Type`/`Initializer`, `TaggedTemplateExpression.QuestionDotToken`,
+`PropertyAssignment.Type`, `ShorthandPropertyAssignment.Type`, `JSDocTemplateTag.Constraint`,
+`JSDocSeeTag.NameExpression`), and `NewArrowFunction` creates the `=>` token when given nil, so arrows the node builder
+synthesizes now have one. Visible on the Node API: a default clause is encoded with its statements only (its child
+mask bit 0 now means statements, not an absent expression), and `signatureToSignatureDeclaration(…, ArrowFunction)`
+returns an arrow with an `equalsGreaterThanToken`. The SDK's generated AST code and tests follow. No compiler fixture or
+baseline changes.
+
+tsrs regenerates its AST from the same schema. `gen-ast.ts` gains Go's `CaseOrDefaultClauseData` accessor
+(`case_or_default_clause_data()`), the arrow factory's token default (Go's generator special-cases `ArrowFunction` the
+same way) and surface rows for the two clause structs; `nilable-fields.json` drops the stale
+`CaseOrDefaultClause.Expression`, so `CaseClause.expression` is a required `P<Node>` as in Go (the parser always builds
+one). The newly optional fields were already `Option` in tsrs (widened from the nil-field oracle), so no field type
+changes. `ArrowFunction.equals_greater_than_token` stays `Option`: Go's factory takes nil and tsrs factory parameters
+have the field's type; it is never nil after construction. The hand-written users follow Go: `Node::expression` and
+`statement_list`, subtree facts, the binder (fallthrough flow node through the base, case expression bound only for a
+`CaseClause`), the checker's fallthrough check, the parser, the printer, the CommonJS transform's top-level nested
+clause visitor, folding and exhaustive-case completions; tsrs's own switch-exhaustiveness lint rule reads
+`as_case_clause().expression`. As for every required child, the generated `CaseClause` visitor keeps the original
+expression if a visitor drops it, where Go would pass nil. The API codec (`gen-codec.ts`) gives the two clauses
+separate mask and decoder arms like Go's `encoder_generated.go`/`decoder_generated.go`. Its goldens are re-recorded
+with Go's `tsc` and the SDK client built at this commit (`oracle.mjs`, `goprobe.sh`): one byte changes (the default
+clause mask in `complex.ts`) in three encodings and three Go re-encodings, `get_index.txt` is unchanged. The probe
+(`gen/goprobe/main.go`) needed Go's current `SourceFileParseOptions` fields to build again; the codec README still
+names the old golden commit (README edits wait for a maintainer). The AST oracle's field tables are regenerated and the
+binder oracle (Go and Rust) reads the fallthrough node through the base. The SDK copy is synced to this commit and
+`npm/tsrs/UPSTREAM.json` records it; no patch is affected. Go's new `TestArrowFunctionToken` and
+`TestClauseNodeAccessors` are ported as `tsrs_ast` integration tests, and the `CaseOrDefaultClause` row leaves the
+factory-kind test as in Go. `printer_test.go`'s change has no counterpart (that Go test is not ported). `docs/AST.md`
+is updated. No deviation from Go. The published pin is unchanged.
+
+Locally `tools/gen-check.sh` reports no stale generated code, `sync-upstream.mjs --check --source-commit` matches all
+205 files, all 33 `tsrs_ast` and 16 `tsrs_api_codec` integration tests pass (the codec's four golden tests fail
+before the re-recording), as do the `tsrs_parser` and `tsrs_printer` integration tests and the switch-exhaustiveness
+lint tests; warnings-denied Clippy on the nine touched crates and the source lint pass. The upstream Node API `sync`
+suite at this commit passes against tsrs (546 of 546), including the seven new `AST property contracts` tests; the
+synthesized-arrow one needs the factory's token. Two Go Fourslash runs, over the switch, case, folding and outlining
+groups and over the missing-member, arrow, signature help and quick info groups, give 66 and 529 passed, none failed
+(1 and 84 skipped by upstream), and 961 switch, arrow, CommonJS, hoisting and control-flow conformance variants show
+no failure or crash with all baselines. The gate should show no pass-list change in either history or in the
+tsc/tsbuild/watch scenarios, unchanged Fourslash results and, with `--node-api`, the SDK copy recorded at `1b86397ef`
+and seven more passing `sync/ast` tests.
+Gate: `g65-1b86397ef`; results in the batch 3 gate table at the end of this file.

@@ -4,9 +4,9 @@
 // read-env.ts enters at `Env` (then `ProcessEnv` inherits `Env`'s optional `NODE_ENV`), spawn.ts at `ProcessEnv` (then
 // it inherits `RequiredEnv`'s required one and spawn.ts gets a TS2322). So spawn.ts's error depends on whether
 // read-env.ts was checked before it on its checker (tsgo-ref: no error at 1-5 checkers, an error at 8 and 16;
-// expected.txt is its output at 8). With --fast tsrs enters every cycle at the member declared first in program order
-// (`ProcessEnv`, which is also what tsgo-ref does with `--skipLibCheck false`); `--checkerAssignment go` keeps Go's
-// behaviour (notes/fix-history-dependent-diagnostics.md).
+// expected.txt is its single-threaded output, expected.fast.txt its output at 8). With --fast tsrs enters every cycle
+// at the member declared first in program order (`ProcessEnv`, which is also what tsgo-ref does with `--skipLibCheck
+// false`); `--checkerAssignment go` keeps Go's behaviour (notes/fix-history-dependent-diagnostics.md).
 
 use std::path::Path;
 use std::process::Command;
@@ -37,7 +37,7 @@ fn run(args: &[&str]) -> String {
 
 #[test]
 fn base_type_cycle_is_entered_at_its_first_declared_member() {
-    let expected = std::fs::read_to_string(case().join("expected.txt")).unwrap();
+    let expected = std::fs::read_to_string(case().join("expected.fast.txt")).unwrap();
     assert_eq!(run(&["--singleThreaded"]), expected, "--singleThreaded");
     for checkers in ["1", "2", "3", "4"] {
         assert_eq!(run(&["--checkers", checkers]), expected, "--checkers {checkers}");

@@ -3546,3 +3546,42 @@ counts (1,893,104 instantiations, and the same 5,856 types above an empty file's
 `compiler/inferFromTypeArgumentsNoInfiniteRecursion` as a gained pass in both histories (suite, `.types`, `.symbols`
 and `.js` lists) and no losses. No Rust, test or generated code changes, so this commit gets no gate of its own. The
 published pin is unchanged.
+
+### 100. `64aa467e8e` — Make concurrency regression tests independent of wall time
+
+Upstream `64aa467e8e913e1d212eca4580a3c5587cb758f7` (#65353) moves ten Go concurrency tests into `testing/synctest`
+bubbles, so a deadlock is reported when every goroutine of the test is blocked instead of when a wall-clock deadline
+(100 ms to 30 s) passes, and a slow race build can no longer fail them; "still blocked" checks use `synctest.Wait()`
+instead of a short sleep. It also adds that rule to its coding-assistant instructions. Only `_test.go` files change; the
+compiler, the `packages/typescript/` tree and every baseline are unchanged.
+
+tsrs has no synctest, so where a port of a changed test exists it follows the change by dropping the short deadlines
+that turn slowness into a failure. `test_host_closes_process_when_read_loop_fails` (tsrs_contentmapper) waited 1 s for
+the mapper process to close and now waits up to 10 s, as a guard against hanging only;
+`test_async_conn_run_waits_for_request_after_peer_closes` (tsrs_ipc) now waits for the handler to start with the file's
+10 s `PATIENCE` instead of 1 s. Its 100 ms "Run has not returned" window stays, as does the one in tsrs_project's
+`queue_close_waits_for_active_tasks`: they stand in for `synctest.Wait()`, and a slow machine can only make them pass.
+`test_host_reports_initialization_timeout_before_closing_process` still takes the real five-second initialize timeout
+(Go's now runs on the fake clock, which tsrs has no counterpart for), and
+`test_async_conn_call_after_read_loop_failure_returns_immediately` keeps its 1 s call deadline, as Go does inside its
+bubble (the call must fail at once). Nothing else applies: tsrs's `TestBuildScheduling` counterpart
+(`orchestrator_scheduling_test.rs`) checks the computed order without threads or timers,
+`TestAsyncConnRunCancelsHandlersOnEOF` is not ported (tsrs handlers get no context), and
+`TestBuildWatchStopsWhenContextIsCancelled` has no tsrs port. The published pin is unchanged.
+
+Review fixes: `TestCompletionWithSymbolsAndExistingImportDoesNotDeadlock` is ported to `session_completion_test.rs`
+(tsrs_api): a language-server-attached session completes `someV` with symbols in a file that already imports
+`otherValue` from the module that exports `someValue`, the request running on its own thread with a 60 s bound in place
+of Go's deadlock detection. `TestContentMapperWatchLifecycle` is ported to the tsctests `watch_test.rs` (tsrs_execute),
+whose `TestSys` now counts the mapper processes it spawns and closes as Go's recording spawner does: in `--watch` and
+`-b --watch`, replacing the mapper package closes one process and spawns one, removing the mapper closes it, and adding
+it back spawns one; Go's final cancellation has no tsrs counterpart. The ipc test now first waits until `notify` reports
+the closed connection, which the read loop records just before Run waits for its handlers, so its 100 ms window can no
+longer pass only because the read loop had not yet seen the close; the queue test keeps its window, because `close()`
+gives no outside sign that it has started waiting (its one visible effect, `enqueue` dropping tasks, shows only as a
+task that does not run). The touched crates' integration tests (tsrs_api 155, tsrs_execute 19, tsrs_ipc 33, the ipc test
+20 times more), the 11 content-mapper tsc/tsbuild scenarios and warnings-denied Clippy pass on the dev box.
+
+Validation: on the dev box the `tsrs_contentmapper` (35) and `tsrs_ipc` (33) integration tests pass, and Clippy with
+warnings denied is clean on both crates. No compiler behavior changes, so the gate should show no conformance,
+scenario or other pass-list change. Gate: `g100-64aa467e8`; results in the batch 4 gate table at the end of this file.

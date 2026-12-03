@@ -1,9 +1,16 @@
-// The two tests of tsc/internal/api/session_completion_test.go that cover snapshot filesystems: preparing
-// auto-imports while creating programs takes one snapshot clone, and an unprepared file rejects the update.
+// Three tests of tsc/internal/api/session_completion_test.go: preparing auto-imports while creating programs takes
+// one snapshot clone, an unprepared file rejects the update, and a completion with symbols in a file that already
+// imports from the module it suggests does not deadlock.
+
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use tsrs_api::handler::ErrorKind;
+use tsrs_core::Tristate;
 use tsrs_core::json::Value;
 use tsrs_ls::autoimport::ProjectID;
+use tsrs_ls::lsutil::UserPreferences;
 
 use crate::session_snapshot_filesystem_test::{
     Lsp, assert_single_reference, file_uri, get, id, snapshot_fs,
@@ -72,4 +79,64 @@ fn snapshot_file_system_rejects_unprepared_auto_imports() {
     // Go: `len(session.snapshots) == 1`; the rejected clone would have been the next snapshot.
     assert!(lsp.session.snapshot_data(base + 1).is_err());
     assert_single_reference(&lsp, base);
+}
+
+// TestCompletionWithSymbolsAndExistingImportDoesNotDeadlock. `includeSymbol` pins completion to the program's API
+// checker; ranking the auto-import of `someValue` consults that checker for the existing import of the same module,
+// which used to take it a second time. Go reports a deadlock from its synctest bubble; here the request runs on its own
+// thread, and the long bound only keeps a regression from hanging the test.
+#[test]
+fn completion_with_symbols_and_existing_import_does_not_deadlock() {
+    const FILE_NAME: &str = "/home/projects/p/src/index.ts";
+    const CONTENT: &str = "import { otherValue } from \"./export\";\nsomeV";
+    let lsp = Arc::new(Lsp::new(&[
+        (
+            "/home/projects/p/tsconfig.json",
+            r#"{ "compilerOptions": { "module": "esnext", "target": "esnext" } }"#,
+        ),
+        (
+            "/home/projects/p/src/export.ts",
+            "export const otherValue = 0; export const someValue = 1;",
+        ),
+        (FILE_NAME, CONTENT),
+    ]));
+    lsp.project_session.configure(&UserPreferences {
+        include_completions_for_module_exports: Tristate::True,
+        include_completions_for_import_statements: Tristate::True,
+        ..UserPreferences::default()
+    });
+
+    let snapshot = id(&lsp
+        .create(&format!(r#"{{"openFiles":["{FILE_NAME}"],"prepareAutoImports":"{FILE_NAME}"}}"#))
+        .unwrap());
+    let project = lsp
+        .call(
+            "getDefaultProjectForFile",
+            &format!(r#"{{"snapshot":{snapshot},"file":"{FILE_NAME}"}}"#),
+        )
+        .unwrap();
+    let Value::Number(handle) = get(&project, "handle") else {
+        panic!("file should resolve to a default project: {project:?}")
+    };
+    let params = format!(
+        r#"{{"snapshot":{snapshot},"project":{handle},"file":"{FILE_NAME}","position":{},"includeSymbol":true}}"#,
+        CONTENT.len()
+    );
+
+    let (done_tx, done) = mpsc::channel();
+    let request = Arc::clone(&lsp);
+    thread::spawn(move || {
+        let _ = done_tx.send(request.call("getCompletionsAtPosition", &params));
+    });
+    let completions = done
+        .recv_timeout(Duration::from_secs(60))
+        .expect("completion request deadlocked while examining an existing import")
+        .unwrap();
+    let Value::Array(entries) = get(&completions, "entries") else {
+        panic!("expected a completion list: {completions:?}")
+    };
+    assert!(
+        entries.iter().any(|entry| get(entry, "name") == &Value::String("someValue".to_string())),
+        "expected auto-import completion for someValue"
+    );
 }

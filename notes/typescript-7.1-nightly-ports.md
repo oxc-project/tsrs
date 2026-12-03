@@ -1212,3 +1212,44 @@ https://github.com/oxc-project/tsrs/pull/1229, ahead of the pin move. `get_union
 (`TSRS_LAZY_PROP_CACHE`, candidate L6 of [mem-lazy.md](mem-lazy.md)) and its two counters are gone. Entry 1 of
 [typescript-post-beta-speedups.md](typescript-post-beta-speedups.md) has the details and its catalog measurements. No
 Rust, test or generated code changes here, so this commit gets no gate of its own. The published pin is unchanged.
+
+### 40. `c7d9c73e94` — Speed up short-lived checker caches
+
+Upstream `c7d9c73e94a2341320e9a1b281e85df4bdab152d` (#64871) makes two short-lived checker caches cheaper to clear and
+key, with no change in output. The per-mapper instantiation caches (`activeTypeMappersCaches`) and inference's
+`visited` table become a new `clearableMap[V]` (clearablemap.go): an open-addressed table keyed by `CacheHashKey`
+whose entries carry a generation number, so `clear` only bumps the generation instead of taking time proportional to
+the capacity, as clearing a Go map does. `instantiateTypeWithAlias` builds a key only when the mapper is already
+active (a newly pushed mapper's cache is empty and the result is not stored), through the new
+`getActiveMapperCacheKey`, which uses the bare type id (`Lo` = id, `Hi` = 0) when there is no alias and the hashed
+type-plus-alias key otherwise; `invokeOnce` packs its source and target ids, priority, contravariance and bivariance
+into a `CacheHashKey` instead of an `InferenceKey` struct. The same instantiations, cache hits and inference visits
+happen in the same order, so diagnostics and the Types, Instantiations and Symbols counts are unchanged; no fixture,
+baseline or `packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+tsrs already did the parts of this that matter in Rust, and keeps its own table types. `instantiate_type_with_alias_worker`
+(checker_11.rs) already built no key and made no lookup for a mapper it pushes (notes/perf-t3code-instantiation.md);
+it now has Go's shape (a key declared before the `index` test, filled only for an active mapper, the store chosen by
+`index`) and Go's comment, and `active_mapper_cache_key` becomes `get_active_mapper_cache_key` with Go's comment and
+Go's alias-free key layout (high word zero instead of a tsrs constant). Two deviations, both invisible in output. The
+alias-free low word is the id times an odd constant rather than the bare id, because `PackedMap` hashes a
+`CacheHashKey` by its low word as it is, while Go's `clearableMap.slot` does that multiply when it picks a slot; the
+multiply is a bijection, so two ids still never share a key. And the caches stay `PackedMap`s (pooled after pop) and
+`visited` stays an `FxHashMap` keyed by tsrs's `InferenceKey`, which already hashes the same two packed words Go now
+builds, rather than adding a port of `clearableMap`: Go's motive is that clearing a Go map walks every bucket, and tsrs
+fixed that cost earlier in both places (notes/cpu-checker.md, items 1 and 4): a hashbrown table clears in constant time
+when empty and otherwise rewrites one control byte per bucket, and a pooled table that one large instantiation or
+inference grew past four times its last use (and past 64 slots) is dropped or reallocated instead of cleared. Only
+comments change in `pop_active_mapper`, `push_active_mapper`, `put_inference_state` and `InferenceKey`'s hash. The
+published pin is unchanged.
+
+Locally the 685 compiler and conformance cases whose names match infer, instantiat, mappedType, conditionalType,
+genericCall, recursiveType or typeAlias and the 1,275 matching generic, keyof, indexedAccess, varian, contextual,
+overload, templateLiteral or circular pass every baseline kind they have in Go history and fast mode; all 88
+regressions, the `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass.
+The counters were compared with `--extendedDiagnostics` between debug builds of the previous commit and this one, on
+the benchmark suite's Compiler-Unions solution and a small project of recursive conditional, mapped, template-literal
+and builder-chain generics: diagnostics and the Symbols, Types and Instantiations counts are identical single-threaded,
+with four checkers, and with `--fast --singleThreaded` (the multi-threaded `--fast` counts vary from run to run with
+work stealing in both builds alike). Upstream adds and changes no fixtures or baselines, so the gate should show no
+pass-list change in either history. Gate: `g40-c7d9c73e9`; results in the batch 2 gate table at the end of this file.

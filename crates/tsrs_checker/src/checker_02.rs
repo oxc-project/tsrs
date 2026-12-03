@@ -2160,7 +2160,10 @@ impl Checker {
                         }
                         return;
                     }
-                    if ast::node_is_present(subsequent_node.body()) {
+                    // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+                    if ast::node_is_present(subsequent_node.body())
+                        && !ast::has_syntactic_modifier(node, ModifierFlags::Abstract)
+                    {
                         let name_str = tsrs_scanner::declaration_name_to_string(name);
                         c.error(
                             error_node,

@@ -2949,3 +2949,21 @@ pipeline or script. The upstream `tsc/` tree (`75cb817a4ba9`) and `packages/type
 identical before and after the commit, so no compiler, SDK, fixture or generated input changes: this is an
 evidence-only entry, the result of the gate on entry 84 applies unchanged, and the commit gets no gate of its own. The
 published pin is unchanged.
+
+### 86. `7ad39ee444` — Report TS2516 for non-consecutive abstract method declarations
+
+Upstream `7ad39ee444450b7324f059330d750a02ea4c32f2` (#65099) fixes the error for an abstract method whose declarations
+are split by another member: when the next member was a method with a body, the checker reported TS2389 "Function
+implementation name must be 'func1'" on that unrelated method instead of TS2516 "All declarations of an abstract method
+must be consecutive" on the abstract one. Since an abstract method can't have an implementation in the same class,
+`reportImplementationExpectedError` in `checkFunctionOrConstructorSymbolWorker` now skips the misnamed-implementation
+error when the declaration is abstract and falls through to TS2516. tsrs makes the same one-condition change in the
+matching closure in `crates/tsrs_checker/src/checker_02.rs`, with upstream's comment. No deviation from Go. The
+published pin is unchanged.
+
+Validation: upstream's new `abstractMethodNonConsecutiveDeclarations` fixture passes errors, types, symbols and JS, and
+the 407 fixture variants matching abstract, overload and function-implementation names show no failures (the rest are
+skips) in both the Go history and fast mode; warnings-denied Clippy on `tsrs_checker`, rustfmt and the source lint pass.
+The gate should gain that one new compiler fixture in each history's errors, types, symbols and JS pass lists and lose
+nothing.
+Gate: `g86-7ad39ee44`; results in the batch 3 gate table at the end of this file.

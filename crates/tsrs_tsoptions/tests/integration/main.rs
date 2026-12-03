@@ -1,4 +1,5 @@
 mod commandlineparser_test;
+mod compileroptions_test;
 mod contentmappers_test;
 mod decls_test;
 mod gojson_test;

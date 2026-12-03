@@ -136,3 +136,36 @@ fn marshal_streams_the_marshal_json_document() {
         }
     }
 }
+
+// Go TestBuildInfoCompilerOptionsJSONRoundTrip: the recorded options keep the order of `paths`, empty lists and the
+// inherited paths base, resolve their paths against the build info directory, and compare equal after a round trip.
+#[test]
+fn build_info_compiler_options_json_round_trip() {
+    let input = r#"{"options":{"paths":{"second":["b","a"],"first":[]},"rootDirs":["./src","../generated"],"typeRoots":["./types"],"types":[],"customConditions":["custom"],"pathsBasePath":"../configs/first"}}"#;
+    let info = BuildInfo::unmarshal(input).unwrap();
+    let options = info.get_compiler_options("/project/dist");
+    let paths = options.paths.as_ref().unwrap();
+    assert_eq!(paths.keys().collect::<Vec<_>>(), ["second", "first"]);
+    assert_eq!(
+        paths.get("second").unwrap().as_deref(),
+        Some(&["b".to_string(), "a".to_string()][..])
+    );
+    assert_eq!(paths.get("first").unwrap().as_deref(), Some(&[][..]));
+    assert!(options.types.is_some());
+    let root_dirs = options.root_dirs.as_ref().unwrap();
+    assert_eq!(root_dirs[0], "/project/dist/src");
+    assert_eq!(root_dirs[1], "/project/generated");
+    assert_eq!(options.type_roots.as_ref().unwrap()[0], "/project/dist/types");
+    assert_eq!(options.paths_base_path, "/project/configs/first");
+    assert_eq!(info.get_compiler_options("").paths_base_path, "");
+    let data = info.marshal();
+    assert_eq!(data, input);
+    let restored = BuildInfo::unmarshal(&data).unwrap();
+    let restored_options = restored.get_compiler_options("/project/dist");
+    assert!(options.equals(&restored_options));
+    assert!(!tsrs_tsoptions::compiler_options_affect_emit(Some(&options), Some(&restored_options)));
+    assert!(!tsrs_tsoptions::compiler_options_affect_semantic_diagnostics(
+        Some(&options),
+        Some(&restored_options)
+    ));
+}

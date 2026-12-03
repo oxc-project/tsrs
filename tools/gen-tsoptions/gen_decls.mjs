@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { args, read, write, requireValue, main } from "../lib/cli.mjs";
 import { screamingSnakeCase as scream } from "../lib/rust-names.mjs";
 const snake = (s) =>
@@ -11,6 +13,15 @@ const moved = new Set(
         " ",
     ),
 );
+// Upstream's generator (tools/scripts/tsc/generate-options.ts) reads the invalidation metadata from its options model
+// (tools/scripts/tsc/options.ts), not from the Go declarations; with --model these fields come from the model.
+const modelFields = {
+    affectsSemanticDiagnostics: "affects_semantic_diagnostics",
+    affectsDeclarationPath: "affects_declaration_path",
+    affectsEmit: "affects_emit",
+    affectsBuildInfo: "affects_build_info",
+    strictFlag: "strict_flag",
+};
 const tristate = (s) =>
     ({ "core.TSUnknown": "Tristate::Unknown", "core.TSTrue": "Tristate::True", "core.TSFalse": "Tristate::False" })[s];
 const shared = new Set(["TSC_BUILD_OPTION", "COMMON_OPTIONS_WITH_BUILD", "OPTIONS_FOR_COMPILER"]);
@@ -46,16 +57,21 @@ function field(key, value) {
         return `${key === "IsTSConfigOnly" ? "is_tsconfig_only" : snake(key)}: ${value}`;
     throw new Error(`unknown field ${key}: ${value}`);
 }
-main(() => {
-    const a = args("Convert Go option declarations into Rust // BEGIN GENERATED regions. <go-file> <rust-file>", {
+main(async () => {
+    const a = args("Convert Go option declarations into Rust // BEGIN GENERATED regions. <go-file> <rust-file>; --model <options.ts> takes the invalidation metadata from upstream's options model", {
         vars: null,
+        model: null,
     });
     requireValue(a._.length === 2, "Go and Rust file paths are required");
     const go = read(a._[0]),
         target = read(a._[1]),
         previous = new Map(),
         fieldOrder = new Map(),
-        selected = a.vars ? new Set(a.vars.split(",")) : null;
+        selected = a.vars ? new Set(a.vars.split(",")) : null,
+        metadata = new Map();
+    if (a.model)
+        for (const option of (await import(pathToFileURL(path.resolve(a.model)).href)).options.compilerOptions)
+            if (option.declaration) metadata.set(option.name, option.declaration);
     for (const m of target
         .split("// BEGIN GENERATED\n")[1]
         .split("// END GENERATED")[0]
@@ -85,9 +101,14 @@ main(() => {
         const name = body.match(/\bName:\s*"([^"]+)"/),
             short = body.match(/\bShortName:\s*"([^"]+)"/),
             present = new Set(fields.map((s) => s.split(":")[0]));
+        const declaration = name && metadata.get(name[1]);
         if (name)
             for (const [k, v] of Object.entries(previous.get(JSON.stringify([name[1], short?.[1] ?? ""])) ?? {}))
-                if (!present.has(k)) fields.push(`${k}: ${v}`);
+                if (!present.has(k) && !(declaration && Object.values(modelFields).includes(k)))
+                    fields.push(`${k}: ${v}`);
+        if (declaration)
+            for (const [key, field] of Object.entries(modelFields))
+                if (declaration[key] && !present.has(field)) fields.push(`${field}: true`);
         const order = fieldOrder.get(JSON.stringify([name?.[1], short?.[1] ?? ""]));
         if (order) fields.sort((a, b) => {
             const position = (field) => {

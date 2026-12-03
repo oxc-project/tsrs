@@ -15,7 +15,7 @@ use tsrs_vfs::{FS, vfstest};
 
 use tsrs_incremental::emit::ProgramLike;
 use tsrs_incremental::program::Program;
-use tsrs_incremental::snapshot::FileEmitKind;
+use tsrs_incremental::snapshot::{FileEmitKind, FileInfo, Snapshot};
 
 struct ConfigHost {
     fs: Arc<dyn FS>,
@@ -429,5 +429,70 @@ fn global_deletion_preserves_skipped_default_library_diagnostics() {
         assert!(Arc::ptr_eq(&old_cache, &new_cache), "{config}");
         assert!(!current.snapshot.changed_files_set.has(&library), "{config}");
         assert_eq!(current.get().get_semantic_diagnostics(&ctx, None).len(), 0, "{config}");
+    }
+}
+
+// Go TestGlobalFileDeletionAfterNonGlobalFile: whichever of the two deleted files the deleted-file pass visits first,
+// removing the one that affected the global scope invalidates every file.
+#[test]
+fn global_file_deletion_after_non_global_file() {
+    for global_first in [false, true] {
+        let files = deletion_test_files(DELETION_TEST_CONFIG, false);
+        let old = incremental(deletion_test_program(&files), None);
+        let deleted = [Path::from("/empty.d.ts"), Path::from("/globals.d.ts")];
+        for path in &deleted {
+            old.snapshot.file_infos.store(path.clone(), FileInfo::default());
+        }
+        // Enumerate both possible orders without relying on SyncMap iteration order.
+        let ordered: Vec<Path> = old
+            .snapshot
+            .file_infos
+            .keys()
+            .into_iter()
+            .filter(|path| deleted.contains(path))
+            .collect();
+        let global = &ordered[usize::from(!global_first)];
+        let info = FileInfo { affects_global_scope: true, ..Default::default() };
+        old.snapshot.file_infos.store(global.clone(), info);
+        old.snapshot.build_info_emit_pending.set(false);
+
+        let current = incremental(deletion_test_program(&files), Some(old));
+        assert!(
+            current.snapshot.changed_files_set.has(&Path::from("/src/consumer.ts")),
+            "global first: {global_first}"
+        );
+        assert!(current.snapshot.build_info_emit_pending.get(), "global first: {global_first}");
+    }
+}
+
+// Go TestGlobalFileOrderChanged
+#[test]
+fn global_file_order_changed() {
+    let paths = |paths: &[&str]| paths.iter().map(|&path| Path::from(path)).collect::<Vec<_>>();
+    for (name, old_order, new_order, changed) in [
+        ("unchanged", &["/a", "/module", "/b"][..], &["/a", "/module", "/b"][..], false),
+        ("global reorder", &["/a", "/module", "/b"], &["/b", "/module", "/a"], true),
+        ("module reorder", &["/a", "/module", "/b"], &["/module", "/a", "/b"], false),
+        ("global added", &["/a", "/b"], &["/a", "/new", "/b"], false),
+        ("global removed", &["/a", "/removed", "/b"], &["/a", "/b"], false),
+        ("reorder with removal", &["/a", "/removed", "/b"], &["/b", "/a"], true),
+    ] {
+        let snapshot = |order: &[&str]| {
+            let mut snapshot = Snapshot::default();
+            snapshot.file_order = paths(order);
+            for path in &snapshot.file_order {
+                let info = FileInfo {
+                    affects_global_scope: path.as_str() != "/module",
+                    ..Default::default()
+                };
+                snapshot.file_infos.store(path.clone(), info);
+            }
+            snapshot
+        };
+        assert_eq!(
+            tsrs_incremental::global_file_order_changed(&snapshot(old_order), &snapshot(new_order)),
+            changed,
+            "{name}"
+        );
     }
 }

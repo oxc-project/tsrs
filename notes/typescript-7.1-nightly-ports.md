@@ -1836,3 +1836,65 @@ itself and a mixed-case `tsconfig.json` ↔ `Sub/Base.json` cycle (both lowercas
 either. No upstream compiler fixture, config baseline or tsc/tsbuild scenario reaches TS18000 (the `tsrs_api`
 integration tests that do check only its code), so the gate should show no pass-list change in either history.
 Gate: `g57-4e5836fb6`; results in the batch 2 gate table at the end of this file.
+
+### 58. `ba6c27b2f4` — Fix compiler option invalidation in incremental builds
+
+Upstream `ba6c27b2f455bdab2f46444f827ed7ba15ef615a` (#64712) makes incremental builds (`--incremental`, `--build`)
+notice more compiler option changes. Its options model (`tools/scripts/tsc/options.ts`) now marks 15 options as
+affecting semantic diagnostics, emit and build info (allowArbitraryExtensions, customConditions, deduplicatePackages,
+isolatedModules, jsxFactory, jsxFragmentFactory, moduleResolution, moduleSuffixes, moduleDetection, paths,
+resolvePackageJsonExports, resolvePackageJsonImports, rootDirs, typeRoots, types), adds "affects emit" to 12 (among them
+exactOptionalPropertyTypes, isolatedDeclarations, noUncheckedIndexedAccess and the strict family) and "affects semantic
+diagnostics" to 5 (importHelpers, module, preserveConstEnums, reactNamespace, target), and requires every emit or
+declaration-path option to be recorded in build info. So `.tsbuildinfo` now records these options, and changing one
+rechecks or re-emits what it affects. The generated comparisons use value equality for lists and `paths` (key order
+counts) and also compare the inherited `paths` base, which build info records as `pathsBasePath`, relative to the
+build info directory. The incremental engine also invalidates every file when the files affecting the global scope
+change order (`handleGlobalFileOrderChange`, with the program order rebuilt from build info `fileNames`), and recomputes
+a file's d.ts signature on every declaration emit, so a d.ts whose shape an option change altered updates the
+signature. 212 new tsc/tsbuild scenarios (`compilerOptionChanges`, `exactOptionalPropertyTypes`) and 50 changed
+baselines (build info now lists these options) record it; no `packages/typescript/` file changes, so the SDK copy stays
+recorded at its earlier commit.
+
+tsrs generates its option declarations from Go's `declarations_generated.go` (`tools/gen-tsoptions/gen_decls.mjs`),
+which has no invalidation flags; the generator carried them over from the previous Rust file. It now takes them from
+upstream's options model, the source upstream's own generator reads (`--model`, passed by `tools/port/generated.mjs`),
+and the regenerated `declscompiler.rs` sets the 62 new flags; every compiler option's flags now equal the model's.
+`compiler_option_changes`, tsrs's reflective counterpart of the generated `CompilerOptionsAffect*` functions, already
+compared values; it now also counts `paths` key order (`option_values_differ`) and compares `get_paths_base_path("")`
+for `paths`. `test_affects_build_info` checks the new generator rule. In `tsrs_incremental`, `set_compiler_options`
+writes `pathsBasePath`, `BuildInfo::get_compiler_options` reads it back (only with a build info directory, like Go),
+`program_to_snapshot` runs `handle_global_file_order_change` after the file changes, and the emit handler always
+recomputes the signature. The snapshot already kept the program order (`file_order`, for history-dependent
+diagnostics; from build info it holds only the files with file infos, the only ones Go's check looks at), and
+`global_file_order_changed` returns early when both orders are equal, which gives the same answer without the file
+info lookups of a watch cycle that keeps its file list. Build info options are already ordered JSON in tsrs, so Go's
+`BuildInfoCompilerOptions`/`UnmarshalRawCompilerOptions` split (which keeps the `paths` key order when reading) and its
+readable-build-info adjustment need no counterpart. Go's new tests are ported as integration tests:
+`compiler_option_invalidation_{comparisons,paths_base_path,strict_defaults}` (tsrs_tsoptions `compileroptions_test.rs`),
+`build_info_compiler_options_json_round_trip`, `global_file_order_changed` and
+`global_file_deletion_after_non_global_file` (the last through the public API, with both deletion orders). The
+published pin is unchanged.
+
+One difference from Go at this commit, not emulated: in `-b --watch`, Go's next build of a project reads the build
+info its previous build wrote from the task's in-memory cache, whose option values are still Go-typed (`[]string`,
+`*OrderedMap[string, []string]`); `ParseStringArray` and `parseStringMap` accept only decoded JSON, so `types` and
+`paths` come back unset, the comparison sees an option change, and every file of the project is rechecked and its
+JavaScript rewritten. tsrs's watch rebuild compares with the options of the program it kept (and its build info
+options are JSON either way), so it rechecks only the changed files. Upstream fixes exactly this three commits later
+(`e8bd19f8b`, #65116, "Preserve list and paths options in cached build info", entry 61), which removes those lines from
+the four affected baselines; tsrs's output for all four already matches that commit's baselines byte for byte.
+
+Locally the Go scenario tables dumped at this commit (765 scenarios, 212 new) replay group by group with 731 passing:
+all 212 new ones pass, and the four `tsbuildWatch` scenarios above (`roots/when-root-file-is-from-referenced-project`
+and its `-and-shared-is-first` variant, `moduleResolution/handles-the-cache-correctly-when-two-projects-use-different-module-resolution-settings`,
+`dependencyUpdate/watches-absolute-non-root-dependency-updates`) fail where they passed before; the other 30 failures
+are the known ones. The `tsrs_tsoptions` (64), `tsrs_incremental` (24) and non-scenario `tsrs_execute` (16)
+integration tests, the `tsrs_cli` build, build-info, incremental and watch tests (except the macOS-only idle-wakeup
+test, which counts 4 wakeups on this loaded laptop with or without this change), warnings-denied Clippy and rustfmt on
+the two crates, the source lint and `tools/check-scripts.mjs` pass; `generated.mjs`'s option-declaration steps,
+rerun by hand (it refuses to run while ts-ref is ahead of the pin), change nothing more. The one changed fourslash
+baseline (`findAllRefsRootOfReferencedProjectDeclarationMaps`) shows build info written by the Go harness's own
+`@tsc` build, which tsrs does not run, and no compiler fixture reads the changed option flags, so the gate should show
+no conformance or fourslash pass-list change, and tsctests at 731 of 765 with those four lost and 212 gained.
+Gate: `g58-ba6c27b2f`; results in the batch 2 gate table at the end of this file.

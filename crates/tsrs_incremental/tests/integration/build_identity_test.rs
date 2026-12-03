@@ -79,15 +79,26 @@ fn the_first_commit_after_packing_refs_reruns_build_rs() {
     let root = tsrs_repository("packed", &loose_refs());
     let krate = root.join(CRATE);
     git(&root, &["pack-refs", "--all"]);
-    let before = identity::source(&krate);
-    assert_eq!(before.commit, Some(git(&root, &["rev-parse", "HEAD"])));
-    let state = watched_state(&before.watch);
+    if !names_no_commit_on_old_git(&krate) {
+        let before = identity::source(&krate);
+        assert_eq!(before.commit, Some(git(&root, &["rev-parse", "HEAD"])));
+        let state = watched_state(&before.watch);
 
-    git(&root, &["commit", "-q", "--allow-empty", "-m", "second"]);
-    assert_ne!(watched_state(&before.watch), state, "no watched path changed: {:?}", before.watch);
-    let after = identity::source(&krate);
-    assert_eq!(after.commit, Some(git(&root, &["rev-parse", "HEAD"])));
-    assert!(after.watch.iter().any(|path| path.ends_with("refs/heads/main")), "{:?}", after.watch);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "second"]);
+        assert_ne!(
+            watched_state(&before.watch),
+            state,
+            "no watched path changed: {:?}",
+            before.watch
+        );
+        let after = identity::source(&krate);
+        assert_eq!(after.commit, Some(git(&root, &["rev-parse", "HEAD"])));
+        assert!(
+            after.watch.iter().any(|path| path.ends_with("refs/heads/main")),
+            "{:?}",
+            after.watch
+        );
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -138,6 +149,9 @@ fn a_copy_inside_another_repository_never_takes_its_commit() {
 // A commit, checking out another commit and returning to `branch` each change a watched path, and the next lookup
 // names the new HEAD.
 fn assert_follows_head(krate: &Path, branch: &str) {
+    if names_no_commit_on_old_git(krate) {
+        return;
+    }
     let steps: [&[&str]; 3] = [
         &["commit", "-q", "--allow-empty", "-m", "next"],
         &["checkout", "-q", "--detach", "HEAD~1"],
@@ -158,17 +172,35 @@ fn assert_follows_head(krate: &Path, branch: &str) {
     assert_eq!(identity::source(krate).commit, Some(git(krate, &["rev-parse", "HEAD"])));
 }
 
-// `git init` arguments for each ref format this Git can create, loose refs first. Git 2.45 and later choose the format
-// at `git init` (Git 3.0 defaults to reftable); earlier ones only have loose refs.
-fn ref_formats() -> Vec<Vec<&'static str>> {
+// The major and minor version of the Git these tests run.
+fn git_version() -> (u32, u32) {
     // `git version 2.56.1`, `git version 2.54.0 (Apple Git-157)`, `git version 2.45.1.windows.1`
     let version = git(&std::env::temp_dir(), &["--version"]);
     let mut numbers = version.split_whitespace().nth(2).unwrap().split('.').map(str::parse::<u32>);
     let (Some(Ok(major)), Some(Ok(minor))) = (numbers.next(), numbers.next()) else {
         panic!("{version}");
     };
+    (major, minor)
+}
+
+// Git before 2.31 has no `--path-format`, so build.rs names no commit and watches no Git file: such a build reuses no
+// build info. Checks that for `krate` and returns true on such a Git.
+fn names_no_commit_on_old_git(krate: &Path) -> bool {
+    if git_version() >= (2, 31) {
+        return false;
+    }
+    let source = identity::source(krate);
+    assert_eq!(source.commit, None, "{}", krate.display());
+    assert!(source.watch.is_empty(), "{}: {:?}", krate.display(), source.watch);
+    true
+}
+
+// `git init` arguments for each ref format this Git can create, loose refs first. Git 2.45 and later choose the format
+// at `git init` (Git 3.0 defaults to reftable); earlier ones only have loose refs.
+fn ref_formats() -> Vec<Vec<&'static str>> {
+    let (major, minor) = git_version();
     if (major, minor) < (2, 45) {
-        eprintln!("only loose refs: {version} cannot create a reftable repository");
+        eprintln!("only loose refs: Git {major}.{minor} cannot create a reftable repository");
         return vec![Vec::new()];
     }
     vec![vec!["--ref-format=files"], vec!["--ref-format=reftable"]]
@@ -214,16 +246,18 @@ fn a_branch_that_points_at_another_branch_names_no_commit() {
     git(&root, &["branch", "other"]);
     git(&root, &["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
     git(&root, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
-    let chained = identity::source(&krate);
-    assert_eq!(chained.commit, None);
-    let state = watched_state(&chained.watch);
-    git(&root, &["symbolic-ref", "refs/heads/alias", "refs/heads/other"]);
-    assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
+    if !names_no_commit_on_old_git(&krate) {
+        let chained = identity::source(&krate);
+        assert_eq!(chained.commit, None);
+        let state = watched_state(&chained.watch);
+        git(&root, &["symbolic-ref", "refs/heads/alias", "refs/heads/other"]);
+        assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
 
-    let state = watched_state(&chained.watch);
-    git(&root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
-    assert_eq!(identity::source(&krate).commit, Some(git(&root, &["rev-parse", "HEAD"])));
+        let state = watched_state(&chained.watch);
+        git(&root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        assert_ne!(watched_state(&chained.watch), state, "{:?}", chained.watch);
+        assert_eq!(identity::source(&krate).commit, Some(git(&root, &["rev-parse", "HEAD"])));
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 

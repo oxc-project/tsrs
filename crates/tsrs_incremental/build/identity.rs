@@ -123,12 +123,17 @@ fn git_source(dir: &Path) -> Option<Source> {
     }
     // HEAD on a branch that is itself a symbolic ref to another (or on a ref outside refs/heads): moving a ref further
     // along touches none of these files. That is rare, so the build names no commit until HEAD is on a plain branch.
-    let direct = git(&["symbolic-ref", "--no-recurse", "HEAD"])?;
-    let mut nearest = common_dir.join(&direct);
-    if direct != branch || !branch.starts_with("refs/heads/") {
-        watch.extend(Some(nearest).filter(|symbolic| symbolic.exists()));
+    // The HEAD file names the ref HEAD points at directly (`ref: refs/heads/main`); `git symbolic-ref --no-recurse`
+    // reads the same but needs Git 2.39.
+    let head = std::fs::read_to_string(&watch[0]).unwrap_or_default();
+    let direct = head.strip_prefix("ref:").map(str::trim);
+    if direct != Some(branch) || !branch.starts_with("refs/heads/") {
+        watch.extend(
+            direct.map(|ref_name| common_dir.join(ref_name)).filter(|ref_file| ref_file.is_file()),
+        );
         return Some(Source { commit: None, watch });
     }
+    let mut nearest = common_dir.join(branch);
     while !nearest.exists() && nearest.pop() {}
     watch.push(nearest);
     Some(Source { commit, watch })

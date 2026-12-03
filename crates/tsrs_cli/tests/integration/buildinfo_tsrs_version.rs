@@ -3,7 +3,8 @@
 // for unchanged files. `tsrsVersion` names the build (release, TypeScript commit and tsrs commit). Each test rewrites
 // the cache as a build that found no error in `a.ts`, which has one. With this build's `tsrsVersion` the cache is
 // reused and hides the error; with another build's, or none (tsgo's and older releases' files), `a.ts` is checked again.
-// A build from a source archive names no tsrs commit and checks `a.ts` again even with its own `tsrsVersion`.
+// A build that names no tsrs commit, such as one from a source archive, checks `a.ts` again even with its own
+// `tsrsVersion`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -81,8 +82,8 @@ fn write_clean_cache(dir: &Path, tsrs_version: Option<&str>) {
         .unwrap();
 }
 
-// The commit of the tsrs checkout these tests run in, or `None` in a source archive: no Git, or a repository whose HEAD
-// does not hold the crates (build.rs then names no commit).
+// The commit of the tsrs checkout these tests run in, or `None` outside one: no Git, or a repository whose HEAD does not
+// hold the crates.
 fn checkout_head() -> Option<String> {
     let git = |args: &[&str]| {
         let out = Command::new("git")
@@ -108,23 +109,26 @@ struct Identities {
     rechecked: Vec<Option<String>>,
 }
 
-// The binary was built from this checkout, so its identity names the checkout's HEAD, or ends in `.unknown` in a
-// source archive.
+// A build that names its tsrs commit reuses its own cache, and one built in a tsrs checkout names the checkout's HEAD.
+// A build that names none (a source archive, a copy inside another repository, Git before 2.31, a branch that points
+// at another branch) ends in `.unknown`.
 fn identities(dir: &Path) -> Identities {
     let current = string_field(&read_build_info(dir), "tsrsVersion");
     let version = tsrs(dir, &["--version"]).1;
     let pin =
         version.split("microsoft/TypeScript@").nth(1).and_then(|s| s.split(')').next()).unwrap();
-    let head = checkout_head();
-    let source =
-        head.as_ref().map_or(".unknown".to_string(), |head| format!(".git.{}", &head[..12]));
-    assert_eq!(current, format!("{RELEASE}+ts.{pin}{source}"), "{version}");
-    let other_commit = format!("{RELEASE}+ts.{pin}.git.000000000000");
+    let build = format!("{RELEASE}+ts.{pin}");
+    let other_commit = format!("{build}.git.000000000000");
     let other_release = current.replacen(RELEASE, "7.1.0-beta.tsrs0", 1);
     let mut rechecked = vec![Some(other_commit), Some(other_release), None];
-    let reused = if head.is_some() {
+    let reused = if tsrs_incremental::reuses_own_build_info() {
+        match checkout_head() {
+            Some(head) => assert_eq!(current, format!("{build}.git.{}", &head[..12]), "{version}"),
+            None => assert!(current.starts_with(&format!("{build}.git.")), "{current}"),
+        }
         Some(current.clone())
     } else {
+        assert_eq!(current, format!("{build}.unknown"), "{version}");
         rechecked.push(Some(current.clone()));
         None
     };

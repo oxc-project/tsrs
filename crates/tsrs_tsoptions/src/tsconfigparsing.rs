@@ -245,7 +245,7 @@ impl ExtendedConfigCacheEntry {
 
 #[derive(Clone, Debug)]
 pub struct ParsedTsconfig {
-    raw: CompilerOptionsValue,
+    pub raw: CompilerOptionsValue,
     options: Option<CompilerOptions>,
     type_acquisition: Option<TypeAcquisition>,
     // Note that the case of the config path has not yet been normalized, as no files have been imported into the project yet
@@ -615,7 +615,7 @@ fn convert_json_option_of_list_type(
                 filtered_values.retain(|v| {
                     !v.is_null()
                         && *v != CompilerOptionsValue::Bool(false)
-                        && *v != CompilerOptionsValue::Int(0)
+                        && *v != CompilerOptionsValue::Float(0.0)
                         && *v != CompilerOptionsValue::String(String::new())
                 });
             }
@@ -822,7 +822,7 @@ fn get_extends_config_path_or_array(
             } else {
                 let (_, err) = convert_json_option(
                     EXTENDS_OPTION_DECLARATION.elements().unwrap(),
-                    value.clone(),
+                    file_name.clone(),
                     base_path,
                     property_assignment,
                     expression,
@@ -1668,7 +1668,7 @@ pub fn parse_extended_config(
 
 // parseConfig just extracts options/include/exclude/files out of a config file.
 // It does not resolve the included files.
-fn parse_config(
+pub fn parse_config(
     json: Option<OrderedMap<String, CompilerOptionsValue>>,
     source_file: Option<P<TsConfigSourceFile>>,
     host: &dyn ParseConfigHost,
@@ -1692,12 +1692,9 @@ fn parse_config(
             &diagnostics::CIRCULARITY_DETECTED_WHILE_RESOLVING_CONFIGURATION_COLON_0,
             &[&cycle],
         ));
-        let result = if json.as_ref().map_or(0, OrderedMap::len) == 0 {
+        let result = if let Some(json) = json {
             ParsedTsconfig {
-                raw: match json {
-                    Some(json) => CompilerOptionsValue::Object(json),
-                    None => CompilerOptionsValue::Null,
-                },
+                raw: CompilerOptionsValue::Object(json),
                 options: None,
                 type_acquisition: None,
                 extended_config_path: None,

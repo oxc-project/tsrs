@@ -67,9 +67,8 @@ impl<T> JSONData<T> {
         match self {
             JSONData::NotPresent | JSONData::Null => true,
             JSONData::String(s) => s.is_empty(),
+            JSONData::Number(n) => *n == 0.0,
             JSONData::Boolean(b) => !*b,
-            // Go compares the decoded `float64` against the untyped constant `0` boxed as an `int`
-            // (`v.Value == 0`), which is never equal, so numbers are never falsy.
             _ => false,
         }
     }

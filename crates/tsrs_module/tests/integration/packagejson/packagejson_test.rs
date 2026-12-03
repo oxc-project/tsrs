@@ -146,8 +146,6 @@ fn test_json_value() {
     assert!(get("false").is_falsy());
     assert_eq!(get("name").data, JSONData::String("test".to_string()));
     assert_eq!(get("version").data, JSONData::Number(2.0));
-    // Go compares the float64 against an int-typed zero, so numbers are never falsy.
-    assert!(!JSONValue::from_json(&Json::Number(0.0)).is_falsy());
 
     let exports = get("exports");
     assert_eq!(exports.type_(), JSONValueType::Object);
@@ -163,6 +161,26 @@ fn test_json_value() {
 
     assert_eq!(get("imports").type_(), JSONValueType::Null);
     assert_eq!(JSONValue::default().type_(), JSONValueType::NotPresent);
+}
+
+#[test]
+fn test_json_value_is_falsy() {
+    for (text, falsy) in [
+        ("0", true),
+        ("-0", true),
+        ("0.0", true),
+        ("1", false),
+        ("-0.5", false),
+        ("null", true),
+        ("false", true),
+        (r#""""#, true),
+        (r#""0""#, false),
+        ("[]", false),
+        ("{}", false),
+    ] {
+        let value = JSONValue::from_json(&json::parse(text).unwrap());
+        assert_eq!(value.is_falsy(), falsy, "{text}");
+    }
 }
 
 #[test]

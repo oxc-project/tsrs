@@ -4408,3 +4408,38 @@ this commit), the two new tests pass and both fail at the parent commit; the 254
 (21 passed), warnings-denied Clippy on `tsrs_ls` and rustfmt pass. The formatter has no compiler fixtures, so the gate
 should show no pass-list change in either history or the scenario replay, and with `--fourslash` gain the two new tests
 and lose nothing. Gate: `g125-318d1c6e1`; results in the batch 5 gate table at the end of this file.
+
+### 126. `c99f21251b` — Fix numeric falsiness and circular config parsing
+
+Upstream `c99f21251ba475a65e992e4aede360241283ae5c` (#65474) fixes three comparisons that never matched or crashed. A
+`package.json` number is now falsy when it is zero (`JSONValue.IsFalsy` compared the decoded `float64` with an `int`
+zero, so `"exports": 0` counted as present), and a tsconfig list now drops zero numbers unless the option preserves
+falsy values (`convertJsonOptionOfListType`, same comparison; no declared list option has number elements, so this one
+is not reachable from a real tsconfig). In `extends` arrays, `getExtendsConfigPathOrArray` now checks each element with
+`isStringValue` (a `null` element used to panic in `reflect.TypeOf(nil).Kind()`) and reports a non-string element by
+passing that element, not the whole array, to `convertJsonOption`. And `parseConfig`, on finding a circular reference,
+keeps the JSON it was given as the raw config, and otherwise converts the source file: before, a non-empty JSON object
+dereferenced the missing source file and a source file got a nil raw config. Upstream adds `TestJSONValueIsFalsy`,
+`TestConvertJsonOptionNumericList`, `TestParseConfigCircularityPreservesRaw` and
+`TestParseConfigExtendsInvalidArrayElements`, and an `extends` case in `TestParseJsonConfigFileContentHandlesNullArrayElements`.
+
+tsrs follows in `JSONData::is_falsy` (`crates/tsrs_module/src/packagejson/jsonvalue.rs`) and in
+`convert_json_option_of_list_type`, `get_extends_config_path_or_array` and `parse_config`
+(`crates/tsrs_tsoptions/src/tsconfigparsing.rs`; the list filter now compares with `CompilerOptionsValue::Float(0.0)`
+instead of `Int(0)`). No deviation from Go. tsrs never had the `null` element panic (it matches on the value), and the
+whole-array argument gave the same "requires a value of type string" error at the same element, so the `extends`
+change has no visible effect in tsrs. The tests are mirrored: `test_json_value_is_falsy` in the `tsrs_module`
+`packagejson` tests (replacing tsrs's own assertion that a zero is never falsy),
+`test_parse_config_circularity_preserves_raw` in `parsinghelpers_test.rs` (for which `parse_config` and
+`ParsedTsconfig::raw` become public, as AGENTS.md asks for tests that need internals), and
+`test_parse_config_extends_invalid_array_elements` and the `extends` null case in `tsconfigparsing_test.rs`.
+`TestConvertJsonOptionNumericList` is not ported: it registers a numeric element declaration in Go's mutable
+`commandLineOptionElements` map, while tsrs's element table is an immutable static with no numeric element, so the
+case could only be reached through a test-only hook. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_tsoptions` (86 passed, 1 ignored) and `tsrs_module`
+(53 passed, 1 ignored) integration tests and warnings-denied Clippy on both crates pass, and rustfmt is clean. With the
+parent commit's source (and the two items made public), `test_json_value_is_falsy` and
+`test_parse_config_circularity_preserves_raw` fail, while the two `extends` tests already pass, as explained above. No
+upstream fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
+tsc/tsbuild/watch scenario replay. Gate: `g126-c99f21251`; results in the batch 5 gate table at the end of this file.

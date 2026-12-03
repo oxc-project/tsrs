@@ -99,50 +99,6 @@ macro_rules! keywords {
     };
 }
 
-// Go `textToKeyword` is a map. The port looks keywords up in a perfect hash over the first two bytes, the last
-// byte and the length (every keyword has at least two bytes); KEYWORD_HASH_MUL was searched for the current
-// keyword list, and the table is built at compile time, which fails if two keywords collide.
-const KEYWORD_HASH_MUL: u32 = 0xae85_26c7;
-const NO_KEYWORD: u8 = u8::MAX;
-
-#[inline]
-const fn keyword_hash(b: &[u8]) -> usize {
-    let key = b[0] as u32
-        | ((b[1] as u32) << 8)
-        | ((b[b.len() - 1] as u32) << 16)
-        | ((b.len() as u32) << 24);
-    (key.wrapping_mul(KEYWORD_HASH_MUL) >> 24) as usize
-}
-
-static KEYWORD_TABLE: [u8; 256] = {
-    let mut table = [NO_KEYWORD; 256];
-    let mut i = 0;
-    while i < KEYWORDS.len() {
-        let h = keyword_hash(KEYWORDS[i].0.as_bytes());
-        assert!(table[h] == NO_KEYWORD, "keyword hash collision: search a new KEYWORD_HASH_MUL");
-        table[h] = i as u8;
-        i += 1;
-    }
-    table
-};
-
-/// Go `textToKeyword[s]` (zero value `KindUnknown` when absent).
-#[inline]
-pub(crate) fn text_to_keyword(s: &str) -> Kind {
-    let b = s.as_bytes();
-    if b.len() < 2 {
-        return Kind::Unknown;
-    }
-    let i = KEYWORD_TABLE[keyword_hash(b)];
-    if i != NO_KEYWORD {
-        let (text, kind) = KEYWORDS[i as usize];
-        if text.as_bytes() == b {
-            return kind;
-        }
-    }
-    Kind::Unknown
-}
-
 keywords! {
     "abstract" => AbstractKeyword,
     "accessor" => AccessorKeyword,
@@ -230,6 +186,70 @@ keywords! {
     "async" => AsyncKeyword,
     "await" => AwaitKeyword,
     "of" => OfKeyword,
+}
+
+const MIN_KEYWORD_LENGTH: usize = 2;
+const MAX_KEYWORD_LENGTH: usize = 11;
+
+#[derive(Clone, Copy)]
+struct KeywordEntry {
+    text: &'static str,
+    kind: Kind,
+}
+
+/// `KEYWORD_HASH_MULTIPLIER` gives `keyword_hash` no collisions over `TEXT_TO_KEYWORD`. If the keyword set changes,
+/// search odd multipliers upwards from `0x9E3779B1` for a new one.
+const KEYWORD_HASH_MULTIPLIER: u32 = 0x9E68_67BF;
+
+/// `KEYWORD_TABLE` is a perfect hash of `TEXT_TO_KEYWORD`, indexed by `keyword_hash`, so a lookup is one hash plus one
+/// comparison. Go builds it at package init and panics on a bad keyword or a collision; here both checks fail the
+/// build.
+static KEYWORD_TABLE: [KeywordEntry; 256] = {
+    let mut table = [KeywordEntry { text: "", kind: Kind::Unknown }; 256];
+    let mut i = 0;
+    while i < KEYWORDS.len() {
+        let (text, kind) = KEYWORDS[i];
+        let b = text.as_bytes();
+        assert!(
+            b.len() >= MIN_KEYWORD_LENGTH
+                && b.len() <= MAX_KEYWORD_LENGTH
+                && b[0] >= b'a'
+                && b[0] <= b'z',
+            "a keyword is outside the bounds checked by lookup_keyword"
+        );
+        let entry = &mut table[keyword_hash(text, KEYWORD_HASH_MULTIPLIER) as usize];
+        assert!(entry.text.is_empty(), "KEYWORD_HASH_MULTIPLIER collides on two keywords");
+        *entry = KeywordEntry { text, kind };
+        i += 1;
+    }
+    table
+};
+
+/// `keyword_hash` requires `s.len() >= 2`.
+#[inline]
+const fn keyword_hash(s: &str, multiplier: u32) -> u8 {
+    let s = s.as_bytes();
+    let x = s.len() as u32
+        | ((s[0] as u32) << 8)
+        | ((s[1] as u32) << 16)
+        | ((s[s.len() - 1] as u32) << 24);
+    (x.wrapping_mul(multiplier) >> 24) as u8
+}
+
+#[inline]
+pub fn lookup_keyword(str: &str) -> Kind {
+    let b = str.as_bytes();
+    if b.len() >= MIN_KEYWORD_LENGTH
+        && b.len() <= MAX_KEYWORD_LENGTH
+        && b[0] >= b'a'
+        && b[0] <= b'z'
+    {
+        let entry = &KEYWORD_TABLE[keyword_hash(str, KEYWORD_HASH_MULTIPLIER) as usize];
+        if entry.text == str {
+            return entry.kind;
+        }
+    }
+    Kind::Unknown
 }
 
 static TEXT_TO_PUNCTUATION: &[(&str, Kind)] = &[
@@ -3258,12 +3278,9 @@ fn has_jsdoc_tag(text: &[u8], tags: &[&str]) -> bool {
 
 #[inline]
 pub fn get_identifier_token(str: &str) -> Kind {
-    let b = str.as_bytes();
-    if b.len() >= 2 && b.len() <= 12 && b[0] >= b'a' && b[0] <= b'z' {
-        let keyword = text_to_keyword(str);
-        if keyword != Kind::Unknown {
-            return keyword;
-        }
+    let keyword = lookup_keyword(str);
+    if keyword != Kind::Unknown {
+        return keyword;
     }
     Kind::Identifier
 }

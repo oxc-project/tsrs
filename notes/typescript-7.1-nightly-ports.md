@@ -1487,3 +1487,38 @@ pass every baseline kind they have; warnings-denied Clippy on `tsrs_ls` and `tsr
 lint pass. Upstream adds no compiler fixtures, so the gate should show no conformance pass-list change; its fourslash
 stage should gain the five new groups and lose none. Gate: `g47-60cab4b37`; results in the batch 2 gate table at the
 end of this file.
+
+### 48. `1f6d8e331c` — Speed up keyword lookup with a perfect hash table in GetIdentifierToken
+
+Upstream `1f6d8e331c4fd3f5f41049c29fb0861595b4aa8c` (#64992) makes keyword lookup faster with no change in output.
+`GetIdentifierToken` and `IdentifierToKeywordKind` stop indexing the `textToKeyword` map and call the new
+`lookupKeyword`, which checks the length (2 to 11, the old upper bound was 12) and a lowercase ASCII first byte, then
+reads one entry of `keywordTable`: a 256-slot perfect hash of `textToKeyword` keyed by `keywordHash` (the length, the
+first two bytes and the last byte packed into a word, times `keywordHashMultiplier` = `0x9E6867BF`, top byte), holding
+the keyword's text and kind, so a lookup is one hash and one string comparison. The table is built at package init,
+which panics on a keyword outside the checked bounds or on a collision. New Go test `TestLookupKeywordMatchesKeywordMap`.
+
+tsrs already looked keywords up through its own perfect hash (scanner.rs, from the earlier parse speedup in
+notes/perf-parse.md item 5): a different multiplier and byte layout, and a `u8` index table into the keyword list, so a
+hit took a second load. Go's table is at least as fast, so tsrs now uses it as is: scanner.rs drops
+`KEYWORD_HASH_MUL`, the index table and `text_to_keyword`, and gains `MIN_KEYWORD_LENGTH`, `MAX_KEYWORD_LENGTH`,
+`KeywordEntry`, `KEYWORD_HASH_MULTIPLIER` (Go's value), `KEYWORD_TABLE`, `keyword_hash` and `lookup_keyword` in Go's
+order with Go's comments; `get_identifier_token` and utilities.rs `identifier_to_keyword_kind` call `lookup_keyword`.
+Two deviations, both invisible in output: the table is built at compile time, so Go's two init-time panics are const
+assertions that fail the build (with fixed messages, since a const panic cannot format the keyword), and
+`lookup_keyword` is `pub` instead of crate-private because the integration test calls it. A quick microbenchmark of
+the two lookups over the identifier-like words of TypeScript's own checker.ts, webpack's types.d.ts and lib.dom.d.ts
+(165k words, 34% keywords; optimized build, the two alternating, 20 rounds) gave 4.3 ns per word for tsrs's old
+table and 3.8-3.9 ns for Go's (best round), and 3.0 against 2.9-3.0 on checker.ts alone; the same run found the old
+and new lookups equal on 173k strings (every corpus word, each keyword with eight near-miss forms, and strings of
+length 2 to 13 from every ASCII first byte). The keyword list itself is unchanged and equal to Go's 86 entries. The
+published pin is unchanged.
+
+`test_lookup_keyword_matches_keyword_map` in `tsrs_scanner`'s scanner_test.rs ports the Go test: every keyword through
+`lookup_keyword` and `get_identifier_token`, Go's five near misses for each (plural, truncated, capitalized, first
+letter replaced, `_` prefix) and Go's four non-keywords (empty, one letter, two NUL bytes, `élse`), plus two non-ASCII
+near misses for each keyword (a trailing `é`, `é` replacing the first letter). Locally the `tsrs_scanner` integration
+tests, warnings-denied Clippy on `tsrs_scanner`, rustfmt and the source lint pass, and the 888 compiler and
+conformance variants matching parser and the 59 matching Keyword pass every baseline kind they have. Upstream adds and
+changes no fixtures or baselines, so the gate should show no pass-list change in either history. Gate:
+`g48-1f6d8e331`; results in the batch 2 gate table at the end of this file.

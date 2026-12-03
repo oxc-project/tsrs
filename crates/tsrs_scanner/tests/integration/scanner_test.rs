@@ -208,3 +208,32 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
         "*"
     );
 }
+
+#[test]
+fn test_lookup_keyword_matches_keyword_map() {
+    use tsrs_scanner::{TEXT_TO_KEYWORD, get_identifier_token, lookup_keyword};
+    let is_keyword = |text: &str| TEXT_TO_KEYWORD.iter().any(|&(keyword, _)| keyword == text);
+    for &(text, kind) in TEXT_TO_KEYWORD {
+        assert_eq!(lookup_keyword(text), kind, "{text}");
+        assert_eq!(get_identifier_token(text), kind, "{text}");
+        // Beyond Go's list: the keyword with a non-ASCII last byte or first character.
+        for other in [
+            format!("{text}s"),
+            text[..text.len() - 1].to_string(),
+            text[..1].to_uppercase() + &text[1..],
+            format!("x{}", &text[1..]),
+            format!("_{text}"),
+            format!("{text}é"),
+            format!("é{}", &text[1..]),
+        ] {
+            if !is_keyword(&other) {
+                assert_eq!(lookup_keyword(&other), Kind::Unknown, "{other}");
+                assert_eq!(get_identifier_token(&other), Kind::Identifier, "{other}");
+            }
+        }
+    }
+    for text in ["", "a", "\x00\x00", "élse"] {
+        assert_eq!(lookup_keyword(text), Kind::Unknown, "{text}");
+        assert_eq!(get_identifier_token(text), Kind::Identifier, "{text}");
+    }
+}

@@ -3231,3 +3231,17 @@ references, symlinks, module specifiers and triple-slash references give 519 pas
 (upstream's own skips). With no fixture or SDK change, the gate should show no pass-list change in either history and no
 change in the tsc/tsbuild/watch scenarios; it needs `--fourslash`. Gate: `g95-7502ae1a2`; results in the batch 3 gate
 table at the end of this file.
+
+### 96. `a59fafb8e7` — Skip heap profile sampling unless profiling
+
+Upstream `a59fafb8e7b5b2efef0568149fea03caad02356a` (#65338) sets Go's `runtime.MemProfileRate` to 0 at the start of a
+command-line `tsc` run (new `pprof.DisableMemProfiling`, called from `tsc/cmd/tsc/main.go` before
+`execute.CommandLine`), because the Go runtime otherwise walks the stack every few hundred kilobytes allocated to
+sample the heap; `BeginProfiling` restores the default rate, and the language server and API keep sampling so they can
+take heap profiles on demand. No output, fixture or baseline changes.
+
+Nothing in tsrs corresponds: Rust has no runtime heap sampler, and Go's `pprof` package is not ported (`docs/PORTING.md`
+lists pprof among what is not ported; `tsrs --lsp --pprofDir` only prints Go's message and writes no profile). The
+change touches only `tsc/cmd/tsc/main.go` and `tsc/internal/pprof/pprof.go`; the `packages/typescript/` tree
+(`3135207060f0`) is unchanged. This is an evidence-only entry, the commit gets no gate of its own, and the pin move
+that follows is gated at this upstream commit. The published pin is unchanged.

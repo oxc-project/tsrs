@@ -20,6 +20,15 @@ pub enum DecodeError {
     InvalidKind(u32),
     UnexpectedKind(Kind),
     InvalidTree(String),
+    /// Go `getString`: the index's offset pair lies outside the string offsets section.
+    InvalidStringIndex(u32),
+    /// Go `getString`: the offset pair is reversed or ends past the string data section.
+    InvalidStringOffsets {
+        index: u32,
+        start: u32,
+        end: u32,
+        len: usize,
+    },
     InvalidString(String),
     InvalidExtendedData(String),
     InvalidCommonData {
@@ -50,6 +59,13 @@ impl std::fmt::Display for DecodeError {
             DecodeError::InvalidKind(k) => write!(f, "invalid node kind {k}"),
             DecodeError::UnexpectedKind(k) => write!(f, "unexpected node kind {k:?}"),
             DecodeError::InvalidTree(s) => write!(f, "invalid node tree: {s}"),
+            DecodeError::InvalidStringIndex(idx) => {
+                write!(f, "invalid string index {idx}: offset pair exceeds string offsets section")
+            }
+            DecodeError::InvalidStringOffsets { index, start, end, len } => write!(
+                f,
+                "invalid string offsets for index {index}: [{start}:{end}] exceeds string data length {len}"
+            ),
             DecodeError::InvalidString(s) => write!(f, "invalid string: {s}"),
             DecodeError::InvalidExtendedData(s) => write!(f, "invalid extended data: {s}"),
             DecodeError::InvalidCommonData { kind, value } => {
@@ -119,6 +135,8 @@ pub(crate) struct Decoder<'a> {
     node_off: u32,
     node_count: usize,
     pub(crate) factory: NodeFactory,
+    /// The string data section (`strData..extData`).
+    all_string_data: &'a [u8],
     nodes: Vec<Option<P<Node>>>,
     lists: Vec<Option<P<NodeList>>>,
     is_list: Vec<bool>,
@@ -197,6 +215,7 @@ impl<'a> Decoder<'a> {
             node_off,
             node_count,
             factory,
+            all_string_data: &data[str_data as usize..ext_data as usize],
             nodes: Vec::new(),
             lists: Vec::new(),
             is_list: Vec::new(),
@@ -219,21 +238,21 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn get_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
-        let base = self.str_table as usize + idx as usize * 4;
-        if base + 8 > self.str_data as usize {
-            return Err(DecodeError::InvalidString(format!("string index {idx} out of range")));
+        let off_base = u64::from(self.str_table) + u64::from(idx) * 4;
+        if off_base + 8 > u64::from(self.str_data) {
+            return Err(DecodeError::InvalidStringIndex(idx));
         }
-        let (start, end) = (
-            read_le32(self.raw, base).unwrap() as usize,
-            read_le32(self.raw, base + 4).unwrap() as usize,
-        );
-        let region_len = self.raw.len() - self.str_data as usize;
-        if start > end || end > region_len {
-            return Err(DecodeError::InvalidString(format!(
-                "string {idx} range {start}..{end} out of range"
-            )));
+        let start = read_le32(self.raw, off_base as usize).unwrap();
+        let end = read_le32(self.raw, off_base as usize + 4).unwrap();
+        if start > end || end as usize > self.all_string_data.len() {
+            return Err(DecodeError::InvalidStringOffsets {
+                index: idx,
+                start,
+                end,
+                len: self.all_string_data.len(),
+            });
         }
-        let bytes = &self.raw[self.str_data as usize + start..self.str_data as usize + end];
+        let bytes = &self.all_string_data[start as usize..end as usize];
         if !is_wtf8(bytes) {
             return Err(DecodeError::InvalidString(format!("string {idx} is not UTF-8/WTF-8")));
         }

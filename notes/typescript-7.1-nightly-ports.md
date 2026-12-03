@@ -2479,3 +2479,32 @@ gained in the error, `.types`, `.symbols` and `.js` lists of both histories, no 
 tsc/tsbuild/watch scenarios, with `--fourslash` the same pass list (`TestCodeFixClassImplementDeepInheritance`
 passing against its new expectation), and with `--node-api` the SDK tests passing for both the Go oracle and tsrs.
 Gate: `g68-f0accfdfe`; results in the batch 3 gate table at the end of this file.
+
+### 69. `adbf95d2b3` — Reject malformed API string table offsets
+
+Upstream `adbf95d2b3a3cca32465dc761e18eef654f8ecdd` (#65285) makes the Node API's AST decoder (used by `printNode`
+and `formatNodeForInsertion` on client-encoded trees) return an error instead of panicking or reading past its
+section when a string index or offset pair is bad: `getString` now checks the index's offset pair against the
+string offsets section (`invalid string index N: offset pair exceeds string offsets section`) and the pair against
+the string data section, which now ends at the extended data offset instead of the end of the buffer (`invalid
+string offsets for index N: [start:end] exceeds string data length L`); every caller (the generated
+`createStringNode`, the source file, template and literal extended-data readers) passes the error up. Go's encoder
+generator changes only the Go output.
+
+tsrs's decoder already bounds-checked these reads, but let a string run past the string data section into the
+extended data and node records, and used its own wording. `Decoder::get_string` (decoder.rs) now follows Go: 64-bit
+offset arithmetic, a new `all_string_data` slice (`strData..extData`) as the bound, and two new `DecodeError`
+variants, `InvalidStringIndex` and `InvalidStringOffsets`, whose text is Go's. Its callers and the generated
+`create_string_node` already propagated errors, so `gen-codec.ts` output is unchanged. tsrs keeps its extra WTF-8
+check on the bytes (`InvalidString`). No deviation from Go beyond what was there: Go wraps the error with `at node
+N (kind K): ` and tsrs wraps only tree errors that way. No SDK change. The published pin is unchanged.
+
+Go's two new tests are ported to the codec's integration tests (`decode_nodes_rejects_invalid_string_offsets`,
+`decode_nodes_rejects_invalid_string_indices`): four corrupted offset pairs of an encoded identifier (reversed, past
+the string data, past the buffer, start past the buffer) and, for ten node kinds, each string index the node reads.
+Both fail on the decoder before this change (wording, and the past-string-data pair decoded) and pass after. All 18
+`tsrs_api_codec` integration tests (Go decode/re-encode and printNode parity goldens included), warnings-denied
+Clippy and rustfmt on `tsrs_api_codec`, the source lint and a rerun of the codec generator pass. No compiler code
+changes, so the gate should show no pass-list change in either history or in the tsc/tsbuild/watch scenarios, and
+with `--node-api` unchanged Node API results.
+Gate: `g69-adbf95d2b`; results in the batch 3 gate table at the end of this file.

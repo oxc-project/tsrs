@@ -71,42 +71,11 @@ pub fn marshal_f64(f: f64) -> Result<String, String> {
     Ok(es6_number_string(f))
 }
 
-// ECMAScript Number::toString layout of the shortest round-trip digits.
+// ECMAScript Number::toString, the layout Go's encoder gives a float64. Its shortest digits are Go's: an exact tie
+// takes the even digit, where Rust's `{:e}` rounds up (1000000000000000.25 is 1000000000000000.2 in Go, .3 with
+// `{:e}`). Both zeros print as 0.
 fn es6_number_string(f: f64) -> String {
-    if f == 0.0 {
-        return "0".to_string();
-    }
-    let sci = format!("{:e}", f.abs());
-    let (mantissa, exp) = sci.split_once('e').unwrap();
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exp.parse::<i32>().unwrap() + 1;
-    let mut out = String::new();
-    if f < 0.0 {
-        out.push('-');
-    }
-    if k <= n && n <= 21 {
-        out.push_str(&digits);
-        out.extend(std::iter::repeat_n('0', (n - k) as usize));
-    } else if 0 < n && n <= 21 {
-        out.push_str(&digits[..n as usize]);
-        out.push('.');
-        out.push_str(&digits[n as usize..]);
-    } else if -6 < n && n <= 0 {
-        out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-n) as usize));
-        out.push_str(&digits);
-    } else {
-        out.push_str(&digits[..1]);
-        if k > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push('e');
-        out.push(if n > 0 { '+' } else { '-' });
-        out.push_str(&(n - 1).abs().to_string());
-    }
-    out
+    dragonbox_ecma::Buffer::new().format_finite(f).to_owned()
 }
 
 fn newline(out: &mut String, prefix: &str, indent: &str, depth: usize) {

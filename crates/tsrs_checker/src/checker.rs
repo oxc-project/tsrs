@@ -1183,6 +1183,8 @@ pub struct Checker {
     /// How many times `forget_indexed_access_memo` emptied `indexed_access_union_memo`.
     pub(crate) indexed_access_memo_resets: u32,
     pub(crate) template_literal_types: PackedMap<CacheHashKey, P<Type>>,
+    /// tsrs: `get_template_literal_type` results by its texts and types, keyed like `template_literal_types`.
+    pub(crate) template_literal_results: PackedMap<CacheHashKey, P<Type>>,
     pub(crate) string_mapping_types: FxHashMap<StringMappingKey, P<Type>>,
     pub(crate) unique_es_symbol_types: FxHashMap<P<Symbol>, P<Type>>,
     pub(crate) this_expando_kinds: FxHashMap<P<Symbol>, ThisAssignmentDeclarationKind>,
@@ -1323,6 +1325,8 @@ pub struct Checker {
     /// (`get_lazy_mapped_type_member`, `get_lazy_mapped_type_index_infos`) as one: while any is, a member table may be
     /// incomplete.
     pub(crate) members_resolving: u32,
+    /// tsrs-only: in-progress resolutions `find_resolution_cycle_start_index` found (wrapping; `effect_free_since`).
+    pub(crate) resolution_cycles: u32,
     /// The last `program.get_emit_module_format_of_file` answer (`emit_module_format_of_file`).
     pub(crate) last_emit_module_format: Option<(P<SourceFile>, ModuleKind)>,
     pub(crate) context_free_types: FxHashMap<P<Node>, P<Type>>,
@@ -1706,6 +1710,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         indexed_access_union_memo: FxHashMap::default(),
         indexed_access_memo_resets: 0,
         template_literal_types: PackedMap::default(),
+        template_literal_results: PackedMap::default(),
         string_mapping_types: FxHashMap::default(),
         unique_es_symbol_types: FxHashMap::default(),
         this_expando_kinds: FxHashMap::default(),
@@ -1800,6 +1805,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         intersection_recursion_ids: FxHashMap::default(),
         members_reset_epoch: 0,
         members_resolving: 0,
+        resolution_cycles: 0,
         last_emit_module_format: None,
         context_free_types: FxHashMap::default(),
         any_type: dummy_type,
@@ -2247,6 +2253,7 @@ impl Checker {
             indexed_access_union_memo: FxHashMap::default(),
             indexed_access_memo_resets: 0,
             template_literal_types: base.template_literal_types.clone(),
+            template_literal_results: PackedMap::default(),
             string_mapping_types: base.string_mapping_types.clone(),
             unique_es_symbol_types: base.unique_es_symbol_types.clone(),
             this_expando_kinds: base.this_expando_kinds.clone(),
@@ -2345,6 +2352,7 @@ impl Checker {
             intersection_recursion_ids: FxHashMap::default(),
             members_reset_epoch: 0,
             members_resolving: 0,
+            resolution_cycles: 0,
             context_free_types: base.context_free_types.clone(),
             any_type: base.any_type,
             auto_type: base.auto_type,

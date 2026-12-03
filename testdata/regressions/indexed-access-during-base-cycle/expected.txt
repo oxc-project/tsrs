@@ -1,0 +1,2 @@
+index.ts(18,14): error TS2322: Type 'ReadB<B, "a" | "b">' is not assignable to type 'FromA | FromB'.
+  Type 'FromIdx' is not assignable to type 'FromA | FromB'.

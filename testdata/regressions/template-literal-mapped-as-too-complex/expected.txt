@@ -1,0 +1,4 @@
+a.ts(2,17): error TS2590: Expression produces a union type that is too complex to represent.
+a.ts(2,22): error TS2322: Type 'M' is not assignable to type 'string | number | bigint | boolean | null | undefined'.
+b.ts(2,17): error TS2590: Expression produces a union type that is too complex to represent.
+b.ts(2,22): error TS2322: Type 'M' is not assignable to type 'string | number | bigint | boolean | null | undefined'.

@@ -1,0 +1,2 @@
+index.ts(2,11): error TS2310: Type 'B' recursively references itself as a base type.
+index.ts(2,11): error TS5115: Instantiations of the following types appear infinitely circular: 'Box', 'U'.

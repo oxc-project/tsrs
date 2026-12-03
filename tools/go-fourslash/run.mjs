@@ -11,6 +11,9 @@ export function prepare(reference, work) {
         checkout = path.join(work, "reference"),
         stamp = path.join(checkout, ".tsrs-commit");
     if (!fs.existsSync(stamp) || read(stamp).trim() !== commit) {
+        // A stamped checkout is this runner's own extraction for an older pin (CI restores it with a cached target
+        // directory), so it is safe to replace; an unstamped directory may be someone's own files.
+        if (fs.existsSync(stamp)) fs.rmSync(checkout, { recursive: true, force: true });
         requireValue(
             !fs.existsSync(checkout),
             `${checkout} exists without the matching commit stamp; choose a new --work directory`,

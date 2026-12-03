@@ -101,9 +101,12 @@ pub(crate) fn config_file_response(parsed: &ParsedCommandLine) -> Value {
     Obj::new()
         .set("fileNames", strings(parsed.file_names().iter().cloned()))
         .set("options", options)
-        .set_omitempty(
+        // `omitzero`: a nil slice is omitted, an empty one is `[]`.
+        .set_opt(
             "projectReferences",
-            Value::Array(refs.iter().map(gojson::project_reference_to_go_json).collect()),
+            (!parsed.project_references_is_nil()).then(|| {
+                Value::Array(refs.iter().map(gojson::project_reference_to_go_json).collect())
+            }),
         )
         .set_omitempty(
             "typeAcquisition",

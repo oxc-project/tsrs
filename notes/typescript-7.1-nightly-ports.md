@@ -3465,3 +3465,54 @@ decoded, came back wrapped as an unmarshal error; dispatch now leaves it as writ
 The JSON writer had the same tie problem and now uses the ECMAScript formatter. The README pass the earlier review
 left is done: localization data and scripts, the checker lane's method counts and override files, and the codec's
 golden commit and decoder-error note.
+
+## Batch 4: `7.1.0-dev.20261106.1` → `7.1.0-dev.20261113.1`
+
+### 97. `ee71fb304a` — Add missing Program and Project methods to the Node API
+
+Upstream `ee71fb304a5b2c956bb1e1af8d94d9b24613abf4` (#64988) adds the API method `getProgramStatistics` and, in the SDK,
+`Program.getRootFileNames`, `Program.getProjectReferences` and `Program.getStatistics` (sync, async and generator
+forms). `getProgramStatistics` answers the node, identifier and symbol counts summed over the program's files (the
+symbols plus the API checker's own), the API checker's type and instantiation counts and the sizes of its four relation
+caches; it reads the persistent API checker, so the counts grow with earlier checker requests and no diagnostics are
+computed. Go adds the `proto.go` constant, unmarshaler (`GetProjectDiagnosticsParams`) and `ProgramStatisticsResponse`,
+the `session.go` handler, `Checker.GetRelationCacheSizes` (`exports.go`) with its `RelationCacheSizes` struct
+(`types.go`), and `Program.GetOptionsDiagnostics` (`program.go`: the program diagnostics without a file or in a root or
+referenced config file, plus those config files' include diagnostics), which nothing calls yet. It also switches
+`ConfigFileResponse.projectReferences` from `omitempty` to `omitzero`: an empty, non-nil reference list (a program
+created with `projectReferences: []`) now answers `[]`, and nil stays omitted.
+
+tsrs follows it. `tsrs_checker` gets `RelationCacheSizes` (`types.rs`) and `get_relation_cache_sizes` (`exports.rs`),
+and `tsrs_compiler`'s `program.rs` gets `get_options_diagnostics`, also without a caller. Like Go's other `setupChecker`
+handlers, the new handler is in the checker lane (`handlers_types.rs`, dispatched in `dispatch.rs`; `Setup::program`
+gives it the program), with Go's fields in Go's order. `methods.rs` (190 methods; the new one checker-owned and
+`Partial`), `PARAMS_TYPES`, `paramfields.rs` and the coverage table (the row `Tested`) follow `proto.go` at this commit.
+As for entries 77, 87 and 91, `tools/port/generated.mjs` refuses to run while ts-ref is ahead of the pin: its API
+inventory step was done by hand (the generated header names the Cargo pin, so it stays) and its other steps have no
+changed input. For `omitzero`, `config_file_response` now writes `projectReferences` unless the command line's
+references are nil (`project_references_is_nil`, already exact for parsed tsconfigs). Programs created through the API
+did not keep that apart: `APICreateProgramRequest.project_references` becomes an `Option` (Go's nil-able slice), set
+when the request has a `projectReferences` array, and `tsrs_project` carries it through
+`update_or_create_synthetic_project`, `new_synthetic_project`, the inferred-project helpers and
+`new_inferred_project_command_line`, which records it in `project_references_is_nil`; deciding whether a program changed
+still compares only the references' contents, as Go's `projectReferencesEqual` does. The SDK copy is synced to this
+commit and `npm/tsrs/UPSTREAM.json` records it; no patch is affected (upstream's `scripts/generateSync.ts` change is not
+part of the copy). `docs/NODE_API.md`'s matrix has the new row (190 methods, checker 131). `npm/sdk/METHODS.md` and the
+recorded-run counts in `docs/NODE_API.md` and `docs/COMPATIBILITY.md` describe the recorded run at the pin and are
+redone at the pin move. The published pin is unchanged.
+
+Validation: Go's `session_program_test.go` is ported as `crates/tsrs_api/tests/integration/session_program_test.rs`
+(`tsrs_contentmappertest` becomes a `tsrs_api` dev-dependency). `program_source_file_includes_supplemental_file` gets a
+content mapper's supplemental file through `getSourceFile` from a language-server-attached session although the snapshot
+has no such file (upstream adds the test, not the behavior; tsrs's `getSourceFile` is unchanged), and
+`program_statistics_use_api_checker` checks that the response equals the counts read from the program's API checker
+after a `getTypeAtLocation` on it, and that an unknown project is a "not found" error. All 150 `tsrs_api` and 164
+`tsrs_project` integration tests, warnings-denied Clippy on `tsrs_api`, `tsrs_project`, `tsrs_checker` and
+`tsrs_compiler`, rustfmt, the source lint and `sync-upstream.mjs --check` (205 files) pass. Upstream's suites at this
+commit (`run-upstream.mjs --suite all --source-commit`, Linux dev box, no trace) pass 1,040 of 1,043 tests with 3 todo
+on both the source-built Go oracle and a dev build of tsrs; `sync/api.test.ts`, `async/api.test.ts` and
+`sync/api-generators.test.ts` pass 846 of 846 on both, the 15 new tests and the new generator parity case included
+(among them the empty `projectReferences: []` answer). No compiler, checker-path or language service behavior changes,
+so the gate should show no conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with
+`--node-api`, the SDK copy at `ee71fb304` and the new upstream tests passing on both binaries.
+Gate: `g97-ee71fb304`; results in the batch 4 gate table at the end of this file.

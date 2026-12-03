@@ -168,7 +168,9 @@ pub trait ModuleResolverFactory: Send + Sync {
 pub struct APICreateProgramRequest {
     pub root_file_names: Vec<String>,
     pub compiler_options: Option<P<CompilerOptions>>,
-    pub project_references: Vec<ProjectReference>,
+    // Go's nil-able slice: the project's command line keeps nil apart from empty (the API omits nil references and
+    // answers `[]` for empty ones).
+    pub project_references: Option<Vec<ProjectReference>>,
     pub config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
     pub module_resolver_factory: Option<Arc<dyn ModuleResolverFactory>>,
     pub module_resolver_id: u64,
@@ -725,7 +727,8 @@ impl Snapshot {
                 project_collection_builder.update_inferred_project(
                     command_line.file_names().to_vec(),
                     Some(options),
-                    command_line.project_references().to_vec(),
+                    (!command_line.project_references_is_nil())
+                        .then(|| command_line.project_references().to_vec()),
                     command_line.errors.clone(),
                     command_line.content_mappers().to_vec(),
                     &logger.fork("DidChangeCompilerOptionsForInferredProjects"),

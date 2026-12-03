@@ -2,6 +2,16 @@ use crate::*;
 use tsrs_ast as ast;
 
 impl Checker {
+    // exports.go:11
+    pub fn get_relation_cache_sizes(&self) -> RelationCacheSizes {
+        RelationCacheSizes {
+            assignable: self.assignable_relation.size(),
+            identity: self.identity_relation.size(),
+            subtype: self.subtype_relation.size(),
+            strict_subtype: self.strict_subtype_relation.size(),
+        }
+    }
+
     // exports.go:8
     pub fn get_string_type(&self) -> P<Type> {
         self.string_type

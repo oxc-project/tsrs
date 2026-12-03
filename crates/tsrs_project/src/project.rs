@@ -256,7 +256,7 @@ pub(crate) fn new_inferred_project(
     current_directory: &str,
     compiler_options: Option<P<CompilerOptions>>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -305,7 +305,7 @@ pub(crate) fn new_synthetic_project(
     current_directory: &str,
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -332,17 +332,19 @@ pub(crate) fn new_synthetic_project(
 pub(crate) fn new_inferred_project_command_line(
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     compare_paths_options: ComparePathsOptions,
     errors: Vec<P<Diagnostic>>,
 ) -> P<ParsedCommandLine> {
+    let project_references_is_nil = project_references.is_none();
     let mut command_line = tsoptions::new_parsed_command_line(
         compiler_options,
         root_file_names,
-        project_references,
+        project_references.unwrap_or_default(),
         compare_paths_options,
     );
+    command_line.parsed_config.project_references_is_nil = project_references_is_nil;
     command_line.parsed_config.content_mappers = content_mappers.into();
     command_line.errors = errors;
     P::new(command_line)

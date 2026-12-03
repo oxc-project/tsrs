@@ -46,6 +46,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getNonMissingTypeOfSymbol", lane: Checker, status: Tested },
     Row { method: "getSourceFile", lane: Other, status: NotOwned },
     Row { method: "getSourceFileNames", lane: Other, status: NotOwned },
+    Row { method: "getProgramStatistics", lane: Checker, status: Tested },
     Row { method: "getSourceFileMetadata", lane: Other, status: NotOwned },
     Row { method: "getModeForUsageLocation", lane: Other, status: NotOwned },
     Row { method: "getModeForResolutionAtIndex", lane: Other, status: NotOwned },

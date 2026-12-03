@@ -189,14 +189,14 @@ impl Session {
         let mut request = APICreateProgramRequest {
             root_file_names,
             compiler_options: Some(P::new(options)),
-            project_references: Vec::new(),
+            project_references: None,
             config_file_parsing_diagnostics: Vec::new(),
             module_resolver_factory: None,
             module_resolver_id: 0,
         };
         let opts = Params(p.get("options"));
         if opts.has("projectReferences") {
-            request.project_references = opts
+            request.project_references = Some(opts
                 .array("projectReferences")?
                 .iter()
                 .enumerate()
@@ -212,7 +212,7 @@ impl Session {
                     }
                     Ok(reference)
                 })
-                .collect::<ApiResult<_>>()?;
+                .collect::<ApiResult<_>>()?);
         }
         request.config_file_parsing_diagnostics = opts
             .array("configFileParsingDiagnostics")?

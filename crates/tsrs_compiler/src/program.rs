@@ -1555,6 +1555,40 @@ impl Program {
         sort_and_deduplicate_diagnostics(&all)
     }
 
+    // program.go:896
+    pub fn get_options_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+        let mut config_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
+        let mut add_config = |config: Option<P<ParsedCommandLine>>| {
+            if let Some(config_file) = config.and_then(|config| config.config_file) {
+                config_files
+                    .insert(config_file.source_file.path().clone(), config_file.source_file);
+            }
+        };
+        add_config(Some(self.command_line()));
+        self.range_resolved_project_reference(|_, config, _, _| {
+            add_config(config);
+            true
+        });
+        let mut result: Vec<P<Diagnostic>> = self
+            .get_program_diagnostics()
+            .into_iter()
+            .filter(|d| d.file().is_none_or(|file| config_files.contains_key(file.path())))
+            .collect();
+        // Go ranges over the map too: the result is sorted and deduplicated, and the comparator only ties on equal
+        // diagnostics, so the order of the files cannot be seen.
+        #[expect(clippy::iter_over_hash_type, reason = "see the comment above")]
+        for file in config_files.values() {
+            result.extend(
+                self.include_processor
+                    .get_diagnostics(self)
+                    .lock()
+                    .unwrap()
+                    .get_diagnostics_for_file(*file),
+            );
+        }
+        sort_and_deduplicate_diagnostics(&result)
+    }
+
     // program.go:836
     fn collect_content_mapper_option_diagnostics(&mut self) {
         let Some(project) = self.content_mapper_project() else {

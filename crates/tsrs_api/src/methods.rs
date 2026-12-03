@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through e68e564039e9ed0a418018139573cac831cc99f9 (189 entries, same order).
+// tsc/internal/api/proto.go through ee71fb304a5b2c956bb1e1af8d94d9b24613abf4 (190 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 189] = [
+pub const METHODS: [MethodInfo; 190] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -93,6 +93,7 @@ pub const METHODS: [MethodInfo; 189] = [
     },
     MethodInfo { name: "getSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "getSourceFileNames", owner: Owner::Core, status: Status::Supported },
+    MethodInfo { name: "getProgramStatistics", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getSourceFileMetadata", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "getModeForUsageLocation", owner: Owner::Core, status: Status::Partial },
     MethodInfo { name: "getModeForResolutionAtIndex", owner: Owner::Core, status: Status::Partial },
@@ -428,6 +429,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getDefaultProjectForFile", Some("GetDefaultProjectForFileParams")),
     ("getSourceFile", Some("GetSourceFileParams")),
     ("getSourceFileNames", Some("GetSourceFileNamesParams")),
+    ("getProgramStatistics", Some("GetProjectDiagnosticsParams")),
     ("getSourceFileMetadata", Some("GetSourceFileParams")),
     ("getModeForUsageLocation", Some("GetModeForUsageLocationParams")),
     ("getModeForResolutionAtIndex", Some("GetModeForResolutionAtIndexParams")),

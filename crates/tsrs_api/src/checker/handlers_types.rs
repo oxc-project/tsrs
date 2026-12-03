@@ -742,6 +742,36 @@ pub fn get_well_known_signatures(host: &dyn CheckerHost, p: &Params) -> CheckerR
     Ok(o.build())
 }
 
+/// Go `handleGetProgramStatistics`: the API checker's counts plus the program's per-file counts.
+pub fn get_program_statistics(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let c = s.c();
+    let mut symbol_count = c.symbol_count as usize;
+    let type_count = c.type_count;
+    let instantiation_count = c.total_instantiation_count;
+    let sizes = c.get_relation_cache_sizes();
+    let mut node_count = 0;
+    let mut identifier_count = 0;
+    for file in s.program().get_source_files() {
+        node_count += file.node_count.get();
+        identifier_count += file.identifier_count.get();
+        symbol_count += file.symbol_count.get();
+    }
+    let mut relation_cache_sizes = obj();
+    relation_cache_sizes.num("assignable", sizes.assignable as f64);
+    relation_cache_sizes.num("identity", sizes.identity as f64);
+    relation_cache_sizes.num("subtype", sizes.subtype as f64);
+    relation_cache_sizes.num("strictSubtype", sizes.strict_subtype as f64);
+    let mut o = obj();
+    o.num("nodeCount", node_count as f64);
+    o.num("identifierCount", identifier_count as f64);
+    o.num("symbolCount", symbol_count as f64);
+    o.num("typeCount", f64::from(type_count));
+    o.num("instantiationCount", f64::from(instantiation_count));
+    o.set("relationCacheSizes", relation_cache_sizes.build());
+    Ok(o.build())
+}
+
 // --- Display ---
 
 fn enclosing(s: &Setup, p: &Params) -> CheckerResult<Option<P<tsrs_ast::Node>>> {

@@ -8,14 +8,16 @@ use tsrs_compiler::{
     CompilerHost, Context, Program as CompilerProgram, ProgramOptions, new_compiler_host,
     new_program,
 };
-use tsrs_core::P;
-use tsrs_core::tspath::Path;
+use tsrs_core::collections::OrderedMap;
+use tsrs_core::tspath::{self, ComparePathsOptions, Path};
+use tsrs_core::{CompilerOptions, P, Tristate};
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
 use tsrs_vfs::{FS, vfstest};
 
+use tsrs_incremental::BuildInfo;
 use tsrs_incremental::emit::ProgramLike;
 use tsrs_incremental::program::Program;
-use tsrs_incremental::snapshot::FileEmitKind;
+use tsrs_incremental::snapshot::{FileEmitKind, FileInfo, Snapshot};
 
 struct ConfigHost {
     fs: Arc<dyn FS>,
@@ -390,6 +392,33 @@ fn deletion_test_program(files: &[(&'static str, &'static str)]) -> &'static Com
     compiler_program_with(files, new_compiler_host("/", fs, "/lib", None, None, None))
 }
 
+// Go newDeletionTestProgram: the program of the given roots under /project with the given options instead of a
+// tsconfig, the library also served under the default library name of those options.
+fn deletion_test_program_with_options(
+    files: &[(&'static str, &'static str)],
+    roots: &[&str],
+    options: P<CompilerOptions>,
+) -> &'static CompilerProgram {
+    let mut files: Vec<(String, &str)> =
+        files.iter().map(|&(name, text)| (name.to_string(), text)).collect();
+    let library = files.iter().find(|(name, _)| name == "/lib/lib.d.ts").unwrap().1;
+    let default_library = format!("/lib/{}", tsoptions::get_default_lib_file_name(&options));
+    files.retain(|(name, _)| *name != default_library);
+    files.push((default_library, library));
+    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
+    let host = new_compiler_host("/project", fs, "/lib", None, None, None);
+    let config = tsoptions::new_parsed_command_line(
+        options,
+        roots.iter().map(|name| tspath::get_normalized_absolute_path(name, "/project")).collect(),
+        Vec::new(),
+        ComparePathsOptions {
+            current_directory: "/project".to_string(),
+            use_case_sensitive_file_names: true,
+        },
+    );
+    new_program(ProgramOptions::new(P::new(config), host))
+}
+
 #[test]
 fn global_deletion_invalidates_live_default_library_diagnostics() {
     let before = deletion_test_files(DELETION_TEST_CONFIG, true);
@@ -429,5 +458,139 @@ fn global_deletion_preserves_skipped_default_library_diagnostics() {
         assert!(Arc::ptr_eq(&old_cache, &new_cache), "{config}");
         assert!(!current.snapshot.changed_files_set.has(&library), "{config}");
         assert_eq!(current.get().get_semantic_diagnostics(&ctx, None).len(), 0, "{config}");
+    }
+}
+
+// Go TestGlobalFileDeletionAfterNonGlobalFile: whichever of the two deleted files the deleted-file pass visits first,
+// removing the one that affected the global scope invalidates every file.
+#[test]
+fn global_file_deletion_after_non_global_file() {
+    for global_first in [false, true] {
+        let files = deletion_test_files(DELETION_TEST_CONFIG, false);
+        let old = incremental(deletion_test_program(&files), None);
+        let deleted = [Path::from("/empty.d.ts"), Path::from("/globals.d.ts")];
+        for path in &deleted {
+            old.snapshot.file_infos.store(path.clone(), FileInfo::default());
+        }
+        // Enumerate both possible orders without relying on SyncMap iteration order.
+        let ordered: Vec<Path> = old
+            .snapshot
+            .file_infos
+            .keys()
+            .into_iter()
+            .filter(|path| deleted.contains(path))
+            .collect();
+        let global = &ordered[usize::from(!global_first)];
+        let info = FileInfo { affects_global_scope: true, ..Default::default() };
+        old.snapshot.file_infos.store(global.clone(), info);
+        old.snapshot.build_info_emit_pending.set(false);
+
+        let current = incremental(deletion_test_program(&files), Some(old));
+        assert!(
+            current.snapshot.changed_files_set.has(&Path::from("/src/consumer.ts")),
+            "global first: {global_first}"
+        );
+        assert!(current.snapshot.build_info_emit_pending.get(), "global first: {global_first}");
+    }
+}
+
+// Go TestGlobalFileOrderChanged
+#[test]
+fn global_file_order_changed() {
+    let paths = |paths: &[&str]| paths.iter().map(|&path| Path::from(path)).collect::<Vec<_>>();
+    for (name, old_order, new_order, changed) in [
+        ("unchanged", &["/a", "/module", "/b"][..], &["/a", "/module", "/b"][..], false),
+        ("global reorder", &["/a", "/module", "/b"], &["/b", "/module", "/a"], true),
+        ("module reorder", &["/a", "/module", "/b"], &["/module", "/a", "/b"], false),
+        ("global added", &["/a", "/b"], &["/a", "/new", "/b"], false),
+        ("global removed", &["/a", "/removed", "/b"], &["/a", "/b"], false),
+        ("reorder with removal", &["/a", "/removed", "/b"], &["/b", "/a"], true),
+    ] {
+        let snapshot = |order: &[&str]| {
+            let mut snapshot = Snapshot::default();
+            snapshot.file_order = paths(order);
+            for path in &snapshot.file_order {
+                let info = FileInfo {
+                    affects_global_scope: path.as_str() != "/module",
+                    ..Default::default()
+                };
+                snapshot.file_infos.store(path.clone(), info);
+            }
+            snapshot
+        };
+        assert_eq!(
+            tsrs_incremental::global_file_order_changed(&snapshot(old_order), &snapshot(new_order)),
+            changed,
+            "{name}"
+        );
+    }
+}
+
+// Go TestBuildInfoCompilerOptionsCachedRoundTrip: the options of the build info a build keeps in memory for the next
+// one (as `-b --watch` does) read back like the ones decoded from its JSON, for list and `paths` options with values
+// and empty ones.
+#[test]
+fn build_info_compiler_options_cached_round_trip() {
+    let strings = |values: &[&str]| Some(values.iter().map(|&v| v.to_string()).collect::<Vec<_>>());
+    for empty in [false, true] {
+        let mut paths = OrderedMap::default();
+        paths.insert("second".to_string(), strings(&["./second", "./fallback"]));
+        paths.insert("first".to_string(), strings(&[]));
+        let mut options = CompilerOptions {
+            incremental: Tristate::True,
+            paths: Some(Arc::new(paths)),
+            paths_base_path: "/project".to_string(),
+            root_dirs: strings(&["/project/src", "/generated"]),
+            type_roots: strings(&["/project/types"]),
+            types: strings(&["custom"]),
+            custom_conditions: strings(&["custom"]),
+            module_suffixes: strings(&[".custom", ""]),
+            lib: strings(&["lib.es5.d.ts"]),
+            ..Default::default()
+        };
+        if empty {
+            options.paths = Some(Arc::new(OrderedMap::default()));
+            options.root_dirs = strings(&[]);
+            options.type_roots = strings(&[]);
+            options.types = strings(&[]);
+            options.custom_conditions = strings(&[]);
+            options.module_suffixes = strings(&[]);
+            options.lib = strings(&[]);
+        }
+        let options = P::new(options);
+        let program = incremental(
+            deletion_test_program_with_options(
+                &[("/lib/lib.d.ts", DELETION_TEST_LIB), ("/project/consumer.ts", "export {};")],
+                &["consumer.ts"],
+                options,
+            ),
+            None,
+        );
+        let info = tsrs_incremental::snapshot_to_build_info(
+            &program.snapshot,
+            program.program.unwrap(),
+            "/project/dist/state.tsbuildinfo",
+        )
+        .unwrap();
+        let restored = BuildInfo::unmarshal(&info.marshal()).unwrap();
+        let cached_options = info.get_compiler_options("/project/dist");
+        let disk_options = restored.get_compiler_options("/project/dist");
+        assert!(cached_options.equals(&disk_options), "empty: {empty}");
+        assert!(
+            !tsoptions::compiler_options_affect_emit(Some(&*options), Some(&cached_options)),
+            "empty: {empty}"
+        );
+        assert!(
+            !tsoptions::compiler_options_affect_semantic_diagnostics(
+                Some(&*options),
+                Some(&cached_options)
+            ),
+            "empty: {empty}"
+        );
+        assert_eq!(
+            cached_options.paths.as_ref().unwrap().keys().collect::<Vec<_>>(),
+            options.paths.as_ref().unwrap().keys().collect::<Vec<_>>(),
+            "empty: {empty}"
+        );
     }
 }

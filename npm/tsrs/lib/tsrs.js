@@ -30,7 +30,7 @@ if (process.platform !== "win32" && typeof process.execve === "function") {
     }
 }
 
-const child = spawn(exe, args, { stdio: "inherit" });
+const child = spawn(exe, args, { stdio: "inherit", windowsHide: true });
 
 const forwarded = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK"];
 const handlers = new Map();

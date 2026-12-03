@@ -13,7 +13,8 @@ pub struct InferenceKey {
 
 impl std::hash::Hash for InferenceKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Preserve every key field in two words, avoiding a separate hash mix for each small field.
+        // Preserve every key field in two words, avoiding a separate hash mix for each small field (Go's `invokeOnce`
+        // packs the same fields into a `CacheHashKey`).
         let types = u64::from(self.source.0) | (u64::from(self.target.0) << 32);
         let inference = u64::from(self.priority.memo_bits())
             | (u64::from(self.contravariant) << 32)

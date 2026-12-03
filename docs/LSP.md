@@ -297,7 +297,7 @@ retains the translated runner's historical results and verify-family breakdown.
 
 - A pending API session with no connected client is stopped by an explicit LSP `shutdown`, but EOF or context
   cancellation alone leaves its listener pending and its private Unix socket directory behind. This matches
-  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`0b0aeb31e416`).
+  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`042e0fb95749`).
 - Automatic type acquisition, performance/project telemetry, profiling requests and localized messages are not
   ported. Request-failure telemetry, including flaky diagnostics, is sent when enabled.
 - Eight `@tsc` fixture groups use Go's `tsctests.GetFileMapWithBuild` before the Rust LSP session starts;
@@ -328,7 +328,6 @@ Checked in the code on 2026-10-10; collected from the porting waves' notes.
 - Cross-project orchestration (`handle_cross_project`, references / rename across projects) searches projects
   sequentially; Go fans out to goroutines. Results are merged in the same order, so responses are identical; only
   latency differs on multi-project workspaces.
-- An edit that keeps a file's imports reuses the program even when the file has synthetic imports; Go rebuilds it.
 - The `this` parameter that a JSDoc `@this` tag adds has a name without a source position (Go position -1). Go's name
   table stores -1 for it, which reads as "appears more than once"; tsrs stores the same. Go to definition and source
   definition on `this` point at the tag name (`definition.rs`, `get_file_and_start_pos_from_declaration`) where Go

@@ -24,7 +24,9 @@ impl Checker {
         {
             let mut visited = n.visited.borrow_mut();
             let len = visited.len();
-            // Keep the pooled scratch-map policy: avoid clearing a formerly large table on every use.
+            // Go's `visited` is a `clearableMap`, which clears in constant time by starting a new generation. This
+            // map clears an empty table in constant time and otherwise rewrites a control byte per bucket, so a table
+            // one deep inference grew is reallocated at its last use's size instead of cleared (notes/cpu-checker.md).
             if visited.capacity() > 64 && visited.capacity() > 4 * len {
                 *visited = FxHashMap::with_capacity_and_hasher(len, rustc_hash::FxBuildHasher);
             } else {

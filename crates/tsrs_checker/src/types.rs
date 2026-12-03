@@ -759,8 +759,8 @@ const _: () = assert!(std::mem::size_of::<TypeNodeLinks>() == 8);
 
 #[derive(Default)]
 pub struct ComputedNameNodeLinks {
-    pub(crate) has_name: Cell<Option<bool>>, // If the node has a computable name (Go *bool: nil = not computed)
-    pub(crate) name: Cell<&'static str>,     // Resolved name associated with the type of the node
+    pub(crate) has_name: Cell<Tristate>, // If the node has a computable name
+    pub(crate) name: Cell<&'static str>, // Resolved name associated with the type of the node
 }
 
 // Links for enum members
@@ -2270,17 +2270,7 @@ impl Checker {
         let Some(lazy) = get_lazy_state(t) else {
             return Some(t.as_structured_type().properties()[index]);
         };
-        // Go allocates `t.properties` with a nil slot per member; the slots are kept in the lazy state here, and
-        // `get_properties` stores the filled list in `t.properties`.
-        let slots = lazy.slots.get().unwrap_or_else(|| {
-            let slots = alloc_vec(
-                std::iter::repeat_with(OvCell::default)
-                    .take(lazy.layout.member_infos.get().len())
-                    .collect(),
-            );
-            lazy.slots.set(Some(slots));
-            slots
-        });
+        let slots = lazy.get_slots();
         let mut member = slots[index].get();
         if member.is_none() {
             let member_info = lazy.layout.member_infos.get()[index];
@@ -2434,6 +2424,22 @@ pub struct LazyState {
     // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     pub(crate) slots: OvOptionThinSliceCell<OvCell<Option<P<Symbol>>>>,
+}
+
+impl LazyState {
+    /// Go allocates `t.properties` with a nil slot per member on first use; the slots are kept in the lazy state
+    /// here, and `Checker::get_properties` stores the filled list in `t.properties`.
+    pub(crate) fn get_slots(&self) -> &'static [OvCell<Option<P<Symbol>>>] {
+        self.slots.get().unwrap_or_else(|| {
+            let slots = alloc_vec(
+                std::iter::repeat_with(OvCell::default)
+                    .take(self.layout.member_infos.get().len())
+                    .collect(),
+            );
+            self.slots.set(Some(slots));
+            slots
+        })
+    }
 }
 
 /// Go `MemberLayout`.

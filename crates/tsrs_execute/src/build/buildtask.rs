@@ -811,7 +811,6 @@ impl BuildTask {
             // Other CLI builds free it once the task is built (`free_built_program`); the diagnostics stay.
             let frees = watch || orchestrator.frees_built_programs();
             program_options.checker_regions = frees;
-            program_options.reuse_synthetic_imports = watch;
             program_options.checker_diagnostic_regions =
                 watch && orchestrator.opts.testing.is_none();
             regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));

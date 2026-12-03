@@ -1353,6 +1353,53 @@ fn test_parse_json_source_file_config_file_content_reports_invalid_extended_conf
     }
 }
 
+#[test]
+fn test_parse_json_source_file_config_file_content_reports_circular_extends_chain() {
+    let files: &[(&str, &str)] = &[
+        ("/project/tsconfig.json", r#"{ "extends": "./a.json" }"#),
+        ("/project/a.json", r#"{ "extends": "./b.json" }"#),
+        ("/project/b.json", r#"{ "extends": "./a.json" }"#),
+        ("/project/main.ts", "export const x = 1;"),
+    ];
+    let host =
+        new_vfs_parse_config_host(files, "/project", true /*useCaseSensitiveFileNames*/);
+    let config_file_name = "/project/tsconfig.json";
+    let config_file = new_tsconfig_source_file_from_file_path(
+        config_file_name,
+        tspath::to_path(
+            config_file_name,
+            host.get_current_directory(),
+            host.fs().use_case_sensitive_file_names(),
+        ),
+        files[0].1,
+    );
+
+    let parsed = parse_json_source_file_config_file_content(
+        config_file,
+        host,
+        "/project",
+        None,
+        None,
+        config_file_name,
+        &[],
+        None,
+    );
+
+    let circularity: Vec<Vec<String>> = parsed
+        .errors
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code()
+                == diagnostics::CIRCULARITY_DETECTED_WHILE_RESOLVING_CONFIGURATION_COLON_0.code()
+        })
+        .map(|diagnostic| diagnostic.message_args().to_vec())
+        .collect();
+    assert_eq!(
+        circularity,
+        vec![vec!["/project/a.json -> /project/b.json -> /project/a.json".to_string()]]
+    );
+}
+
 // Extending an empty config file used to panic on nil Statements (#4265).
 #[test]
 fn test_parse_json_source_file_config_file_content_with_empty_extended_config() {

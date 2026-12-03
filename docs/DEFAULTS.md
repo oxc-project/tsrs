@@ -1,8 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`0b0aeb31e416`](https://github.com/microsoft/TypeScript/tree/0b0aeb31e416c280bcbef7d7734aa21e7d999cdd/tsc)
-(`typescript@7.1.0-dev.20261030.1`). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`042e0fb95749`](https://github.com/microsoft/TypeScript/tree/042e0fb9574980bd67964165df295e629f834fe3/tsc)
+(`typescript@7.1.0-dev.20261103.1`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -66,6 +66,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | Realpath on Linux | `O_PATH` and `/proc/self/fd`, falling back to walking symlinks | Rust's `std::fs::canonicalize` |
 | Memory management | Go garbage collection; honors Go runtime environment settings | Arenas and mimalloc. On Linux, huge pages are enabled for eligible arena allocations, not mimalloc's heap by default. Go runtime variables have no effect |
 | Arguments that aren't UTF-8 (Unix) | Kept as bytes for file lookups; diagnostics print each run of invalid bytes as U+FFFD | Each run of invalid bytes becomes U+FFFD before parsing, so diagnostics match but lookups use the replaced name: a file whose name isn't UTF-8 (possible on Linux) is not found |
+| Source files that aren't valid UTF-8 | Read as bytes: each invalid byte is one invalid character, and emit copies it | Each invalid sequence becomes one U+FFFD when the file is read. Emitted JavaScript has U+FFFD where tsgo copies the bytes; a column after a multi-byte invalid sequence on the same line is one smaller for each byte after the first; and in a regular expression with the `u` or `v` flag, an invalid byte at the end of a character class range is a real U+FFFD to tsrs: `/[a-<0x80>]/u` (one raw byte) gets TS1516 and exit status 2 from tsgo but no error from tsrs, and `/[<0x80>-a]/u` gets TS1517 instead of TS1516 ([nightly port notes](../notes/typescript-7.1-nightly-ports.md), entry 54) |
 | tsrs-only flags with `-b` | — | The tsrs-only flags (`--checkerAssignment`, `--checkerCostCache`, `--maxMemory`, `--lazyMembers`, `--noLazyMembers`) are rejected with TS5072 |
 
 The preset is supported by ordinary compilation, watch and build mode. `--fast` works in response files and is
@@ -212,7 +213,7 @@ library files matched. Probes with source-built binaries on macOS covered help, 
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
 behavior, runtime scheduling and the remaining server/API details were checked in source. The current
-source pin is `0b0aeb31e416` (`7.1.0-dev.20261030.1`); its broader conformance evidence is in the
+source pin is `042e0fb95749` (`7.1.0-dev.20261103.1`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
 [beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

@@ -208,3 +208,73 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
         "*"
     );
 }
+
+#[test]
+fn test_lookup_keyword_matches_keyword_map() {
+    use tsrs_scanner::{TEXT_TO_KEYWORD, get_identifier_token, lookup_keyword};
+    let is_keyword = |text: &str| TEXT_TO_KEYWORD.iter().any(|&(keyword, _)| keyword == text);
+    for &(text, kind) in TEXT_TO_KEYWORD {
+        assert_eq!(lookup_keyword(text), kind, "{text}");
+        assert_eq!(get_identifier_token(text), kind, "{text}");
+        // Beyond Go's list: the keyword with a non-ASCII last byte or first character.
+        for other in [
+            format!("{text}s"),
+            text[..text.len() - 1].to_string(),
+            text[..1].to_uppercase() + &text[1..],
+            format!("x{}", &text[1..]),
+            format!("_{text}"),
+            format!("{text}é"),
+            format!("é{}", &text[1..]),
+        ] {
+            if !is_keyword(&other) {
+                assert_eq!(lookup_keyword(&other), Kind::Unknown, "{other}");
+                assert_eq!(get_identifier_token(&other), Kind::Identifier, "{other}");
+            }
+        }
+    }
+    for text in ["", "a", "\x00\x00", "élse"] {
+        assert_eq!(lookup_keyword(text), Kind::Unknown, "{text}");
+        assert_eq!(get_identifier_token(text), Kind::Identifier, "{text}");
+    }
+}
+
+// https://github.com/microsoft/TypeScript/issues/65076
+// A literal U+FFFD in a regex character-class range must not be mistaken for
+// utf8.RuneError (which is the same code point, but only signals invalid UTF-8
+// when DecodeRune returns size 1).
+#[test]
+fn test_reg_exp_literal_replacement_character_in_class_range() {
+    let fffd = "\u{FFFD}"; // U+FFFD, encoded as the 3-byte UTF-8 sequence
+    assert_eq!(fffd.len(), 3);
+
+    let tests = [
+        ("range ending in literal U+FFFD", format!(r"export const r = /[￹-{fffd}]/;")),
+        ("range ending in literal U+FFFD with u flag", format!(r"export const r = /[￹-{fffd}]/u;")),
+        ("escaped U+FFFD range end", r"export const r = /[￹-�]/;".to_string()),
+        ("lone literal U+FFFD", format!("export const r = /{fffd}/;")),
+        ("range starting with literal U+FFFD", format!(r"export const r = /[{fffd}-￿]/;")),
+    ];
+
+    for (name, text) in tests {
+        let mut s = Scanner::new();
+        s.set_on_error(true);
+        s.set_text(alloc_str(&text));
+        let mut codes = Vec::new();
+        loop {
+            let mut tok = s.scan();
+            if tok == Kind::SlashToken || tok == Kind::SlashEqualsToken {
+                tok = s.re_scan_slash_token(true);
+            }
+            codes.extend(s.take_errors().iter().map(|e| e.message.code()));
+            if tok == Kind::EndOfFile {
+                break;
+            }
+        }
+        for &code in &codes {
+            assert!(
+                code != 1516 && code != 1517,
+                "{name}: unexpected regex character-class diagnostic {code} for {text:?} (got {codes:?})"
+            );
+        }
+    }
+}

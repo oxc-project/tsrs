@@ -215,7 +215,7 @@ the win is ~4.3M fewer allocations of a 40-byte object per private-monorepo run 
 
 ### L6: union/intersection property caches without the eager copy (upstream since microsoft/TypeScript#64789)
 
-Upstream adopted this as `3ed3a7d93320764f6bfe11d6e689d14cb73c8493`, after the commit tsrs pins. tsrs now runs
+Upstream adopted this as `3ed3a7d93320764f6bfe11d6e689d14cb73c8493` (part of the 7.1.0-dev.20261103.1 pin). tsrs runs
 it in every mode, not just with lazy members, and `TSRS_LAZY_PROP_CACHE` and its two counters are gone
 (notes/typescript-post-beta-speedups.md).
 

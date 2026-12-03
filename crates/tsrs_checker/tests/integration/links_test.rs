@@ -123,6 +123,65 @@ fn symbol_link_store_separates_reserved_and_ordinary_ids() {
     }
 }
 
+// The merged-symbol table is Go's `symbolLinkStore[*ast.Symbol]`: a lookup gives a symbol without an id a reserved
+// id, as Go's `TryGet` does (the id is observable through unique-symbol names), recorded merges come back for their
+// own symbols only, and a symbol numbered elsewhere with an ordinary id cannot alias a reserved one.
+#[test]
+fn merged_symbol_store_numbers_symbols_on_lookup() {
+    let ordinary = Symbol::new(SymbolFlags::None, "ordinary");
+    let ordinary_id = ast::get_symbol_id(ordinary).0;
+    assert!(ordinary_id < ast::BLOCK_ID_OFFSET);
+    let ordinary_target = Symbol::new(SymbolFlags::None, "ordinary_target");
+
+    let mut store = SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default();
+    store.get(ordinary).set(Some(ordinary_target));
+    let symbols: Vec<_> =
+        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "s")).take(600).collect();
+    let targets: Vec<_> =
+        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "t")).take(600).collect();
+    for (index, &symbol) in symbols.iter().enumerate() {
+        assert!(ast::get_assigned_symbol_id(symbol).is_none());
+        assert_eq!(
+            store.try_get(symbol).and_then(Cell::get),
+            None,
+            "symbol {index} already merged"
+        );
+        let id = ast::get_assigned_symbol_id(symbol).expect("lookup assigns an id").0;
+        assert!(id >= ast::BLOCK_ID_OFFSET, "symbol {index} got ordinary id {id}");
+        if index % 2 == 0 {
+            store.get(symbol).set(Some(targets[index]));
+        }
+    }
+    for (index, &symbol) in symbols.iter().enumerate() {
+        let expected = (index % 2 == 0).then(|| targets[index]);
+        assert_eq!(store.try_get(symbol).and_then(Cell::get), expected, "symbol {index}");
+        assert!(std::ptr::eq(store.get(symbol), store.get(symbol)));
+    }
+    assert_eq!(ast::get_symbol_id(ordinary).0, ordinary_id);
+    assert_eq!(store.try_get(ordinary).and_then(Cell::get), Some(ordinary_target));
+}
+
+#[test]
+fn merged_symbol_fork_reads_the_seed_and_keeps_its_own_merges() {
+    if !tsrs_core::sharedgraph::COMPILED_IN {
+        return;
+    }
+    let [merged, later, seed_target, fork_target] =
+        ["merged", "later", "seed_target", "fork_target"]
+            .map(|n| Symbol::new(SymbolFlags::None, n));
+    let seed = Box::leak(Box::new(SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default()));
+    seed.get(merged).set(Some(seed_target));
+    // Numbers `later` through the seed, next to `merged`: the fork's write may copy the seed's group of both.
+    assert_eq!(seed.try_get(later).and_then(Cell::get), None);
+    let seed: &'static SymbolLinkStore<Cell<Option<P<Symbol>>>> = seed;
+    let mut fork = seed.fork();
+    assert_eq!(fork.try_get(merged).and_then(Cell::get), Some(seed_target));
+    fork.get(later).set(Some(fork_target));
+    assert_eq!(fork.try_get(merged).and_then(Cell::get), Some(seed_target));
+    assert_eq!(fork.try_get(later).and_then(Cell::get), Some(fork_target));
+    assert_eq!(seed.try_get(later).and_then(Cell::get), None);
+}
+
 // A narrow group stores slot offsets from its first slot in 16 bits. A group that gets a link again after more
 // than 2^16 other links must get its dense form and keep every earlier id's slot.
 #[test]

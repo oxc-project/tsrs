@@ -1300,24 +1300,25 @@ impl Checker {
             return self.error_type;
         }
         let index = self.find_active_mapper(m);
-        // A mapper that was not active gets a cleared cache, and nothing is stored in it for this call (the result is
-        // stored only when the mapper was already active), so its lookup can only miss: no key is built for it.
-        let key = if let Some(index) = index {
-            let key = active_mapper_cache_key(t, alias);
-            if let Some(cached_type) = self.active_type_mappers_caches[index].get(&key) {
-                crate::sitecount::hit("active mapper cache (instantiateTypeWithAlias)", "hit");
-                return cached_type;
+        let mut key = CacheHashKey::default();
+        match index {
+            None => {
+                // A newly pushed mapper has an empty cache, and the result is not cached below.
+                self.push_active_mapper(m);
+                debug_assert!(
+                    self.active_type_mappers_caches
+                        .last()
+                        .is_some_and(super::packedmap::PackedMap::is_empty)
+                );
             }
-            Some(key)
-        } else {
-            self.push_active_mapper(m);
-            debug_assert!(
-                self.active_type_mappers_caches
-                    .last()
-                    .is_some_and(super::packedmap::PackedMap::is_empty)
-            );
-            None
-        };
+            Some(index) => {
+                key = get_active_mapper_cache_key(t, alias);
+                if let Some(cached_type) = self.active_type_mappers_caches[index].get(&key) {
+                    crate::sitecount::hit("active mapper cache (instantiateTypeWithAlias)", "hit");
+                    return cached_type;
+                }
+            }
+        }
         crate::sitecount::hit(
             "active mapper cache (instantiateTypeWithAlias)",
             if index.is_none() { "miss (new mapper)" } else { "miss (active mapper)" },
@@ -1327,10 +1328,10 @@ impl Checker {
         crate::sitecount::hit("instantiation", type_kind_label(t.flags(), t.object_flags()));
         self.instantiation_stack.push(t);
         let result = self.instantiate_type_worker(t, m, alias);
-        match key {
+        match index {
             None => self.pop_active_mapper(),
-            Some(key) => {
-                self.active_type_mappers_caches[index.unwrap()].insert(key, result);
+            Some(index) => {
+                self.active_type_mappers_caches[index].insert(key, result);
             }
         }
         self.instantiation_stack.pop();
@@ -1338,28 +1339,20 @@ impl Checker {
     }
 }
 
-/// The high word of an active mapper cache key without an alias (any constant; see `active_mapper_cache_key`).
-const ACTIVE_MAPPER_TYPE_KEY: u64 = 0x7f4a_7c15_9e37_79b9;
-
-/// The key of `t` (instantiated with `alias`) in an active mapper's cache (Go `instantiateTypeWithAlias`).
-///
-/// Go hashes `write_type` + `write_alias` with xxh3-128 and only compares keys for equality, and these caches are
-/// private to this function. Without an alias the key is the type id itself, spread by an odd multiplier (a
-/// bijection, so two ids never share a key) under a fixed high word; an xxh3 key of an aliased instantiation
-/// matches one of these with the same 2^-128 odds as two xxh3 keys match each other.
+// Without an alias the key is just the type ID, which avoids hashing. Hashed keys have
+// a nonzero high half with overwhelming probability, so the two kinds do not collide.
+// checker.go:22808
 #[inline]
-fn active_mapper_cache_key(t: P<Type>, alias: Option<P<TypeAlias>>) -> CacheHashKey {
+fn get_active_mapper_cache_key(t: P<Type>, alias: Option<P<TypeAlias>>) -> CacheHashKey {
     if alias.is_none() {
-        CacheHashKey {
-            hi: ACTIVE_MAPPER_TYPE_KEY,
-            lo: u64::from(t.id.0).wrapping_mul(0x9e37_79b9_7f4a_7c15),
-        }
-    } else {
-        let mut b = KeyBuilder::default();
-        b.write_type(t);
-        b.write_alias(alias);
-        b.hash()
+        // Go's `clearableMap.slot` spreads the id; `PackedMap` hashes the low word as it is, so the id is spread here,
+        // by an odd multiplier (a bijection: two ids still never share a key).
+        return CacheHashKey { hi: 0, lo: u64::from(t.id.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
     }
+    let mut b = KeyBuilder::default();
+    b.write_type(t);
+    b.write_alias(alias);
+    b.hash()
 }
 
 impl Checker {
@@ -1437,7 +1430,7 @@ impl Checker {
     // checker.go:22571
     fn push_active_mapper(&mut self, mapper: P<TypeMapper>) {
         self.active_mappers.push(mapper);
-        // Go reuses a cleared map left in the slice capacity by popActiveMapper (here: a pool of cleared maps).
+        // The cap may contain an empty cache from popActiveMapper; reuse it (here: a pool of cleared caches).
         let cache = self.free_type_mapper_caches.pop().unwrap_or_default();
         self.active_type_mappers_caches.push(cache);
     }
@@ -1445,10 +1438,12 @@ impl Checker {
     // checker.go:22586
     fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
-        // Go clears the map and leaves it in the list for later reuse.
+        // Clear the cache, but leave it in the list for later reuse (here: the pool).
         let mut cache = self.active_type_mappers_caches.pop().unwrap();
+        // Go's caches are `clearableMap`s, which clear in constant time by starting a new generation. A `PackedMap`
+        // clears an empty table in constant time and otherwise rewrites a control byte per bucket, so a table one large
+        // instantiation grew is dropped instead of cleared (notes/cpu-checker.md).
         if cache.capacity() > 64 && cache.capacity() > 4 * cache.len() {
-            // A table one large instantiation grew is not worth clearing (clearing touches every bucket).
             cache = PackedMap::default();
         } else {
             cache.clear();

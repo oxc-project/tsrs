@@ -572,5 +572,9 @@ fn test_affects_build_info() {
             // semantic diagnostics affect the build info, so ensure they're included
             assert!(option.affects_build_info);
         }
+        // Emit options must affect build info (generate-options.ts validateOptions)
+        if option.affects_emit || option.affects_declaration_path {
+            assert!(option.affects_build_info, "{}", option.name);
+        }
     }
 }

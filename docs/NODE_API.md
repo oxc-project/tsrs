@@ -7,7 +7,7 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`0b0aeb31e416` (`typescript@7.1.0-dev.20261030.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`042e0fb95749` (`typescript@7.1.0-dev.20261103.1`; published 7.1.0-beta.tsrsN releases follow the beta's
 `3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
@@ -85,7 +85,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`042e0fb9574980bd67964165df295e629f834fe3`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -187,7 +187,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`0b0aeb31e416`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`042e0fb95749`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and

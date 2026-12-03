@@ -1116,15 +1116,12 @@ impl Checker {
                 let type_argument = type_argument_types[i];
                 let error_node = if report_errors { Some(*element) } else { None };
                 let mut diags: Vec<P<Diagnostic>> = Vec::new();
-                let instantiated_constraint = self.instantiate_type(constraint, mapper);
-                let target = self.get_type_with_this_argument(
-                    instantiated_constraint,
-                    Some(type_argument),
-                    false,
-                );
+                let instantiated = self.instantiate_type(constraint, mapper);
+                let instantiated_constraint =
+                    self.get_type_with_this_argument(instantiated, Some(type_argument), false);
                 if !self.check_type_assignable_to_ex(
                     type_argument,
-                    target,
+                    instantiated_constraint,
                     error_node,
                     Some(type_argument_head_message),
                     &mut diags,
@@ -1132,10 +1129,13 @@ impl Checker {
                     if !diags.is_empty() {
                         let mut diagnostic = diags[0];
                         if head_message.is_some() {
+                            let type_argument_string = self.type_to_string(type_argument, None);
+                            let constraint_string =
+                                self.type_to_string(instantiated_constraint, None);
                             diagnostic = ast::new_diagnostic_chain(
                                 diagnostic,
                                 &diagnostics::TYPE_0_DOES_NOT_SATISFY_THE_CONSTRAINT_1,
-                                &[],
+                                &[&type_argument_string, &constraint_string],
                             );
                         }
                         self.add_diagnostic(diagnostic);

@@ -30,6 +30,9 @@ fn parse_tristate(value: &CompilerOptionsValue) -> Tristate {
 }
 
 fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
+    if let CompilerOptionsValue::StringArray(arr) = value {
+        return Some(arr.clone());
+    }
     if let CompilerOptionsValue::Array(arr) = value {
         let mut result = Vec::with_capacity(arr.len());
         result.extend(arr.iter().filter_map(|v| {
@@ -43,6 +46,8 @@ fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
 fn parse_string_map(
     value: &CompilerOptionsValue,
 ) -> Option<OrderedMap<String, Option<Vec<String>>>> {
+    // Go's typed `*OrderedMap[string, []string]` case: a typed `paths` value (`ToOptionsValue`) is an `Object` of
+    // `StringArray`s here, which `parse_string_array` returns as they are.
     if let CompilerOptionsValue::Object(m) = value {
         let mut result = OrderedMap::with_capacity_and_hasher(m.len(), rustc_hash::FxBuildHasher);
         result.extend(m.iter().map(|(k, v)| (k.clone(), parse_string_array(v))));

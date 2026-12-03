@@ -1,12 +1,18 @@
-# TypeScript speed-ups merged after the pinned commit
+# TypeScript speed-ups ported ahead of the pin move
 
-tsrs pins microsoft/TypeScript at `0b0aeb31e416c280bcbef7d7734aa21e7d999cdd` (7.1.0-dev.20261030.1). These entries
-take four upstream checker speed-ups merged after that commit ahead of the next pin move, because none of them changes
+These entries took four upstream checker speed-ups merged after `0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`
+(7.1.0-dev.20261030.1), the pinned commit at the time, ahead of the next pin move, because none of them changes
 diagnostics or the `--extendedDiagnostics` Types, Instantiations and Symbols counts on any benchmark catalog project.
 Each has one corresponding tsrs commit with an `Upstream-Commit` trailer, in upstream order, so the pin move can skip
-it. The pin itself, `ts-ref` and the Cargo metadata do not change. Entry 1's numbers, the regression fixture's
-expected output and the conformance counts are from this pin; the other catalog numbers were measured on the earlier
-`v7.1-beta` pin (`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`).
+it. They did not change the pin, `ts-ref` or the Cargo metadata. Entry 1's numbers and the conformance counts are from
+that pin; the other catalog numbers were measured on the earlier `v7.1-beta` pin
+(`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`).
+
+The pin has since moved to `042e0fb9574980bd67964165df295e629f834fe3` (7.1.0-dev.20261103.1), which includes entries 1
+and 2; the catch-up records them as evidence-only entries 39 and 53 of
+[typescript-7.1-nightly-ports.md](typescript-7.1-nightly-ports.md). The published 7.1.0-dev.20261103.1 compiler prints
+the regression fixture's `expected.txt` unchanged, and it finishes the full 40-level file (0.3 s) with the three
+errors the `shared_interface_base_types` test expects. Entries 3 and 4 are still ahead of the pin.
 
 Upstream `5a757e98d3c7ca56ab2f520daf237d4892da0271` (microsoft/TypeScript#65664, cache the constraint of generic
 indexed access types) was tried on the `v7.1-beta` pin and left for the pin move. Diagnostics stayed byte-identical, but repeated constraint
@@ -53,7 +59,7 @@ check in `resolveBaseTypesOfInterface` walks all of them for every interface. Th
 same set (`collections::Set`, which allocates on the first insert, so single inheritance allocates nothing).
 
 Upstream's test, `sharedInterfaceBaseTypes.ts`, has 40 levels through interfaces and through intersections, then
-three real cycles. The pinned Go compiler does not finish it, so `testdata/regressions/shared-interface-base-types`
+three real cycles. The October 30 Go compiler does not finish it, so `testdata/regressions/shared-interface-base-types`
 is the same file with both chains cut to 22 levels, and its `expected.txt` is the pinned compiler's output for that
 file. The 22-level file does not catch the slowdown (the old code checks it in about a second), so the full 40-level
 file is `testdata/slow-checks/shared-interface-base-types`, checked by the `tsrs_cli` integration test

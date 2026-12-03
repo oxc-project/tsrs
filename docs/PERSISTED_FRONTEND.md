@@ -34,7 +34,8 @@ in a mapped image would need relocating, which means writing every page and losi
 - **Node and symbol ids** are lazy. A 32-bit field in the node header and in `Symbol` (`ast.rs`, `symbol.rs`) is
   filled from global atomic counters `NEXT_NODE_ID` / `NEXT_SYMBOL_ID` on the first `get_node_id` /
   `get_symbol_id` (`tsrs_ast/src/utilities_1.rs`, Go `ast/utilities.go:17-45`), with 0 meaning unassigned. There are
-  no merge ids: Go's `mergedSymbols` is keyed by pointer.
+  no merge ids, but Go's `mergedSymbols` is a `symbolLinkStore` (`SymbolLinkStore` in `links.rs`): looking a symbol
+  up there gives it an id from the checker's reserved blocks when it has none.
 - **The binder assigns some ids itself.**
   - Private names: `get_symbol_name_for_private_identifier` builds the member key `"\x7f#<classSymbolId>@#name"`.
     The id is baked into a symbol name and a symbol-table key, and the checker recomputes the same string from

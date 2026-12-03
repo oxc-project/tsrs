@@ -1,13 +1,12 @@
 // `Program.Emit` and its types (compiler/program.go:1845-2016). Kept out of program.rs so the emit code and the
 // LSP work on program.rs merge cheaply (docs/EMIT.md section 11).
 //
-// Threading (docs/EMIT.md section 10): Go queues one task per file on a work group; each task takes the file's
-// checker (`newEmitHost`) for the whole emit of that file. Here, with the compiler's own checker pool, the
-// transforms run per checker group on the checker threads (files in program order within a group), the way
-// `get_declaration_diagnostics` does, and each transformed file is printed and written on the worker pool (Go prints
-// while it holds the checker; printing does not use it). Each file's result goes into a slot indexed by its position
-// in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order. With an external
-// pool each file takes its checker from the pool, as in Go, and is printed after the checker is released.
+// Threading (docs/EMIT.md, "Threading"): with the compiler's own checker pool and more than one thread, Go transforms
+// the files of each checker in one task (files in reverse program order within a group) and queues each file's print
+// as a task of its own; here the groups run on the checker threads (`for_each_checker_group_do`) and the prints on the
+// worker pool. Single-threaded, and with an external pool, Go queues one task per file that transforms it with the
+// file's checker (`newEmitHost`) and then prints it; so does tsrs. Each file's result goes into a slot indexed by its
+// position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -278,7 +277,6 @@ impl Program {
                         write_file: options.write_file,
                         times: &times,
                         pending_js: None,
-                        declaration_diagnostics: Vec::new(),
                         pending_declaration: None,
                         emit_context,
                     };
@@ -322,20 +320,29 @@ impl Program {
             *results[index].lock().unwrap() = Some(result);
         };
 
+        // Both checker-pool paths visit the files last first (`count - 1 - index` is a position in `source_files`).
+        let last_first: Vec<P<SourceFile>> = source_files.iter().rev().copied().collect();
+        let count = source_files.len();
         match self.compiler_checker_pool() {
-            // Printing and writing do not need the checker (`emitter::print`), so they run on the worker pool while
-            // the checker threads go on transforming; per file the steps keep Go's order. At most
+            // Transform the files of each checker in one task. Transforming can create types and resolve symbols, so a
+            // checker shared by concurrent tasks would do that work in an order that depends on scheduling. Files are
+            // transformed in reverse program order, the order in which a single-threaded work group runs per-file
+            // tasks, so that a program with one checker produces the same output whether or not it is single-threaded.
+            // Printing does not use the checker, so it runs in tasks of its own. Single-threaded programs emit file by
+            // file instead, since queued prints would only run after every file is transformed.
+            // `for_each_checker_group_do` does Go's `groupFilesByChecker` (files keep their order within each group)
+            // and runs each group on its checker's thread; the prints run on the worker pool. At most
             // `EMIT_MAX_PENDING_PRINTS` transformed files wait to be printed: writing is the slower stage on large
             // projects, and every waiting file keeps its region.
             Some(pool) if !self.single_threaded() => {
                 let pending = PendingPrints::default();
                 crate::program::worker_pool().in_place_scope(|scope| {
-                    pool.for_each_checker_group_do(&source_files, false, |c, index, file| {
+                    pool.for_each_checker_group_do(&last_first, false, |c, index, file| {
                         let e = transform(c, file);
                         pending.acquire();
                         let (print, pending) = (&print, &pending);
                         scope.spawn(move |_| {
-                            print(e, index);
+                            print(e, count - 1 - index);
                             pending.release();
                         });
                     });
@@ -344,9 +351,8 @@ impl Program {
             // Go's single-threaded work group runs the queued files last first (`singleThreadedWorkGroup.pop`), which
             // decides what the emit resolver resolves first.
             Some(pool) => {
-                let last_first: Vec<P<SourceFile>> = source_files.iter().rev().copied().collect();
                 pool.for_each_checker_group_do(&last_first, true, |c, index, file| {
-                    print(transform(c, file), source_files.len() - 1 - index);
+                    print(transform(c, file), count - 1 - index);
                 });
             }
             None => {

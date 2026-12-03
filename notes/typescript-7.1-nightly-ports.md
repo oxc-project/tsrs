@@ -3446,3 +3446,22 @@ completions see the same order as Go's; and two `tsrs_lint` comments that still 
 with entry 92. The third, stale commit and line-ending text in `tools/gen-diagnostics/README.md`, is left for a README
 pass, with the method counts and override-file list in `crates/tsrs_api/src/checker/README.md` and the
 reference-encodings commit and "Go would panic" line in `crates/tsrs_api_codec/README.md`.
+
+### Batch 3 review fixes
+
+A second review, after the pull request opened, found two differences from Go in the batch's new Node API methods;
+both are fixed in commits after the pin commit. `getBigIntLiteralType` copied the digits into the checker's arena
+before looking the value up, so each repeated request kept another copy; the bigint cache is now searched with the
+borrowed digits and copies them only for a new value. A scan of the other ten new checker methods found one more
+request that left memory behind: `isImplementationOfOverload` built an emit context and resolver per request (Go does
+too, and collects them), and now calls `emitresolver::is_implementation_of_overload`, which reads only the checker.
+`repeated_requests_leave_the_api_checker_arena_as_it_was` repeats a request of each of the 11 methods except
+`getPropertySymbolOfDestructuringAssignment`: the checker's destructuring check builds a synthetic element access
+(`get_synthetic_element_access`, as Go's does) on every call, so each request keeps 88 bytes; that is the checker's
+flow code, which the language service reaches too, and is not changed here. Second,
+`getNumberLiteralType`'s "invalid number literal value" error, which Go returns from its handler after the params
+decoded, came back wrapped as an unmarshal error; dispatch now leaves it as written, and floats in it use
+`gocompat::format_float_g` (Go's shortest digits, an exact tie taking the even digit, where Rust's `{:e}` rounds up).
+The JSON writer had the same tie problem and now uses the ECMAScript formatter. The README pass the earlier review
+left is done: localization data and scripts, the checker lane's method counts and override files, and the codec's
+golden commit and decoder-error note.

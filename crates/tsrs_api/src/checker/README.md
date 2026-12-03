@@ -59,13 +59,13 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
 ## Coverage
 
 `crates/tsrs_api/tests/integration/checker/coverage_table.rs` has one row per `Method` constant in ported `proto.go`
-(177 through source 29, same order as core's `methods.rs`). 119 are owned by this lane (the 115 checker/symbol/type/signature methods plus the four
+(189 at the pin, same order as core's `methods.rs`). 130 are owned by this lane (the 126 checker/symbol/type/signature methods plus the four
 language-service backed ones: `getCompletionsAtPosition`, `getReferencedSymbolsForNode`,
 `getSignatureUsages`, `getImportAdderEdits`). `crates/tsrs_api/tests/integration/checker_test.rs` checks the table
 against core's inventory and `ts-ref/tsc/internal/api/proto.go` (when checked out) and that every
 `Implemented`/`Tested` row is dispatched.
 
-Status today: all 119 are `Tested` = dispatched and exercised by a real-program Rust test (real
+Status today: all 130 are `Tested` = dispatched and exercised by a real-program Rust test (real
 `tsrs_project` snapshot of a tsconfig project + the program's persistent API checker; fixtures cover
 generics, unions, aliases, overloads, `.d.ts` imports, labeled tuples, mapped / conditional /
 substitution / template-literal types, enums, JSDoc, unicode identifiers and UTF-16 positions after
@@ -76,6 +76,14 @@ Source 29 adds `getMergedSymbol`, `getSymbolOfNode`, `getSymbolOfDeclarationForC
 the node/declaration and parent methods may return `null`. A focused real-program Rust test covers merges,
 missing symbols, parent lookup, and late-bound symbols, and upstream sync/async API cases exercise the
 client path. These four methods are not in the pinned-base Go golden fixtures below.
+
+The 7.1.0-dev.20261106.1 pin adds `getNullableType`, `getStringLiteralType`, `getNumberLiteralType`,
+`getBigIntLiteralType`, `getFalseType`, `getTrueType`, `getJsxIntrinsicTagNamesAt`,
+`getPrivateIdentifierPropertyOfType`, `isImplementationOfOverload`, `getPropertySymbolOfDestructuringAssignment`
+and `getAmbientModules`. Repeating any of these requests but one leaves the API checker's arena as it was
+(`repeated_requests_leave_the_api_checker_arena_as_it_was`): Go collects what a request allocates, the arena
+would keep it. The exception is `getPropertySymbolOfDestructuringAssignment`: the checker's destructuring check,
+like Go's, builds a synthetic element access on every call, and the arena keeps those 88 bytes per request.
 
 What `Tested` does **not** mean yet (open gaps, for the integration lead):
 
@@ -107,7 +115,9 @@ What `Tested` does **not** mean yet (open gaps, for the integration lead):
   `Session`, with codec node handles, source-file descriptors and leases. It compares 84 full responses
   with `testdata/go_probe/go_shapes_2f9fd09a.jsonl`, recorded by `TestTsrsCheckerShapes` in the same
   probe, with the responses later upstream commits change taken from exact-source recordings
-  (`go_shapes_ed4807212c_docid.jsonl`, `go_shapes_6b2907c5_handles.jsonl`). All 84 match after
+  (`go_shapes_ed4807212c_docid.jsonl`, `go_shapes_6b2907c5_handles.jsonl`, then
+  `go_shapes_f0accfdf_layouts.jsonl` for member order and `go_shapes_ead7bcee_libs.jsonl` for the lib files'
+  content hashes). All 84 match after
   normalizing per-process counters: type, signature and symbol ids, source-file node ids (also inside node
   handles), project handles, and the symbol id embedded in `__@iterator@<id>` names. The rest of node
   handles, content hashes, flags and error texts are compared as is. It pins:

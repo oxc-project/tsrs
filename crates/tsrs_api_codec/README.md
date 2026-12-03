@@ -2,8 +2,8 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`a59fafb8e7b5b2efef0568149fea03caad02356a`; the checked-in codec goldens were recorded during the
-upgrade at `2f9fd09a104ef14268944a0aeb9cdc4d80abb6a6`. The codec produces the reference Go server's bytes for
+`a59fafb8e7b5b2efef0568149fea03caad02356a`; the checked-in codec goldens were last recorded at
+`1b86397ef5651ec53c36e3e60409f8d86c24e004`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
 client sends back (`printNode`, `formatNode`-style requests). It does not define a new format.
@@ -44,9 +44,9 @@ port of Go's `NodeVisitor.VisitEachChild` with the encoder's `VisitNodes`/`Visit
 
 ## Verification
 
-The checked-in goldens were recorded with `ts-ref` at source commit `2f9fd09a104ef14268944a0aeb9cdc4d80abb6a6`,
-the Go server built from that revision with Go 1.27.0, and the `npm/tsrs` JavaScript client compiled
-from source-24 SDK files. `tests/golden/manifest.json` records the source SHA, Go version, executable
+The checked-in goldens were recorded with `ts-ref` at source commit `1b86397ef5651ec53c36e3e60409f8d86c24e004`,
+the Go server built from that revision with Go 1.27.0, and the `npm/tsrs` JavaScript client built from the SDK
+copy at that commit. `tests/golden/manifest.json` records the source SHA, Go version, executable
 sha256 and client package. To refresh them, verify and build the current Cargo-pinned Go reference using
 [the reference workflow](../../CONTRIBUTING.md#reference-compiler), build the matching local SDK, then run
 from the repository root:
@@ -100,9 +100,10 @@ vp run gen:codec-probe
   "absent" values for the span map, supplemental/canonical file names, content mapper, virtual file name and
   diagnostic directive fields; those are what the reference encoder writes for an ordinary file. Encoding content-mapper info is not implemented.
 * Binder data (header offset 60) is always 0, as in the reference encoder.
-* The decoder rejects malformed input that the Go decoder would panic on or misread (out-of-range offsets,
+* The decoder rejects malformed input that the Go decoder panics on or misreads (out-of-range offsets,
   non-forward sibling links, unknown kinds/enum values, invalid UTF-8 other than WTF-8 surrogates, missing
-  required children, the reserved data type); the server turns either into an error response.
+  required children, the reserved data type); the server turns either into an error response. A bad string
+  index or offset pair is an error in Go too since upstream `adbf95d2b`, and tsrs uses Go's text for it.
 * The reference server cannot accept source text with unpaired surrogates (its JSON request decoding rejects
   it), so lone surrogates are covered only through string-literal escapes; `PositionMap` follows Go's
   `DecodeJSStringRune` for them.

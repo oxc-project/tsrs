@@ -2339,3 +2339,46 @@ no failure or crash with all baselines. The gate should show no pass-list change
 tsc/tsbuild/watch scenarios, unchanged Fourslash results and, with `--node-api`, the SDK copy recorded at `1b86397ef`
 and seven more passing `sync/ast` tests.
 Gate: `g65-1b86397ef`; results in the batch 3 gate table at the end of this file.
+
+### 66. `2d7625744f` — Compute CommonJSModuleIndicator in the parser
+
+Upstream `2d7625744f33c6e0a3c943004d563052f52a2cce` (#65073) moves the detection of CommonJS JavaScript files from the
+binder to the parser, so an unbound file already says whether it is a CommonJS module. The user-visible effect is in
+program reuse: an edit to a CommonJS file that keeps it CommonJS now reuses the program (the language service's
+single-file update and the `--watch` fast path) instead of rebuilding it, because the old program's bound file and
+the new unbound one now agree. The parser records the first `require(...)` call or `module.exports`/`exports`
+assignment or `Object.defineProperty(exports, …)` call it builds, notes only that the final tree needs a search when
+the construct is inside JSDoc (only reparsed clones are bound), saves and restores both across speculative parses,
+recomputes from the final tree after a top-level `await` reparse, rechecks a node the JSDoc reparser mutates, and keeps
+the indicator only for files without ES module syntax. The binder no longer writes the field: it tracks the first
+CommonJS construct its walk reaches (so the file symbol is still created there, keeping symbol order), asserts that
+it agrees with the parser, and uses its own `isExternalOrCommonJSModule` for the file's module checks during binding.
+No conformance baseline changes.
+
+tsrs follows Go one to one. `tsrs_parser`: the `Parser` fields and `ParserState` mark/rewind copies,
+`check_common_js_module_indicator` (called from `make_binary_expression`, the call-expression loop of
+`parse_call_expression_rest` and `finish_mutated_node`), `find_common_js_module_indicator`,
+`is_common_js_module_indicator`, and the `finish_source_file` and top-level-await reparse steps (parser_1.rs,
+parser_3.rs, reparser.rs). The tsrs-only parse paths need nothing more: every file gets a fresh parser,
+`rewind_keeping_nodes` (the await reparse) restores the fields like Go's `rewind`, and lazy declaration-file lists and
+lazy JSDoc never contain JavaScript nodes. `tsrs_binder`: `seen_common_js_module_indicator`, the new
+`set_common_js_module_indicator` with Go's assertion, the binder's `is_external_or_common_js_module`, and its three
+callers plus the end-of-walk assertion (binder.rs). The `if !jsdoc {…} else {…}` in the parser check is written with
+the branches swapped for Clippy's `if_not_else`; no other deviation from Go. Go's `TestCommonJSModuleIndicator` (21
+cases) is ported as a `tsrs_parser` integration test and `TestUpdateProgramCommonJSFile` as a `tsrs_compiler` one
+(`update_program_common_js_file`; before this change the new, unbound file never had an indicator, so its
+first edit could not be reused). The published pin is unchanged.
+
+Locally, both new integration tests pass, as do all `tsrs_parser`, `tsrs_compiler` `program_test` and `tsrs_project`
+integration tests (163). The 969 test variants whose inputs include a JavaScript file (`@allowJs`/`@checkJs` or a
+`.js`/`.cjs`/`.mjs`/`.jsx` unit), which cover the CommonJS, `module`, `moduleDetection` and top-level-await cases,
+pass with all baselines in both the Go history and fast mode with canonical history, with no crash (so neither binder
+assertion fires there). A scratch Go program built at this commit and the `ast_oracle` example print the same
+indicator (node kind and range) for all 1,452 JavaScript units of those fixtures under the default, Force and JSX
+module-detection options (999 of the 4,356 parses have one). The 275 Go Fourslash groups whose sources use
+`require`, `exports.` or `module.exports` give 232 passed, none failed (43 skipped by upstream), with the reference
+extracted at the batch pin (this commit changes no Fourslash test). Warnings-denied Clippy on `tsrs_parser`,
+`tsrs_binder` and `tsrs_compiler`, rustfmt and the source lint pass. The gate should show no pass-list change in
+either history and no change in the tsc/tsbuild/watch scenarios (Go's scenario baselines are unchanged; CommonJS
+edits in watch mode now take the reuse path in both).
+Gate: `g66-2d7625744`; results in the batch 3 gate table at the end of this file.

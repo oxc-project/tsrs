@@ -146,6 +146,9 @@ pub struct Parser {
     // reused for the rest (notes/perf-reparse-cloner.md).
     pub(crate) reparse_cloner: Option<ast::deepclone::ReparseCloner>,
 
+    common_js_module_indicator: Option<P<Node>>,
+    jsdoc_has_common_js_construct: bool,
+
     // tsrs-only: member lists of this declaration file are parsed lazily (`enable_lazy_dts`, tsrs_ast `lazylist`),
     // and the records of the lazy lists so far.
     lazy_dts: bool,
@@ -196,6 +199,8 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         current_parent: None,
         reparsed_clones: Vec::new(),
         reparse_cloner: None,
+        common_js_module_indicator: None,
+        jsdoc_has_common_js_construct: false,
         lazy_dts: false,
         lazy_lists: Vec::new(),
         node_stack: Vec::new(),
@@ -650,6 +655,8 @@ pub struct ParserState {
     lazy_lists_len: usize,
     statement_has_await_identifier: bool,
     has_parse_error: bool,
+    common_js_module_indicator: Option<P<Node>>,
+    jsdoc_has_common_js_construct: bool,
     // Rolling back a parse also discards the arena memory it allocated (notes/mem-recycle.md). Parser data that
     // `rewind` does not truncate and that can receive nodes from inside a speculation (`reparse_list`,
     // `jsdoc_diagnostics`, the scanner's number caches) calls `tsrs_core::arena_pin`, which cancels that.
@@ -669,6 +676,8 @@ impl Parser {
             lazy_lists_len: self.lazy_lists.len(),
             statement_has_await_identifier: self.statement_has_await_identifier,
             has_parse_error: self.has_parse_error,
+            common_js_module_indicator: self.common_js_module_indicator,
+            jsdoc_has_common_js_construct: self.jsdoc_has_common_js_construct,
         }
     }
 
@@ -690,6 +699,8 @@ impl Parser {
         self.lazy_lists.truncate(state.lazy_lists_len);
         self.statement_has_await_identifier = state.statement_has_await_identifier;
         self.has_parse_error = state.has_parse_error;
+        self.common_js_module_indicator = state.common_js_module_indicator;
+        self.jsdoc_has_common_js_construct = state.jsdoc_has_common_js_construct;
     }
 
     // Keep speculative scanner snapshots and rollback bookkeeping out of callers' common-path frames.
@@ -799,6 +810,10 @@ impl Parser {
             let reparse = self.reparse_top_level_await(result);
             let reparse = self.finish_node(reparse, pos);
             if node != reparse {
+                // Reparsing can change which CommonJS constructs exist, so recompute from the final tree.
+                if self.context_flags.intersects(NodeFlags::JavaScriptFile) {
+                    self.common_js_module_indicator = find_common_js_module_indicator(reparse);
+                }
                 result = reparse.as_source_file_p();
                 self.finish_source_file(result, is_declaration_file);
             }
@@ -835,8 +850,65 @@ impl Parser {
         self.reparsed_clones.sort_by(|a, b| ast::compare_node_positions(*a, *b));
         result.reparsed_clones.set(alloc_slice(&self.reparsed_clones));
         ast::set_external_module_indicator(&result, self.opts.external_module_indicator_options);
+        // CommonJS constructs only make a file a module when it has no ES module syntax.
+        if result
+            .external_module_indicator
+            .get()
+            .is_none_or(|indicator| indicator == result.as_node())
+        {
+            if self.common_js_module_indicator.is_none() && self.jsdoc_has_common_js_construct {
+                // Only reparsed JSDoc clones that survive into the tree are bound.
+                self.common_js_module_indicator = find_common_js_module_indicator(result.as_node());
+            }
+            result.common_js_module_indicator.set(self.common_js_module_indicator);
+        } else {
+            result.common_js_module_indicator.set(None);
+        }
     }
 
+    // checkCommonJSModuleIndicator records the first CommonJS construct in a JavaScript file
+    // (a require call, or an assignment or Object.defineProperty on exports or module.exports).
+    // The binder binds the same constructs as CommonJS exports. Nodes parsed within JSDoc are
+    // only bound if reparsed, so for those we just note that the final tree needs checking.
+    pub(crate) fn check_common_js_module_indicator(&mut self, node: P<Node>) -> P<Node> {
+        if self.common_js_module_indicator.is_none()
+            && node.flags().intersects(NodeFlags::JavaScriptFile)
+            && is_common_js_module_indicator(node)
+        {
+            if node.flags().intersects(NodeFlags::JSDoc) {
+                self.jsdoc_has_common_js_construct = true;
+            } else {
+                self.common_js_module_indicator = Some(node);
+            }
+        }
+        node
+    }
+}
+
+fn find_common_js_module_indicator(node: P<Node>) -> Option<P<Node>> {
+    fn visit(n: P<Node>, found: &mut Option<P<Node>>) -> bool {
+        if is_common_js_module_indicator(n) {
+            *found = Some(n);
+            return true;
+        }
+        n.for_each_child(&mut |c| visit(c, found))
+    }
+    let mut found = None;
+    visit(node, &mut found);
+    found
+}
+
+fn is_common_js_module_indicator(node: P<Node>) -> bool {
+    match ast::get_assignment_declaration_kind(node) {
+        ast::JSDeclarationKind::ModuleExports
+        | ast::JSDeclarationKind::ExportsProperty
+        | ast::JSDeclarationKind::ObjectDefinePropertyExports => return true,
+        _ => {}
+    }
+    ast::is_require_call(node, false /*requireStringLiteralLikeArgument*/)
+}
+
+impl Parser {
     fn create_jsdoc_cache(&self) -> FxHashMap<P<Node>, &'static [P<Node>]> {
         if self.jsdoc_infos.is_empty() {
             return FxHashMap::default();

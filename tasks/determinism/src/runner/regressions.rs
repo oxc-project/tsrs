@@ -5,6 +5,7 @@ use std::path::Path;
 use super::{Input, REPETITIONS, Result, Settings, invoke, report, summary, write_json};
 
 pub(super) const SEEDS: usize = 6;
+const FAST_EXPECTED: &str = "expected.fast.txt";
 
 pub(super) fn selection(root: &Path, selected: &str) -> Result<Vec<String>> {
     let mut all = Vec::new();
@@ -51,12 +52,16 @@ pub(super) fn run(settings: &Settings, names: &[String]) -> Result<()> {
         let mut failure = reference.failure.clone();
         let output = full_output(settings, &input, "single")?;
         // These fixtures include intentional canonical-history differences from Go. Keep their checked-in
-        // expectations and compare schedules in fast history, as the previous determinism gate did.
-        let expected = fs::read_to_string(input.cwd.join("expected.txt"))?.replace("\r\n", "\n");
+        // expectations and compare schedules in fast history, as the previous determinism gate did. A case whose
+        // fast history differs from Go's keeps what --fast prints in expected.fast.txt (tools/regressions.sh).
+        let expected_file =
+            if input.cwd.join(FAST_EXPECTED).is_file() { FAST_EXPECTED } else { "expected.txt" };
+        let expected = fs::read_to_string(input.cwd.join(expected_file))?.replace("\r\n", "\n");
         if failure.is_none() && output.trim_end_matches('\n') != expected.trim_end_matches('\n') {
             write_diff(settings, &input, "single", &expected, &output)?;
-            failure =
-                Some("single-threaded output differs from expected.txt; see single.diff".into());
+            failure = Some(format!(
+                "single-threaded output differs from {expected_file}; see single.diff"
+            ));
             reference.failure.clone_from(&failure);
             write_json(&settings.out.join(name).join("single.json"), &reference)?;
         }

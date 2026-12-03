@@ -2,7 +2,8 @@
 // the `--noEmit` type-check pass retires its largest checker and checks the rest of that checker's files with a fresh
 // one. With a 1 MiB target and no minimum checker size (TSRS_RETIRE_MIN=0) checkers are retired after nearly every
 // file. Each case of
-// testdata/regressions must still print tsgo-ref's output (expected.txt), also in poison mode (TSRS_ARENA_POISON=1:
+// testdata/regressions must still print its expected output (expected.txt, tsgo-ref's, or expected.fast.txt where
+// --fast's history differs), also in poison mode (TSRS_ARENA_POISON=1:
 // a retired checker's region is filled with 0xA5 and kept, so any later read of it crashes), and with the relation
 // caches emptied after every file.
 
@@ -92,7 +93,11 @@ fn retired_checkers_report_what_one_checker_reports() {
 
 // Checks one case and returns how many checkers its `--extendedDiagnostics` run retired.
 fn check_case(dir: &Path) -> usize {
-    let expected = std::fs::read_to_string(dir.join("expected.txt")).unwrap();
+    // These runs use --fast: a case whose fast history differs from Go's has expected.fast.txt (tools/regressions.sh).
+    let fast = dir.join("expected.fast.txt");
+    let expected =
+        std::fs::read_to_string(if fast.is_file() { fast } else { dir.join("expected.txt") })
+            .unwrap();
     for (checkers, poison) in [("2", true), ("3", false)] {
         assert_eq!(
             run(dir, checkers, poison, false),

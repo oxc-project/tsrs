@@ -1,1 +1,2 @@
-use.ts(1,24): error TS2339: Property 'b' does not exist on type 'A'.
+use.ts(3,7): error TS2322: Type 'ReadB<B, "a" | "b">' is not assignable to type 'FromA | FromB'.
+  Type 'FromIdx' is not assignable to type 'FromA | FromB'.

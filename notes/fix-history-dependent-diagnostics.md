@@ -316,8 +316,8 @@ later `B["a" | "b"]` in another file with it. One checker printed TS2322 (from `
 (from `A` without `B`'s `b`), which no entry point gives, while 2 to 8 checkers printed only the TS2339.
 `TSRS_IA_MEMO=shadow` panicked. Both member resets (this one and `get_base_types`'s own) now empty that memo, and
 a call that spans one is not stored. The clause's own result (`C`'s second base) still keeps the first pass's answer,
-as described above. Go prints the TS2322 when it enters at `B` (1, 2, 3 and 5 checkers) and the TS2339 when it
-enters at `A` (4 and 8). The fixture's expected output is Go's at 4 checkers.
+as described above. Go prints the TS2322 when it enters at `B` (single-threaded and at 1, 2, 3 and 5 checkers; the
+fixture's expected.txt) and the TS2339 when it enters at `A` (4 and 8; expected.fast.txt, what `--fast` prints).
 
 ### Results
 

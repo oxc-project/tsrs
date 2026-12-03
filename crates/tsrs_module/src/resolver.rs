@@ -2814,7 +2814,15 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
 
-        let ext = tspath::try_get_extension_from_path(file_name);
+        let longest_extension;
+        let mut ext: &str = tspath::try_get_extension_from_path(file_name);
+        if ext.is_empty() && !self.resolver.extra_extensions.is_empty() {
+            let extra_extensions: Vec<&str> =
+                self.resolver.extra_extensions.iter().map(String::as_str).collect();
+            longest_extension =
+                tspath::get_longest_extension_from_path(file_name, &extra_extensions, false);
+            ext = &longest_extension;
+        }
         let file_name_no_extension = tspath::remove_extension(file_name, ext);
         with_path_buffer(PathBuffer::Suffix, |path| {
             if let Some(result) = module_suffixes.iter().find_map(|suffix| {

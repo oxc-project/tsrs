@@ -3910,3 +3910,31 @@ groups among them and the three new tests) give 51 passed, none failed and one s
 fixture changes upstream, so the gate should show no pass-list change in either history or the scenario replay, and
 with `--fourslash` gain the three new folding tests and lose nothing (the two existing tests keep passing under their
 new expectations). Gate: `g116-b7917e5e4`; results in the batch 4 gate table at the end of this file.
+
+### 117. `df43aada64` — Strip content mapper extensions in moduleSuffixes lookups
+
+Upstream `df43aada644be309fe8ceee3f1254b6eea25a549` (#65417) makes `moduleSuffixes` work for files handled by a content
+mapper: with `"moduleSuffixes": [".web", ""]`, an import of `./card.box` (where `.box` is a mapper extension) now tries
+`/card.web.box` before `/card.box`, instead of `/card.box.web`, because `tryFile` (`module/resolver.go`) strips the
+longest matching content-mapper extension (the resolver's extra extensions, compared case-sensitively) when the name
+has no TypeScript or JavaScript extension. Upstream adds the compiler fixture `contentMapperModuleSuffixes` with
+`.errors.txt`, `.trace.json` and `.contentmapper` baselines (`.box` and `.long.box` imports resolve to their `.web`
+variants, a missing variant falls back, and an extensionless import still fails).
+
+tsrs follows in `ResolutionState::try_file` (`crates/tsrs_module/src/resolver.rs`): when
+`try_get_extension_from_path` finds no extension and `extra_extensions` is not empty, it takes
+`get_longest_extension_from_path` over the extra extensions (case-sensitive), as Go does. No deviation from Go. Entry
+123 later reworks `tryFile` again (it passes the candidate's extension in); this change is not a bug that entry fixes,
+so it is ported here. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the conformance runner skips `runExternalCode` fixtures, so
+`contentMapperModuleSuffixes` is skipped in both the default history and `TSRS_FAST=1
+TS_TEST_PROGRAM_SINGLE_THREADED=false TSRS_HISTORY=canonical`, as are the other 28 `contentMapper` variants and the 16
+`moduleResolutionWithSuffixes` fixtures (Node10 resolution). Instead the fixture's files were run through the `tsrs` CLI
+with `--runExternalCode`, using the end-to-end header mapper as its `mapper` package: the only diagnostic is upstream's
+TS2307 at `main.ts(11,51)` and the resolution trace of the five imports is identical to upstream's `.trace.json`, while
+the parent commit's build reports two extra TS2322 errors and resolves `./card.box` and `./card.long.box` to the
+unsuffixed files. The `tsrs_module` tests (49 passed, 1 ignored), warnings-denied Clippy on `tsrs_module`, rustfmt and
+the source lint pass. The gate should show no pass-list change in either history (the new fixture is a skipped
+`runExternalCode` fixture) and no tsc/tsbuild/watch scenario change. Gate: `g117-df43aada6`; results in the batch 4 gate
+table at the end of this file.

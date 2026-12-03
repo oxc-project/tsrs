@@ -3083,3 +3083,40 @@ Locally `sync-upstream.mjs --check --source-commit` matches all 205 files, `node
 checks pass, and the launcher, run with `TSRS_BINARY=/usr/bin/env` from a wrapper that sets a variable on
 `process.env` before importing it, hands that variable to the binary. The gate should show identical pass lists in both
 histories. Gate: `g90-8d35aa9d6`; results in the batch 3 gate table at the end of this file.
+
+### 91. `e68e564039` — Add `parseConfigFileTextToJson` to the Node API
+
+Upstream `e68e564039e9ed0a418018139573cac831cc99f9` (#65328) adds the API method `parseConfigFileTextToJson(fileName,
+jsonText)`: it parses tsconfig text the client passes in (comments and trailing commas allowed) and answers like
+`readConfigFile`, with the `config` and the first error as `error`. Go adds the `proto.go` constant, params struct
+(`fileName` and `jsonText`, both strings) and unmarshaler, and a `session.go` handler that roots `fileName` at the
+session directory with `tspath.ToRootedFilePath` and calls `tsoptions.ParseConfigFileTextToJson`; the SDK gets the sync
+and async methods, two tests in each API suite and a generator parity case.
+
+tsrs follows it. `config.rs` gets `handle_parse_config_file_text_to_json`, dispatched in `session.rs` inside a scratch
+region like the other config requests; it calls the already ported `parse_config_file_text_to_json` and builds the
+response as `handle_read_config_file` does. `methods.rs` (189 methods; the new one core-owned and `Supported`),
+`PARAMS_TYPES`, `paramfields.rs` and the coverage table follow `proto.go` at this commit. As for entries 77 and 87,
+`tools/port/generated.mjs` refuses to run while ts-ref is ahead of the pin: its API inventory step was done by hand
+(the generated header names the Cargo pin, so it stays) and its other steps have no changed input. The SDK copy is
+synced to this commit and `npm/tsrs/UPSTREAM.json` records it; no patch is affected. `docs/NODE_API.md`'s matrix has
+the new row (189 methods, core 59). `npm/sdk/METHODS.md` and the 177 in `docs/NODE_API_VALIDATION.md` describe the
+recorded run at the pin and are redone at the pin move. The published pin is unchanged.
+
+One difference from Go: tsrs's `tspath::to_rooted_path` leaves out `ToRootedPath`'s assertions, and Go's handler
+panics in them for an empty `fileName` (also an absent one) or a URL with a query or fragment; Go's server answers with
+the recovered panic and its stack. The handler checks Go's four assertions in Go's order and answers with Go's panic
+line as an error (`panic: path must not be empty`), without the stack and without unwinding, as entry 87 does for its
+methods; `docs/NODE_API.md` lists it with the other known differences.
+
+Validation: the new `tsrs_api` integration test `parse_config_file_text_to_json_and_errors` checks upstream's two
+cases (the exact response without `error`; the recovered config with an error), the error's file name rooted at the
+session directory for a relative `sub/../tsconfig.json`, a non-object root (`{}` with TS5092), empty text (`{}`, no
+error), the panic answers and the unmarshal error for a non-string `fileName`. All 142 `tsrs_api` integration tests,
+warnings-denied Clippy on `tsrs_api`, rustfmt, the source lint and `sync-upstream.mjs --check` (205 files) pass.
+Upstream's `sync/api.test.ts`, `async/api.test.ts` and `sync/api-generators.test.ts` at this commit pass 831 of 831
+against a dev build of tsrs (`run-upstream.mjs --source-commit`, macOS, no trace), the 4 new tests and the new
+generator parity case included. No compiler, checker or language service code changes, so the gate should show no
+conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with `--node-api`, the SDK
+copy at `e68e56403` and the new upstream tests passing on both the source-built Go oracle and tsrs.
+Gate: `g91-e68e56403`; results in the batch 3 gate table at the end of this file.

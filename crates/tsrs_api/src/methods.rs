@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through fdcfaff94d2127f06c24445dd1cadb98b3741695 (188 entries, same order).
+// tsc/internal/api/proto.go through e68e564039e9ed0a418018139573cac831cc99f9 (189 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 188] = [
+pub const METHODS: [MethodInfo; 189] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -59,6 +59,7 @@ pub const METHODS: [MethodInfo; 188] = [
     MethodInfo { name: "resolveModuleName", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "parseCommandLine", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "readConfigFile", owner: Owner::Core, status: Status::Supported },
+    MethodInfo { name: "parseConfigFileTextToJson", owner: Owner::Core, status: Status::Supported },
     MethodInfo {
         name: "parseJsonConfigFileContent",
         owner: Owner::Core,
@@ -415,6 +416,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("resolveModuleName", Some("ResolveModuleNameParams")),
     ("parseCommandLine", Some("ParseCommandLineParams")),
     ("readConfigFile", Some("ReadConfigFileParams")),
+    ("parseConfigFileTextToJson", Some("ParseConfigFileTextToJsonParams")),
     ("parseJsonConfigFileContent", Some("ParseJsonConfigFileContentParams")),
     ("parseConfigFile", Some("ParseConfigFileParams")),
     ("createSourceFile", Some("CreateSourceFileParams")),

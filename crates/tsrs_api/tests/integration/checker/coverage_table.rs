@@ -24,6 +24,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "resolveModuleName", lane: Other, status: NotOwned },
     Row { method: "parseCommandLine", lane: Other, status: NotOwned },
     Row { method: "readConfigFile", lane: Other, status: NotOwned },
+    Row { method: "parseConfigFileTextToJson", lane: Other, status: NotOwned },
     Row { method: "parseJsonConfigFileContent", lane: Other, status: NotOwned },
     Row { method: "parseConfigFile", lane: Other, status: NotOwned },
     Row { method: "createSourceFile", lane: Other, status: NotOwned },

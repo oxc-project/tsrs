@@ -344,6 +344,22 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
             nullable: false,
             elem: None,
         }],
+        "parseConfigFileTextToJson" => &[
+            FieldSpec {
+                name: "fileName",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "jsonText",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+        ],
         "parseJsonConfigFileContent" => &[
             FieldSpec {
                 name: "json",

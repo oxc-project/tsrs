@@ -521,6 +521,9 @@ impl Session {
             // value (owned JSON) is built.
             "parseCommandLine" => scratch(|| self.handle_parse_command_line(p))?,
             "readConfigFile" => scratch(|| self.handle_read_config_file(p))?,
+            "parseConfigFileTextToJson" => {
+                scratch(|| self.handle_parse_config_file_text_to_json(p))?
+            }
             "parseJsonConfigFileContent" => {
                 scratch(|| self.handle_parse_json_config_file_content(p))?
             }

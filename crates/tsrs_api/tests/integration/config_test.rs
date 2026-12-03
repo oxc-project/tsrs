@@ -54,6 +54,59 @@ fn read_config_file_and_errors() {
 }
 
 #[test]
+fn parse_config_file_text_to_json_and_errors() {
+    let dir = TempDir::new("textjson");
+    let s = session(&dir.dir(), false);
+    let request = |file_name: &str, text: &str| {
+        format!(r#"{{"fileName":{},"jsonText":{}}}"#, quote(file_name), quote(text))
+    };
+    // Comments and trailing commas are accepted; no error field without a parse error (upstream sync/async test).
+    let r = call(
+        &s,
+        "parseConfigFileTextToJson",
+        &request(
+            "/tsconfig.json",
+            "{\n  // Comments and trailing commas are supported.\n  \"compilerOptions\": { \"strict\": true, },\n}",
+        ),
+    );
+    assert_eq!(json_text(&r), r#"{"config":{"compilerOptions":{"strict":true}}}"#);
+    // A parse error keeps the recovered config and reports the first diagnostic, in a file rooted at the session
+    // directory like Go's `tspath.ToRootedFilePath`.
+    let r = call(
+        &s,
+        "parseConfigFileTextToJson",
+        &request("sub/../tsconfig.json", r#"{ "compilerOptions": { "strict": true,, } }"#),
+    );
+    assert_eq!(json_text(get(&r, "config")), r#"{"compilerOptions":{"strict":true}}"#);
+    assert_eq!(get(&r, "error.category"), &Value::Number(1.0));
+    assert_eq!(str_of(get(&r, "error.fileName")), dir.path("tsconfig.json"));
+    // A root value that is not an object: an empty config with TS5092.
+    let r = call(&s, "parseConfigFileTextToJson", &request("/a.json", "[]"));
+    assert_eq!(json_text(get(&r, "config")), "{}");
+    assert_eq!(get(&r, "error.code"), &Value::Number(5092.0));
+    // Empty text: an empty config and no error.
+    let r = call(&s, "parseConfigFileTextToJson", &request("/a.json", ""));
+    assert_eq!(json_text(&r), r#"{"config":{}}"#);
+    // Go's `ToRootedFilePath` panics on an empty name or a URL with a query or fragment, and the server answers
+    // with the recovered panic; tsrs answers with its first line.
+    for (params, panic) in [
+        ("{}".to_string(), "path must not be empty"),
+        (request("", "{}"), "path must not be empty"),
+        (request("file:///a.json?x", "{}"), "path must not contain a URL query or fragment"),
+    ] {
+        let e = call_err(&s, "parseConfigFileTextToJson", &params);
+        assert_eq!(e, format!("panic: {panic}"));
+    }
+    let e = call_err(&s, "parseConfigFileTextToJson", r#"{"fileName":1}"#);
+    assert!(
+        e.starts_with(
+            "api: invalid request: failed to unmarshal *api.ParseConfigFileTextToJsonParams:"
+        ),
+        "{e}"
+    );
+}
+
+#[test]
 fn parse_json_config_file_content_and_command_line() {
     let dir = TempDir::new("json");
     let a = dir.write("a.ts", "let x = 1;");

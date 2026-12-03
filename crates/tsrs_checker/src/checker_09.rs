@@ -560,7 +560,19 @@ impl KeyBuilder {
     // checker.go:17774
     #[inline]
     pub fn write_types(&mut self, types: &[P<Type>]) {
-        self.reserve(8 + 4 * types.len());
+        let start = self.inline_length;
+        let size = 8 + 4 * types.len();
+        if self.overflow_buffer.is_none() && start + size <= self.inline_buffer.len() {
+            // The bytes below in one bounds check (the list fits the inline buffer).
+            let (length, ids) = self.inline_buffer[start..start + size].split_at_mut(8);
+            length.copy_from_slice(&(types.len() as u64).to_le_bytes());
+            for (bytes, t) in ids.as_chunks_mut::<4>().0.iter_mut().zip(types) {
+                *bytes = t.id.0.to_le_bytes();
+            }
+            self.inline_length = start + size;
+            return;
+        }
+        self.reserve(size);
         self.write_usize(types.len());
         for &t in types {
             self.write_type(t);

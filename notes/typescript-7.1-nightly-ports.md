@@ -1547,3 +1547,39 @@ new expectation, as do the 40 nearby class member completion groups (`TestComple
 none failed or skipped. The test group already existed, so the gate's fourslash stage should show no gained or lost
 groups, and with no fixture changes no conformance pass-list change either. Gate: `g49-9fa923a84`; results in the
 batch 2 gate table at the end of this file.
+
+### 50. `9973e1c8b5` — Parenthesize new-expression callees when needed
+
+Upstream `9973e1c8b56be659acf92d6dde43538866b35d14` (#65060) fixes JavaScript emit that changed meaning when a `new`
+expression's callee starts with a call hidden behind syntax the emitter erases: `new (getPlugins() as any).Linker()`
+was emitted as `new getPlugins().Linker()`, which runs as `(new getPlugins()).Linker()`, and now becomes
+`new (getPlugins().Linker)()`. The same happens when a transform builds such a callee, for example a downleveled
+private field read (`new (__classPrivateFieldGet(this, _A_plugins, "f").Linker)()`) or `super[key]` in an async
+method at ES2015 (`new (_superIndex(key).Linker)()`). `emitNewExpression` now parenthesizes its callee when the new
+`hasUnparenthesizedCallAtStartOfMemberChain` finds a call at the start of the callee's member chain, walking through
+partially emitted expressions, property and element accesses, expression-with-type-arguments and tagged template tags,
+and stopping at anything that will be parenthesized anyway (precedence below member); before, it checked only for a
+callee that is itself a call. Upstream adds the compiler fixtures `newExpressionCalleeParentheses` (ESNext, 14 cases
+that need the parentheses and 7 that don't) and `newExpressionCalleeParenthesesDownlevel` (ES2015) with their `.js`,
+`.types` and `.symbols` baselines; no existing baseline changes, and nothing under `packages/typescript/` changes, so
+the SDK copy stays recorded at the earlier commit.
+
+tsrs follows in crates/tsrs_printer: utilities.rs gains `has_unparenthesized_call_at_start_of_member_chain` after
+`is_new_expression_without_arguments`, as in Go, with Go's comments, and printer_2.rs `emit_new_expression` calls it
+in place of the old call-kind check. As in Go, the node factory has no parenthesizer rule for `new` callees, so the
+printer is the only place this happens and every emit path (plain emit, transform output, declaration emit and the
+language service's printing of nodes) shares the change. No deviation from Go; upstream adds no Go unit test. The
+published pin is unchanged.
+
+Locally, with `ts-ref` at this commit, both new fixtures pass their errors, `.types`, `.symbols` and `.js` baselines
+in Go history (`TSRS_FAST=0`) and in fast mode (`TSRS_FAST=1`, `TS_TEST_PROGRAM_SINGLE_THREADED=false`), with source
+maps skipped as they emit none; with the old check put back, both fail `.js` (all 14 `a` cases lose their
+parentheses). The 937 compiler and conformance variants whose names match `new`, `paren`, `declarationEmit`,
+`privateName`, `taggedTemplate`, `superElementAccess`, `superPropertyAccess` or `asyncMethodWithSuper`, and the 327
+variants whose reference `.js` baselines contain `new (`, pass every baseline kind they have in both histories. The
+`tsrs_printer` integration tests (including Go's `NewExpression#*` printer cases), warnings-denied Clippy and rustfmt
+on `tsrs_printer` and the source lint pass, and 143 of the 159 Go fourslash groups matching
+`TestCodeFixMissingTypeAnnotationOnExports`, `TestCodeFixAddMissingNew`, `TestCodeFixClassImplementInterface`,
+`TestCodeFixInferFromUsage` and `TestQuickInfoTemplateTag` pass (the other 16 are skipped by the harness, none fail).
+The gate should show both fixtures as gained passes in both histories (suite, `.types`, `.symbols` and `.js` lists,
+16 entries) and no losses. Gate: `g50-9973e1c8b`; results in the batch 2 gate table at the end of this file.

@@ -804,3 +804,16 @@ check fails on the stale archives, as it should), and it validates the 13 locale
 crates and the source lint pass. No upstream fixture or baseline contains TS18066, so the gate should show identical
 pass lists in both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate:
 `c30-2567eb917`; results in the batch 1 gate table at the end of this file.
+
+### 31. `b7cac4f951` — Bump pinned GitHub Actions in the CodeQL and Scorecard workflows
+
+Upstream `b7cac4f9512e771ef8cee6692c3582f546607a81` (#64858), a Dependabot update, changes only two CI workflows:
+`.github/workflows/codeql.yml` moves its `github/codeql-action/init` and `analyze` pins from 4.38.3 to 4.39.1, and
+`.github/workflows/scorecard.yml` moves `ossf/scorecard-action` from 2.4.4 to 2.5.0 and its
+`github/codeql-action/upload-sarif` pin to 4.39.1. tsrs has no CodeQL or OpenSSF Scorecard workflow, and none of its
+workflows (active or `.bak`) references either action, so there is no matching pin to follow (the previous catch-up's
+entry 78 updated only the pins tsrs shares with upstream); this is an evidence-only entry. No tsrs tool reads
+upstream's `.github/` tree. The upstream `tsc/` tree (`40fb9fc24c35`) and `packages/typescript/` tree
+(`668cc62e67ef`) are identical before and after the commit and nothing outside `.github/workflows/` changes, so no
+compiler, SDK, fixture or generated input changes: the result of gate `c30-2567eb917` applies unchanged and this commit
+gets no gate of its own. The published pin is unchanged.

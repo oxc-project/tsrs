@@ -1,6 +1,8 @@
 use std::ops::Deref;
 use std::sync::{Arc, LazyLock, OnceLock};
 
+use rustc_hash::FxHashMap;
+
 use tsrs_core::P;
 use tsrs_core::collections::{OrderedMap, SyncMap, new_ordered_map_with_size_hint};
 use tsrs_core::semver;
@@ -215,9 +217,15 @@ pub(crate) fn with_package_directory(
     })
 }
 
+// cache.go:220
+// InfoCache reads from an immutable base map without locking (contention on a
+// shared lock is costly during parallel module resolution) and records new
+// entries in a concurrent overlay. Clone flattens both into a new base map,
+// which is much cheaper than copying a sync.Map entry by entry.
 #[derive(Debug)]
 pub struct InfoCache {
-    cache: SyncMap<Path, P<InfoCacheEntry>>,
+    base: FxHashMap<Path, P<InfoCacheEntry>>,
+    added: SyncMap<Path, P<InfoCacheEntry>>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
     // Clones copy entry pointers, so they keep the entries' allocation region alive together. The region is entered
@@ -227,7 +235,8 @@ pub struct InfoCache {
 
 pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
     InfoCache {
-        cache: SyncMap::default(),
+        base: FxHashMap::default(),
+        added: SyncMap::default(),
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
         entries_region: Arc::default(),
@@ -252,18 +261,25 @@ impl InfoCache {
         self.set(package_json_path, P::new(create()))
     }
 
+    // cache.go:236
     #[must_use]
-    pub(crate) fn clone_cache(&self) -> InfoCache {
-        let mut clone = new_info_cache(&self.current_directory, self.use_case_sensitive_file_names);
-        clone.entries_region = Arc::clone(&self.entries_region);
-        self.cache.range(|key, value| {
-            clone.cache.store(key.clone(), *value);
+    pub fn clone_cache(&self) -> InfoCache {
+        let mut base = self.base.clone();
+        self.added.range(|key, value| {
+            base.insert(key.clone(), *value);
             true
         });
-        clone
+        InfoCache {
+            base,
+            added: SyncMap::default(),
+            current_directory: self.current_directory.clone(),
+            use_case_sensitive_file_names: self.use_case_sensitive_file_names,
+            entries_region: Arc::clone(&self.entries_region),
+        }
     }
 
-    pub(crate) fn get(&self, package_json_path: &str) -> Option<P<InfoCacheEntry>> {
+    // cache.go:259
+    pub fn get(&self, package_json_path: &str) -> Option<P<InfoCacheEntry>> {
         // The key's text without the `Path` (an `Arc` per lookup; most lookups hit): borrowed from the argument
         // on a case-sensitive host, the lowercase copy elsewhere.
         let key = tspath::to_path_cow(
@@ -271,20 +287,37 @@ impl InfoCache {
             &self.current_directory,
             self.use_case_sensitive_file_names,
         );
-        self.cache.load::<str>(&key)
+        if let Some(value) = self.base.get::<str>(&key) {
+            return Some(*value);
+        }
+        self.added.load::<str>(&key)
     }
 
-    fn set(&self, package_json_path: &str, info: P<InfoCacheEntry>) -> P<InfoCacheEntry> {
+    // cache.go:268
+    pub fn set(&self, package_json_path: &str, info: P<InfoCacheEntry>) -> P<InfoCacheEntry> {
         let key = tspath::to_path(
             package_json_path,
             &self.current_directory,
             self.use_case_sensitive_file_names,
         );
-        let (actual, _) = self.cache.load_or_store(key, info);
+        if let Some(existing) = self.base.get(&key) {
+            return *existing;
+        }
+        let (actual, _) = self.added.load_or_store(key, info);
         actual
     }
 
-    pub(crate) fn range(&self, f: impl FnMut(&Path, &P<InfoCacheEntry>) -> bool) {
-        self.cache.range(f);
+    // cache.go:277
+    pub fn range(&self, mut f: impl FnMut(&Path, &P<InfoCacheEntry>) -> bool) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "unspecified order, as in Go: Range ranges a Go map, and every caller sorts what it collects"
+        )]
+        for (key, value) in &self.base {
+            if !f(key, value) {
+                return;
+            }
+        }
+        self.added.range(f);
     }
 }

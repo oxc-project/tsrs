@@ -2993,47 +2993,75 @@ fn handle_option_config_dir_template_substitution(
     );
 }
 
+// tsconfigparsing.go:1822
+// extensionSiblings computes keys of files that differ from file only by extension.
+pub struct ExtensionSiblings<'a> {
+    pub file: &'a str,
+    key: &'a str,
+    ext: &'static str,
+    // keyMapper is set when sibling keys cannot be derived from the file's key.
+    pub key_mapper: Option<&'a dyn Fn(&str) -> String>,
+}
+
+// tsconfigparsing.go:1831
+pub fn new_extension_siblings<'a>(
+    file: &'a str,
+    key: &'a str,
+    key_mapper: &'a dyn Fn(&str) -> String,
+) -> ExtensionSiblings<'a> {
+    let ext = tspath::try_get_extension_from_path(file);
+    if ext.is_empty() || tspath::is_encoded_dynamic_file_name(file) || !key.ends_with(ext) {
+        return ExtensionSiblings { file, key: "", ext: "", key_mapper: Some(key_mapper) };
+    }
+    ExtensionSiblings { file, key, ext, key_mapper: None }
+}
+
+impl ExtensionSiblings<'_> {
+    // tsconfigparsing.go:1839
+    pub fn sibling_key(&self, ext: &str) -> String {
+        if let Some(key_mapper) = self.key_mapper {
+            return key_mapper(&tspath::change_extension(self.file, ext));
+        }
+        tspath::replace_canonical_extension(self.key, self.ext, ext)
+    }
+}
+
+// tsconfigparsing.go:1847
 // hasFileWithHigherPriorityExtension determines whether a literal or wildcard file has already been included that has a higher extension priority.
-// file is the path to the file.
 // (`extensions` is getSupportedExtensions' result as string slices, built once per call of the caller.)
 fn has_file_with_higher_priority_extension(
-    file: &str,
+    siblings: &ExtensionSiblings<'_>,
     extensions: &[Vec<&str>],
     has_file: impl Fn(&str) -> bool,
 ) -> bool {
-    let mut extension_group: Vec<&str> = Vec::new();
-    extension_group.extend(
-        extensions.iter().filter(|group| tspath::file_extension_is_one_of(file, group)).flatten(),
-    );
-    if extension_group.is_empty() {
-        return false;
-    }
-    if let Some(result) = extension_group.into_iter().find_map(|ext| {
-        // d.ts files match with .ts extension and with case sensitive sorting the file order for same files with ts tsx and dts extension is
-        // d.ts, .ts, .tsx in that order so we need to handle tsx and dts of same same name case here and in remove files with same extensions
-        // So dont match .d.ts files with .ts extension
-        if tspath::file_extension_is(file, ext)
-            && (ext != tspath::EXTENSION_TS
-                || !tspath::file_extension_is(file, tspath::EXTENSION_DTS))
-        {
-            return Some(false);
+    let file = siblings.file;
+    for group in extensions {
+        if !tspath::file_extension_is_one_of(file, group) {
+            continue;
         }
-        if has_file(&tspath::change_extension(file, ext)) {
-            if ext == tspath::EXTENSION_DTS
-                && (tspath::file_extension_is(file, tspath::EXTENSION_JS)
-                    || tspath::file_extension_is(file, tspath::EXTENSION_JSX))
+        for &ext in group {
+            // d.ts files match with .ts extension and with case sensitive sorting the file order for same files with ts tsx and dts extension is
+            // d.ts, .ts, .tsx in that order so we need to handle tsx and dts of same same name case here and in remove files with same extensions
+            // So dont match .d.ts files with .ts extension
+            if tspath::file_extension_is(file, ext)
+                && (ext != tspath::EXTENSION_TS
+                    || !tspath::file_extension_is(file, tspath::EXTENSION_DTS))
             {
-                // LEGACY BEHAVIOR: An off-by-one bug somewhere in the extension priority system for wildcard module loading allowed declaration
-                // files to be loaded alongside their js(x) counterparts. We regard this as generally undesirable, but retain the behavior to
-                // prevent breakage.
-                return None;
+                return false;
             }
-            return Some(true);
+            if has_file(&siblings.sibling_key(ext)) {
+                if ext == tspath::EXTENSION_DTS
+                    && (tspath::file_extension_is(file, tspath::EXTENSION_JS)
+                        || tspath::file_extension_is(file, tspath::EXTENSION_JSX))
+                {
+                    // LEGACY BEHAVIOR: An off-by-one bug somewhere in the extension priority system for wildcard module loading allowed declaration
+                    // files to be loaded alongside their js(x) counterparts. We regard this as generally undesirable, but retain the behavior to
+                    // prevent breakage.
+                    continue;
+                }
+                return true;
+            }
         }
-
-        None
-    }) {
-        return result;
     }
     false
 }
@@ -3055,31 +3083,27 @@ fn declaration_output_of_mapped_file(file: &str, mapped_extensions: &[&str]) -> 
         .find_map(|ext| file.strip_suffix(ext).map(|name| format!("{name}.d{ext}.ts")))
 }
 
+// tsconfigparsing.go:1875
 // Removes files included via wildcard expansion with a lower extension priority that have already been included.
-// file is the path to the file.
 fn remove_wildcard_files_with_lower_priority_extension(
-    file: &str,
+    siblings: &ExtensionSiblings<'_>,
     wildcard_files: &mut OrderedMap<String, String>,
     shadowed_files: &mut OrderedMap<String, String>,
     extensions: &[Vec<&str>],
-    key_mapper: impl Fn(&str) -> String,
 ) {
-    let mut extension_group: Option<Vec<&str>> = None;
-    for group in extensions {
-        if tspath::file_extension_is_one_of(file, group) {
-            extension_group.get_or_insert_with(Vec::new).extend(group);
+    let file = siblings.file;
+    for group in extensions.iter().rev() {
+        if !tspath::file_extension_is_one_of(file, group) {
+            continue;
         }
-    }
-    let Some(extension_group) = extension_group else {
-        return;
-    };
-    for ext in extension_group.iter().rev() {
-        if tspath::file_extension_is(file, ext) {
-            return;
-        }
-        let lower_priority_path = key_mapper(&tspath::change_extension(file, ext));
-        if let Some(removed) = wildcard_files.shift_remove(&lower_priority_path) {
-            shadowed_files.insert(lower_priority_path, removed);
+        for &ext in group.iter().rev() {
+            if tspath::file_extension_is(file, ext) {
+                return;
+            }
+            let lower_priority_path = siblings.sibling_key(ext);
+            if let Some(removed) = wildcard_files.shift_remove(&lower_priority_path) {
+                shadowed_files.insert(lower_priority_path, removed);
+            }
         }
     }
 }
@@ -3148,11 +3172,16 @@ pub(crate) fn get_file_names_from_config_specs(
                 !tspath::ALL_SUPPORTED_EXTENSIONS_WITH_JSON.iter().any(|group| group.contains(ext))
             })
             .collect();
+        let read_directory = if options.is_some_and(|options| options.single_threaded.is_true()) {
+            vfsmatch::read_directory_single_threaded
+        } else {
+            vfsmatch::read_directory
+        };
         let files = tsrs_core::phases::time(
             options.is_some_and(CompilerOptions::diagnostics_enabled),
             "Config: include glob",
             || {
-                vfsmatch::read_directory(
+                read_directory(
                     host,
                     &base_path,
                     &base_path,
@@ -3194,16 +3223,13 @@ pub(crate) fn get_file_names_from_config_specs(
             // This handles cases where we may encounter both <file>.ts and
             // <file>.d.ts (or <file>.js if "allowJs" is enabled) in the same
             // directory when they are compilation outputs.
+            let key = key_mappper(&file);
+            let siblings = new_extension_siblings(&file, &key, &key_mappper);
             if has_file_with_higher_priority_extension(
-                &file,
+                &siblings,
                 &supported_extension_groups,
-                |file_name| {
-                    let canonical_file_name = key_mappper(file_name);
-                    literal_file_map.contains_key(&canonical_file_name)
-                        || wildcard_file_map.contains_key(&canonical_file_name)
-                },
+                |key| literal_file_map.contains_key(key) || wildcard_file_map.contains_key(key),
             ) {
-                let key = key_mappper(&file);
                 if !literal_file_map.contains_key(&key) {
                     extension_shadowed_file_map.insert(key, file);
                 }
@@ -3220,16 +3246,14 @@ pub(crate) fn get_file_names_from_config_specs(
             // "include" array. If there is a lower priority extension in the
             // same directory, we should remove it.
             remove_wildcard_files_with_lower_priority_extension(
-                &file,
+                &siblings,
                 &mut wildcard_file_map,
                 &mut extension_shadowed_file_map,
                 &supported_extension_groups,
-                key_mappper,
             );
             if let Some(output) = declaration_output_of_mapped_file(&file, &mapped_extensions) {
                 wildcard_file_map.shift_remove(&key_mappper(&output));
             }
-            let key = key_mappper(&file);
             if !literal_file_map.contains_key(&key) && !wildcard_file_map.contains_key(&key) {
                 wildcard_file_map.insert(key, file.clone());
             }

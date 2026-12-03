@@ -131,7 +131,8 @@ fn resolution_candidate_from_normalized(path: &str) -> ResolutionCandidate {
 
 // resolver.go:77 `resolutionCandidateFromDirectoryPath` and resolver.go:113 `resolutionCandidateFromEncodedPaths`.
 // The candidate is normalized, so a relative name such as `../../node_modules/foo/index.d.ts` does not keep `..`
-// segments. The dts faking host relies on it.
+// segments. The dts faking host relies on it. As in Go, a name whose file and directory encodings are equal is
+// resolved once (Go's `ResolveFile` and `ResolveDirectory` give the same text).
 fn resolution_candidate_from_directory_path(directory: &str, path: &str) -> ResolutionCandidate {
     // Go `ResolveFile` and `ResolveDirectory` keep the root separator, as in `resolve_path_for_module`: the name `C:`
     // gives `C:/`, not `C:`, whose file probe `C:.d.ts` is not an absolute path.

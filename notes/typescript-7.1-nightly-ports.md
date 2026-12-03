@@ -3168,3 +3168,66 @@ ships entry 93's discovery fix. tsrs has no VS Code extension and does not track
 `tsc/` tree (`73eb894c134a`) and `packages/typescript/` tree (`3135207060f0`) are identical before and after the
 commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
 on entry 92 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 95. `7502ae1a2d` — LSP perf optimizations
+
+Upstream `7502ae1a2d6a8252b3a2fe43332d2342239703d0` (#64877) makes the language server and program loading faster
+without changing their results, with one visible exception: under `--singleThreaded`, tsconfig parsing now reads the
+`include` glob's directories only on the calling thread. The pieces: (1) vfsmatch reads the directories the include walk
+will enter ahead of it on a worker group (new `prefetch.go`), and `ReadDirectorySingleThreaded`, used by
+`getFileNamesFromConfigSpecs` under `SingleThreaded`, skips that; (2) the wildcard extension-priority checks derive a
+file's same-stem sibling keys from its own key (`extensionSiblings`, `PathKey.ReplaceCanonicalExtension`) instead of
+canonicalizing every candidate name; (3) the package.json info cache reads an immutable base map without locking and
+records new entries in a concurrent overlay, which `Clone` flattens; (4) `dirty.SyncMap.LoadClean` lets the snapshot
+file system answer clean cached files without allocating an entry, the overlay file system returns the host's listing
+unchanged when no overlay sits in a directory, and the source file system records a seen file once, with the path key it
+already has; (5) program loading allocates less: an include reason and its referenced-file data in one allocation, the
+parse-result fields only for loaded tasks, a pointer into the resolution instead of a copy of its package ID, and
+one-byte enums; (6) small shortcuts: auto-import `ModuleID` as one string with `IsFile`, a resolution candidate resolved
+once when its file and directory encodings are equal, and a `ResolveFile`/`ResolveDirectory` fast path for leading `./`
+and `../` segments. Upstream adds Go tests for the prefetch, the info cache, `LoadClean`, the sibling keys, the
+leading-dot fast path and the single-threaded read; no fixture or baseline changes.
+
+tsrs follows: (1) tsrs already read include-glob listings ahead in parallel (`GlobVisitor::prefetch_listings`,
+notes/speed-frontend.md item 3) with the same file lists as Go's walk, but it read different directories in three cases:
+a directory below two base paths could be read twice, a listing without symlink information ended the read-ahead (Go
+resolves each child with `Realpath` and follows the ones that are not aliases), and `--singleThreaded` did not turn it
+off. It now schedules like Go's `prefetchDirectories` (all base paths queued first, each directory at most once, Go's
+`Realpath` fallback, no further reads after a host panic, which reaches the caller) and keeps each directory's real path
+for the walk as Go does; `match_files_with_prefetch` and `read_directory_single_threaded` port Go's switch, and
+tsconfigparsing.rs uses the latter under `singleThreaded`. Kept from tsrs's own read-ahead, which is older than Go's and
+does more per read: it also matches each listing against the walk's matchers, reads the first 64 listings on the calling
+thread (#814), runs on rayon instead of GOMAXPROCS workers, and does not follow names with a root or `\`. (2)
+`ExtensionSiblings` and its two callers in tsconfigparsing.rs follow Go (tsrs's shadowed-file and mapped-declaration
+additions stay); `tspath::replace_canonical_extension` (path.rs) is `ReplaceCanonicalExtension`, since tsrs has no
+`PathKey` type. (3) `InfoCache` (tsrs_module packagejson/cache.rs) has Go's base map and overlay. (4)
+`dirty::SyncMap::load_clean` (tsrs_projectutil) and its three uses in snapshotfs.rs, the early return in overlayfs.rs,
+and `SourceFS::track_path` follow Go. (5) `ParseTask`, `ResolvedRef` and the prefetch's `PreparedSubTask` hold
+`package_id_ref`'s `Option<&'static PackageId>`; the rest was already in place (`FileIncludeReason::new_referenced`
+makes one allocation, `ParseTaskLoaded` is boxed on first use, Rust enums are one byte, and `ScriptElementKind` is now
+`repr(u8)` like Go's). (6) `ModuleID::is_file` replaces the view's comparison (tsrs's `ModuleID` already held one
+string); tsrs's resolver already resolves an equal-encoding candidate once (comment added). Not ported: the leading-dot
+fast path. tsrs's `tspath::resolve_file` already leaves out Go's `ResolveFile` shortcuts because its directory is any
+string, not a rooted normalized path, and from a relative directory the walk would ascend past its start (`a/b` with
+`../../x` gives `/x`, not `x`); its result equals the full normalization it already does, and Go's hot caller, module
+resolution of relative names, goes through tsrs's resolver, which does not call `resolve_file`. Its speed against Go's
+shortcut was not measured. Go's leading-dot test only compares the fast path with full normalization, so it has no tsrs
+counterpart, and the prefetch's worker-bound test has none either (rayon's pool size is not a parameter). The published
+pin is unchanged.
+
+Validation: Go's tests are ported as `prefetch_test.rs` (tsrs_vfs; exact per-directory read counts with and without
+symlink information, and the host panic; the counts fail on the previous commit, which never read the alias target's
+subtree without symlink information), `packagejson/cache_test.rs` (tsrs_module), `sync_map_load_clean`
+(tsrs_projectutil), `extensionsiblings_test.rs` (tsrs_tsoptions; the differential runs 3,000 random directories without
+Go's `.vue` content-mapper extension, whose `.d.vue.ts` outputs tsrs drops on purpose) and
+`test_parse_json_config_file_content_single_threaded_reads_directories_serially` (80 directories instead of Go's 16,
+past the 64 inline reads; up to 17 reads overlapped without the switch). The tsrs_vfs, tsrs_module, tsrs_projectutil,
+tsrs_tsoptions, tsrs_compiler, tsrs_core, tsrs_project, tsrs_ls and tsrs_lsp integration tests pass, as do
+warnings-denied Clippy on the eight touched crates, rustfmt and the source lint. The 201 fixture variants matching
+package IDs, type and triple-slash references, symlinks, `include`, `maxNodeModuleJsDepth`, `typesVersions` and JS file
+compilation have no failure in any baseline kind. Through `tools/go-fourslash/run.mjs` (Go tests extracted at the pin,
+`042e0fb95`), the 601 groups matching auto-import, import fixes, import and path completions, file renames, project
+references, symlinks, module specifiers and triple-slash references give 519 passed, none failed and 82 skipped
+(upstream's own skips). With no fixture or SDK change, the gate should show no pass-list change in either history and no
+change in the tsc/tsbuild/watch scenarios; it needs `--fourslash`. Gate: `g95-7502ae1a2`; results in the batch 3 gate
+table at the end of this file.

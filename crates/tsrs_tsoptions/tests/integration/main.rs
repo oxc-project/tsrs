@@ -2,6 +2,7 @@ mod commandlineparser_test;
 mod compileroptions_test;
 mod contentmappers_test;
 mod decls_test;
+mod extensionsiblings_test;
 mod gojson_test;
 mod parsedcommandline_test;
 mod parsedoptions_test;

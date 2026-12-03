@@ -358,7 +358,18 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         None
     }
 
-    // syncmap.go:226
+    // syncmap.go:229
+    // LoadClean returns the base value for key without allocating an entry,
+    // provided the key has not been touched in the dirty map. Callers must
+    // fall back to Load when ok is false.
+    pub fn load_clean(&self, key: &K) -> Option<&Shared<T>> {
+        if self.inner.dirty.load(key).is_some() {
+            return None;
+        }
+        self.inner.base.get(key)
+    }
+
+    // syncmap.go:237
     pub fn load_or_store(
         &self,
         key: K,
@@ -391,7 +402,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         (Some(entry), loaded)
     }
 
-    // syncmap.go:274
+    // syncmap.go:285
     pub fn range(&self, mut f: impl FnMut(&Arc<SyncMapEntry<K, T>>) -> bool) {
         let mut seen_in_dirty: FxHashSet<K> = FxHashSet::default();
         self.inner.dirty.range(|key, entry| {
@@ -420,7 +431,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         }
     }
 
-    // syncmap.go:308
+    // syncmap.go:319
     fn finalize_with_hooks(
         &self,
         mut hooks: FinalizationHooks<'_, K, T>,
@@ -460,12 +471,12 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         }
     }
 
-    // syncmap.go:349
+    // syncmap.go:360
     pub fn finalize(&self) -> (SharedMap<K, T>, bool) {
         self.finalize_with_hooks(FinalizationHooks::default())
     }
 
-    // syncmap.go:353
+    // syncmap.go:364
     pub fn finalize_with(&self, hooks: FinalizationHooks<'_, K, T>) -> (SharedMap<K, T>, bool) {
         self.finalize_with_hooks(hooks)
     }

@@ -761,6 +761,23 @@ pub fn get_canonical_file_name(file_name: &str, use_case_sensitive_file_names: b
     to_file_name_lower_case(file_name)
 }
 
+// pathkey.go:123 `PathKey.ReplaceCanonicalExtension` (tsrs has no `PathKey` type: `key` is a `get_canonical_file_name`
+// result).
+// ReplaceCanonicalExtension replaces the suffix oldExt, which p must end with,
+// with newExt. newExt must already be canonical under the CaseSensitivity used
+// to construct p.
+pub fn replace_canonical_extension(key: &str, old_ext: &str, new_ext: &str) -> String {
+    assert!(
+        key.ends_with(old_ext) && old_ext.len() != key.len(),
+        "path key must end with the extension being replaced"
+    );
+    assert!(!new_ext.contains(['/', '\\']), "extension must not contain a directory separator");
+    let mut result = String::with_capacity(key.len() - old_ext.len() + new_ext.len());
+    result.push_str(&key[..key.len() - old_ext.len()]);
+    result.push_str(new_ext);
+    result
+}
+
 // TrimFilePathPrefix removes prefix from the start of path, honoring
 // useCaseSensitiveFileNames the same way GetCanonicalFileName does. It returns
 // the remainder of path if path starts with prefix.

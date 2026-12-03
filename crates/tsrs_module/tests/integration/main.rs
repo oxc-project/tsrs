@@ -1,6 +1,7 @@
 mod cache_test;
 mod oracle_test;
 mod packagejson {
+    mod cache_test;
     mod json_test;
     mod packagejson_test;
 }

@@ -2576,6 +2576,57 @@ fn test_extended_config_config_dir_paths_are_not_cached() {
     );
 }
 
+// tsconfigparsing_test.go:2146 TestParseJsonConfigFileContentSingleThreadedReadsDirectoriesSerially. Go uses 16
+// directories; tsrs reads the first 64 listings of a glob on the calling thread anyway (vfsmatch.rs
+// `INLINE_PREFETCH_LISTINGS`), so this uses 80 to reach the part that would otherwise run on the thread pool.
+#[test]
+fn test_parse_json_config_file_content_single_threaded_reads_directories_serially() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const DIRECTORIES: usize = 80;
+    let files: Vec<(String, String)> =
+        (0..DIRECTORIES).map(|i| (format!("/project/dir{i}/index.ts"), String::new())).collect();
+    let base: &'static dyn FS =
+        P::new(tsrs_vfs::vfstest::from_map(files, true /*useCaseSensitiveFileNames*/)).get();
+    let in_flight = Arc::new(AtomicI32::new(0));
+    let max_in_flight = Arc::new(AtomicI32::new(0));
+    let fs = {
+        let in_flight = Arc::clone(&in_flight);
+        let max_in_flight = Arc::clone(&max_in_flight);
+        tsrs_vfs::wrapvfs::wrap(
+            base,
+            tsrs_vfs::wrapvfs::Replacements {
+                get_accessible_entries: Some(Box::new(move |path: &str| {
+                    let n = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(n, Ordering::SeqCst);
+                    // Give concurrent readers time to overlap.
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let entries = base.get_accessible_entries(path);
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    entries
+                })),
+                ..Default::default()
+            },
+        )
+    };
+    let host =
+        VfsParseConfigHost { vfs: P::new(fs).get(), current_directory: "/project".to_string() };
+
+    let parsed = parse_json_config_file_content(
+        CompilerOptionsValue::Object(OrderedMap::default()),
+        &host,
+        "/project",
+        Some(&CompilerOptions { single_threaded: Tristate::True, ..Default::default() }),
+        "/project/tsconfig.json",
+        /*resolutionStack*/ &[],
+        /*extendedConfigCache*/ None,
+    );
+
+    assert_eq!(parsed.file_names().len(), DIRECTORIES);
+    assert_eq!(max_in_flight.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn test_extended_config_paths_are_shared_when_not_substituted() {
     use std::sync::Arc;

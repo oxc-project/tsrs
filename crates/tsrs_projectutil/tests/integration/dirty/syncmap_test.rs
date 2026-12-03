@@ -177,3 +177,33 @@ fn sync_map_no_proxy_when_no_race() {
     assert!(entry.dirty());
     assert_eq!("changed", entry.value().unwrap().data);
 }
+
+// syncmap_test.go:247 TestSyncMapLoadClean
+#[test]
+fn sync_map_load_clean() {
+    let base = base_of(&[("a", "a"), ("b", "b"), ("c", "c")]);
+    let m = new_sync_map(Arc::clone(&base));
+
+    let value = m.load_clean(&key("a")).expect("a is clean");
+    assert!(Shared::ptr_eq(value, &base[&key("a")]));
+    assert!(m.load_clean(&key("missing")).is_none());
+
+    let entry = m.load(&key("a")).unwrap();
+    entry.change(|v| v.data = "changed".to_string());
+    assert!(m.load_clean(&key("a")).is_none(), "changed keys must fall back to Load");
+    let entry = m.load(&key("a")).unwrap();
+    assert_eq!(entry.value().unwrap().data, "changed");
+    assert_eq!(base[&key("a")].data, "a");
+
+    // Go calls `m.Delete("b")`; tsrs has no map-level Delete, and deleting the loaded entry records the same
+    // deletion in the dirty map.
+    m.load(&key("b")).unwrap().delete();
+    assert!(m.load_clean(&key("b")).is_none(), "deleted keys must fall back to Load");
+    assert!(m.load(&key("b")).is_none());
+
+    m.load_or_store(key("d"), Shared::new(TestValue { data: "d".to_string() }));
+    assert!(m.load_clean(&key("d")).is_none(), "stored keys must fall back to Load");
+
+    let value = m.load_clean(&key("c")).expect("c is clean");
+    assert!(Shared::ptr_eq(value, &base[&key("c")]));
+}

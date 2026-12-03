@@ -49,6 +49,7 @@ impl FileIncludeReason {
         }
     }
 
+    // fileInclude.go:54 `newReferencedFileIncludeReason`: one allocation holds the reason and its referenced-file data.
     pub(crate) fn new_referenced(
         kind: FileIncludeKind,
         file: &'static str,

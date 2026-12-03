@@ -4177,3 +4177,24 @@ checker change creates no types. The gate should show no pass-list change in eit
 skipped `runExternalCode` fixtures), gain the two `contentMapperInclusion` scenarios, and with `--fourslash` gain
 `TestContentMapperInclusionCompletions`; `--node-api` covers the API and SDK changes. Gate: `g123-ad2472802`; results in
 the batch 4 gate table at the end of this file.
+
+### 124. `056d69edb8` — Key deferred indexed access types by their persistent access flags
+
+Upstream `056d69edb807d4cd4351059f084a7f191c6aea0f` (#65450) keys the cache of deferred indexed access types
+(`getIndexedAccessTypeOrUndefined`) by the access flags the type keeps (`accessFlags & AccessFlagsPersistent`) instead
+of every flag of the access that created it. Before, the same `T[K1 | K2]` written in a type annotation and read in an
+expression (which adds `ExpressionPosition`, or `IncludeUndefined` under `noUncheckedIndexedAccess`) became two
+distinct types with the same persistent flags, and since the index is a union, relating them fell through to the
+union rules and failed: `const value: T[K1 | K2] = obj[key]` reported TS2322. The new fixture
+`compiler/indexedAccessUnionKeyIdentity` checks three such cases and expects no error.
+
+tsrs makes the same one-argument change in `get_indexed_access_type_or_undefined` (`checker_13.rs`): the key passed to
+`get_indexed_access_key` is now `persistent_access_flags`, the value the new type already stores. The key function and
+the cache are unchanged, and this is the only place tsrs creates a deferred indexed access type, in both default and
+fast mode. Fewer duplicate indexed access types can be created, as in Go, so the Types count can drop on code that
+writes the same generic indexed access in a type and an expression; it matches Go's own change.
+
+Validation (dev box, ts-ref at this commit): the new fixture passes errors, types and symbols in Go history and in fast
+mode (`TSRS_FAST=1`, canonical history, 4 checkers); a build without the change fails it with Go's old TS2322
+elaboration. The other `indexedAccess` and `keyof` fixtures (14 and 13) pass in both histories. The published pin is
+unchanged. Gate: `g124-056d69edb`; results in the batch 4 gate table at the end of this file.

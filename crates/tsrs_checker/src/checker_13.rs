@@ -2790,7 +2790,8 @@ impl Checker {
             }
             // Defer the operation by creating an indexed access type.
             let persistent_access_flags = access_flags & AccessFlags::Persistent;
-            let key = get_indexed_access_key(object_type, index_type, access_flags, alias);
+            let key =
+                get_indexed_access_key(object_type, index_type, persistent_access_flags, alias);
             if let Some(t) = self.indexed_access_types.get(&key) {
                 return Some(t);
             }

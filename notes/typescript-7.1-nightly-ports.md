@@ -3743,3 +3743,27 @@ matches. The scenario tables dumped at this commit (765, as before; the deleted
 none of them on the header line. The gate should run `--fourslash` and `--node-api` and show no pass-list change in
 conformance or the scenario replay (the two compiler fixtures only reword a comment). Gate: `g106-1623a1991`; results in
 the batch 4 gate table at the end of this file.
+
+### 107. `f9473126ae` — Encode LSP messages directly instead of via MarshalJSON
+
+Upstream `f9473126ae8354a25052da50a79e3abfbb3ec520` (#65407) makes the language server's `lsproto.Message` implement
+json/v2's `MarshalJSONTo` (encode the wrapped request, notification or response straight into the caller's encoder)
+instead of `MarshalJSON` (encode it into a separate byte slice that json/v2 then validates and copies into the output),
+so each message the server writes is encoded once. The output does not change: run on the dev box, the new Go test
+`TestMarshalMessage` (each wrapped message encodes exactly like the bare message, with invalid UTF-8, HTML characters
+and quotes in the text) also passes at the parent commit, and the error texts for a value nested past the 10000-level
+limit and for a NaN are the same before and after. Upstream also adds a benchmark of a 2000-item completion response.
+
+tsrs's encoder already works the new way: `Message::to_json` (`crates/tsrs_lsproto/src/lsproto_jsonrpc.rs`) returns
+the wrapped message's own value and the LSP writer marshals it once, so no code changes. The Go test is ported as
+`test_marshal_message` in the new `crates/tsrs_lsproto/tests/integration/lsproto_jsonrpc_test.rs` (named after the
+source file, which is `lsproto_jsonrpc.rs` because the crate also holds Go's `jsonrpc` package). Two differences from
+Go: a Rust string cannot hold Go's invalid byte `\xff`, so the text carries the U+FFFD that Go writes for it, and the
+test also checks each message against Go's exact encoding, recorded from Go at this commit, since tsrs's encoder is
+its own code rather than json/v2. The benchmark is not ported (tsrs has no home for Go's package benchmarks, as in
+entry 33). The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 38 `tsrs_lsproto` integration tests pass, including the
+new one, as do warnings-denied Clippy on `tsrs_lsproto`, rustfmt and the source lint. With only a test added, the gate
+should show no pass-list change in either history or the scenario replay; it needs no `--fourslash` or `--node-api`.
+Gate: `g107-f9473126a`; results in the batch 4 gate table at the end of this file.

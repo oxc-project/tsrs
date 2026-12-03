@@ -1141,3 +1141,35 @@ measured alone (entry 08 against entry 09) it gave -5.56% / -10.12% in default m
 with `--fast`, date-fns +2.0% instructions and +2.9% peak RSS, and peak RSS +2.8% on mikro-orm, +2.5% on
 formbricks-web, +1.0% on t3code-server and nuxt. Nothing got more than 3% slower. Wall time, single-threaded: -3.5%
 on lobehub, -4.2% on sentry and -4.0% on vscode in default mode; -2.7%, -2.7% and -2.3% with `--fast`.
+
+## Batch 2: `7.1.0-dev.20261030.1` → `7.1.0-dev.20261103.1`
+
+### 37. `c13270d5fc` — Add extra tests for various uncovered parts of the code
+
+Upstream `c13270d5fc85c9e9546aa9e3befd4974ededf39b` (#64907) adds 14 compiler fixtures with their reference baselines
+(53 files, 16 test variants), written to cover checker and emitter paths no earlier test reached: ambient `const`
+initializers that reference non-enum members (TS1254), `await` operands whose contextual type unwraps `Awaited<T>`,
+`0n` as definitely falsy, `extends` of a `null`-valued identifier with and without `strict`, identical signatures that
+differ only in a type predicate, a missing `__metadata` helper under `importHelpers`, JS expando `unique symbol`
+declaration emit, `module.exports` self-reference circularity, `never` index signatures not reported as duplicates,
+missing properties on thenables, nullish and logical-or right operands with binding patterns, spread arguments with a
+single generic signature, static properties used before initialization around static blocks (both
+`useDefineForClassFields` values), and `unique symbol` property names reached through a re-export. No Go source
+changes, and upstream's `packages/typescript/` tree is identical before and after, so the SDK copy stays recorded at
+the preceding commit.
+
+This is an evidence-only entry: tsrs already produces every new baseline, and no tsrs file names any of the fixtures.
+Locally, with `ts-ref` at this commit, all 16 variants (`ambientConstInitializerNonEnumReference`,
+`awaitOperandContextualTypeUnwrapsAwaited`, `bigintZeroIsDefinitelyFalsy`, `classExtendsNullValuedIdentifier`
+(`strict=true`, `strict=false`), `identicalSignaturesWithTypePredicates`, `importHelpersMissingMetadataHelper`,
+`jsExpandoUniqueSymbolDeclarationEmit`, `moduleExportsSelfReferenceCircularity`, `neverIndexSignatureNotDuplicate`,
+`nonexistentPropertyOnThenable`, `nullishAndLogicalOrRightOperandWithBindingPattern`,
+`spreadArgumentWithSingleGenericSignature`, `staticPropertyUsedBeforeInitializationWithStaticBlocks`
+(`usedefineforclassfields=true`, `usedefineforclassfields=false`) and `uniqueSymbolPropertyNameFromReexportedModule`)
+pass their errors, `.types`, `.symbols` and `.js` baselines in Go history and in fast mode (`TSRS_FAST=1`,
+`TS_TEST_PROGRAM_SINGLE_THREADED=false`, `TSRS_HISTORY=canonical`); `ambientConstInitializerNonEnumReference` has only
+a declaration file and so no `.js` output, and source maps are skipped as none of the fixtures emits them. The
+fixtures are new, so the next gated commit should show them as gained passes in both histories (16 each in the suite,
+`.types` and `.symbols` lists and 15 in the `.js` lists, 126 entries in all) and no losses. No Rust, test or generated
+code changes, so this commit gets no gate of its own; the next gated commit's conformance runs cover the new
+baselines. The published pin is unchanged.

@@ -2446,10 +2446,15 @@ impl Checker {
         String::new()
     }
 
-    // Reports whether a property has a unit type, without resolving the types of methods, which are function types, or
-    // instantiating the type of an instantiated or mapped property when the type it is instantiated from already rules
-    // out a unit type.
+    // Reports whether a property has a unit type. Go-compatible history resolves the property's type as Go does
+    // (`isUnitType(c.getTypeOfSymbol(p))`): the instantiations it makes count toward the TS2589 budget of the statement
+    // or expression being checked, so skipping them can drop an error Go reports. Otherwise it does not resolve the
+    // types of methods, which are function types, or instantiate the type of an instantiated or mapped property when the
+    // type it is instantiated from already rules out a unit type.
     pub(crate) fn is_property_of_unit_type(&mut self, prop: P<Symbol>) -> bool {
+        if tsrs_core::compat::go_compatible_history() {
+            return is_unit_type(self.get_type_of_symbol(prop));
+        }
         // A method is typed as a function type only when none of the flags getTypeOfSymbol checks before it are set
         if prop.flags().intersection(
             SymbolFlags::Method

@@ -26,6 +26,7 @@
         "lib",
         "schemas",
         "dist",
+        "enums",
         "vendor",
         "UPSTREAM.json",
         "NOTICE.txt"
@@ -50,9 +51,17 @@
             "@typescript/source": "./src/api/sync/api.ts",
             "default": "./dist/api/sync/api.js"
         },
+        "./sync/transport": {
+            "@typescript/source": "./src/api/sync/transport.ts",
+            "default": "./dist/api/sync/transport.js"
+        },
         "./async": {
             "@typescript/source": "./src/api/async/api.ts",
             "default": "./dist/api/async/api.js"
+        },
+        "./async/transport": {
+            "@typescript/source": "./src/api/async/transport.ts",
+            "default": "./dist/api/async/transport.js"
         },
         "./fs": {
             "@typescript/source": "./src/api/fs.ts",
@@ -97,17 +106,5 @@
     },
     "publishConfig": {
         "access": "public"
-    },
-    "imports": {
-        "#getExePath": "./lib/getExePath.js",
-        "#enums/*": {
-            "@typescript/source": {
-                "types": "./src/enums/*.enum.ts",
-                "default": "./src/enums/*.ts"
-            },
-            "types": "./dist/enums/*.enum.d.ts",
-            "default": "./dist/enums/*.js"
-        },
-        "#vscode-jsonrpc/node": "./vendor/vscode-jsonrpc/lib/node/main.js"
     }
 }

@@ -16127,7 +16127,7 @@ pub static CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A: Message = Message 
     reports_deprecated: false,
 };
 
-pub static CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER: Message = Message { code: 18066, category: Category::Error, key: Key("Content_mapper_file_extension_0_is_a_built_in_extension_and_cannot_be_registered_by_a_content_mapper_18066"), text: "Content mapper file extension '{0}' is a built-in extension and cannot be registered by a content mapper.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+pub static CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION: Message = Message { code: 18066, category: Category::Error, key: Key("Content_mapper_file_extension_0_cannot_be_registered_because_it_ends_in_a_built_in_extension_18066"), text: "Content mapper file extension '{0}' cannot be registered because it ends in a built-in extension.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 pub static CONTENT_MAPPER_FILE_EXTENSION_0_IS_REGISTERED_BY_MORE_THAN_ONE_CONTENT_MAPPER: Message =
     Message {
@@ -16562,6 +16562,19 @@ pub static CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS: Message 
     category: Category::Error,
     key: Key("Content_mapper_extension_0_must_not_contain_path_separators_18123"),
     text: "Content mapper extension '{0}' must not contain path separators.",
+    reports_unnecessary: false,
+    elided_in_compatibility_pyramid: false,
+    reports_deprecated: false,
+};
+
+pub static THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED:
+    Message = Message {
+    code: 18124,
+    category: Category::Error,
+    key: Key(
+        "The_content_mapper_package_0_is_outside_the_open_workspace_and_will_not_be_loaded_18124",
+    ),
+    text: "The content mapper package '{0}' is outside the open workspace and will not be loaded.",
     reports_unnecessary: false,
     elided_in_compatibility_pyramid: false,
     reports_deprecated: false,
@@ -19263,7 +19276,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2229] = [
+pub static ALL_MESSAGES: [&Message; 2230] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -21165,7 +21178,7 @@ pub static ALL_MESSAGES: [&Message; 2229] = [
     &DUPLICATE_NAMED_CAPTURING_GROUPS_ARE_ONLY_AVAILABLE_WHEN_TARGETING_0_OR_LATER,
     &PRIVATE_IDENTIFIERS_CANNOT_BE_USED_IN_DESTRUCTURING_PATTERNS,
     &CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A,
-    &CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER,
+    &CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION,
     &CONTENT_MAPPER_FILE_EXTENSION_0_IS_REGISTERED_BY_MORE_THAN_ONE_CONTENT_MAPPER,
     &CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED,
     &THE_CONTENT_MAPPER_0_FAILED_TO_TRANSFORM_THIS_FILE,
@@ -21223,6 +21236,7 @@ pub static ALL_MESSAGES: [&Message; 2229] = [
     &THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_CONTAINS_AN_INVALID_MAPPING_FROM_1_TO_2_EXTENSIONS_MUST_BE_NON_EMPTY_AND_BEGIN_WITH_A,
     &THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_MUST_BE_AN_OBJECT_WITH_STRING_VALUES,
     &CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
+    &THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED,
     &X_NODENEXT_IF_MODULE_IS_NODENEXT_NODE16_IF_MODULE_IS_NODE16_OR_NODE18_OTHERWISE_BUNDLER,
     &FILE_IS_A_COMMON_JS_MODULE_IT_MAY_BE_CONVERTED_TO_AN_ES_MODULE,
     &THIS_CONSTRUCTOR_FUNCTION_MAY_BE_CONVERTED_TO_A_CLASS_DECLARATION,

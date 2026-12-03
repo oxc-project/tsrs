@@ -1,7 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`3e9236361fa9`](https://github.com/microsoft/TypeScript/tree/3e9236361fa97a9e6c685f4833ac457ae2d8c50a/tsc). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`0b0aeb31e416`](https://github.com/microsoft/TypeScript/tree/0b0aeb31e416c280bcbef7d7734aa21e7d999cdd/tsc)
+(`typescript@7.1.0-dev.20261030.1`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -37,13 +38,13 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | Builder count without `--builders` (`--build`) | 4 | 4. `--fast` uses the greater of the core count up to 8 and a quarter of the cores, from 4 to 16 (8 on 8–35 cores); with `--checkers` it keeps 4. `--singleThreaded` uses 1 in both compilers |
 | How files are split across checkers | FENNEL association | The same by default. `--fast` uses directory-subtree groups with work stealing, file splitting and module affinity when eligible. Explicit `--checkerAssignment` / `TSRS_CHECKER_ASSIGNMENT` overrides the preset and disables stealing |
 | Checker history | tsgo's: which file reports some diagnostics depends on check order | The same by default. `--fast` enables canonical history and tsrs-only checker caches (inference-walk, union-front and indexed-access). `go` assignment restores tsgo's history ([details](../notes/fix-history-dependent-diagnostics.md)) |
-| Lazy checker members | Eager member instantiation | Eager by default. `--fast` or `--lazyMembers` enables lazy members; `--noLazyMembers` / `TSRS_LAZY_MEMBERS=0` overrides the preset. Reduced instantiation can change diagnostics near a depth limit ([known exceptions](../notes/open-history-dependence.md)) |
+| Lazy checker members | Member layouts: class, interface and tuple members are instantiated on first use | The same by default. `--fast` or `--lazyMembers` adds lazy `keyof` mapped-type members and other instantiation shortcuts; `--noLazyMembers` / `TSRS_LAZY_MEMBERS=0` overrides the preset. Reduced instantiation can change diagnostics near a depth limit ([known exceptions](../notes/open-history-dependence.md)) |
 | Additional memory-saving modes | No corresponding tsrs switches | With `--fast`: lazy `.d.ts` members on eligible batch/incremental checks and non-watch builds with `skipLibCheck` or `noCheck`, plus freeing finished leaf files on eligible `--noEmit` runs. `--maxMemory` remains an explicit target |
 | Types, Symbols and Instantiations counters | Counts the work of its checkers | Counts tsrs's work; checker count, assignment, caches and lazy members can all change the values. Matching `--checkers` alone does not make these counters identical |
 | Parallel parsing | Goroutines scheduled by the Go runtime | A thread pool of `min(available parallelism, 32)`, overridden by a positive `RAYON_NUM_THREADS`; `--singleThreaded` disables parallel parsing. With more than one builder, `--build` parses a loader round of fewer than 128 files on the builder thread |
 | Incremental startup | Reads tsbuildinfo, then builds the program | Both at once on two threads, unless `--singleThreaded` |
 | tsbuildinfo contents | tsgo's fields | The same by default. Opt-in modes add `tsrsPerformance`; canonical history also adds `tsrsCanonicalCheckSignature` and `tsrsInterfaceFiles`. Changing history or lazy members invalidates incompatible cached diagnostics |
-| `--version` | `Version <TypeScript version>` | Appends `(tsrs <release>, microsoft/TypeScript@<commit>)`. Unstamped source builds use `7.1.0-beta`; npm builds use the pinned package version on both sides |
+| `--version` | `Version <TypeScript version>` | Appends `(tsrs <release>, microsoft/TypeScript@<commit>)`. Unstamped source builds use `7.1.0-dev`; npm builds use the pinned package version on both sides |
 | `--init` | Writes a tsconfig.json | `error: --init is not supported by tsrs.` on stderr, exit status 5, no file written |
 | `--help`, `--all`, `-b --help` | Full option help | A version line and short usage, exit status 0 |
 | No tsconfig.json and no files | Version and full help, exit status 1 | Version and one usage line, exit status 1 |
@@ -54,7 +55,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | `Memory used` in `--diagnostics` | Live heap after two garbage collections | Process resident set size |
 | `Memory allocs` in `--diagnostics` | Number of allocations | Always 0 |
 | `Bind time` in `--diagnostics` | The bind pass | Near 0: the parallel loader binds each file right after parsing it, so `Parse time` includes binding. `--singleThreaded` binds in a separate pass and reports it |
-| `--diagnostics`, `--extendedDiagnostics` output | Compiler statistics | Adds subphase timings, program-load counts and lazy-member counters. Filesystem-call and lazy-list counters have been removed |
+| `--diagnostics`, `--extendedDiagnostics` output | Compiler statistics | Adds subphase timings, program-load counts and lazy-member counters. Filesystem-call, lazy-list and lazy member table counters have been removed |
 | Uncaught panic during CLI compilation | Exit status 2 with a Go stack trace | The compilation thread's panic maps to exit status 5; unflushed output can be lost. Panics before that thread starts, in LSP or in API mode have different handling |
 | Stdout | Unbuffered | Buffered, flushed at exit and on watch status lines, so stdout and stderr can interleave differently |
 | Ctrl-C, SIGTERM (Unix) | Caught; a non-incremental run finishes | Default action: the process stops at once. `--lsp` and `--api` catch them as tsgo does |
@@ -210,7 +211,8 @@ and watch declarations were regenerated into scratch files and compared; all 174
 library files matched. Probes with source-built binaries on macOS covered help, version, unsupported commands,
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
-behavior, runtime scheduling and the remaining server/API details were checked in source. The current 7.1.0-beta.tsrs3
-source pin is `3e9236361fa9`; its broader conformance evidence is in the
+behavior, runtime scheduling and the remaining server/API details were checked in source. The current
+source pin is `0b0aeb31e416` (`7.1.0-dev.20261030.1`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
-and [beta follow-up log](../notes/typescript-7.1-beta-ports.md).
+[beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
+[nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

@@ -3,7 +3,7 @@ package api
 // tsrs checker-lane differential probe. Copied temporarily into the pinned reference checkout
 // (ts-ref/tsc/internal/api) by regen.sh, which removes it again afterwards. Drives the pinned Go API
 // session over its JSON request surface with the fixture in ./fixture and the needles in needles.txt,
-// and writes go_probe_b85298b6.jsonl. The request sequence mirrors probe_lines() in
+// and writes go_probe_<commit>.jsonl. The request sequence mirrors probe_lines() in
 // crates/tsrs_api/tests/integration/checker_test.rs; keep both in sync.
 
 import (
@@ -19,12 +19,13 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/project"
 	"github.com/microsoft/TypeScript/tsc/internal/testutil/projecttestutil"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 type probe struct {
 	s    *Session
 	snap float64
-	proj string
+	proj any // the project's handle
 	out  *os.File
 }
 
@@ -91,6 +92,13 @@ func get(v any, k string) any {
 	return nil
 }
 
+// reqHandle turns a response node handle ("index.kind.#sourceFileID.path") into the request form
+// ("index.#sourceFileID"), as the client does.
+func reqHandle(h any) string {
+	parts := strings.SplitN(h.(string), ".", 4)
+	return parts[0] + "." + parts[2]
+}
+
 func TestTsrsCheckerProbe(t *testing.T) {
 	dir := os.Getenv("TSRS_FX")
 	if dir == "" {
@@ -115,7 +123,7 @@ func TestTsrsCheckerProbe(t *testing.T) {
 	p.snap = get(snap, "snapshot").(float64)
 	for _, pr := range get(snap, "projects").([]any) {
 		if strings.HasPrefix(get(pr, "configFileName").(string), "/p/") {
-			p.proj = get(pr, "id").(string)
+			p.proj = get(pr, "handle")
 		}
 	}
 	p.emit("flags", map[string]any{"Value": float64(ast.SymbolFlagsValue), "Type": float64(ast.SymbolFlagsType)})
@@ -207,16 +215,17 @@ func TestTsrsCheckerProbe(t *testing.T) {
 	// D. stale / foreign handles.
 	box, _ := p.call("getTypeAtPosition", p.sp("file", "/p/main.ts", "position", u16(main, "box:")))
 	id := get(box, "id")
-	_, e = p.call("getTypeArguments", map[string]any{"snapshot": p.snap, "project": "/other/tsconfig.json", "type": id})
+	_, e = p.call("getTypeArguments", map[string]any{"snapshot": p.snap, "project": 999999, "type": id})
 	p.emit("err.unknownProject", e)
-	qproj := ""
+	var qproj any
 	for _, pr := range get(snap, "projects").([]any) {
 		if strings.HasPrefix(get(pr, "configFileName").(string), "/q/") {
-			qproj = get(pr, "id").(string)
+			qproj = get(pr, "handle")
 		}
 	}
 	r, e := p.call("getTypeArguments", map[string]any{"snapshot": p.snap, "project": qproj, "type": id})
-	p.emit("err.foreignProjectType", map[string]any{"r": r, "e": e})
+	// Project handles are process-wide counters: name the q project instead of its number.
+	p.emit("err.foreignProjectType", map[string]any{"r": r, "e": strings.ReplaceAll(e, fmt.Sprintf("project %v)", qproj), "project <q>)")})
 	_, e = p.call("getTypeArguments", p.sp("type", 999999))
 	p.emit("err.unknownType", e)
 	_, e = p.call("getTypeArguments", map[string]any{"snapshot": p.snap + 1000, "project": p.proj, "type": id})
@@ -243,7 +252,7 @@ func TestTsrsCheckerProbe(t *testing.T) {
 	p.emit("afterRelease.fileOwnedParent", e)
 }
 
-func ts2(p *probe, proj string, t any) any {
+func ts2(p *probe, proj any, t any) any {
 	if t == nil {
 		return nil
 	}
@@ -277,7 +286,7 @@ func TestTsrsCheckerShapes(t *testing.T) {
 		t.Fatal(errs)
 	}
 	p.snap = get(snap, "snapshot").(float64)
-	p.proj = get(get(snap, "projects").([]any)[0], "id").(string)
+	p.proj = get(get(snap, "projects").([]any)[0], "handle")
 	firstLine := func(e string) string { return strings.SplitN(e, "\n", 2)[0] }
 	shape := func(label, method string, params map[string]any) any {
 		r, e := p.call(method, params)
@@ -344,8 +353,8 @@ func TestTsrsCheckerShapes(t *testing.T) {
 	shape("baseTypes.none", "getBaseTypes", p.sp("type", get(boxTarget, "id")))
 	boxSym, _ := p.call("getSymbolAtPosition", at("box:"))
 	redSym, _ := p.call("getSymbolAtPosition", at("Red ="))
-	shape("constantValue.none", "getConstantValue", p.sp("location", get(boxSym, "declarations").([]any)[0]))
-	shape("constantValue.number", "getConstantValue", p.sp("location", get(redSym, "declarations").([]any)[0]))
+	shape("constantValue.none", "getConstantValue", p.sp("location", reqHandle(get(boxSym, "declarations").([]any)[0])))
+	shape("constantValue.number", "getConstantValue", p.sp("location", reqHandle(get(redSym, "declarations").([]any)[0])))
 	shape("completions", "getCompletionsAtPosition", p.sp("file", "/p/main.ts", "position", u16(main, "box.value")+4))
 	shape("wellKnownSignatures", "getWellKnownSignatures", p.sp())
 
@@ -381,7 +390,7 @@ func TestTsrsCheckerShapes(t *testing.T) {
 
 	// Missing / null / empty parameter values: Go decodes into zero values (DocumentIdentifier has a
 	// custom decoder; *DocumentIdentifier and slices take null as nil).
-	sp := fmt.Sprintf(`"snapshot":%v,"project":%q`, p.snap, p.proj)
+	sp := fmt.Sprintf(`"snapshot":%v,"project":%v`, p.snap, p.proj)
 	for _, c := range [][2]string{
 		{"getSymbolAtPosition", `{` + sp + `,"position":0}`},
 		{"getSymbolAtPosition", `{` + sp + `,"file":null,"position":0}`},
@@ -442,15 +451,15 @@ func TestTsrsCheckerFlags(t *testing.T) {
 		if e != "" {
 			t.Fatal(e)
 		}
-		snaps[fx] = [2]any{get(r, "snapshot"), get(get(r, "projects").([]any)[0], "id")}
+		snaps[fx] = [2]any{get(r, "snapshot"), get(get(r, "projects").([]any)[0], "handle")}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(casesText)), "\n") {
 		f := strings.Split(line, "\t")
 		fx, file, needle, kind, method := f[0], f[1], f[2], f[3], f[4]
 		snap, proj := snaps[fx][0], snaps[fx][1]
 		sd, _ := s.getSnapshotData(SnapshotID(snap.(float64)))
-		program, _ := sd.getProgram(project.ID(proj.(string)))
-		sf := program.GetSourceFile("/" + fx + "/" + file)
+		program, _ := sd.getProgram(project.Handle(proj.(float64)))
+		sf := program.GetSourceFile(tspath.RootedFilePathFromNormalized("/" + fx + "/" + file))
 		text := sf.Text()
 		pos := strings.Index(text, needle) + len(needle)
 		if kind != "alias" {
@@ -472,7 +481,7 @@ func TestTsrsCheckerFlags(t *testing.T) {
 		if i := strings.Index(method, "+prop:"); i >= 0 {
 			method, prop = method[:i], method[i+len("+prop:"):]
 		}
-		sp := map[string]any{"snapshot": snap, "project": proj, "location": string(nodeHandleFrom(node))}
+		sp := map[string]any{"snapshot": snap, "project": proj, "location": reqHandle(string(nodeHandleFrom(node)))}
 		r, e := p.call(method, sp)
 		if prop != "" && e == "" {
 			p.call("getPropertyOfType", map[string]any{"snapshot": snap, "project": proj, "type": get(r, "id"), "name": prop})

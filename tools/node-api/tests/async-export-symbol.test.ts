@@ -29,7 +29,9 @@ describe("parity: async getExportSymbolOfSymbol", () => {
             assert.equal(raw.reference.id, viaPublic.reference.id);
             assert.notEqual(raw.reference.id, local.reference.id);
             g.check("public", { name: viaPublic.name, flags: viaPublic.flags, distinctFromLocal: viaPublic !== local });
-            g.check("wire", { name: raw.name, flags: raw.flags, checkFlags: raw.checkFlags, declarations: raw.declarations, referenceKind: raw.reference.kind });
+            // A node handle names its source file by the file's node id, a per-process counter.
+            const declarations = raw.declarations?.map((h: string) => h.replace(/^(\d+\.\d+\.#)\d+\./, "$1<file>."));
+            g.check("wire", { name: raw.name, flags: raw.flags, checkFlags: raw.checkFlags, declarations, referenceKind: raw.reference.kind });
         }
         finally {
             await api.close();

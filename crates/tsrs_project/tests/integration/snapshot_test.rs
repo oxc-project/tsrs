@@ -1,17 +1,20 @@
 // Port of tsc/internal/project/snapshot_test.go (TestSnapshot). Only the subtests that exercise
-// Session.APIUpdate are ported so far.
+// Session.APIUpdate and idle cleanup are ported so far.
 
 use std::sync::Arc;
 
 use tsrs_core::collections::new_set_from_items;
 use tsrs_core::context::Context;
+use tsrs_core::tspath::Path;
 use tsrs_lsproto as lsproto;
 use tsrs_vfs::{FS, bundled, vfstest};
 
+use tsrs_project::dirty::Shared;
 use tsrs_project::filechange::{FileChange, FileChangeKind, FileChangeSummary};
-use tsrs_project::project::new_synthetic_project_id;
-use tsrs_project::session::{Session, SessionInit, SessionOptions, new_session};
-use tsrs_project::snapshot::APISnapshotRequest;
+use tsrs_project::parsecache::parse_cache_key_for_file;
+use tsrs_project::project::{Project, new_synthetic_project_id};
+use tsrs_project::session::{Session, SessionInit, SessionOptions, UpdateReason, new_session};
+use tsrs_project::snapshot::{APISnapshotRequest, SnapshotChange};
 
 // snapshot_test.go:23
 fn setup(files: &[(&str, &str)]) -> Arc<Session> {
@@ -64,5 +67,227 @@ fn failed_api_update_preserves_flushed_host_changes() {
     let err = failed_snapshot.err().expect("APIUpdate should fail");
     assert!(err.message.contains("synthetic program not found for removal"), "{}", err.message);
     assert!(!Arc::ptr_eq(&session.snapshot(), &base_snapshot));
+    session.close();
+}
+
+fn uri(s: &str) -> lsproto::DocumentUri {
+    lsproto::DocumentUri(s.to_string())
+}
+
+fn same_program(a: &Project, b: &Project) -> bool {
+    std::ptr::eq(a.program.unwrap(), b.program.unwrap())
+}
+
+// The body of the idle cache clean timer (session.go scheduleIdleCacheClean).
+fn clean_idle(session: &Session, ctx: &Context) {
+    let _update = session.snapshot_update_mu.lock().unwrap();
+    session.cancel_scheduled_snapshot_update();
+    let (file_changes, overlays, ata_changes, new_config) = session.flush_changes(ctx);
+    let mut change = SnapshotChange::default();
+    change.reason = UpdateReason::IdleCleanDiskCache;
+    change.file_changes = file_changes;
+    change.ata_changes = ata_changes;
+    change.new_config = new_config;
+    change.clean_file_cache = true;
+    session.update_snapshot(ctx, overlays, change);
+}
+
+fn idle_clean_disk_cache_change() -> SnapshotChange {
+    let mut change = SnapshotChange::default();
+    change.reason = UpdateReason::IdleCleanDiskCache;
+    change.clean_file_cache = true;
+    change
+}
+
+// snapshot_test.go:244
+#[test]
+fn idle_cleanup_releases_unused_configured_projects() {
+    const P1_INDEX: &str = "export const a = 1;";
+    const P2_INDEX: &str = "export const b = 2;";
+    let session = setup(&[
+        ("/p1/tsconfig.json", r#"{"extends":"./base.json","files":["index.ts"]}"#),
+        ("/p1/base.json", r#"{"compilerOptions":{"noLib":true}}"#),
+        ("/p1/index.ts", P1_INDEX),
+        ("/p2/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
+        ("/p2/index.ts", P2_INDEX),
+    ]);
+    let ctx = Context::background();
+    let uri1 = uri("file:///p1/index.ts");
+    let uri2 = uri("file:///p2/index.ts");
+    let p1_config = Path::from("/p1/tsconfig.json");
+    let p2_config = Path::from("/p2/tsconfig.json");
+    session.did_open_file(
+        &ctx,
+        uri1.clone(),
+        1,
+        P1_INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.did_open_file(
+        &ctx,
+        uri2.clone(),
+        1,
+        P2_INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.wait_for_background_tasks();
+    let snapshot = session.snapshot();
+    let project1 = snapshot.project_collection.configured_project(&p1_config).unwrap();
+    let project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
+    let file1 = project1.program.unwrap().get_source_file("/p1/index.ts").unwrap();
+    let key1 = parse_cache_key_for_file(file1);
+    assert!(session.snapshot_host().parse_cache.has(&key1));
+
+    session.did_close_file(&ctx, uri1.clone());
+    session.wait_for_background_tasks();
+    let closed_project1 =
+        session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+    assert!(same_program(&closed_project1, &project1));
+
+    // Reopening during the grace period should reuse the program.
+    session.did_open_file(
+        &ctx,
+        uri1.clone(),
+        1,
+        P1_INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    let reopened_project1 =
+        session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+    assert!(same_program(&reopened_project1, &project1));
+    session.did_close_file(&ctx, uri1.clone());
+    session.wait_for_background_tasks();
+
+    let retained_snapshot = session.snapshot();
+    session.snapshot_host().retain_snapshot(&retained_snapshot);
+    clean_idle(&session, &ctx);
+    session.wait_for_background_tasks();
+    let snapshot = session.snapshot();
+    assert!(snapshot.project_collection.configured_project(&p1_config).is_none());
+    assert!(snapshot.config_file_registry.get_config(&p1_config).is_none());
+    assert!(snapshot.fs.cache_files.get(&Path::from("/p1/index.ts")).is_none());
+    let retained_project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
+    assert!(same_program(&retained_project2, &project2));
+    assert!(
+        session.snapshot_host().parse_cache.has(&key1),
+        "an in-flight snapshot must keep its source files alive"
+    );
+    retained_snapshot.deref();
+    assert!(!session.snapshot_host().parse_cache.has(&key1));
+    assert!(
+        session
+            .snapshot_host()
+            .extended_config_cache
+            .entries
+            .load(&Path::from("/p1/base.json"))
+            .is_none()
+    );
+    assert_eq!(session.snapshot_host().program_counter.len(), 1);
+
+    session.did_close_file(&ctx, uri2);
+    clean_idle(&session, &ctx);
+    session.wait_for_background_tasks();
+    assert_eq!(session.snapshot().project_collection.projects().len(), 0);
+    assert!(session.snapshot().config_file_registry.get_config(&p2_config).is_none());
+    assert_eq!(session.snapshot().fs.cache_files.len(), 0);
+    assert_eq!(session.snapshot_host().program_counter.len(), 0);
+
+    session.did_open_file(&ctx, uri1, 2, P1_INDEX.to_string(), lsproto::LanguageKind::TYPE_SCRIPT);
+    assert!(session.snapshot().project_collection.configured_project(&p1_config).is_some());
+    session.close();
+}
+
+// snapshot_test.go:327
+#[test]
+fn idle_cleanup_retains_api_projects_and_files() {
+    for open_project in [false, true] {
+        let session = setup(&[
+            ("/p1/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
+            ("/p1/index.ts", "export const a = 1;"),
+        ]);
+        let mut request = APISnapshotRequest::default();
+        if open_project {
+            request.open_projects = Some(new_set_from_items(["/p1/tsconfig.json".to_string()]));
+        } else {
+            request.open_files = Some(
+                std::iter::once((Path::from("/p1/index.ts"), "/p1/index.ts".to_string())).collect(),
+            );
+        }
+        let snapshot = session
+            .api_update(
+                &Context::background(),
+                &FileChangeSummary::default(),
+                Some(Arc::new(request)),
+            )
+            .unwrap();
+        snapshot.deref();
+        session.wait_for_background_tasks();
+        let p1_config = Path::from("/p1/tsconfig.json");
+        let project = session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+        session.update_snapshot(
+            &Context::background(),
+            session.snapshot().overlays(),
+            idle_clean_disk_cache_change(),
+        );
+        let retained =
+            session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+        assert!(Shared::ptr_eq(&retained, &project), "openProject={open_project}");
+        session.close();
+    }
+}
+
+// snapshot_test.go:360
+#[test]
+fn idle_cleanup_retains_referenced_projects() {
+    const APP_INDEX: &str = r#"import { value } from "../lib"; export { value };"#;
+    const LIB_INDEX: &str = "export const value = 1;";
+    let session = setup(&[
+        (
+            "/app/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true},"files":["index.ts"],"references":[{"path":"../lib"}]}"#,
+        ),
+        ("/app/index.ts", APP_INDEX),
+        (
+            "/lib/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["index.ts"]}"#,
+        ),
+        ("/lib/index.ts", LIB_INDEX),
+    ]);
+    let ctx = Context::background();
+    let app_uri = uri("file:///app/index.ts");
+    let lib_uri = uri("file:///lib/index.ts");
+    let app_config = Path::from("/app/tsconfig.json");
+    let lib_config = Path::from("/lib/tsconfig.json");
+    session.did_open_file(
+        &ctx,
+        lib_uri.clone(),
+        1,
+        LIB_INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.did_open_file(
+        &ctx,
+        app_uri,
+        1,
+        APP_INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.wait_for_background_tasks();
+    let app_project =
+        session.snapshot().project_collection.configured_project(&app_config).unwrap();
+    let lib_project =
+        session.snapshot().project_collection.configured_project(&lib_config).unwrap();
+    session.did_close_file(&ctx, lib_uri);
+    session.wait_for_background_tasks();
+    session.update_snapshot(&ctx, session.snapshot().overlays(), idle_clean_disk_cache_change());
+    assert!(Shared::ptr_eq(
+        &session.snapshot().project_collection.configured_project(&app_config).unwrap(),
+        &app_project
+    ));
+    assert!(Shared::ptr_eq(
+        &session.snapshot().project_collection.configured_project(&lib_config).unwrap(),
+        &lib_project
+    ));
+    assert!(session.snapshot().config_file_registry.get_config(&lib_config).is_some());
     session.close();
 }

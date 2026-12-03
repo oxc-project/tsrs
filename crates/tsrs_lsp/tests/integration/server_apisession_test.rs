@@ -128,11 +128,19 @@ fn api_session_sees_the_language_servers_open_files() {
         &Value::String(CONFIG_FILE_NAME.into())
     );
     assert!(client.server.session().snapshot().project_collection.inferred_project().is_some());
+    let Value::Array(projects) = get(&snapshot, "projects") else {
+        panic!("projects: {snapshot:?}")
+    };
+    let project = projects
+        .iter()
+        .find(|p| get(p, "id") == &Value::String(CONFIG_FILE_NAME.into()))
+        .expect("the configured project");
     let diagnostics = api.request(
         "getSemanticDiagnostics",
         &format!(
-            r#"{{"snapshot":{},"project":"{CONFIG_FILE_NAME}","files":["{FILE_NAME}"]}}"#,
-            number(get(&snapshot, "snapshot"))
+            r#"{{"snapshot":{},"project":{},"files":["{FILE_NAME}"]}}"#,
+            number(get(&snapshot, "snapshot")),
+            number(get(project, "handle"))
         ),
     );
     // TS2322: the unsaved text, not the file on disk.

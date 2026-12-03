@@ -356,8 +356,9 @@ impl NodeBuilderImpl {
             self.signature_to_signature_declaration_helper(c, sig, Kind::CallSignature, None)
         }));
         // Properties, filtering inherited
+        let properties = c.get_properties(interface_type);
         let filtered_props =
-            Self::filter_inherited_properties(c, interface_type, base_types, resolved.properties());
+            Self::filter_inherited_properties(c, interface_type, base_types, properties);
         members = self.serialize_properties_with_truncation(c, &filtered_props, &members);
 
         // Heritage clauses
@@ -659,8 +660,11 @@ impl NodeBuilderImpl {
             // Handle alias/re-export symbols
             if m.flags().intersects(SymbolFlags::Alias) {
                 let alias_decl = checker::Checker::get_declaration_of_alias_symbol(m);
-                let target =
-                    c.get_target_of_alias_declaration(alias_decl).map(|t| c.get_merged_symbol(t));
+                let target = c
+                    .get_target_of_alias_declaration(
+                        alias_decl, false, /*dontRecursivelyResolve*/
+                    )
+                    .map(|t| c.get_merged_symbol(t));
                 if let Some(target) = target {
                     // If the alias target is a local symbol (not itself an export), emit its declaration first
                     if target.flags().intersects(

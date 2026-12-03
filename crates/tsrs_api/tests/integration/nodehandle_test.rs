@@ -1,0 +1,96 @@
+// Port of tsc/internal/api/nodehandle_test.go.
+
+use crate::common::*;
+use tsrs_api::Session;
+use tsrs_ast::{SourceFile, get_node_id};
+use tsrs_compiler::Program;
+use tsrs_core::P;
+
+fn create_program(s: &Session, root: &str) -> (u64, &'static Program) {
+    let r = call(
+        s,
+        "createSnapshot",
+        &format!(
+            r#"{{"createPrograms":[{{"rootFiles":[{}],"compilerOptions":{{"noLib":true}}}}]}}"#,
+            quote(root)
+        ),
+    );
+    let snapshot = num_of(get(&r, "snapshot"));
+    let sd = s.snapshot_data(snapshot).unwrap();
+    let program =
+        sd.get_program(tsrs_project::Handle(num_of(get(&r, "projects.0.handle")))).unwrap();
+    (snapshot, program)
+}
+
+fn source_file_node_id(file: P<SourceFile>) -> u64 {
+    get_node_id(file.as_node()).0
+}
+
+// nodehandle_test.go: TestNodeHandlesIdentifyExactSourceFiles
+#[test]
+fn node_handles_identify_exact_source_files() {
+    const TEXT: &str = "export const x = 1;";
+    let dir = TempDir::new("nodehandles");
+    let index = dir.write("index.ts", TEXT);
+    let s = session(&dir.dir(), false);
+    let (_snapshot, program) = create_program(&s, &index);
+    let file = program.get_source_files()[0];
+    let node = file.statements().nodes()[0];
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                assert_eq!(
+                    program.get_source_file_by_node_id(get_node_id(file.as_node())),
+                    Some(file),
+                    "source-file identity lookup"
+                );
+            });
+        }
+    });
+    let table = tsrs_api_codec::build_node_index_table(file.get());
+    let handle = format!("{}.#{}", table.get_index(node), source_file_node_id(file));
+    assert_eq!(s.resolve_node_handle(program, &handle).unwrap(), node);
+
+    // Equal text and path do not make a separately parsed AST part of this program.
+    let other = session(&dir.dir(), false);
+    let (_, other_program) = create_program(&other, &index);
+    let separate = other_program.get_source_files()[0];
+    assert_ne!(source_file_node_id(separate), source_file_node_id(file));
+    let err = s
+        .resolve_node_handle(program, &format!("1.#{}", source_file_node_id(separate)))
+        .unwrap_err();
+    assert!(err.to_string().contains("could not be resolved"), "{err}");
+
+    assert_eq!(
+        s.resolve_node_handle(program, &format!("1.#{}", source_file_node_id(file))).unwrap(),
+        file.as_node()
+    );
+    assert_eq!(
+        s.node_handle_from(node).unwrap(),
+        format!(
+            "{}.{}.#{}.{}",
+            table.get_index(node),
+            node.kind() as u32,
+            source_file_node_id(file),
+            file.path().as_str()
+        )
+    );
+
+    for handle in [
+        s.node_handle_from(node).unwrap(),
+        format!("1.{}.#{}", node.kind() as u32, source_file_node_id(file)),
+        format!("1.{}.{}", file.as_node().kind() as u32, file.path().as_str()),
+        "1.#0".to_string(),
+        "1.#x".to_string(),
+        "x.#1".to_string(),
+        "1.1".to_string(),
+        "1.#18446744073709551616".to_string(),
+        format!("0.#{}", source_file_node_id(file)),
+        format!("4294967295.#{}", source_file_node_id(file)),
+    ] {
+        assert!(
+            s.resolve_node_handle(program, &handle).is_err(),
+            "unexpectedly resolved {handle:?}"
+        );
+    }
+}

@@ -53,6 +53,7 @@ pub enum UpdateReason {
     RequestedLanguageServiceProjectDirty,
     RequestedLoadProjectTree,
     RequestedLanguageServiceWithAutoImports,
+    // Unloads unused configured projects and cleans the file cache.
     IdleCleanDiskCache,
     DidChangeConfigFile,
     DidChangeContentMapperContributions,
@@ -92,6 +93,8 @@ pub struct SessionOptions {
     // RunExternalCode allows configured content mappers to run their (external) processes,
     // gated on workspace trust by the client. It corresponds to the --runExternalCode CLI flag.
     pub run_external_code: bool,
+    // `None` (Go nil) allows content mapper packages from anywhere; the language server always passes a list.
+    pub initial_workspace_roots: Option<Vec<String>>,
     pub debounce_delay: Duration,
     pub checker_pool_options: CheckerPoolOptions,
 }
@@ -187,7 +190,7 @@ pub struct Session {
 
     // snapshot is the current immutable state of all projects.
     snapshot: RwLock<Option<Arc<Snapshot>>>,
-    snapshot_update_mu: Mutex<()>,
+    pub snapshot_update_mu: Mutex<()>,
 
     // scheduledSnapshotUpdateCancel is the cancelation function for a scheduled
     // snapshot update. Snapshot updates are scheduled and debounced after file closes.
@@ -215,9 +218,9 @@ pub struct Session {
     // requests, and when the session closes.
     warm_auto_import_cancel: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 
-    // idleCacheCleanTimer is a resettable timer for scheduling idle disk
-    // cache cleans. The timer resets on any file event (open, close,
-    // change, save, watch) and fires after 30 seconds of inactivity.
+    // idleCacheCleanTimer is a resettable timer for unloading unused projects
+    // and cleaning the file cache. The timer resets on any file event (open,
+    // close, change, save, watch) and fires after 30 seconds of inactivity.
     idle_cache_clean: Mutex<IdleCacheCleanState>,
     idle_cache_clean_done: Condvar,
 
@@ -770,7 +773,7 @@ impl Session {
     }
 
     // session.go:639
-    fn cancel_scheduled_snapshot_update(&self) {
+    pub fn cancel_scheduled_snapshot_update(&self) {
         let mut st = self.scheduled_snapshot_update.lock().unwrap();
         if let Some(cancel) = st.cancel.take() {
             cancel.call();
@@ -1243,6 +1246,30 @@ impl Session {
     // LanguageService for the default project. Use this only outside of request handling
     // (e.g. cache warming). For request handlers, use GetLanguageServiceWithAutoImports
     // with the request-level snapshot instead.
+    pub fn get_current_language_service_with_auto_imports(
+        &self,
+        ctx: &Context,
+        uri: &lsproto::DocumentUri,
+    ) -> Result<Arc<LanguageService>, lsproto::Error> {
+        let snapshot = self.get_snapshot(
+            ctx,
+            ResourceRequest {
+                documents: vec![uri.clone()],
+                auto_imports: uri.clone(),
+                ..Default::default()
+            },
+            false, /*callerRef*/
+        );
+        let Some(project) = snapshot.get_default_project(uri) else {
+            return Err(lsproto::Error::new(format!("no project found for URI {uri}")));
+        };
+        Ok(Arc::new(new_language_service(
+            ProjectID(project.id().0),
+            project.get_program().unwrap(),
+            snapshot,
+            &uri.file_name(),
+        )))
+    }
 
     // session.go:1257
     // WithLanguageServiceAndSnapshot synchronously acquires a ref'd snapshot and
@@ -1466,7 +1493,7 @@ impl Session {
     }
 
     // session.go:1344
-    fn update_snapshot(&self, ctx: &Context, overlays: OverlayMap, change: SnapshotChange) {
+    pub fn update_snapshot(&self, ctx: &Context, overlays: OverlayMap, change: SnapshotChange) {
         self.update_snapshot_with(ctx, overlays, change, false);
     }
 
@@ -1969,7 +1996,7 @@ impl Session {
     }
 
     // session.go:1698
-    fn flush_changes(
+    pub fn flush_changes(
         &self,
         ctx: &Context,
     ) -> (FileChangeSummary, OverlayMap, FxHashMap<ID, Arc<ATAStateChange>>, Option<UserPreferences>)

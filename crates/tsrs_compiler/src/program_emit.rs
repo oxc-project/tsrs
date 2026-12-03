@@ -207,9 +207,10 @@ impl Program {
         )
     }
 
-    /// The emit of `emit`, with each emitted file's result kept apart (in emit order), and without the `noEmit` /
-    /// `noEmitOnError` handling (`handle_no_emit_options`), which the caller applies. The files run on their checkers'
-    /// threads, so one call over many files is the parallel equivalent of a call per file (the incremental emit).
+    /// The emit of `emit`, with each emitted file's result kept apart (in the order of the files), and without the
+    /// `noEmit` / `noEmitOnError` handling (`handle_no_emit_options`), which the caller applies. The files run on their
+    /// checkers' threads, so one call over many files is the parallel equivalent of a call per file (the incremental
+    /// emit).
     pub fn emit_each_file(
         &'static self,
         ctx: &Context,
@@ -340,11 +341,21 @@ impl Program {
                     });
                 });
             }
-            Some(pool) => pool.for_each_checker_group_do(&source_files, true, |c, index, file| {
-                print(transform(c, file), index);
-            }),
+            // Go's single-threaded work group runs the queued files last first (`singleThreadedWorkGroup.pop`), which
+            // decides what the emit resolver resolves first.
+            Some(pool) => {
+                let last_first: Vec<P<SourceFile>> = source_files.iter().rev().copied().collect();
+                pool.for_each_checker_group_do(&last_first, true, |c, index, file| {
+                    print(transform(c, file), source_files.len() - 1 - index);
+                });
+            }
             None => {
-                for (index, &file) in source_files.iter().enumerate() {
+                let mut order: Vec<usize> = (0..source_files.len()).collect();
+                if self.single_threaded() {
+                    order.reverse();
+                }
+                for index in order {
+                    let file = source_files[index];
                     let e = {
                         let mut guard = self.get_type_checker_for_file(ctx, file);
                         transform(&mut guard, file)

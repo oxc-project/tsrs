@@ -1047,19 +1047,39 @@ fn content_mapper_manifest_path(
 }
 
 impl ParseConfigHost for ConfigFileRegistryBuilder {
-    // configfileregistrybuilder.go:787
+    // configfileregistrybuilder.go:794
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
 
-    // configfileregistrybuilder.go:792
     fn get_current_directory(&self) -> &str {
         &self.session_options.current_directory
+    }
+
+    // configfileregistrybuilder.go:798
+    fn is_content_mapper_package_allowed(&self, package_directory: &str) -> bool {
+        let Some(initial_workspace_roots) = &self.session_options.initial_workspace_roots else {
+            return true;
+        };
+        let Some((_, node_modules_path)) =
+            tspath::split_at_last_component(package_directory, "node_modules")
+        else {
+            return false;
+        };
+        let use_case_sensitive_file_names = self.fs.use_case_sensitive_file_names();
+        initial_workspace_roots.iter().any(|root| {
+            tspath::relative_file_path_from_directory(
+                root,
+                node_modules_path,
+                use_case_sensitive_file_names,
+            )
+            .is_some()
+        })
     }
 }
 
 impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
-    // configfileregistrybuilder.go:797
+    // configfileregistrybuilder.go:812
     fn get_extended_config(
         &self,
         file_name: &str,

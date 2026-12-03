@@ -107,7 +107,7 @@ const record = (label, r) => out.push(JSON.stringify({ q: label, r }));
 
 await send("initialize", "null");
 const snap = (await send("createSnapshot", JSON.stringify({ openProjects: [join(root, "p", "tsconfig.json")] }))).result;
-const S = snap.snapshot, P = JSON.stringify(snap.projects[0].id);
+const S = snap.snapshot, P = JSON.stringify(snap.projects[0].handle);
 const file = JSON.stringify(join(root, "p", "b.ts"));
 const sp = `"snapshot":${S},"project":${P}`;
 const box = (await send("getTypeAtPosition", `{${sp},"file":${file},"position":${B.indexOf("box")}}`)).result;

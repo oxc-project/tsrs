@@ -1,8 +1,9 @@
-import childProcess from "node:child_process";
-import fs from "node:fs";
+// Node modules are passed in, as to getExePath.js, so that this file can be loaded in any environment.
+/** @typedef {{ fs: typeof import("node:fs"); childProcess: typeof import("node:child_process"); }} PlatformModules */
 
 // The NAPI-RS loader used by Oxc probes ldd, then Node's report, then a child process. Unknown hosts default to GNU.
-function isMusl() {
+/** @param {PlatformModules} modules */
+function isMusl({ fs, childProcess }) {
     try {
         return fs.readFileSync("/usr/bin/ldd", "utf8").includes("musl");
     }
@@ -35,7 +36,8 @@ function isMusl() {
     }
 }
 
-export function getPlatformPackageName(os = process.platform, cpu = process.arch) {
-    const suffix = os === "linux" ? (isMusl() ? "-musl" : "-gnu") : "";
+/** @param {PlatformModules} modules */
+export function getPlatformPackageName(modules, os = process.platform, cpu = process.arch) {
+    const suffix = os === "linux" ? (isMusl(modules) ? "-musl" : "-gnu") : "";
     return `@tsrs/${os}-${cpu}${suffix}`;
 }

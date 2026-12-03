@@ -380,8 +380,10 @@ impl Checker {
                 result
                     .object_flags
                     .set(result.object_flags.get_lazy() | ObjectFlags::MembersResolved);
-                result.as_object_type().set_members(resolved.members());
-                result.as_object_type().set_properties(resolved.properties());
+                let members = self.get_members(t);
+                result.as_object_type().set_members(members);
+                let properties = self.get_properties(t);
+                result.as_object_type().set_properties(properties);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {
@@ -2690,6 +2692,10 @@ impl Checker {
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
                 self.renamed_binding_elements_in_types.push(node);
+                // Still resolve the type like the end of this function does for every other declaration,
+                // so implicit any errors are reported by checking instead of by whatever asks for the type later
+                let symbol = self.get_symbol_of_declaration(node).unwrap();
+                self.get_type_of_symbol(symbol);
                 return;
             }
             if is_object_binding_pattern(node.parent().unwrap())

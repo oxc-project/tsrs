@@ -12,11 +12,12 @@
 // installed from the same dist directory. The binary inside the platform package is whatever --binary packed (normally the
 // tsrs release build; any TypeScript 7 `--api`-compatible binary, e.g. a pinned tsgo, also works for comparison).
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import module from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import url, { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -51,7 +52,7 @@ try {
 
     const { default: getExePath } = await import(pathToFileURL(path.join(dir, "node_modules/tsrs/lib/getExePath.js")));
     const { getPlatformPackageName } = await import(pathToFileURL(path.join(dir, "node_modules/tsrs/lib/platform.js")));
-    const exe = getExePath();
+    const exe = getExePath({ fs, module, path, url });
     if (args.includes("--noembed")) {
         const binary = fs.readFileSync(exe);
         for (const name of ["lib.es5.d.ts", "lib.dom.d.ts"]) {
@@ -66,7 +67,7 @@ try {
     console.log(cliVersion);
 
     // CLI/API keep using tsrs; Windows also ships the executable name VS Code discovers.
-    const nativeExe = path.join(dir, "node_modules", getPlatformPackageName(), process.platform === "win32" ? "tsrs.exe" : "tsrs");
+    const nativeExe = path.join(dir, "node_modules", getPlatformPackageName({ fs, childProcess }), process.platform === "win32" ? "tsrs.exe" : "tsrs");
     if (fs.realpathSync(nativeExe) !== fs.realpathSync(exe)) throw new Error("CLI/API must resolve the tsrs executable");
     const sdk = process.platform === "win32" ? path.join(path.dirname(nativeExe), "tsgo.exe") : path.join(dir, "node_modules/tsrs/tsdk/tsgo");
     if (process.platform === "win32" && !fs.readFileSync(sdk).equals(fs.readFileSync(nativeExe))) {

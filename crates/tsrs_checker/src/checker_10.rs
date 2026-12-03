@@ -188,25 +188,21 @@ impl Checker {
         kind: SignatureKind,
         allow_members: bool,
     ) -> Option<P<Signature>> {
-        if t.flags().intersects(TypeFlags::Object)
-            && (allow_members
-                || !self.has_properties_of_structured_type(t)
-                    && self.index_infos_of_structured_type(t).is_empty())
-        {
-            let call_signatures = self.signatures_of_structured_type(t, SignatureKind::Call);
-            let construct_signatures =
-                self.signatures_of_structured_type(t, SignatureKind::Construct);
-            if kind == SignatureKind::Call
-                && call_signatures.len() == 1
-                && construct_signatures.is_empty()
-            {
-                return Some(call_signatures[0]);
-            }
-            if kind == SignatureKind::Construct
-                && construct_signatures.len() == 1
-                && call_signatures.is_empty()
-            {
-                return Some(construct_signatures[0]);
+        if t.flags().intersects(TypeFlags::Object) {
+            let resolved = self.resolve_structured_type_members(t);
+            if allow_members || !has_properties(t) && resolved.index_infos().is_empty() {
+                if kind == SignatureKind::Call
+                    && resolved.call_signatures().len() == 1
+                    && resolved.construct_signatures().is_empty()
+                {
+                    return Some(resolved.call_signatures()[0]);
+                }
+                if kind == SignatureKind::Construct
+                    && resolved.construct_signatures().len() == 1
+                    && resolved.call_signatures().is_empty()
+                {
+                    return Some(resolved.construct_signatures()[0]);
+                }
             }
         }
         None
@@ -2216,7 +2212,7 @@ impl Checker {
             }
             if symbol.flags().intersects(SymbolFlags::Enum)
                 && (self.get_declared_type_of_symbol(symbol).flags().intersects(TypeFlags::Enum)
-                    || d.properties().iter().any(|prop| {
+                    || self.get_properties(t).iter().any(|prop| {
                         self.get_type_of_symbol(*prop).flags().intersects(TypeFlags::NumberLike)
                     }))
             {
@@ -2267,23 +2263,6 @@ impl Checker {
         Some(result)
     }
 
-    // checker.go:21081
-    pub(crate) fn instantiate_symbol_table(
-        &mut self,
-        symbols: Option<P<SymbolTable>>,
-        m: P<TypeMapper>,
-    ) -> Option<P<SymbolTable>> {
-        let symbols = symbols.filter(|s| !s.is_empty())?;
-        let result = SymbolTable::with_capacity(symbols.len());
-        for (id, symbol) in symbols.entries() {
-            if self.is_named_member(symbol, id) {
-                let instantiated = self.instantiate_symbol(symbol, Some(m));
-                result.set(id, instantiated);
-            }
-        }
-        Some(result)
-    }
-
     // checker.go:21094
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn instantiate_symbol(
@@ -2291,21 +2270,14 @@ impl Checker {
         symbol: P<Symbol>,
         m: Option<P<TypeMapper>>,
     ) -> P<Symbol> {
-        if self.is_symbol_unaffected_by_instantiation(symbol, m) {
+        let Some(m) = m else {
             return symbol;
-        }
-        self.new_instantiated_symbol(symbol, m)
-    }
-
-    // Can change from false to true once the type of the symbol is resolved.
-    pub(crate) fn is_symbol_unaffected_by_instantiation(
-        &mut self,
-        symbol: P<Symbol>,
-        m: Option<P<TypeMapper>>,
-    ) -> bool {
+        };
+        let mut symbol = symbol;
+        let mut m = m;
         let links = self.value_symbol_links.get(symbol);
-        if m.is_some_and(|m| m.maps_this_only()) && is_thisless(symbol) {
-            return true;
+        if m.maps_this_only() && is_thisless(symbol) {
+            return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
@@ -2313,35 +2285,23 @@ impl Checker {
             && !self.could_contain_type_variables(resolved_type)
         {
             if !symbol.flags().intersects(SymbolFlags::SetAccessor) {
-                return true;
+                return symbol;
             }
             // If we're a setter, check writeType.
             if let Some(write_type) = links.write_type()
                 && !self.could_contain_type_variables(write_type)
             {
-                return true;
+                return symbol;
             }
         }
-        false
-    }
-
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_instantiated_symbol(
-        &mut self,
-        symbol: P<Symbol>,
-        m: Option<P<TypeMapper>>,
-    ) -> P<Symbol> {
-        let mut symbol = symbol;
-        let mut m = m;
-        let links = self.value_symbol_links.get(symbol);
         if symbol.check_flags().intersects(CheckFlags::Instantiated) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
             symbol = links.target().unwrap();
-            m = Some(Self::combine_type_mappers(links.mapper(), m.unwrap()));
+            m = Self::combine_type_mappers(links.mapper(), m);
         }
-        // Create a transient symbol with its own flags and links, sharing the source's data.
+        // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.new_shared_data_symbol(symbol);
         result.set_check_flags(
             CheckFlags::Instantiated
@@ -2358,7 +2318,7 @@ impl Checker {
         }
         let result_links = self.value_symbol_links.get(result);
         result_links.set_target(Some(symbol));
-        result_links.set_mapper(m);
+        result_links.set_mapper(Some(m));
         result_links.set_name_type(links.name_type());
         result
     }
@@ -2523,9 +2483,6 @@ impl Checker {
         let members = SymbolTable::new();
         // Resolve upfront such that recursive references see an empty object type.
         self.set_structured_type_members(t, None, &[], &[], &[]);
-        // While the empty-members guard is in place, avoid lazy shortcuts that would resolve
-        // mapped types after it has been filled (issue #649).
-        self.mapped_types_resolving += 1;
         // In { [P in K]: T }, we refer to P as the type parameter type, K as the constraint type,
         // and T as the template type.
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
@@ -2578,7 +2535,6 @@ impl Checker {
         if let Some(lazy) = state.lazy.as_ref().filter(|lazy| lazy.index_infos_ready.get()) {
             index_infos = lazy.index_infos.get().to_vec();
         }
-        self.mapped_types_resolving -= 1;
         self.set_structured_type_members(t, Some(members), &[], &[], &index_infos);
         if let Some(timing) = self.census_end(census_span) {
             let n = members.len();
@@ -2825,7 +2781,7 @@ impl Checker {
         lazy.members.borrow_mut().insert(name.to_string(), None);
         let modifiers_prop = self.get_member_of_structured_type(lazy.modifiers_type, name);
         if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-            return Some(t.as_structured_type().members().and_then(|m| m.lookup(name)));
+            return Some(self.get_member(t, name));
         }
         let mut member = None;
         if let Some(modifiers_prop) = modifiers_prop
@@ -3727,8 +3683,8 @@ impl Checker {
         key: HashedName<'_>,
     ) -> Option<P<Symbol>> {
         if t.flags().intersects(TypeFlags::Object) {
-            let resolved = self.resolve_structured_type_members(t);
-            let symbol = resolved.members().and_then(|m| m.lookup_hashed(key));
+            self.resolve_structured_type_members(t);
+            let symbol = self.get_member_hashed(t, key);
             if let Some(symbol) = symbol
                 && self.symbol_is_value(symbol)
             {

@@ -318,16 +318,52 @@ pub(crate) fn exact_build_options_ints(value: &Value, options: &mut tsrs_core::B
     }
 }
 
+/// The members of requestfilesystem.RequestFileSystem between `kind` and `files`, checked as fields: `snapshot`
+/// and the nested `fileSystem`, which is checked like the outer one.
+static REQUEST_FILE_SYSTEM_FIELDS: [FieldSpec; 2] = [
+    FieldSpec {
+        name: "snapshot",
+        go_type: "uint64",
+        kind: FieldKind::U64,
+        nullable: false,
+        elem: None,
+    },
+    FieldSpec {
+        name: "fileSystem",
+        go_type: "requestfilesystem.RequestFileSystem",
+        kind: FieldKind::Object,
+        nullable: true,
+        elem: None,
+    },
+];
+
 /// requestfilesystem.RequestFileSystem (decoded by `requestfs.rs` from the parsed value): Go decodes the whole
 /// struct first, so a wrong JSON kind anywhere in it is an invalid request. `null` is the zero value (a null
 /// file content is "", a null path element is ""), as in Go.
-fn check_request_file_system(go_type: &str, o: &JsonMap, pointer: &str) -> Result<(), String> {
+fn check_request_file_system(
+    go_type: &str,
+    o: &JsonMap,
+    pointer: &mut Pointer,
+    lexemes: &FxHashMap<String, String>,
+) -> Result<(), String> {
     if base_type(go_type) != "requestfilesystem.RequestFileSystem" {
         return Ok(());
     }
     let err = |v: &Value, p: &str, t: &str| {
         Err(format!("cannot unmarshal JSON {} into Go {t} within \"{p}\"", json_kind(v)))
     };
+    if let Some(v) = o.get("kind").filter(|v| !matches!(v, Value::Null | Value::String(_))) {
+        return err(v, &format!("{pointer}/kind"), "requestfilesystem.Kind");
+    }
+    for spec in &REQUEST_FILE_SYSTEM_FIELDS {
+        if let Some(v) = o.get(spec.name) {
+            let len = pointer.len();
+            pointer.push_key(spec.name);
+            check_field(spec, v, pointer, lexemes)?;
+            pointer.truncate(len);
+        }
+    }
+    let pointer = pointer.as_str();
     let strings = |v: &Value, p: &str| -> Result<(), String> {
         match v {
             Value::Null => Ok(()),
@@ -360,9 +396,6 @@ fn check_request_file_system(go_type: &str, o: &JsonMap, pointer: &str) -> Resul
             Some(v) => err(v, &p, go),
         }
     };
-    if let Some(v) = o.get("kind").filter(|v| !matches!(v, Value::Null | Value::String(_))) {
-        return err(v, &format!("{pointer}/kind"), "requestfilesystem.Kind");
-    }
     map("files", "map[string]string", &|v, p| {
         if matches!(v, Value::String(_)) { Ok(()) } else { err(v, p, "string") }
     })?;
@@ -435,7 +468,7 @@ fn check_field(
         if let Value::Object(o) = v {
             check_struct(spec.go_type, o, pointer, lexemes)?;
             check_external_integers(spec.go_type, o, pointer.as_str(), lexemes)?;
-            check_request_file_system(spec.go_type, o, pointer.as_str())?;
+            check_request_file_system(spec.go_type, o, pointer, lexemes)?;
         }
         return Ok(());
     }

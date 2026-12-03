@@ -2,7 +2,7 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`; the checked-in codec goldens were recorded during the
+`0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`; the checked-in codec goldens were recorded during the
 upgrade at `2f9fd09a104ef14268944a0aeb9cdc4d80abb6a6`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
@@ -25,8 +25,9 @@ Derived from TypeScript (Apache-2.0, Copyright (c) Microsoft Corporation); see t
 | `PositionMap` (WTF-8 aware UTF-8 ⇄ UTF-16) | `ast.PositionMap` |
 | `node_handle`, `parse_node_handle`, `resolve_node_index` | session.go `nodeHandleFrom`, `resolveNodeHandle` (parsing/index part) |
 
-Node handles on the wire are `"<index>.<kind>.<path>"` (session.go `nodeHandleFrom`); `index` is the
-`NodeIndexTable` index. The session owns building/caching the table per source file and must drop it together
+Node handles in responses are `"<index>.<kind>.#<sourceFileID>.<path>"` (session.go `nodeHandleFrom`) and in
+requests `"<index>.#<sourceFileID>"` (`resolveNodeHandle`); `index` is the `NodeIndexTable` index and
+`sourceFileID` the source file's node id, which names one exact AST. The session owns building/caching the table per source file and must drop it together
 with the snapshot/lease that keeps the file's region alive: the table holds raw `P<Node>` arena pointers and
 the codec never extends their lifetime. `DecodedNode::root()` is valid only while the `DecodedNode` lives.
 

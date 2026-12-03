@@ -580,7 +580,14 @@ impl Checker {
             if source_types.len() * target_types.len().bit_width() as usize * 8
                 >= target_types.len()
             {
-                return crate::checker_13::is_sorted_subset(source_types, target_types);
+                for &t in source_types {
+                    let Some(i) = target_types.iter().position(|&u| u == t) else {
+                        return false;
+                    };
+                    // Union types are sorted by CompareTypes, so the next source type can only appear after this one.
+                    target_types = &target_types[i + 1..];
+                }
+                return true;
             }
             for &t in source_types {
                 let (i, found) =
@@ -590,7 +597,6 @@ impl Checker {
                 if !found {
                     return false;
                 }
-                // Union types are sorted by CompareTypes, so the next source type can only appear after this one.
                 target_types = &target_types[i + 1..];
             }
             return true;

@@ -48,6 +48,7 @@ fn project_response(p: &Project) -> Value {
         (p.kind == tsrs_project::Kind::Configured).then(|| s(p.config_file_name().to_string()));
     Obj::new()
         .set("id", s(p.id().0))
+        .set("handle", Value::Number(p.handle().0 as f64))
         .set_opt("configFileName", config_file_name)
         .set("currentDirectory", s(p.current_directory()))
         .set("dirty", b(p.is_dirty()))
@@ -595,27 +596,77 @@ impl Session {
         Ok(file)
     }
 
-    /// Go `requestfilesystem.NewForUpdate` for the request's optional `fileSystem`.
+    /// The request's optional `fileSystem` through Go `createRequestFileSystem`, over `base`, the base
+    /// snapshot's request filesystem (`None` is the session filesystem, Go `s.FS()`). `base_contents` is the base
+    /// snapshot's view (Go `baseSD.snapshot.FS()`; `s.FS()` for a new snapshot). Returns the new snapshot's
+    /// request filesystem (`None` again is the session filesystem) and Go `ReplacesFileSystem`.
     fn request_file_system(
         &self,
         p: Params,
-        base: Option<&RequestFileSystem>,
+        base: Option<&Arc<RequestFileSystem>>,
+        base_contents: &dyn tsrs_vfs::FS,
         file_changes: &mut FileChangeSummary,
-    ) -> ApiResult<Option<(Arc<RequestFileSystem>, bool)>> {
+    ) -> ApiResult<Option<(Option<Arc<RequestFileSystem>>, bool)>> {
         if !p.has("fileSystem") {
             return Ok(None);
         }
         let params = RequestParams::parse(p.get("fileSystem")).map_err(ApiError::client)?;
+        let fs = self.create_request_file_system(&params, base, base_contents, file_changes)?;
+        // Go sets ReplaceFileSystem from the *request*, not the compacted result.
+        Ok(Some((fs, params.replaces_file_system())))
+    }
+
+    /// Go `createRequestFileSystem`. Its own client errors are wrapped in `ErrClientError` once more by Go's
+    /// handlers, so their text carries the prefix twice.
+    fn create_request_file_system(
+        &self,
+        params: &RequestParams,
+        base: Option<&Arc<RequestFileSystem>>,
+        base_contents: &dyn tsrs_vfs::FS,
+        file_changes: &mut FileChangeSummary,
+    ) -> ApiResult<Option<Arc<RequestFileSystem>>> {
+        let wrapped = |message: &str| ApiError::client(format!("api: client error: {message}"));
+        let mut base = base.cloned();
+        let mut params = params;
+        if params.kind() == Some(requestfs::Kind::Snapshot) {
+            if params.has_entries() {
+                return Err(wrapped("snapshot filesystem entries must be supplied in fileSystem"));
+            }
+            if let Some(nested) = &params.file_system
+                && !matches!(nested.kind(), Some(requestfs::Kind::Layer | requestfs::Kind::Full))
+            {
+                return Err(wrapped(
+                    "only a layer or full filesystem can be applied on top of a snapshot filesystem",
+                ));
+            }
+            // retainSnapshotData: the Arc pins the source while its entries are reapplied.
+            let source = self.snapshot_data(params.snapshot).map_err(|e| wrapped(&e.message))?;
+            base = requestfs::rebase(
+                source.file_system.as_ref(),
+                base.as_ref(),
+                &ScopedFs::wrap(self.fs()),
+                base_contents,
+                file_changes,
+            );
+            match &params.file_system {
+                Some(nested) => params = nested,
+                None => return Ok(base),
+            }
+        }
+        if params.snapshot != 0 || params.file_system.is_some() {
+            return Err(wrapped(
+                "snapshot and fileSystem are only valid for a snapshot filesystem",
+            ));
+        }
         let fs = requestfs::new_for_update(
-            &params,
+            params,
             ScopedFs::wrap(self.fs()),
-            base,
+            base.as_deref(),
             self.current_directory(),
             file_changes,
         )
         .map_err(ApiError::client)?;
-        // Go sets ReplaceFileSystem from the *request's* kind, not the compacted result's.
-        Ok(Some((Arc::new(fs), params.kind == requestfs::Kind::Full)))
+        Ok(Some(Arc::new(fs)))
     }
 
     pub(crate) fn handle_create_snapshot(&self, p: Params) -> ApiResult<Value> {
@@ -626,17 +677,19 @@ impl Session {
         let prepare_auto_imports = self.snapshot_preferences_and_auto_imports(p, &mut req)?;
         let open_state = self.reconcile_snapshot_opens(&mut req, &OpenState::default());
         let mut file_changes = self.to_file_change_summary(p.get("fileNotifications"))?;
-        let snapshot_fs =
-            if let Some((fs, replace)) = self.request_file_system(p, None, &mut file_changes)? {
-                req.layered_file_system =
-                    Some(Arc::clone(&fs) as Arc<dyn tsrs_project::LayeredFileSystem>);
-                req.replace_file_system = replace;
-                Some(fs)
-            } else {
-                // Attribution only: same host filesystem, never a replacement.
-                req.file_system = Some(ScopedFs::wrap(self.snapshot_host_fs()));
-                None
-            };
+        let snapshot_fs = if let Some((Some(fs), replace)) =
+            self.request_file_system(p, None, &*self.fs(), &mut file_changes)?
+        {
+            req.layered_file_system =
+                Some(Arc::clone(&fs) as Arc<dyn tsrs_project::LayeredFileSystem>);
+            req.replace_file_system = replace;
+            Some(fs)
+        } else {
+            // Attribution only: same host filesystem, never a replacement (also Go's result for a
+            // snapshot filesystem whose source has no request filesystem).
+            req.file_system = Some(ScopedFs::wrap(self.snapshot_host_fs()));
+            None
+        };
         let ctx = tsrs_core::context::Context::background();
         let root = self.snapshot_host.new_root_snapshot();
         // The root reference is released even if building a program unwinds (see `Snapshot::clone_snapshot`).
@@ -689,10 +742,22 @@ impl Session {
         let prepare_auto_imports = self.snapshot_preferences_and_auto_imports(changes, &mut req)?;
         let open_state = self.reconcile_snapshot_opens(&mut req, &base.open_state);
         let mut file_changes = self.to_file_change_summary(changes.get("fileNotifications"))?;
-        let new_fs =
-            self.request_file_system(changes, base.file_system.as_deref(), &mut file_changes)?;
+        let new_fs = if changes.has("fileSystem") {
+            let base_contents = base.snapshot.fs();
+            self.request_file_system(
+                changes,
+                base.file_system.as_ref(),
+                &*base_contents,
+                &mut file_changes,
+            )?
+        } else {
+            None
+        };
         let replaced = new_fs.as_ref().is_some_and(|(_, replace)| *replace);
-        let snapshot_fs = new_fs.map(|(fs, _)| fs).or_else(|| base.file_system.clone());
+        let snapshot_fs = match new_fs {
+            Some((fs, _)) => fs,
+            None => base.file_system.clone(),
+        };
         if let Some(fs) = &snapshot_fs {
             req.layered_file_system =
                 Some(Arc::clone(fs) as Arc<dyn tsrs_project::LayeredFileSystem>);

@@ -1,9 +1,11 @@
-// Port of microsoft/TypeScript#64475 (lazy member tables of instantiated class/interface references) and #64526
-// (lazy members of `{ [P in keyof T]: X }` mapped types). Enabled by `--fast`; `--noLazyMembers` or `TSRS_LAZY_MEMBERS=0`
-// turns it off, which restores the reference (tsgo) behavior exactly. See notes/lazy-members.md.
+// Port of microsoft/TypeScript#64526 (lazy members of `{ [P in keyof T]: X }` mapped types) and the fast-only
+// shortcuts in notes/mem-lazy.md that do not depend on member tables. Enabled by `--fast`; `--noLazyMembers` or
+// `TSRS_LAZY_MEMBERS=0` turns it off, which restores the reference (tsgo) behavior exactly. See notes/lazy-members.md.
+// The port of #64475 (lazy member tables of instantiated classes, interfaces and tuples) was retired when upstream's
+// member layouts (#64915) replaced it in every mode.
 //
-// Follow-up candidates (notes/mem-lazy.md) each have their own switch below. A candidate only takes effect when the
-// master switch is on too, so `TSRS_LAZY_MEMBERS=0` stays reference-identical whatever the candidate switches say.
+// Each remaining shortcut has its own switch below. A shortcut only takes effect when the master switch is on too, so
+// `TSRS_LAZY_MEMBERS=0` stays reference-identical whatever the other switches say.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -30,13 +32,6 @@ fn env_flag(cell: &'static OnceLock<bool>, name: &str, default: bool) -> bool {
     enabled() && *cell.get_or_init(|| std::env::var(name).map_or(default, |v| v != "0"))
 }
 
-/// Candidate L1 (notes/mem-lazy.md): tuple references get lazy member tables like class/interface references.
-/// `TSRS_LAZY_TUPLES=0|1`.
-pub fn lazy_tuples() -> bool {
-    static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_TUPLES", true)
-}
-
 /// Defers creating a composite mapper for conditional-type instantiation.
 ///
 /// Candidate L5 (notes/mem-lazy.md): instantiating a conditional type applies `t.mapper` and `m` to the outer
@@ -59,37 +54,6 @@ pub fn lazy_cond_mapper() -> bool {
 pub fn lazy_prop_cache() -> bool {
     static F: OnceLock<bool> = OnceLock::new();
     env_flag(&F, "TSRS_LAZY_PROP_CACHE", true)
-}
-
-/// Candidate L9 (notes/mem-lazy.md): `getUnmatchedProperties` without discriminant matching only needs to
-/// know whether the source has each property, so it asks without instantiating lazy members.
-///
-/// `TSRS_LAZY_HAS_PROP=0|1`.
-pub fn lazy_has_prop() -> bool {
-    static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_HAS_PROP", false)
-}
-
-/// Checks unmatched properties while preserving lazy member order.
-///
-/// Candidate L10 (notes/mem-lazy.md): `getUnmatchedProperties` on a target with a lazy member table walks its
-/// properties in `getPropertiesOfType` order with declared members standing in for uninstantiated ones, asks
-/// the source only whether it has each property, and looks up the real target property only to return it or
-/// to compare discriminant types.
-///
-/// `TSRS_LAZY_UNMATCHED=0|1`.
-pub fn lazy_unmatched() -> bool {
-    static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_UNMATCHED", true)
-}
-
-/// Candidate L11 (notes/mem-lazy.md): "is this an empty object type" (`isEmptyObjectType`, the empty-object
-/// test in `removeSubtypes`) answers from a lazy member table instead of resolving it.
-///
-/// `TSRS_LAZY_EMPTY=0|1`.
-pub fn lazy_empty() -> bool {
-    static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_EMPTY", true)
 }
 
 /// Candidate B2 (notes/mem-round3.md): an inference context's fixing and non-fixing mappers are created on first
@@ -120,28 +84,13 @@ macro_rules! lazy_member_stats {
 }
 
 lazy_member_stats! {
-    member_tables_created: "Lazy member tables",
-    member_tables_resolved_in_full: "Lazy member tables resolved in full",
-    member_table_declared_members: "Lazy table declared members",
-    member_table_declared_instantiated: "Lazy table members instantiated",
-    member_lookups: "Lazy member lookups",
-    member_signature_queries: "Lazy signature queries",
-    member_index_info_queries: "Lazy index info queries",
-    member_every_property_queries: "Lazy every-property queries",
     mapped_tables_created: "Lazy mapped tables",
     mapped_tables_resolved_in_full: "Lazy mapped tables resolved in full",
     mapped_members_created: "Lazy mapped members created",
     mapped_member_lookups: "Lazy mapped member lookups",
     mapped_index_info_queries: "Lazy mapped index info queries",
-    mapped_signature_early_returns: "Mapped signature early returns",
     some_property_skipped_constituents: "somePropertyReducesToNever skips",
-    tuple_tables_created: "Lazy tuple tables",
-    tuple_tables_resolved_in_full: "Lazy tuple tables resolved in full",
     cond_mappers_avoided: "Conditional composite mappers avoided",
     prop_cache_copies_avoided: "Augmented property cache copies avoided",
     prop_cache_shared_hits: "Augmented lookups served by the other cache",
-    has_prop_queries: "Existence-only property queries",
-    has_prop_uninstantiated: "Existence answers from an uninstantiated member",
-    unmatched_lazy_walks: "Lazy property-order lists requested",
-    empty_lazy_queries: "Empty-object queries answered by lazy tables",
 }

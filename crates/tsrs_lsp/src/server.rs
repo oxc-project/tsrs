@@ -2046,6 +2046,8 @@ impl Server {
         }
 
         let initialize_params = Arc::clone(self.initialize_params.get().unwrap());
+        let workspace_roots = get_initial_workspace_roots(&initialize_params);
+
         let mut cwd = self.cwd.clone();
         if self.client_capabilities().workspace.workspace_folders
             && matches!(&initialize_params.workspace_folders, Some(lsproto::WorkspaceFoldersOrNull { workspace_folders: Some(folders),  }) if folders.len() == 1)
@@ -2092,6 +2094,7 @@ impl Server {
                 debounce_delay: Duration::from_millis(500),
                 push_diagnostics_enabled: !disable_push_diagnostics,
                 run_external_code,
+                initial_workspace_roots: Some(workspace_roots),
                 ..Default::default()
             }),
             fs: self.fs.clone().expect("FS is required"),
@@ -3365,6 +3368,33 @@ impl Server {
         self.session().set_content_mapper_contributions(ctx, contributions, documents);
         Ok(lsproto::Null)
     }
+}
+
+// server.go:1844
+pub fn get_initial_workspace_roots(params: &lsproto::InitializeParams) -> Vec<String> {
+    let mut workspace_roots = Vec::new();
+    if let Some(lsproto::WorkspaceFoldersOrNull { workspace_folders: Some(folders) }) =
+        &params.workspace_folders
+    {
+        for folder in folders {
+            let uri = lsproto::DocumentUri(folder.uri.0.clone());
+            // tsrs-only: a file URI without a file name (`DocumentUri::check`) adds no root; Go panics on it.
+            if uri.0.starts_with("file://") && uri.check().is_ok() {
+                workspace_roots.push(uri.file_name());
+            }
+        }
+    } else if let Some(root_uri) = &params.root_uri.document_uri
+        && root_uri.0.starts_with("file://")
+    {
+        if root_uri.check().is_ok() {
+            workspace_roots.push(root_uri.file_name());
+        }
+    } else if let Some(lsproto::StringOrNull { string: Some(root_path) }) = &params.root_path
+        && tspath::path_is_absolute(root_path)
+    {
+        workspace_roots.push(tspath::rooted_directory_path_from_absolute(root_path));
+    }
+    workspace_roots
 }
 
 // server.go:2534

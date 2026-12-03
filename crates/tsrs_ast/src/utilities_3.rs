@@ -1404,19 +1404,6 @@ fn is_proto_setter(node: P<Node>) -> bool {
     (is_identifier(node) || is_string_literal(node)) && node.text() == "__proto__"
 }
 
-// Go `res := node.Clone(f); res.Kind = ast.KindImportDeclaration` (declarations transformTopLevelDeclaration, for a
-// JSImportDeclaration): `Node::kind` is immutable in Rust, so the clone is created with the target kind directly.
-pub fn clone_as_import_declaration(node: P<Node>, f: &NodeFactory) -> P<Node> {
-    let d = node.as_import_declaration();
-    let updated = f.new_import_declaration(
-        d.modifiers(),
-        d.import_clause(),
-        d.module_specifier(),
-        d.attributes(),
-    );
-    crate::ast::clone_node(updated, node, &f.hooks)
-}
-
 // utilities.go:3028
 pub fn is_contextual_keyword(token: Kind) -> bool {
     Kind::FIRST_CONTEXTUAL_KEYWORD <= token && token <= Kind::LAST_CONTEXTUAL_KEYWORD

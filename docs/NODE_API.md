@@ -7,7 +7,8 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`3e9236361fa9` (TypeScript 7.1 beta); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
+`0b0aeb31e416` (`typescript@7.1.0-dev.20261030.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
 | subpath | contents |
@@ -41,6 +42,8 @@ synthetic and configuration declarations have no cached file owner, and a releas
 looked up after its cached result is gone.
 
 The API reports `caseSensitivity` as TypeScript's enum in its `initialize` response.
+Project responses carry a numeric `handle` next to the logical `id`; requests name a project by that handle,
+which stays the same across snapshots for as long as the project lives and is never reused.
 Inferred projects omit `configFileName`; snapshot program and transpile requests accept raw compiler
 options, with relative option paths resolved from the API server's current directory. Document
 identifiers must contain a non-empty file name or URI.
@@ -71,14 +74,18 @@ throws, later channel requests rethrow that error rather than reading an out-of-
 writes the client snapshot.
 TypeScript consumers need `esnext.disposable` (or a newer lib) for the declarations' `Symbol.dispose` and
 `Symbol.asyncDispose` members. The async `Snapshot`, `Program`, and `BuildOrchestrator` use
-`Symbol.asyncDispose`, so `await using` waits for the returned cleanup Promise. The JS API runs on the package's
-minimum Node (16.20; checked on 16.20, 18, 20, 22 and 24). Where Node lacks the disposal symbols, call
+`Symbol.asyncDispose`, so `await using` waits for the returned cleanup Promise. The CLI launcher runs on the
+package's minimum Node (16.20). Since upstream `0b0aeb31e` the JS API loads Node's modules through
+`process.getBuiltinModule`, so starting or connecting to the server needs Node 20.16 or later on 20.x, or 22.3 or
+later (22.0 to 22.2 lack it); upstream's README says 20.16 or later; other runtimes can pass an object implementing the `tsrs/sync/transport` or `tsrs/async/transport` interface
+as `transport`. The package does not export upstream's `wasm` transport, which drives upstream's WebAssembly build
+of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the disposal symbols, call
 `close()` / `dispose()` explicitly.
 
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -89,7 +96,7 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded beta SDK inventory](../npm/sdk/METHODS.md) has 968/968 passing tests on both tsgo and tsrs,
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,015/1,015 passing tests on both tsgo and tsrs at the pin,
 with successful responses for 170 of 177 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
@@ -148,6 +155,18 @@ session.set_connection(Arc<dyn ClientConn>); session.close();  // Session: Handl
   `InvalidRequest` (`unknown API method "x"`).
 - Both protocols put errors on the wire as `jsonrpc.CodeInternalError` with `err.to_string()`.
 - Handler panics are caught and returned as `panic: ...` errors (Go conn recovers too).
+- Known differences: 15 malformed checker requests that make pinned Go panic get tsrs's earlier, non-panicking
+  answers. Since upstream `f3a9375b5` (microsoft/TypeScript#64774, compact type metadata) Go answers 14 wrong-kind
+  requests with `panic: Invalid type cast`: `getFreshTypeOfType` and `getRegularTypeOfType` on an object type, and
+  `getObjectTypeOfType`, `getIndexTypeOfType`, `getCheckTypeOfType`, `getExtendsTypeOfType`, `getBaseTypeOfType`,
+  `getConstraintOfType`, `getTypeParameterOfMappedType`, `getConstraintTypeOfMappedType`, `getNameTypeOfMappedType`,
+  `getTemplateTypeOfMappedType`, `getTrueTypeOfConditionalType` and `getFalseTypeOfConditionalType` on a literal.
+  tsrs checks the type's kind and returns Go's earlier first panic line as an error
+  (`panic: interface conversion: checker.TypeData is *checker.LiteralType, not *checker.MappedType`). A
+  `getSymbolAtPosition` request without `file` makes Go answer `panic: path must not be empty`; tsrs answers
+  `api: client error: source file not found: `. The checker lane's Go goldens
+  (`crates/tsrs_api/src/checker/testdata/go_probe`) keep these 15 answers; a fresh recording at the pin differs from
+  them only there.
 
 ### Runtime (`tsrs_api_transport`)
 
@@ -168,7 +187,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`3e9236361fa9`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`0b0aeb31e416`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and
@@ -183,7 +202,8 @@ and current directory, reading saved files rather than editor overlays.
   `encoder.EncodeSourceFile`) and
   `set_source_file_id(&mut [u8], u64)`;
 - a per-file node index table (Go `encoder.GetNodeIndexTable`) mapping index <-> node so core can
-  produce/resolve node handles `"<index>.<kind>.<path>"`;
+  produce node handles `"<index>.<kind>.#<sourceFileID>.<path>"` and resolve request handles
+  `"<index>.#<sourceFileID>"` (the source-file id is the file's node id, so a handle names one exact AST);
 - `decode_nodes(&[u8])` (Go `encoder.DecodeNodes`) for `printNode` / `formatNodeForInsertion` and
   `createSourceFile` round trips.
 - Positions: the encoder itself writes UTF-16 positions (as the pinned Go encoder does); request positions
@@ -199,10 +219,11 @@ pub(crate) fn handle(session: &Session, method: &str, params: &json::Value) -> O
 Core provides (stable API for the checker lane):
 
 - `Session::snapshot_data(SnapshotID) -> ApiResult<Arc<SnapshotData>>` (pins the snapshot);
-- `Session::setup_checker(SnapshotID, &ProjectID) -> ApiResult<CheckerSetup>` with fields
+- `Session::setup_checker(SnapshotID, project::Handle) -> ApiResult<CheckerSetup>` with fields
   `sd`, `snapshot`, `project`, `program: &'static Program`, `checker: CheckerHandle`; the setup keeps the
   snapshot alive and holds the API-lifetime checker until dropped (not reentrant);
-- `SnapshotData::get_program`, `SnapshotData::checker_state`;
+- `SnapshotData::get_project` / `get_program` (by project handle, Go `getProject` / `getProgram`),
+  `SnapshotData::checker_state`;
 - `session::parse_params`, `session::json_response`; node handles through `CheckerHost::node_handle` /
   `resolve_node_handle` (core wraps the codec's `node_handle` / `resolve_node_index`).
 
@@ -235,8 +256,8 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol from a 
 | 5 | `getSymbolOfDeclaration` | core | supported | sourcefile_test and upstream sync/async declaration-symbol, cache, and stale-descriptor cases |
 | 6 | `batchRequests` | core | supported | batch_test (nesting error, pagination with continuation tokens); binary-in-batch base64 path untested |
 | 7 | `initialize` | core | supported | config_test |
-| 8 | `createSnapshot` | core | supported | program_test, module_resolution_test, requestfs_test (full/layer request filesystems, removedPaths) |
-| 9 | `updateSnapshot` | core | supported | program_test, requestfs_test (layers compacted over full, retained base, release of base, fileNotifications expanded to request-symlink aliases) |
+| 8 | `createSnapshot` | core | supported | program_test, module_resolution_test, requestfs_test (full/layer request filesystems, removedPaths), session_snapshot_filesystem_test (snapshot filesystems with a nested layer or full filesystem, invalid descriptors) |
+| 9 | `updateSnapshot` | core | supported | program_test, requestfs_test (layers compacted over full, retained base, release of base, fileNotifications expanded to request-symlink aliases), session_snapshot_filesystem_test and session_snapshot_filesystem_changes_test (snapshot filesystems rebased over the target snapshot: kinds, inactive sources, change summaries, program reuse, auto-imports), requestfs_rebase_test |
 | 10 | `getCurrentLanguageServerSnapshot` | core | supported | session_apistate_test (port of Go's session_apistate_test.go: pending LSP changes, per-session open/close ownership, created programs released on close, standalone sessions rejected); tsrs_lsp server_apisession_test (`custom/initializeAPISession`, open-file overlays over the socket, shutdown) |
 | 11 | `createBuildOrchestrator` | core | supported | tsrs_cli api_test and tsrs_lsp server_apisession_test (shared in-process build backend; fresh orchestrator per call instead of Go's recheckAllProjects reuse) |
 | 12 | `disposeBuildOrchestrator` | core | supported | tsrs_cli api_test |

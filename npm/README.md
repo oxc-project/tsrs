@@ -45,8 +45,11 @@ in checker count or file order. This sensitivity is inherited from TypeScript it
 `bin/tsrs` -> `lib/tsrs.js` -> `lib/getExePath.js`:
 
 (`bin/tsrs` is a CommonJS stub, via `bin/package.json`, that imports the ESM launcher: Node 16 cannot run an
-extensionless ES module in a `"type": "module"` package. `npm/sdk/smoke-consumer.mjs --node <path>` checks the
-launcher and the JS API on each given Node; 16.20.0, 18, 20, 22 and 24 pass.)
+extensionless ES module in a `"type": "module"` package. The launcher needs Node 16.20.0 or later. The JS API's
+clients load Node's modules through `process.getBuiltinModule`, so starting or connecting to a server needs Node
+20.16 or later on 20.x, or 22.3 or later (22.0 to 22.2 lack it), as upstream's does; see
+[docs/NODE_API.md](../docs/NODE_API.md). `npm/sdk/smoke-consumer.mjs --node
+<path>` checks the launcher and the JS API on each given Node.)
 
 1. `TSRS_BINARY` set: run that file (for local builds: `TSRS_BINARY=$PWD/target/debug/tsrs pnpm exec tsrs ...`).
 2. Otherwise resolve `@tsrs/<process.platform>-<process.arch>[-<libc>]/package.json` from the launcher's own location (with
@@ -86,7 +89,7 @@ Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs1, microsoft/TypeScript@3e9236361fa9)
 See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for nightly ordering, revision limits and
 migration from the previous `<tsrs version>-ts<TypeScript version>` format.
 
-Source builds default to `7.1.0-beta` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
+Source builds default to `7.1.0-dev` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
 npm package version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
 
 ## Building packages locally
@@ -121,9 +124,10 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `3e9236361fa9` (TypeScript 7.1 beta). The completed
-[#623 source upgrade](../notes/typescript-623-ports.md) and
-[beta follow-up](../notes/typescript-7.1-beta-ports.md) record the migration.
+The SDK and compiler both follow `0b0aeb31e416` (`typescript@7.1.0-dev.20261030.1`). The completed
+[#623 source upgrade](../notes/typescript-623-ports.md),
+[beta follow-up](../notes/typescript-7.1-beta-ports.md) and
+[nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.
 
 The package exports `tsrs/sync`, `tsrs/async`, `tsrs/ast`, `tsrs/vscode` and related upstream beta subpaths,
 plus the `tsconfig` and `jsconfig` JSON schemas. Deprecated SDK aliases are removed; package builds strip

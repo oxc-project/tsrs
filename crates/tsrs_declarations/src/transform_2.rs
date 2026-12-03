@@ -580,11 +580,17 @@ impl DeclarationTransformer {
             if let Some(res) = res
                 && res.kind() != Kind::ImportDeclaration
             {
-                // Go: `res := res.Clone(tx.Factory()); res.Kind = ast.KindImportDeclaration`
-                return Some(ast::clone_as_import_declaration(
-                    res,
-                    self.factory().as_node_factory(),
-                ));
+                let decl = res.as_import_declaration();
+                let replacement = self.factory().new_import_declaration(
+                    decl.modifiers(),
+                    decl.import_clause(),
+                    decl.module_specifier(),
+                    decl.attributes(),
+                );
+                replacement.set_flags(res.flags());
+                replacement.set_loc(res.loc());
+                self.emit_context().set_original(replacement, res);
+                return Some(replacement);
             }
             return res;
         }

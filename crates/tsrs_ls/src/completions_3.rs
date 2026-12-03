@@ -1379,7 +1379,7 @@ fn set_member_declared_by_spread_assignment(
     if let Some(t) = t
         && t.flags().intersects(TypeFlags::StructuredType)
     {
-        properties = t.as_structured_type().properties();
+        properties = type_checker.get_structured_type_properties_exported(t);
     }
     members.extend(properties.iter().map(|property| property.name().to_string()));
 }

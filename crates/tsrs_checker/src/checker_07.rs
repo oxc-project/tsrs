@@ -997,7 +997,9 @@ impl Checker {
         let left_len = if left.flags().intersects(TypeFlags::Object)
             && left.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
         {
-            left.as_structured_type().properties().len()
+            get_lazy_state(left).map_or(left.as_structured_type().properties().len(), |lazy| {
+                lazy.layout.member_infos.get().len()
+            })
         } else {
             0
         };
@@ -3059,7 +3061,11 @@ impl Checker {
 
     // checker.go:14866
     // returns Option (Go returns nil when the module cannot be resolved).
-    pub(crate) fn get_target_of_namespace_import(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_namespace_import(
+        &mut self,
+        node: P<Node>,
+        dont_recursively_resolve: bool,
+    ) -> Option<P<Symbol>> {
         let module_specifier = Self::get_module_specifier_for_import_or_export(node).unwrap();
         let attributes_type = self.get_type_from_import_attributes(ast::get_import_attributes(
             node.parent().unwrap().parent().unwrap(),
@@ -3070,14 +3076,24 @@ impl Checker {
             false, /*ignoreErrors*/
             attributes_type,
         );
-        let resolved = immediate
-            .map(|immediate| self.resolve_es_module_symbol(immediate, node, module_specifier));
+        let resolved = immediate.map(|immediate| {
+            self.resolve_es_module_symbol(
+                immediate,
+                node,
+                module_specifier,
+                dont_recursively_resolve,
+            )
+        });
         self.mark_symbol_of_alias_declaration_if_type_only(Some(node), None);
         resolved
     }
 
     // checker.go:14874
-    pub(crate) fn get_target_of_namespace_export(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_namespace_export(
+        &mut self,
+        node: P<Node>,
+        dont_recursively_resolve: bool,
+    ) -> Option<P<Symbol>> {
         let module_specifier = Self::get_module_specifier_for_import_or_export(node);
         if let Some(module_specifier) = module_specifier {
             let attributes_type = self.get_type_from_import_attributes(ast::get_import_attributes(
@@ -3089,8 +3105,14 @@ impl Checker {
                 false, /*ignoreErrors*/
                 attributes_type,
             );
-            let resolved = immediate
-                .map(|immediate| self.resolve_es_module_symbol(immediate, node, module_specifier));
+            let resolved = immediate.map(|immediate| {
+                self.resolve_es_module_symbol(
+                    immediate,
+                    node,
+                    module_specifier,
+                    dont_recursively_resolve,
+                )
+            });
             self.mark_symbol_of_alias_declaration_if_type_only(Some(node), None);
             return resolved;
         }
@@ -3167,8 +3189,14 @@ impl Checker {
             return None;
         }
         let name_text = name.text();
-        let target_symbol =
-            module_symbol.map(|m| self.resolve_es_module_symbol(m, specifier, module_specifier));
+        let target_symbol = module_symbol.map(|m| {
+            self.resolve_es_module_symbol(
+                m,
+                specifier,
+                module_specifier,
+                false, /*dontRecursivelyResolve*/
+            )
+        });
         if let Some(target_symbol) = target_symbol {
             // Note: The empty string is a valid module export name:
             //
@@ -3573,7 +3601,6 @@ impl Checker {
                     );
                 }
             } else {
-                // Go's findInMap over the exports map (iteration order is unspecified in Go).
                 let mut exported_symbol: Option<P<Symbol>> = None;
                 if let Some(exports) = exports
                     && let Some(symbol) = exports.entries().into_iter().find_map(|(_, symbol)| {

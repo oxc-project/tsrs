@@ -223,6 +223,9 @@ pub struct Program {
     project_reference_file_mapper: &'static ProjectReferenceFileMapper,
     processing_diagnostics: Mutex<Vec<ProcessingDiagnostic>>,
 
+    // Go: sourceFilesByNodeIDOnce + sourceFilesByNodeID.
+    source_files_by_node_id: OnceLock<FxHashMap<ast::NodeId, P<SourceFile>>>,
+
     uses_uri_style_node_core_modules: Tristate,
 
     common_source_directory: OnceLock<String>,
@@ -562,6 +565,7 @@ pub fn new_program(opts: ProgramOptions) -> &'static Program {
         processed: Box::leak(Box::new(processed)),
         project_reference_file_mapper,
         processing_diagnostics: Mutex::new(processing_diagnostics),
+        source_files_by_node_id: OnceLock::new(),
         uses_uri_style_node_core_modules: Tristate::Unknown,
         common_source_directory: OnceLock::new(),
         declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
@@ -843,6 +847,7 @@ impl Program {
             processed: self.processed,
             project_reference_file_mapper: self.project_reference_file_mapper,
             processing_diagnostics: Mutex::new(self.processing_diagnostics().clone()),
+            source_files_by_node_id: OnceLock::new(),
             uses_uri_style_node_core_modules: self.uses_uri_style_node_core_modules,
             common_source_directory: OnceLock::new(),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
@@ -3141,6 +3146,23 @@ impl Program {
 
     pub(crate) fn get_source_file_by_path_str(&self, path: &str) -> Option<P<SourceFile>> {
         self.files_by_path.get(path).copied()
+    }
+
+    // program.go:2137
+    pub fn get_source_file_by_node_id(&self, id: ast::NodeId) -> Option<P<SourceFile>> {
+        self.source_files_by_node_id
+            .get_or_init(|| {
+                let mut source_files_by_node_id = FxHashMap::with_capacity_and_hasher(
+                    self.get_source_files().len(),
+                    rustc_hash::FxBuildHasher,
+                );
+                for &file in self.get_source_files() {
+                    source_files_by_node_id.insert(ast::get_node_id(file.as_node()), file);
+                }
+                source_files_by_node_id
+            })
+            .get(&id)
+            .copied()
     }
 
     // program.go:2103

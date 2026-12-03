@@ -424,7 +424,7 @@ impl Checker {
 }
 
 /// The occurrence count of each property name over a list of property lists, in first-occurrence order (Go's
-/// `collections.OrderedMap[string, int]` in `somePropertyReducesToNever`).
+/// `temporaryPropertyCounts` in `somePropertyReducesToNever`).
 #[derive(Default)]
 pub struct NameCounts {
     pub lists: Vec<&'static [P<Symbol>]>,
@@ -441,7 +441,22 @@ impl NameCounts {
         self.table.clear();
         self.table.resize(size, 0);
         let mask = size - 1;
-        for &list in &self.lists {
+        let Some((&first, rest)) = self.lists.split_first() else {
+            return;
+        };
+        // Property names are unique within each constituent, so the first
+        // constituent's names can be added without looking them up.
+        for prop in first {
+            let name = prop.name();
+            let hash = HashedName::new(name).hash();
+            let mut i = hash as usize & mask;
+            while self.table[i] != 0 {
+                i = (i + 1) & mask;
+            }
+            self.entries.push((name, hash, 1));
+            self.table[i] = self.entries.len() as u32;
+        }
+        for &list in rest {
             for prop in list {
                 let name = prop.name();
                 let hash = HashedName::new(name).hash();
@@ -769,28 +784,28 @@ impl Checker {
         let types = t.types();
         let skipped = if self.lazy_members {
             types.iter().position(|&t| {
-                if t.object_flags_lazy() & (ObjectFlags::Mapped | ObjectFlags::MembersResolved)
+                // Mapped types with an `as` clause are not given lazy tables and are resolved
+                // in full on lookup; skipping them only reorders resolution (issue #649).
+                t.object_flags_lazy() & (ObjectFlags::Mapped | ObjectFlags::MembersResolved)
                     == ObjectFlags::Mapped
-                {
-                    // Mapped types with an `as` clause are not given lazy tables and are resolved
-                    // in full on lookup; skipping them only reorders resolution (issue #649).
-                    let mapped_type = t.as_mapped_type().target.get().unwrap_or(t);
-                    self.get_name_type_from_mapped_type(mapped_type).is_none()
-                } else {
-                    may_have_lazy_members(t) && t.flags().intersects(TypeFlags::Object)
-                }
+                    && {
+                        let mapped_type = t.as_mapped_type().target.get().unwrap_or(t);
+                        self.get_name_type_from_mapped_type(mapped_type).is_none()
+                    }
             })
         } else {
             None
         };
-        // tsrs: the counts are kept in a pooled `NameCounts` (Go's ordered map, without its per-name allocation and
-        // hashing); every constituent's property list is fetched first, in order, as before.
+        // tsrs: the counts are kept in a pooled `NameCounts` (Go's `temporaryPropertyCounts`, indexed by open
+        // addressing instead of a map); every constituent's property list is fetched first, in order, as before.
+        // When the first constituent is skipped, the first list counted is the next one's, whose names are just
+        // as unique.
         let mut counts = self.name_counts_pool.pop().unwrap_or_default();
         counts.lists.clear();
         let mut total = 0;
         for (i, &t) in types.iter().enumerate() {
             if Some(i) != skipped {
-                let props = self.get_properties_of_type(t);
+                let props = self.get_layout_properties_of_type(t);
                 total += props.len();
                 counts.lists.push(props);
             }
@@ -1180,34 +1195,25 @@ impl Checker {
         // likely to contain discriminating differences. See for example https://github.com/microsoft/TypeScript/tsc/issues/1968.
         let n = members.len();
         let mut result: Vec<P<Symbol>> = Vec::with_capacity(n);
-        let mut contained_count = 0;
-        let is_class_or_interface_container = container
-            .is_some_and(|c| c.flags().intersects(SymbolFlags::Class | SymbolFlags::Interface));
-        if is_class_or_interface_container {
-            let container = container.unwrap();
-            result.extend((0..n).filter_map(|i| {
-                let (id, symbol) = members.entry(i);
-                if self.is_named_member(symbol, id)
-                    && Self::is_declaration_contained_by(symbol, container)
-                {
-                    Some(symbol)
-                } else {
-                    None
-                }
-            }));
-            contained_count = result.len();
-        }
         result.extend((0..n).filter_map(|i| {
             let (id, symbol) = members.entry(i);
-            if self.is_named_member(symbol, id)
-                && (!is_class_or_interface_container
-                    || !Self::is_declaration_contained_by(symbol, container.unwrap()))
-            {
-                Some(symbol)
-            } else {
-                None
-            }
+            self.is_named_member(symbol, id).then_some(symbol)
         }));
+        let Some(container) =
+            container.filter(|c| c.flags().intersects(SymbolFlags::Class | SymbolFlags::Interface))
+        else {
+            self.sort_symbols(&mut result);
+            return result;
+        };
+        // Move the members declared in the container to the front. Both parts are sorted below, so the order the split
+        // leaves them in does not matter.
+        let mut contained_count = 0;
+        for i in 0..result.len() {
+            if Self::is_declaration_contained_by(result[i], container) {
+                result.swap(contained_count, i);
+                contained_count += 1;
+            }
+        }
         let (contained, rest) = result.split_at_mut(contained_count);
         self.sort_symbols(contained);
         self.sort_symbols(rest);
@@ -1408,7 +1414,7 @@ fn active_mapper_cache_key(t: P<Type>, alias: Option<P<TypeAlias>>) -> CacheHash
 
 impl Checker {
     /// `T[keyof T & K]` with `T` a tuple of required elements and `K` a literal: the element type, without building
-    /// `keyof <tuple>` and intersecting it (tsgo-opt). Fast preset only (`lazy_tuples`): the skipped instantiations
+    /// `keyof <tuple>` and intersecting it (tsgo-opt). Fast preset only (`lazy_members`): the skipped instantiations
     /// would lower the instantiation counter the default mode keeps equal to Go's.
     fn try_fast_tuple_keyof_indexed_access(
         &mut self,
@@ -1675,7 +1681,7 @@ impl Checker {
             let alias = AliasArg::given_or_pending(alias, pending.as_ref());
             let d = t.as_indexed_access_type();
             let object_type = self.instantiate_type(d.object_type().unwrap(), Some(m));
-            if self.lazy_tuples
+            if self.lazy_members
                 && let Some(fast) = self.try_fast_tuple_keyof_indexed_access(t, object_type, m)
             {
                 crate::sitecount::hit("tuple literal index", "keyof T & K");

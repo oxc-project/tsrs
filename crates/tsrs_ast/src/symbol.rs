@@ -102,7 +102,7 @@ impl Symbol {
     #[inline(never)]
     fn new_name_proxy(name: &'static str, target: P<Symbol>, table: usize) -> P<Symbol> {
         let _owner = tsrs_core::arena::enter_table_owner(table);
-        let proxy = Symbol::alloc(SymbolFlags::empty(), name);
+        let proxy = Symbol::alloc(SymbolFlags::NameProxy, name);
         // Read back by `SymbolMapEntry::proxy_target`.
         proxy.parent_or_tables.set(target.key());
         proxy
@@ -415,8 +415,8 @@ pub fn get_source_file_of_symbol(symbol: P<Symbol>) -> Option<P<SourceFile>> {
 
 // SymbolTable
 //
-// Go's `SymbolTable` is a map (a reference type). Here it is an arena object handled as `P<SymbolTable>`;
-// a Go nil table is `None`. Iteration is in insertion order and returns snapshots.
+// Go's `SymbolTable` is a `*SymbolMap` that iterates in insertion order. Here it is an arena object handled as
+// `P<SymbolTable>`; a Go nil table is `None`. Iteration is in insertion order and returns snapshots.
 //
 // Representation: the entries in insertion order in a `Vec`, plus a hash index of entry positions once a table
 // has more than `SYMBOL_TABLE_LINEAR_MAX` entries (most tables are tiny: on the private monorepo 82% of the 3.9M tables hold at
@@ -1110,6 +1110,12 @@ impl SymbolTable {
     pub fn lookup_hashed(&self, key: HashedName<'_>) -> Option<P<Symbol>> {
         let m = self.0.borrow();
         m.position_hashed(key.name, key.hash).map(|i| m.entries[i].symbol())
+    }
+
+    /// The position of `key`'s entry, the index `entry` takes (entries keep their insertion order).
+    #[inline]
+    pub fn index_of_hashed(&self, key: HashedName<'_>) -> Option<usize> {
+        self.0.borrow().position_hashed(key.name, key.hash)
     }
 
     /// Go `make(ast.SymbolTable)`.

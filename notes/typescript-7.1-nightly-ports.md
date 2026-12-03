@@ -3525,3 +3525,24 @@ a GitHub App token honors the build agents' proxy settings. tsrs has no copy of 
 `tsc/` tree (`223f7e99793a`) and `packages/typescript/` tree (`05cc70b1d283`) are identical before and after the
 commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
 on entry 97 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 99. `c2f266ba59` — Add a regression test for an inference recursion hang
+
+Upstream `c2f266ba5929b692b7f42eb9050cbde8a47f7988` (#65362) adds the compiler fixture
+`inferFromTypeArgumentsNoInfiniteRecursion.ts` with its error, `.types` and `.symbols` baselines. Checking
+`ReturnType<typeof createHandler>` instantiates a generic signature in the context of another, and inferring between
+the type arguments of nested instantiations of the same type aliases used to recurse through `inferFromTypes` and
+`inferFromTypeArguments` without end (#64701); the fixture now expects the check to stop with TS2589. No Go source
+changes: upstream says the hang was fixed by #64553 ("Cache inferences made from type arguments"), which added no test,
+and the `packages/typescript/` tree is identical before and after the commit.
+
+This is an evidence-only entry: tsrs has had #64553 since the previous catch-up (`notes/typescript-623-ports.md`
+entry 11: alias and reference type-argument inference go through `invoke_once` in `inference.rs`), and no tsrs file
+names the fixture. On the Linux dev box, Go built at `c8e9b7d25^` (just before #64553) was still checking the file
+after 13 minutes, while Go at this commit checks it in 0.6 s. With `ts-ref` at this commit, the fixture passes its
+errors, `.types`, `.symbols` and `.js` baselines in the Go history and in fast mode with canonical history (source
+maps skipped, as it emits none). A `ci`-profile `tsrs` checks it single-threaded in 0.44 s with Go's TS2589 and Go's
+counts (1,893,104 instantiations, and the same 5,856 types above an empty file's). The next gated commit should show
+`compiler/inferFromTypeArgumentsNoInfiniteRecursion` as a gained pass in both histories (suite, `.types`, `.symbols`
+and `.js` lists) and no losses. No Rust, test or generated code changes, so this commit gets no gate of its own. The
+published pin is unchanged.

@@ -2565,13 +2565,27 @@ impl Checker {
             let mut matched = false;
             let name = discriminator.name(self, n);
             let known = self.discriminant_property_types(target, types, name);
+            let epoch = self.members_reset_epoch;
             for i in 0..types.len() {
                 if include[i] != Ternary::FALSE {
-                    let target_type = match known.as_ref().and_then(|known| known[i]) {
-                        Some(target_type) => target_type,
-                        None => {
-                            self.get_type_of_property_or_index_signature_of_type(types[i], name)
+                    let target_type = if let Some(target_type) =
+                        known.as_ref().and_then(|known| known[i].get())
+                    {
+                        target_type
+                    } else {
+                        let target_type =
+                            self.get_type_of_property_or_index_signature_of_type(types[i], name);
+                        // A constituent unknown when the entry was made may be known now (its property resolved
+                        // since).
+                        if let Some(known) = &known
+                            && self.members_reset_epoch == epoch
+                            && self.members_resolving == 0
+                        {
+                            known[i].set(
+                                self.known_property_or_index_type(types[i], HashedName::new(name)),
+                            );
                         }
+                        target_type
                     };
                     if let Some(target_type) = target_type {
                         if discriminator.matches(self, n, target_type) {
@@ -2605,20 +2619,21 @@ impl Checker {
         target
     }
 
-    /// tsrs-only: for a union of eight or more constituents, by constituent, what
-    /// `get_type_of_property_or_index_signature_of_type(constituent, name)` returns when that is known for good and
-    /// asking has no side effects (None where it must be asked). Discriminating a contextual union asks it for each
-    /// discriminant of each object literal, and object literals share their contextual unions. Known: a plain object
-    /// type with resolved members whose member `name` is a value symbol with its type resolved, or one with no such
-    /// member, no index infos and a name that no `Object` or `Function` member has. Computed only with no member
-    /// resolution in progress; dropped when any type's members are reset.
+    /// tsrs-only: for a union, by constituent, what `get_type_of_property_or_index_signature_of_type(constituent,
+    /// name)` returns when that is known for good and asking has no side effects (None where it must be asked).
+    /// Discriminating a contextual union asks it for each discriminant of each object literal or JSX element, and
+    /// they share their contextual unions. Known: a plain object type with resolved members whose member `name` is a
+    /// value symbol with its type resolved, or one with no such member, no index infos and a name that no `Object` or
+    /// `Function` member has; an intersection that is its own reduced apparent type whose property cache without the
+    /// augment holds `name` with its type resolved. Computed only with no member resolution in progress; dropped
+    /// when any type's members are reset.
     fn discriminant_property_types(
         &mut self,
         target: P<Type>,
         types: &[P<Type>],
-        name: &str,
-    ) -> Option<std::rc::Rc<[Option<Option<P<Type>>>]>> {
-        if types.len() < 8 {
+        name: &'static str,
+    ) -> Option<DiscriminantPropertyTypes> {
+        if types.len() < 2 {
             return None;
         }
         let key = HashedName::new(name);
@@ -2634,11 +2649,13 @@ impl Checker {
         if self.members_resolving != 0 {
             return None;
         }
-        let known: std::rc::Rc<[Option<Option<P<Type>>>]> =
-            types.iter().map(|&t| self.known_property_or_index_type(t, key)).collect();
+        let known: DiscriminantPropertyTypes = types
+            .iter()
+            .map(|&t| std::cell::Cell::new(self.known_property_or_index_type(t, key)))
+            .collect();
         let entries = self.discriminant_property_types.entry((target, key.hash())).or_default();
         entries.retain(|e| e.0 != name);
-        entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&known)));
+        entries.push((name, epoch, std::rc::Rc::clone(&known)));
         Some(known)
     }
 
@@ -2652,6 +2669,9 @@ impl Checker {
         t: P<Type>,
         key: HashedName<'_>,
     ) -> Option<Option<P<Type>>> {
+        if t.flags() == TypeFlags::Intersection {
+            return self.known_intersection_property_type(t, key);
+        }
         if t.flags() != TypeFlags::Object
             || t.object_flags_lazy() & (ObjectFlags::MembersResolved | ObjectFlags::Mapped)
                 != ObjectFlags::MembersResolved
@@ -2669,6 +2689,32 @@ impl Checker {
                 && !self.may_be_augment_member(key))
             .then_some(None),
         }
+    }
+
+    /// `known_property_or_index_type` of an intersection that is its own reduced apparent type: the type of a property
+    /// its property cache without the `Object`/`Function` augment already holds, the first table
+    /// `get_property_of_type` reads for it.
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn known_intersection_property_type(
+        &self,
+        t: P<Type>,
+        key: HashedName<'_>,
+    ) -> Option<Option<P<Type>>> {
+        if t.object_flags()
+            & (ObjectFlags::IsNeverIntersectionComputed | ObjectFlags::IsNeverIntersection)
+            != ObjectFlags::IsNeverIntersectionComputed
+            || t.as_intersection_type().resolved_apparent_type() != Some(t)
+        {
+            return None;
+        }
+        let prop = t.as_union_or_intersection_type().property_cache(true)?.lookup_hashed(key)?;
+        if prop.check_flags().intersects(CheckFlags::ReadPartial) {
+            return None;
+        }
+        self.cached_type_of_value_symbol(prop).map(Some)
     }
 
     // relater.go:1256
@@ -4685,3 +4731,7 @@ pub(crate) fn are_different_plain_literals(a: P<Type>, b: P<Type>) -> bool {
         )
         && a.as_literal_type().regular_type.get() != b.as_literal_type().regular_type.get()
 }
+
+/// By constituent of a union, the type `get_type_of_property_or_index_signature_of_type` gives one name, when known
+/// for good (see `discriminant_property_types`).
+pub(crate) type DiscriminantPropertyTypes = std::rc::Rc<[std::cell::Cell<Option<Option<P<Type>>>>]>;

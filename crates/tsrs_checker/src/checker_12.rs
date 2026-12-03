@@ -2873,20 +2873,26 @@ impl Checker {
     }
 
     // checker.go:25743
+    #[inline]
     pub(crate) fn get_regular_type_of_literal_type(&mut self, t: P<Type>) -> P<Type> {
         if t.flags().intersects(TypeFlags::Freshable) {
             return t.as_literal_type().regular_type.get().unwrap();
         }
         if t.flags().intersects(TypeFlags::Union) {
-            let u = t.as_union_type();
-            if u.regular_type().is_none() {
-                u.set_regular_type(
-                    self.map_type(t, |c, t| Some(c.get_regular_type_of_literal_type(t))),
-                );
-            }
-            return u.regular_type().unwrap();
+            return self.get_regular_type_of_union_type(t);
         }
         t
+    }
+
+    #[inline(never)]
+    fn get_regular_type_of_union_type(&mut self, t: P<Type>) -> P<Type> {
+        let u = t.as_union_type();
+        if u.regular_type().is_none() {
+            u.set_regular_type(
+                self.map_type(t, |c, t| Some(c.get_regular_type_of_literal_type(t))),
+            );
+        }
+        u.regular_type().unwrap()
     }
 
     // checker.go:25757

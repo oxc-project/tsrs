@@ -1299,3 +1299,39 @@ Windows (`GOOS=windows GOARCH=amd64 go test -c ./internal/fswatch`, and `go vet`
 run on this macOS machine. No Rust, test or generated code changes, so there is nothing new to type-check for Windows
 (CI's `check-windows` job covers the workspace as before), the release binaries are unchanged, and this commit gets no
 gate of its own. The published pin is unchanged.
+
+### 43. `f2c93ea868` — Require SAFETY comments on unsafe operations
+
+Upstream `f2c93ea86827b43ef310a296418909b6d781ee4f` (#65024) adds a Go analyzer to `tools/customlint`
+(`unsafesafety.go`, with testdata) that requires a `// SAFETY:` comment, on the line above or trailing, at every
+conversion to or from `unsafe.Pointer` and every call to `unsafe.Add`, `Slice`, `SliceData`, `String` or
+`StringData`. CI's lint job also starts cross-linting the darwin, freebsd, dragonfly and solaris build-tagged files
+from Linux (`GOOS`/`GOARCH` passed to `hereby lint`; the Herebyfile now builds the linter for the host), and
+`generate-go-ast.ts` writes a SAFETY comment before each node cast it emits, which adds 1,455 comment lines to
+`ast_generated.go`. The other 13 changed files under `tsc/internal` (the two flow-data casts in `ast.go`,
+`castTypeMapper`, `castType` and the `As*Type` range casts in `checker/types.go`, the fswatch backends, `nativepath`'s
+Windows reparse-point check, and the byte/string conversions in `vfs/internal` and `vfstest`) gain comments only: every
+added line under `tsc/internal` is a `//` comment and nothing is removed. No test, fixture, baseline, `ast.json` or
+`packages/typescript/` file changes, so nothing behaves differently and the SDK copy stays recorded at its earlier
+commit.
+
+This is an evidence-only entry. The analyzer, its testdata (including the comment it adds to the `protectedfield`
+fixture), the CI matrix and the Herebyfile are Go repo tooling with no tsrs counterpart, as for entry 35's lint. tsrs's
+`tools/gen-ast/gen-ast.ts` is not a port of `generate-go-ast.ts`: it reads only `ast.json` and writes its own SAFETY
+comments. The new Go comments justify Go-specific facts (a `Node`, `Type` or `TypeMapper` header embedded at offset
+zero, a `uintptr` conversion in an assembly call's arguments keeping its pointee alive, kernel records being aligned
+in a byte buffer). tsrs's counterparts are built differently and carry their own SAFETY comments wherever they use
+`unsafe`: node and flow-data casts check the node's data tag and go through `payload()`, checker type casts are safe
+matches on `TypeData`, `mapper.rs` decodes each mapper's words by tag, inotify reads its records with
+`ptr::read_unaligned`, the FSEvents FFI justifies each call, and `read_file` justifies its `from_utf8_unchecked`;
+`vfstest`'s `write_file`, the Unix `walk_dir` (`std::fs::read_dir`) and the reparse-point check (`symlink_metadata`)
+use no `unsafe`, and the fanotify and Windows watcher backends are not ported (docs/PORTING.md, "What not to port").
+tsrs already enforces the rule the analyzer adds: the workspace denies Clippy's `undocumented_unsafe_blocks`,
+`missing_safety_doc` and `unnecessary_safety_comment`, and `tools/lint/source.mjs` inventories every `unsafe` site with
+its SAFETY text in `tools/lint/unsafe_sites.tsv`. No Rust, test or generated code changes; no deviation from Go.
+
+With `ts-ref` at this commit, the Go 1.27 toolchain's gofmt parses all 14 changed `tsc/internal` files and finds
+nothing to reformat, and rerunning `gen-ast.ts` and `gen-flags.ts` (the only generator that reads Go AST sources, from
+`kind_generated.go`), then rustfmt, leaves the tree unchanged. Nothing tsrs builds, generates or tests from changes:
+the compiler fixtures, baselines and Go tsc/tsbuild/watch scenario tests are untouched, so the release binaries are
+unchanged and this commit gets no gate of its own. The published pin is unchanged.

@@ -248,7 +248,7 @@ fn execute_command(
     baseline: &mut String,
     args: &[String],
 ) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
-    writeln!(baseline, "tsgo {}", args.join(" ")).unwrap();
+    writeln!(baseline, "tsc {}", args.join(" ")).unwrap();
     let testing: &'static dyn CommandLineTesting = sys;
     let result =
         tsrs_execute::execute::command_line_with_testing(sys, args.to_vec(), Some(testing));

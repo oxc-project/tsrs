@@ -3261,7 +3261,7 @@ impl Server {
         // A fresh `RandomState` is randomly seeded: its empty hash stands in for Go's `rand.Uint64()`.
         let rnd =
             std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), ());
-        format!("tsgo-api-{now:x}-{rnd:x}")
+        format!("typescript-api-{now:x}-{rnd:x}")
     }
 
     // server.go:2415

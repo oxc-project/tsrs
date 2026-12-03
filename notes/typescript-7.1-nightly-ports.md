@@ -3710,3 +3710,36 @@ to port and no Go test with a tsrs home: this is an evidence-only entry. The pub
 
 Validation, on the dev box (Linux): the 42 `tsrs_fswatch` integration tests pass. The commit gets no gate of its own;
 the gate on entry 104 covers it.
+
+### 106. `1623a1991a` — Drop old references and code relating to the tsgo name
+
+Upstream `1623a1991a9d669557235274316294ec1df25709` (#65373) renames the leftover "tsgo" names: the scenario baselines'
+command line now reads `tsc <args>` (`execute/tsctests/runner.go`, which rewrites every tsc, tsbuild, tscWatch and
+tsbuildWatch baseline), the LSP's project-loading progress tokens become `typescript-loading-N` (`lsp/progress.go`),
+the API pipe names `typescript-api-…` (`lsp/server.go`, and the private socket directory in `ipc/transport_unix.go`),
+the trace's process name `tsc` (`tracing/tracing.go`), the SDK's Windows sync pipe `typescript-sync-…` and its spawn
+error "Failed to start tsc process", and test-only names (`TS_CONTENT_MAPPER_HELPER`, `TS_PRIVATE_PIPE_HELPER`,
+`TS_BASELINE_TRACKING_DIR`, the `ts932` paths of the URI converter tests, a monorepo scenario's package name). Two
+compiler fixtures only reword a comment. The rest is build, release, CI, README and VS Code extension work.
+
+tsrs follows every name it prints or creates: `crates/tsrs_lsp/src/progress.rs` and `server.rs`
+(`generate_api_pipe_name`), `crates/tsrs_api_transport/src/transport_unix.rs` (`bind_private`), the tsctests harness's
+`execute_command` (`crates/tsrs_execute/tests/integration/tsctests/mod.rs`, which writes the baseline header), and the
+tests that check those names or mirror the Go tests (`server_apisession_test.rs`, `transport_unix_test.rs`,
+`lsconv/converters_test.rs`, `tsrs_contentmappertest`'s `mapper_test.rs`). The SDK copy is synced with
+`node npm/sdk/sync-upstream.mjs --source-commit` (`client.ts`, `syncChannel.ts`); the async connection-loss patch on
+`client.ts` still applies unchanged. Nothing else applies: tsrs has no trace writer (`--generateTrace` warns), no
+baseline tracking, and its own `npm/tsrs/lib/getExePath.js` (which resolves the `tsrs` binary, not a `tsc`/`tsgo` bin
+name) and `package.json`; its `tsdk/tsgo` shim stays, since the VS Code extension still looks for a `tsgo` bin in
+packages not named `typescript`. tsrs's own test helper names (`TSRS_PRIVATE_PIPE_PERMISSION_HELPER`, the Windows test
+pipe) stay tsrs names. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api_transport` unix transport tests, the
+`tsrs_lsp` API-session and progress tests, the `tsrs_ls` URI converter tests, `tsrs_contentmappertest` and the
+`showConfig` baselines pass, as does warnings-denied Clippy on the five touched crates; `sync-upstream.mjs --check`
+matches. The scenario tables dumped at this commit (765, as before; the deleted
+`tsc/commandLine/adds-color-when-FORCE_COLOR-is-set.js` baseline had no Go test) replayed one group per process give
+735 passes and the same 30 failures as before (`--init`, `--help`, `--locale`, `--generateTrace`, and seven others),
+none of them on the header line. The gate should run `--fourslash` and `--node-api` and show no pass-list change in
+conformance or the scenario replay (the two compiler fixtures only reword a comment). Gate: `g106-1623a1991`; results in
+the batch 4 gate table at the end of this file.

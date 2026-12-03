@@ -546,7 +546,7 @@ fn a_first_edit_after_the_signature_job_rechecks_only_the_edited_file() {
     }
 }
 
-// Runs `tsgo <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
+// Runs `tsc <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
 // baseline. An edit that only touches files starts no cycle: its output is empty, unlike a fresh build's.
 fn run(
     name: &str,

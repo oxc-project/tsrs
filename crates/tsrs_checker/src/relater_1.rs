@@ -2585,8 +2585,11 @@ impl Checker {
             let epoch = self.members_reset_epoch;
             for i in 0..types.len() {
                 if include[i] != Ternary::FALSE {
-                    let target_type = if let Some(target_type) =
-                        known.as_ref().and_then(|known| known[i].get())
+                    // An earlier constituent's lookup may have reset members: then ask again.
+                    let target_type = if let Some(target_type) = known
+                        .as_ref()
+                        .filter(|_| self.members_reset_epoch == epoch)
+                        .and_then(|known| known[i].get())
                     {
                         target_type
                     } else {

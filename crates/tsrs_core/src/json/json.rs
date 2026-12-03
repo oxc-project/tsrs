@@ -68,12 +68,16 @@ pub fn marshal_f64(f: f64) -> Result<String, String> {
     if !f.is_finite() {
         return Err(format!("json: cannot marshal invalid value: {f}"));
     }
+    // Go's encoder keeps the sign of negative zero (`strconv.AppendFloat` gives `-0`); ECMAScript prints `0`.
+    if f == 0.0 && f.is_sign_negative() {
+        return Ok("-0".to_owned());
+    }
     Ok(es6_number_string(f))
 }
 
 // ECMAScript Number::toString, the layout Go's encoder gives a float64. Its shortest digits are Go's: an exact tie
 // takes the even digit, where Rust's `{:e}` rounds up (1000000000000000.25 is 1000000000000000.2 in Go, .3 with
-// `{:e}`). Both zeros print as 0.
+// `{:e}`).
 fn es6_number_string(f: f64) -> String {
     dragonbox_ecma::Buffer::new().format_finite(f).to_owned()
 }
@@ -97,7 +101,11 @@ fn write_value(
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         // An integral value below 1e21 prints as its digits (es6_number_string's first case); writing those directly
         // avoids the shortest-digits formatting and its allocations, which dominate large integer arrays.
-        Value::Number(n) if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 => {
+        Value::Number(n)
+            if n.fract() == 0.0
+                && n.abs() < 9_007_199_254_740_992.0
+                && !(*n == 0.0 && n.is_sign_negative()) =>
+        {
             write_i64(out, *n as i64);
         }
         Value::Number(n) => out.push_str(&marshal_f64(*n)?),

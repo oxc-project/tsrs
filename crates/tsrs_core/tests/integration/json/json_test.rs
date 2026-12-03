@@ -49,6 +49,10 @@ fn round_trip() {
     ] {
         assert_eq!(marshal(&Value::Number(n)).unwrap(), marshal_f64(n).unwrap(), "{n}");
     }
+    // Go's json.Marshal keeps the sign of negative zero.
+    assert_eq!(marshal_f64(-0.0).unwrap(), "-0");
+    assert_eq!(marshal(&Value::Number(-0.0)).unwrap(), "-0");
+    assert_eq!(marshal(&Value::Number(0.0)).unwrap(), "0");
     assert_eq!(marshal(&Value::Integer(i64::MIN)).unwrap(), i64::MIN.to_string());
     assert_eq!(
         marshal_string("plain/ascii run é \"q\" \\ tab\t end"),

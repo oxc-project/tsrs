@@ -3120,3 +3120,25 @@ generator parity case included. No compiler, checker or language service code ch
 conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with `--node-api`, the SDK
 copy at `e68e56403` and the new upstream tests passing on both the source-built Go oracle and tsrs.
 Gate: `g91-e68e56403`; results in the batch 3 gate table at the end of this file.
+
+### 92. `85b8108569` — Report TS1450 for invalid dynamic imports as an error
+
+Upstream `85b8108569cb4cf37fc4a206f750defa12bc11c4` (#65317) changes the category of TS1450 ("Dynamic imports can only
+accept a module specifier and an optional set of attributes as arguments") from Message to Error in
+`diagnosticMessages.json` and the generated Go table. The grammar check and the program's JS import check already
+reported it for `import()` calls with too many or spread arguments, but as a message, so `tsc` printed `message TS1450`
+and did not count it as an error. Eight conformance error baselines (`importAssertion1`, `importAttributes1` with both
+`module` values, `importCallExpressionGrammarError`, `importSource5`, `importSource11`, `plainJSGrammarErrors`) now
+show `error TS1450`.
+
+tsrs follows through `tools/gen-check.sh --write`, which regenerates only the category of that message in
+`crates/tsrs_diagnostics/src/generated.rs`; its two callers (`grammarchecks.rs` and `program.rs`) need no change.
+TS1450 was the only top-level Message-category diagnostic in any upstream baseline, and tsrs's lint protocol test
+`message_category_diagnostic_includes_category` used it to show a `"message"` category in a type-check frame; it is now
+`dynamic_import_argument_diagnostic_is_an_error` and expects `"error"` and TS1450 (the first gate run of this commit
+failed on it). No deviation from Go; the message count stays 2,231. The published pin is unchanged.
+
+Locally the six fixtures matching those names (16 variants) pass their error baselines in the Go history and in fast
+mode with canonical history (8 of the 16 fail without the change), and the `tsrs_diagnostics` integration tests pass.
+The gate should show the 8 variants staying in the error pass list (they passed before against the old baselines at the
+pin's ts-ref commit) and no other change. Gate: `g92-85b810856`; results in the batch 3 gate table at the end of this file.

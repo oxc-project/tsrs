@@ -3382,7 +3382,7 @@ static PRESERVE_UNUSED_IMPORTED_VALUES_IN_THE_JAVA_SCRIPT_OUTPUT_THAT_WOULD_OTHE
     reports_deprecated: false,
 };
 
-pub static DYNAMIC_IMPORTS_CAN_ONLY_ACCEPT_A_MODULE_SPECIFIER_AND_AN_OPTIONAL_SET_OF_ATTRIBUTES_AS_ARGUMENTS: Message = Message { code: 1450, category: Category::Message, key: Key("Dynamic_imports_can_only_accept_a_module_specifier_and_an_optional_set_of_attributes_as_arguments_1450"), text: "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+pub static DYNAMIC_IMPORTS_CAN_ONLY_ACCEPT_A_MODULE_SPECIFIER_AND_AN_OPTIONAL_SET_OF_ATTRIBUTES_AS_ARGUMENTS: Message = Message { code: 1450, category: Category::Error, key: Key("Dynamic_imports_can_only_accept_a_module_specifier_and_an_optional_set_of_attributes_as_arguments_1450"), text: "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 pub static PRIVATE_IDENTIFIERS_ARE_ONLY_ALLOWED_IN_CLASS_BODIES_AND_MAY_ONLY_BE_USED_AS_PART_OF_A_CLASS_MEMBER_DECLARATION_PROPERTY_ACCESS_OR_ON_THE_LEFT_HAND_SIDE_OF_AN_IN_EXPRESSION: Message = Message { code: 1451, category: Category::Error, key: Key("Private_identifiers_are_only_allowed_in_class_bodies_and_may_only_be_used_as_part_of_a_class_member__1451"), text: "Private identifiers are only allowed in class bodies and may only be used as part of a class member declaration, property access, or on the left-hand-side of an 'in' expression", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 

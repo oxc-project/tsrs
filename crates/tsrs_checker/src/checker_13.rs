@@ -1147,14 +1147,13 @@ impl Checker {
                     includes |= TypeFlags::IncludesMissingType;
                     t = self.undefined_type;
                 }
-                if !type_set.contains(t) {
-                    if t.flags().intersects(TypeFlags::Unit) && includes.intersects(TypeFlags::Unit)
-                    {
-                        // We have seen two distinct unit types which means we should reduce to an
-                        // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
-                        includes |= TypeFlags::NonPrimitive;
-                    }
-                    type_set.add(t);
+                if type_set.insert(t)
+                    && t.flags().intersects(TypeFlags::Unit)
+                    && includes.intersects(TypeFlags::Unit)
+                {
+                    // We have seen two distinct unit types which means we should reduce to an
+                    // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
+                    includes |= TypeFlags::NonPrimitive;
                 }
             }
             includes |= flags & TypeFlags::IncludesMask;

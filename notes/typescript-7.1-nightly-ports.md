@@ -1931,3 +1931,29 @@ conformance variants matching typeArgument or decorator give identical results w
 after (no failures); warnings-denied Clippy and rustfmt on `tsrs_checker` and the source lint pass. The gate should
 show `typeArgumentConstraintDiagnostic` gained in the error, `.types`, `.symbols` and `.js` lists of both histories
 and no other pass-list change. Gate: `g59-988d468c2`; results in the batch 2 gate table at the end of this file.
+
+### 60. `622d4f7793` — Hide Windows console windows for API subprocesses
+
+Upstream `622d4f779368e3d8cc721b329f8d1fb9066b528c` (#65102) passes `windowsHide: true` wherever the npm package starts
+a process that can run on Windows: the async API client's server spawn (`src/api/async/client.ts`), the sync client's
+named-pipe spawn (the Windows branch of `src/api/syncChannel.ts`) and the `execFileSync` fallback of the `lib/tsc.js`
+launcher, so a caller without a console (a service, an editor's extension host, a detached worker) no longer gets a
+console window for each server or compile. No Go source, fixture or baseline changes.
+
+tsrs already passed `windowsHide` in both API clients through its SDK patches; upstream now does it itself. The SDK
+copy is synced to this commit, and, as in entries 22 to 24 and 36, `npm/tsrs/UPSTREAM.json` now records it. The
+async connection-loss patch drops its `windowsHide` hunk and the header line about it and moves down one line; the
+patched `npm/tsrs/src/api/async/client.ts` is byte for byte unchanged. `sync-channel-windows-hide.patch` is retired
+(removed from `sync-upstream.mjs`'s patch list): upstream's line covers the only spawn that runs on Windows, and the
+patch's remaining hunk would only add the option to the POSIX branch, where Node ignores it. `src/api/syncChannel.ts`
+is now an unpatched copy, which loses only that POSIX line, as `npm/README.md` already describes the sync client.
+`lib/tsc.js` is not copied; tsrs's own launcher, `npm/tsrs/lib/tsrs.js`, passes `windowsHide: true` to its spawn
+fallback like upstream's (`npm/README.md` is left as it is: README edits wait for a maintainer). No Rust code changes;
+no deviation from upstream. The published pin is unchanged.
+
+Locally `sync-upstream.mjs --check --source-commit` matches all 205 files, `npm/build.mjs --sdk-only` compiles the SDK,
+the SDK's own tests pass from source against tsrs (1,015 of 1,015), the upstream sync and async Node API suites at this
+commit pass against tsrs (931 of 931), the launcher's spawn fallback (run with `process.execve` removed) runs tsrs and
+passes on its exit code, and the source lint and script checks pass. The gate should show identical pass lists in both
+histories and, with `--node-api`, a matching SDK copy recorded at `622d4f779` and unchanged Node API results on both
+servers. Gate: `g60-622d4f779`; results in the batch 2 gate table at the end of this file.

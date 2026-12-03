@@ -471,3 +471,23 @@ baseline they have in both modes, and warnings-denied Clippy on `tsrs_transforme
 pass. The gate should show each history's error, `.types`, `.symbols` and `.js` pass lists gain
 `importAliasMergedNamespace` and lose nothing, with no other stage changing. Gate: `c17-df33c6a9d`; results in the
 batch 1 gate table at the end of this file.
+
+### 18. `46b80be4dc` — Update localization files
+
+Upstream `46b80be4dc34f10d0c8c086edaaa4f1efb86a241` (#64826) is an automated translation handback for the 13 diagnostic
+locales: each catalog gains translations for eight English messages that had none (TS5116 "Network path '{0}' is not
+supported", the content mapper messages TS18118-TS18123, and TS18124 from entry 02), and `ru-RU` also rewords seven
+existing translations (mostly the quoting of `resolution-mode`, `moduleResolution` and their values). Each
+`<locale>.generated.json` and its runtime `<locale>.json.gz` change. tsrs keeps these files only as validated data (the
+compiler ignores `--locale` and does not load them), and has no generator for them: like the earlier localization ports,
+it copies all 26 files from upstream byte for byte (`git hash-object` matches upstream's blob for each), so
+`crates/tsrs_diagnostics/loc/` again equals upstream's `tsc/internal/diagnostics/loc/`.
+`tools/gen-diagnostics/README.md` and the `--locale` row of `docs/COMPATIBILITY.md` now name this commit as the
+catalogs' source. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Locally, `tools/gen-check.sh --write` regenerates every generated file with no change outside the copied catalogs, and
+its locale check validates all 13 pairs (canonical formatting, placeholders matching the 2,230 Rust diagnostics, and
+each archive's payload equal to its catalog's active entries); the importer unit tests and the `tsrs_diagnostics`
+integration tests pass. No compiler input, fixture or baseline changes, so the gate should show identical pass lists in
+both histories and an unchanged generated-code stage. Gate: `c18-46b80be4d`; results in the batch 1 gate table at the
+end of this file.

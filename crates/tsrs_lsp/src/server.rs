@@ -2047,6 +2047,28 @@ impl Server {
 
         let initialize_params = Arc::clone(self.initialize_params.get().unwrap());
         let workspace_roots = get_initial_workspace_roots(&initialize_params);
+        let mut workspace_folders = Vec::new();
+        if let Some(lsproto::WorkspaceFoldersOrNull { workspace_folders: Some(folders) }) =
+            &initialize_params.workspace_folders
+        {
+            for folder in folders {
+                let uri = lsproto::DocumentUri(folder.uri.0.clone());
+                // tsrs-only: a URI without a file name (`DocumentUri::check`) adds no folder; Go panics on it.
+                if uri.check().is_ok() {
+                    workspace_folders.push(tsrs_ls::WorkspaceFolder {
+                        path: uri.file_name(),
+                        name: folder.name.clone(),
+                    });
+                }
+            }
+        } else {
+            for root in &workspace_roots {
+                workspace_folders.push(tsrs_ls::WorkspaceFolder {
+                    path: root.clone(),
+                    name: tspath::get_base_file_name(root),
+                });
+            }
+        }
 
         let mut cwd = self.cwd.clone();
         if self.client_capabilities().workspace.workspace_folders
@@ -2095,6 +2117,7 @@ impl Server {
                 push_diagnostics_enabled: !disable_push_diagnostics,
                 run_external_code,
                 initial_workspace_roots: Some(workspace_roots),
+                initial_workspace_folders: workspace_folders,
                 ..Default::default()
             }),
             fs: self.fs.clone().expect("FS is required"),

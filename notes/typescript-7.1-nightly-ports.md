@@ -2382,3 +2382,38 @@ extracted at the batch pin (this commit changes no Fourslash test). Warnings-den
 either history and no change in the tsc/tsbuild/watch scenarios (Go's scenario baselines are unchanged; CommonJS
 edits in watch mode now take the reuse path in both).
 Gate: `g66-2d7625744`; results in the batch 3 gate table at the end of this file.
+
+### 67. `6df5e729f9` — Fix call hierarchy file node paths
+
+Upstream `6df5e729f907439a84a452054052fa189547ea0f` (#64108) changes how call hierarchy shows a file that calls a
+function from its top level: the item's name is now the file's base name (`callers.ts` instead of
+`/src/callers.ts`), and its detail is the file's directory, written relative to the innermost workspace folder that
+contains it (prefixed with the folder's name when the client has more than one folder), or the absolute directory
+when no folder contains it. As in VS Code's `asRelativePath`, a folder that is the directory itself does not count.
+The server keeps the initialize request's workspace folders (or, without them, the workspace roots taken from
+`rootUri`/`rootPath`, named by their base names) in a new session option that the language service reads through a
+new `Host` method. Six call hierarchy baselines change and five new ones cover the workspace cases.
+
+tsrs follows Go one to one: `WorkspaceFolder` and `Host::get_workspace_folders` (host.rs), the file branches of
+`get_call_hierarchy_item_name` and `create_call_hierarchy_item` and the new `get_containing_workspace_folder`
+(callhierarchy.rs, now a public module so the test can reach it), `SessionOptions::initial_workspace_folders`
+(session.rs; the Node API session leaves it empty, as Go's does), the `Snapshot` host method (snapshot.rs), and the
+folder list built in `handle_initialized` (server.rs). Go's `CaseSensitivity.ComparePaths`, `ContainsPath` and
+`RelativePathWithinDirectory` map to `tspath::compare_paths` and `relative_file_path_from_directory`, as at the other
+call sites. One tsrs-only guard: a workspace folder URI that `DocumentUri::check` rejects adds no folder, where Go
+panics, matching what `get_initial_workspace_roots` already does. The LSP protocol generator now makes
+`WorkspaceFolder::name` public (it was trimmed from the public surface while unused). Go's new
+`TestGetContainingWorkspaceFolderCaseFolding` is ported as a `tsrs_ls` integration test (`file_rename_test.rs`, like
+Go's file). The `refs_smoke` and `refs_smoke2` expectations, recorded from the Go server, are re-recorded with a Go
+server built at this commit; the only change is the three file items (`b.ts` with detail `/`), and the recorder now
+also maps the bare project directory, which Go now reports as a detail, to `/`. The published pin is unchanged.
+
+Locally, the 40 Go Fourslash call hierarchy groups (`^TestCallHierarchy`, with the reference extracted at this
+commit) all pass, including `TestCallHierarchyFile` and the five `TestCallHierarchyFileWorkspace` cases (root URI,
+folder equal to the directory, two folders with a wrong root URI, nested folders, a root outside the project). All
+82 `tsrs_ls` and 72 `tsrs_lsp` integration tests pass; warnings-denied Clippy on `tsrs_ls`, `tsrs_project`,
+`tsrs_lsp`, `tsrs_lsproto` and `tsrs_api`, the source lint and a rerun of the LSP protocol generator (no further
+change) pass. No compiler code changes, so the gate should show no pass-list change in either history or in the
+tsc/tsbuild/watch scenarios; with `--fourslash` it should gain `TestCallHierarchyFileWorkspace` and its five subtests
+(new upstream) and keep `TestCallHierarchyFile` and the other call hierarchy groups whose baselines changed passing.
+Gate: `g67-6df5e729f`; results in the batch 3 gate table at the end of this file.

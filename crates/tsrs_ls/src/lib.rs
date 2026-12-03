@@ -3,7 +3,7 @@
 pub mod astnav;
 pub mod autoimport;
 mod autoinsert;
-mod callhierarchy;
+pub mod callhierarchy;
 pub mod change;
 mod codeactions;
 mod codeactions_fixclassincorrectlyimplementsinterface;

@@ -36,6 +36,9 @@ impl Host for TestHost {
     fn get_preferences(&self, _active_file: &str) -> UserPreferences {
         new_default_user_preferences()
     }
+    fn get_workspace_folders(&self) -> &[tsrs_ls::WorkspaceFolder] {
+        &[]
+    }
     fn get_ecma_line_info(&self, _file_name: &str) -> Option<Arc<ECMALineInfo>> {
         None
     }

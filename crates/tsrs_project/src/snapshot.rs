@@ -1128,6 +1128,11 @@ impl tsrs_ls::Host for Snapshot {
         self.user_preferences.clone()
     }
 
+    // snapshot.go:239
+    fn get_workspace_folders(&self) -> &[tsrs_ls::WorkspaceFolder] {
+        &self.host.options.initial_workspace_folders
+    }
+
     // snapshot.go:225
     fn get_ecma_line_info(&self, file_name: &str) -> Option<Arc<ECMALineInfo>> {
         self.fs.get_file(file_name).map(|file| file.ecma_line_info())

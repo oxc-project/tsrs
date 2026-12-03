@@ -23,7 +23,9 @@ use tsrs_module::{
 use tsrs_spanmap::MappingErrorKind;
 use tsrs_tsoptions as tsoptions;
 
-use crate::file_include::{AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason};
+use crate::file_include::{
+    AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, SyntheticImportKind,
+};
 use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId};
 use crate::host::CompilerHost;
 use crate::includeprocessor::FileIncludeData;
@@ -1326,7 +1328,7 @@ pub(crate) fn prefetch_resolutions(
                         FileIncludeKind::Import,
                         reason_path,
                         Some(import_index),
-                        None,
+                        SyntheticImportKind::None,
                     );
                     prepared = Some(prepare_sub_task(
                         ctx,
@@ -1405,7 +1407,7 @@ impl FileLoader {
             FileIncludeKind::ReferenceFile,
             tsrs_core::alloc_str(containing_path.as_str()),
             Some(index),
-            None,
+            SyntheticImportKind::None,
         );
 
         let (resolved_file_name, diagnostic) = match prefetched {
@@ -1492,7 +1494,7 @@ impl FileLoader {
                 FileIncludeKind::TypeReferenceDirective,
                 task_path,
                 Some(index),
-                None,
+                SyntheticImportKind::None,
             );
             type_resolutions_trace.extend(trace);
 
@@ -1694,11 +1696,21 @@ impl FileLoader {
                         &resolved_module,
                     );
                     if should_add_file {
+                        let mut synthetic = SyntheticImportKind::None;
+                        if import_index.is_none() {
+                            synthetic = if self.tasks[t].data().import_helpers_import_specifier
+                                == Some(entry)
+                            {
+                                SyntheticImportKind::Helpers
+                            } else {
+                                SyntheticImportKind::JSXRuntime
+                            };
+                        }
                         let include_reason = FileIncludeReason::new_referenced(
                             FileIncludeKind::Import,
                             self.tasks[t].reason_path(),
                             import_index,
-                            if import_index.is_none() { Some(entry) } else { None },
+                            synthetic,
                         );
                         self.add_sub_task_normalized(
                             t,
@@ -1859,19 +1871,17 @@ impl FileLoader {
     }
 }
 
-// fileloader.go:641 createSyntheticImport.
+// fileloader.go newSyntheticImport
 pub(crate) fn new_synthetic_import(
     factory: &NodeFactory,
     text: &str,
     file: P<SourceFile>,
 ) -> P<Node> {
-    let external_helpers_module_reference =
-        factory.new_string_literal(tsrs_core::alloc_str(text), TokenFlags::None);
-    let import_decl =
-        factory.new_import_declaration(None, None, external_helpers_module_reference, None);
-    external_helpers_module_reference.set_parent(Some(import_decl));
+    let module_reference = factory.new_string_literal(tsrs_core::alloc_str(text), TokenFlags::None);
+    let import_decl = factory.new_import_declaration(None, None, module_reference, None);
+    module_reference.set_parent(Some(import_decl));
     import_decl.set_parent(Some(file.as_node()));
-    external_helpers_module_reference
+    module_reference
 }
 
 // The part of resolveImportsAndModuleAugmentations that decides whether the file a resolved import names is added
@@ -2031,7 +2041,7 @@ fn supported_extensions_display(supported_extensions: &[Vec<String>]) -> String 
     format!("'{}'", flat.join("', '"))
 }
 
-const EXTERNAL_HELPERS_MODULE_NAME_TEXT: &str = "tslib"; // TODO(jakebailey): dedupe
+pub(crate) const EXTERNAL_HELPERS_MODULE_NAME_TEXT: &str = "tslib"; // TODO(jakebailey): dedupe
 
 fn get_library_name_from_lib_file_name(lib_file_name: &str) -> String {
     // Support resolving to lib.dom.d.ts -> @typescript/lib-dom, and

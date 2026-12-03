@@ -850,6 +850,66 @@ fn content_mapper_module_extension_cloned_on_unrelated_edit() {
     session.close();
 }
 
+// contentmapper_test.go:606
+#[test]
+fn content_mapper_module_format_change_rebuilds() {
+    let manifest = contentmappertest::package_json(contentmappertest::FORMAT_VERBATIM_MAPPER);
+    let files = [
+        (
+            "/home/project/tsconfig.json",
+            r#"{ "compilerOptions": { "module": "nodenext", "importHelpers": true, "noEmit": true }, "contentMappers": [{ "package": "mapper", "extensions": [".box"] }] }"#,
+        ),
+        ("/home/project/package.json", r#"{ "name": "project" }"#),
+        ("/home/project/node_modules/mapper/package.json", manifest.as_str()),
+        (
+            "/home/project/node_modules/tslib/package.json",
+            r#"{ "name": "tslib", "version": "1.0.0", "exports": { ".": { "import": "./tslib.d.mts", "require": "./tslib.d.ts" } } }"#,
+        ),
+        ("/home/project/node_modules/tslib/tslib.d.mts", "export {};\n"),
+        ("/home/project/node_modules/tslib/tslib.d.ts", "export {};\n"),
+        ("/home/project/app.box", "// cjs\nexport const value = 1;\n"),
+        ("/home/project/main.ts", "export {};\n"),
+    ];
+    let (session, utils) = new_mapper_session(
+        &files,
+        session_options("/home/project", true),
+        contentmappertest::new_spawner(),
+    );
+
+    let main = uri("file:///home/project/main.ts");
+    session.did_open_file(
+        &ctx(),
+        main.clone(),
+        1,
+        file(&files, "/home/project/main.ts").to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.get_language_service(&ctx(), &main).unwrap();
+
+    utils.fs().write_file("/home/project/app.box", "// esm\nexport const value = 1;\n").unwrap();
+    session.did_change_watched_files(&ctx(), &[changed("/home/project/app.box")]);
+    let language_service = session.get_language_service(&ctx(), &main).unwrap();
+    assert_ne!(
+        session.snapshot().get_default_project(&main).unwrap().program_update_kind,
+        ProgramUpdateKind::Cloned
+    );
+    let program = language_service.get_program();
+    let mapped_file = program.get_source_file("/home/project/app.box").unwrap();
+    assert_eq!(mapped_file.virtual_file_name(), "/home/project/app.box.mts");
+    assert_eq!(
+        program.get_source_file_meta_data(mapped_file.path()).implied_node_format,
+        tsrs_core::ModuleKind::ES_NEXT
+    );
+    let tslib = program
+        .get_resolved_module_from_module_specifier(
+            mapped_file,
+            program.get_import_helpers_import_specifier(mapped_file.path()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(tslib.resolved_file_name, "/home/project/node_modules/tslib/tslib.d.mts");
+    session.close();
+}
+
 // contentmapper_test.go:480
 #[test]
 fn content_mapper_locale_change() {

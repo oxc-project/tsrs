@@ -1723,3 +1723,46 @@ mode (`TSRS_FAST=1`; 39 run, the 3 `target=es5` variants are skipped as before);
 integration tests (11), warnings-denied Clippy and rustfmt on `tsrs_scanner` and the source lint pass. Upstream adds
 and changes no fixtures or baselines, so the gate should show no pass-list change in either history. Gate:
 `g54-e4b2d9af2`; results in the batch 2 gate table at the end of this file.
+
+### 55. `f71e70d4f1` — Reuse programs across edits to files with synthetic imports
+
+Upstream `f71e70d4f1a8929872cb317d2cf6bf7f51482585` (#65104) lets the language server and `--watch` keep the program
+(clone it with the one file replaced) when an edited file has synthetic imports, the `tslib` import that
+`importHelpers` adds and the JSX runtime import of `react-jsx`, as long as the new version needs the same ones; before,
+every edit of such a file rebuilt the program. `ReuseProgram` now asks `hasSameSyntheticImports` (helpers needed by
+both or neither, same JSX runtime module) and `replaceSyntheticImports` gives the new program's maps fresh synthetic
+nodes parented to the new file. Include reasons now name a synthetic import by kind (`syntheticImportKind`: none,
+helpers, JSX runtime) instead of by node, and look the node up in the program's maps, so they stay valid in a reused
+program. `canReplaceFileInProgram` also requires the same virtual file name, so a content-mapped file whose mapped
+extension changes (`.cts` to `.mts`) is rebuilt with its new module format and `tslib` resolution. New Go tests: a
+`TestProjectProgramUpdateKind` subtest and `TestContentMapperModuleFormatChangeRebuilds`, with a
+`format-verbatim-mapper` test mapper.
+
+tsrs already reused programs across such edits, as a tsrs-only opt-in (`ProgramOptions::reuse_synthetic_imports`,
+set by the project system and both watch modes) whose check matched Go's new one; the option is gone, its check is
+renamed `has_same_synthetic_imports` and is always on, and docs/LSP.md drops the matching known difference. In
+program.rs, `replace_synthetic_imports` now runs on the new program like Go's; `can_replace_file_in_program` compares
+`virtual_file_name()`. One deviation, kept from that earlier tsrs code: Go clones its two specifier maps and replaces
+the files' entries; tsrs keeps the file loader's maps (shared by every program reused from the full build) and records
+each new node in `replaced_synthetic_imports` under the loader's node, which `get_import_helpers_import_specifier`,
+`get_jsx_runtime_import_specifier` and now the include reasons read through, so the same nodes come back. In
+file_include.rs, `SyntheticImportKind` replaces the node in `ReferencedFileData`; `get_referenced_location` looks the
+specifier up by kind and `compute_reference_file_diagnostic` tests the kind; fileloader.rs records the kind (helpers
+when the entry is the task's helpers specifier) and `new_synthetic_import` takes Go's names. tsrs_contentmappertest
+gains `FormatVerbatimHandler` (`FORMAT_VERBATIM_MAPPER`). No checker code changes, so no counter can move. The
+published pin is unchanged.
+
+Ported tests: the subtest as a new `project_test.rs` in `tsrs_project` (the first `project_test.go` test tsrs ports;
+it passed before too, because the project system had the opt-in), and `content_mapper_module_format_change_rebuilds`
+in `contentmapper_test.rs`, which fails without the virtual-name check (the program is cloned). The older tsrs-only
+session test of the same reuse across edits of two files stays, with its comment updated. Go's tsc built from ts-ref
+at this commit and tsrs print the same `--explainFiles` output for a project with helpers and JSX runtime imports
+(both "to import 'importHelpers'" and "to import 'jsx' and 'jsxs'" reasons, with package ids). Locally the
+`tsrs_project` (163) and `tsrs_compiler` (41) integration tests, the `tsrs_api` content-mapper and snapshot change
+tests (8) and the `tsrs_execute` content-mapper and reuse tests (2) pass; the 124 compiler and conformance variants
+matching importHelpers, jsxImportSource or explainFiles pass every baseline kind they have in Go history and in fast
+mode (`TSRS_FAST=1`); of the 109 Go Fourslash groups whose tests use importHelpers or a JSX runtime, 102 pass and 7
+skip; warnings-denied Clippy and rustfmt on `tsrs_compiler`, `tsrs_project`, `tsrs_execute` and
+`tsrs_contentmappertest` and the source lint pass. Upstream changes no fixtures or baselines, so the gate should show
+no pass-list change in either history, an unchanged Fourslash pass list and two more workspace tests. Gate:
+`g55-f71e70d4f`; results in the batch 2 gate table at the end of this file.

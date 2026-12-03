@@ -27,9 +27,9 @@ use crate::emitter::source_file_may_be_emitted;
 use crate::file_include::{self, FileIncludeReason};
 use crate::fileloader::str_slice;
 use crate::fileloader::{
-    DuplicateSourceFile, LibFile, ProcessedFiles, get_default_resolution_mode_for_file,
-    get_emit_syntax_for_usage_location_worker, get_mode_for_usage_location, new_synthetic_import,
-    process_all_program_files,
+    DuplicateSourceFile, EXTERNAL_HELPERS_MODULE_NAME_TEXT, LibFile, ProcessedFiles,
+    get_default_resolution_mode_for_file, get_emit_syntax_for_usage_location_worker,
+    get_mode_for_usage_location, new_synthetic_import, process_all_program_files,
 };
 use crate::host::CompilerHost;
 use crate::includeprocessor::IncludeProcessor;
@@ -80,9 +80,6 @@ pub struct ProgramOptions {
     /// tsrs-only: what the file loader allocates goes to these regions (programregions.rs), which the caller frees
     /// once nothing uses the program's processed-file and resolution data (watch mode, `tsc -b`).
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
-    /// tsrs-only: `reuse_program` may replace a file that has synthetic imports (JSX runtime, import helpers) when
-    /// its new version needs the same ones. Off, an edit of such a file is Go's full rebuild.
-    pub reuse_synthetic_imports: bool,
     /// tsrs-only: the smallest loader round (files to parse at one dependency level) that goes to the worker pool;
     /// a smaller round is parsed on the calling thread (filesparser.rs `prefetch`). `tsc -b` raises it when several
     /// builders share the pool: most of a project's rounds are then a few files, and handing each one to the pool
@@ -112,7 +109,6 @@ impl ProgramOptions {
             checker_regions: false,
             checker_diagnostic_regions: false,
             regions: None,
-            reuse_synthetic_imports: false,
             min_parallel_round_files: 2,
             build_checkers: false,
         }
@@ -141,7 +137,6 @@ impl ProgramOptions {
             checker_regions: false,
             checker_diagnostic_regions: false,
             regions: config.regions.map(|_| Arc::default()),
-            reuse_synthetic_imports: false,
             min_parallel_round_files: 2,
             build_checkers: false,
         }
@@ -269,12 +264,11 @@ pub struct Program {
     pub(crate) checker_regions: bool,
     // tsrs-only: `ProgramOptions::checker_diagnostic_regions`.
     pub(crate) checker_diagnostic_regions: bool,
-    // tsrs-only: `ProgramOptions::reuse_synthetic_imports`.
-    reuse_synthetic_imports: bool,
     // tsrs-only: `ProgramOptions::build_checkers`.
     pub(crate) build_checkers: bool,
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
-    // (parented to the full build's versions), to the ones made for this program's versions.
+    // (parented to the full build's versions), to the ones made for this program's versions
+    // (`replace_synthetic_imports`).
     replaced_synthetic_imports: FxHashMap<P<Node>, P<Node>>,
     // tsrs-only: the address of the program `reuse_program` made this one from, 0 for a program built in full
     // (`is_reuse_of`). An address, not a reference: the watch frees that program once this one has replaced it.
@@ -587,7 +581,6 @@ pub fn new_program(opts: ProgramOptions) -> &'static Program {
         canonical_diagnostics: opts.canonical_diagnostics,
         checker_regions: opts.checker_regions,
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
-        reuse_synthetic_imports: opts.reuse_synthetic_imports,
         build_checkers: opts.build_checkers,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
@@ -728,7 +721,6 @@ impl Program {
                 create_module_resolver,
             );
             opts.canonical_diagnostics = self.canonical_diagnostics;
-            opts.reuse_synthetic_imports = self.reuse_synthetic_imports;
             opts.build_checkers = self.build_checkers;
             (new_program(opts), new_file, false)
         }
@@ -790,7 +782,7 @@ impl Program {
             return (None, new_file, false);
         }
         let new_file_some = new_file.unwrap();
-        if !self.can_keep_synthetic_imports(old_file, new_file_some) {
+        if !self.has_same_synthetic_imports(old_file, new_file_some) {
             return (None, new_file, false);
         }
         if old_supplemental_files.len() != new_supplemental_files.len() {
@@ -804,7 +796,7 @@ impl Program {
                 {
                     return Some((None, new_file, false));
                 }
-                if !self.can_keep_synthetic_imports(old_supplemental, new_supplemental) {
+                if !self.has_same_synthetic_imports(old_supplemental, new_supplemental) {
                     return Some((None, new_file, false));
                 }
 
@@ -820,17 +812,6 @@ impl Program {
             let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
             self.resolution_data.clone_data()
         };
-        let mut replaced_synthetic_imports = self.replaced_synthetic_imports.clone();
-        for &file in std::iter::once(&new_file_some).chain(&new_supplemental_files) {
-            // In the file's memory: the nodes live as long as their parent.
-            let _owner = tsrs_core::arena::enter_owner(file.addr());
-            let helpers = self.import_helpers_import_specifiers.get(file.path()).copied();
-            let jsx = self.jsx_runtime_import_specifiers.get(file.path()).map(|jsx| jsx.specifier);
-            for import in helpers.into_iter().chain(jsx) {
-                let own = new_synthetic_import(&NodeFactory::default(), import.text(), file);
-                replaced_synthetic_imports.insert(import, own);
-            }
-        }
         let mut result = Program {
             opts: self.opts.clone(),
             resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(
@@ -870,9 +851,8 @@ impl Program {
             canonical_diagnostics: self.canonical_diagnostics,
             checker_regions: self.checker_regions,
             checker_diagnostic_regions: self.checker_diagnostic_regions,
-            reuse_synthetic_imports: self.reuse_synthetic_imports,
             build_checkers: self.build_checkers,
-            replaced_synthetic_imports,
+            replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
             reused_from: std::ptr::from_ref(self) as usize,
             own_region,
         };
@@ -897,6 +877,7 @@ impl Program {
             let _scope = result.own_region.as_ref().map(tsrs_core::arena::Region::enter);
             tsrs_core::alloc_vec(files)
         };
+        result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
         let result: &'static Program = Box::leak(Box::new(result));
         result.init_checker_pool(create_checker_pool, self.compiler_checker_pool());
         (Some(result), new_file, true)
@@ -909,8 +890,9 @@ impl Program {
         self.reused_from == std::ptr::from_ref(other) as usize
     }
 
-    // This program's node for the file loader's synthetic import `import`.
-    fn synthetic_import(&self, import: P<Node>) -> P<Node> {
+    // This program's node for the file loader's synthetic import `import` (Go reads its maps, which
+    // `replace_synthetic_imports` updated).
+    pub(crate) fn synthetic_import(&self, import: P<Node>) -> P<Node> {
         self.replaced_synthetic_imports.get(&import).copied().unwrap_or(import)
     }
 
@@ -965,6 +947,7 @@ impl Program {
             return false;
         };
         file1.parse_options() == file2.parse_options()
+            && file1.virtual_file_name() == file2.virtual_file_name()
             && file1.script_kind.get() == file2.script_kind.get()
             && ast::is_external_or_common_js_module(file1)
                 == ast::is_external_or_common_js_module(file2)
@@ -999,29 +982,50 @@ impl Program {
             )
     }
 
-    // Whether the program `reuse_program` makes may keep the synthetic imports the file loader made for `old_file`,
-    // the version of it in this program (the import helpers module and the JSX runtime module), with their module
-    // resolution (the clone keeps the file's), as it keeps the file's other imports. Go builds the program again
-    // whenever either version has one (program.go:389), so every edit of a file with JSX (`react-jsx`) or under
-    // `importHelpers` is a full build. tsrs-only, with `reuse_synthetic_imports`: they are kept when `new_file` needs
-    // the same ones, and the new program gets nodes of its own for them (`replaced_synthetic_imports`). The JSX
-    // runtime comes from the options and the file's pragmas; whether the file needs the helpers module, from the
-    // options and whether it is a module, which `can_replace_file_in_program` also compares.
-    fn can_keep_synthetic_imports(&self, old_file: P<SourceFile>, new_file: P<SourceFile>) -> bool {
-        let old_helpers = self.import_helpers_import_specifiers.contains_key(old_file.path());
-        let new_helpers = self.needs_import_helpers_import_specifier(new_file);
-        let old_jsx_runtime = self
+    // program.go hasSameSyntheticImports
+    // hasSameSyntheticImports reports whether newFile needs the same synthetic tslib and JSX runtime imports
+    // that oldFile was loaded with. Their resolutions don't depend on file contents, so a program can be reused
+    // across the edit when they match.
+    fn has_same_synthetic_imports(&self, old_file: P<SourceFile>, new_file: P<SourceFile>) -> bool {
+        if self.import_helpers_import_specifiers.contains_key(old_file.path())
+            != self.needs_import_helpers_import_specifier(new_file)
+        {
+            return false;
+        }
+        let old_jsx_runtime_import = self
             .jsx_runtime_import_specifiers
             .get(old_file.path())
-            .map_or("", |jsx| jsx.module_reference.as_str());
-        let new_jsx_runtime = self.jsx_runtime_import_specifier(new_file);
-        if !self.reuse_synthetic_imports {
-            return !old_helpers
-                && !new_helpers
-                && old_jsx_runtime.is_empty()
-                && new_jsx_runtime.is_empty();
+            .map_or("", |jsx_import| jsx_import.module_reference.as_str());
+        old_jsx_runtime_import == self.jsx_runtime_import_specifier(new_file)
+    }
+
+    // program.go replaceSyntheticImports
+    // replaceSyntheticImports recreates the synthetic imports of replaced files, as the existing ones are
+    // parented to the old versions of those files.
+    // (Go clones its two maps and replaces the files' entries. Here the maps stay the file loader's, shared with the
+    // program built in full, and the new nodes go to `replaced_synthetic_imports`, keyed by the loader's node, which
+    // the getters and include reasons read through: the same nodes come back.)
+    fn replace_synthetic_imports(
+        &mut self,
+        new_file: P<SourceFile>,
+        new_supplemental_files: &[P<SourceFile>],
+    ) {
+        let factory = NodeFactory::default();
+        let processed = self.processed;
+        for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
+            // In the file's memory: the nodes live as long as their parent.
+            let _owner = tsrs_core::arena::enter_owner(file.addr());
+            let path = file.path();
+            if let Some(&import) = processed.import_helpers_import_specifiers.get(path) {
+                let specifier =
+                    new_synthetic_import(&factory, EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
+                self.replaced_synthetic_imports.insert(import, specifier);
+            }
+            if let Some(&jsx_import) = processed.jsx_runtime_import_specifiers.get(path) {
+                let specifier = new_synthetic_import(&factory, &jsx_import.module_reference, file);
+                self.replaced_synthetic_imports.insert(jsx_import.specifier, specifier);
+            }
         }
-        old_helpers == new_helpers && old_jsx_runtime == new_jsx_runtime
     }
 
     // program.go:480

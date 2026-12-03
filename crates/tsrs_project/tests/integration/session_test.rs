@@ -1940,8 +1940,9 @@ fn close_does_not_block_on_idle_cache_clean_timer() {
     );
 }
 
-// tsrs-only: an edit that keeps a file's imports reuses the program also when the file has synthetic imports (here
-// the helpers module), and each replaced file's import has the program's version of the file as its parent.
+// An edit that keeps a file's imports reuses the program also when the file has synthetic imports (here the helpers
+// module), and each replaced file's import has the program's version of the file as its parent, also after edits of
+// other files (project_test.go's synthetic imports case edits one file).
 #[test]
 fn did_change_file_with_synthetic_imports_reuses_the_program() {
     const A: &str = "/home/project/src/a.ts";
@@ -1967,7 +1968,7 @@ fn did_change_file_with_synthetic_imports_reuses_the_program() {
     open(&session, &files, A);
     open(&session, &files, B);
     ls_program(&session, A);
-    // A new import builds the program again, which keeps the option.
+    // A new import builds the program again.
     session.did_change_file(
         &ctx(),
         uri(&format!("file://{A}")),

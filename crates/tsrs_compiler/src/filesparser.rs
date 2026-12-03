@@ -12,7 +12,7 @@ use tsrs_module::{
 };
 use tsrs_tsoptions as tsoptions;
 
-use crate::file_include::{FileIncludeKind, FileIncludeReason};
+use crate::file_include::{FileIncludeKind, FileIncludeReason, SyntheticImportKind};
 use crate::fileloader::{
     DuplicateSourceFile, FileLoader, JsxRuntimeImportSpecifier, LibFile, PrefetchedResolutions,
     ProcessedFiles, RedirectsFile, parse_options_for, prefetch_resolutions, source_file_meta_data,
@@ -293,7 +293,7 @@ fn load(t: TaskId, loader: &mut FileLoader) {
                 FileIncludeKind::LibReferenceDirective,
                 loader.tasks[t].reason_path(),
                 Some(index),
-                None,
+                SyntheticImportKind::None,
             );
             if let Some(name) = tsoptions::get_lib_file_name(&lib.file_name) {
                 let lib_file = loader.path_for_lib_file(&name);

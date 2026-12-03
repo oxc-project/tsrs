@@ -3019,3 +3019,24 @@ pass 827 of 827 against a dev build of tsrs (`run-upstream.mjs --source-commit`,
 show no conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with `--node-api`, the
 SDK copy at `fdcfaff94` and the new upstream tests passing on both the source-built Go oracle and tsrs.
 Gate: `g87-fdcfaff94`; results in the batch 3 gate table at the end of this file.
+
+### 88. `c46bcd6089` — Reject unary exponentiation operands hidden by assertions
+
+Upstream `c46bcd6089ea2e5e84e7fcc60845ac884a5b0ac1` (#65323) closes a hole in the `**` left-operand check: `-x as any
+** 2` (and the same with `satisfies`, `+`, `~`, `!`, `typeof`, `void`, `delete`, `await` or a `<T>x` assertion) was
+accepted, though erasing the assertion leaves the invalid `-x ** 2`. In `parseBinaryExpressionRest`'s `as`/`satisfies`
+branch the parser now records the unary operator of the operand before the assertion (update expressions `++x`/`--x`
+excluded, since they are allowed there) and, when the next operator is `**`, reports TS17006 (or TS17007 for a type
+assertion) on that operand, through a new `reportInvalidExponentiationLeftOperand` helper that
+`parseUnaryExpressionOrHigher` now shares. tsrs makes the same change in `crates/tsrs_parser/src/parser_3.rs`: the
+`last_operand` kind match and the `**` check in `parse_binary_expression_rest`, and its existing `#[cold]` helper
+renamed to Go's `report_invalid_exponentiation_left_operand` with Go's parameter name. No deviation from Go; the AST is
+unchanged, only parse diagnostics are added. The published pin is unchanged.
+
+Validation: upstream's new `exponentiationWithErasedUnaryExpression` fixture (both `erasableSyntaxOnly` variants;
+`noEmit` and `noTypesAndSymbols`) passes errors and JS, and the 78 fixture variants matching exponentiation, `as`,
+`satisfies` and `erasableSyntaxOnly` names show no failures (the rest are skips) in both the Go history and fast mode;
+the 12 `tsrs_parser` integration tests, warnings-denied Clippy on `tsrs_parser`, rustfmt and the source lint pass. The
+gate should gain the two new variants in each history's errors and JS pass lists and lose nothing; no counter,
+language service or Node API code changes.
+Gate: `g88-c46bcd608`; results in the batch 3 gate table at the end of this file.

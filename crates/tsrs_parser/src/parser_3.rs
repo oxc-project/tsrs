@@ -737,10 +737,26 @@ impl Parser {
                 // are binary operators, we want to stop parsing when $$ would bind before ## after erasing the
                 // assertion. See https://github.com/microsoft/TypeScript/issues/63527.
                 let mut last_precedence = OperatorPrecedence::HIGHEST;
-                if ast::is_binary_expression(last_operand) {
-                    last_precedence = ast::get_binary_operator_precedence(
-                        last_operand.as_binary_expression().operator_token.kind(),
-                    );
+                let mut unary_operator = Kind::Unknown;
+                // Unary expressions cannot be exposed on the left of '**', but update expressions can.
+                match last_operand.kind() {
+                    Kind::BinaryExpression => {
+                        last_precedence = ast::get_binary_operator_precedence(
+                            last_operand.as_binary_expression().operator_token.kind(),
+                        );
+                    }
+                    Kind::PrefixUnaryExpression => {
+                        let op = last_operand.as_prefix_unary_expression().operator;
+                        if op != Kind::PlusPlusToken && op != Kind::MinusMinusToken {
+                            unary_operator = op;
+                        }
+                    }
+                    Kind::DeleteExpression => unary_operator = Kind::DeleteKeyword,
+                    Kind::TypeOfExpression => unary_operator = Kind::TypeOfKeyword,
+                    Kind::VoidExpression => unary_operator = Kind::VoidKeyword,
+                    Kind::AwaitExpression => unary_operator = Kind::AwaitKeyword,
+                    Kind::TypeAssertionExpression => unary_operator = Kind::LessThanToken,
+                    _ => {}
                 }
                 if operator == Kind::SatisfiesKeyword {
                     let type_node = self.parse_type();
@@ -752,6 +768,9 @@ impl Parser {
                 // Stop if the next operator would bind before the last operator when the assertion is erased.
                 let next_operator = self.re_scan_greater_than_token();
                 let next_precedence = ast::get_binary_operator_precedence(next_operator);
+                if next_operator == Kind::AsteriskAsteriskToken && unary_operator != Kind::Unknown {
+                    self.report_invalid_exponentiation_left_operand(last_operand, unary_operator);
+                }
                 if should_consume_binary_operator(next_operator, next_precedence, last_precedence) {
                     break;
                 }
@@ -832,23 +851,26 @@ impl Parser {
         let unary_operator = self.token;
         let simple_unary_expression = self.parse_simple_unary_expression();
         if self.token == Kind::AsteriskAsteriskToken {
-            self.report_invalid_exponentiation_operand(simple_unary_expression, unary_operator);
+            self.report_invalid_exponentiation_left_operand(
+                simple_unary_expression,
+                unary_operator,
+            );
         }
         simple_unary_expression
     }
 
     #[cold]
-    fn report_invalid_exponentiation_operand(
+    fn report_invalid_exponentiation_left_operand(
         &mut self,
-        simple_unary_expression: P<Node>,
+        expression: P<Node>,
         unary_operator: Kind,
     ) {
         let pos = scanner::skip_trivia(
             self.source_text,
-            simple_unary_expression.pos().expect_source("parsed nodes have source positions"),
+            expression.pos().expect_source("parsed nodes have source positions"),
         );
-        let end = simple_unary_expression.end().expect_source("parsed nodes have source positions");
-        if simple_unary_expression.kind() == Kind::TypeAssertionExpression {
+        let end = expression.end().expect_source("parsed nodes have source positions");
+        if expression.kind() == Kind::TypeAssertionExpression {
             self.parse_error_at(pos, end, &diagnostics::A_TYPE_ASSERTION_EXPRESSION_IS_NOT_ALLOWED_IN_THE_LEFT_HAND_SIDE_OF_AN_EXPONENTIATION_EXPRESSION_CONSIDER_ENCLOSING_THE_EXPRESSION_IN_PARENTHESES, &[]);
         } else {
             assert!(is_keyword_or_punctuation(unary_operator));

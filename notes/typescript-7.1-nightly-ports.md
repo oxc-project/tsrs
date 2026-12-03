@@ -3767,3 +3767,17 @@ Validation, on the dev box with `ts-ref` at this commit: the 38 `tsrs_lsproto` i
 new one, as do warnings-denied Clippy on `tsrs_lsproto`, rustfmt and the source lint. With only a test added, the gate
 should show no pass-list change in either history or the scenario replay; it needs no `--fourslash` or `--node-api`.
 Gate: `g107-f9473126a`; results in the batch 4 gate table at the end of this file.
+
+### 108. `923d95a95c` — Collect garbage before writing allocation profiles
+
+Upstream `923d95a95c9e232f2349328f1e71491ca3622156` (#65408) runs a Go garbage collection (`runtime.GC()`) just before
+writing an allocation profile, both at the end of a `--pprofDir` profiling session (`ProfileSession.Stop`) and for the
+language server's custom save-allocation-profile request (`SaveAllocProfile`), because Go's profile only reflects the
+heap as of the last completed collection, which can be long before the end of the run. Only
+`tsc/internal/pprof/pprof.go` changes; no output, fixture, baseline or SDK file changes.
+
+Nothing in tsrs corresponds: Rust has no garbage collector or runtime heap profile, and Go's `pprof` package is not
+ported (`docs/PORTING.md`; `--pprofDir` only prints Go's message and writes no profile, and the server's
+save-heap-profile and save-allocation-profile requests answer as not ported, `crates/tsrs_lsp/src/server.rs`), as in
+entry 96. This is an evidence-only entry and the commit gets no gate of its own; the gate on entry 107 covers it. The
+published pin is unchanged.

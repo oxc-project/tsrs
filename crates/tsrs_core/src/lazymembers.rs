@@ -44,18 +44,6 @@ pub fn lazy_cond_mapper() -> bool {
     env_flag(&F, "TSRS_LAZY_COND_MAPPER", true)
 }
 
-/// Allocates property caches only when a value is stored.
-///
-/// Candidate L6 (notes/mem-lazy.md): union/intersection property caches are allocated on first store, and a
-/// non-partial property found without the function-property augment is not copied into the augmented cache;
-/// augmented lookups read it from the other cache instead.
-///
-/// `TSRS_LAZY_PROP_CACHE=0|1`.
-pub fn lazy_prop_cache() -> bool {
-    static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_PROP_CACHE", true)
-}
-
 /// Candidate B2 (notes/mem-round3.md): an inference context's fixing and non-fixing mappers are created on first
 /// use instead of with the context. `TSRS_LAZY_INFERENCE_MAPPERS=0|1`.
 pub fn lazy_inference_mappers() -> bool {
@@ -91,6 +79,4 @@ lazy_member_stats! {
     mapped_index_info_queries: "Lazy mapped index info queries",
     some_property_skipped_constituents: "somePropertyReducesToNever skips",
     cond_mappers_avoided: "Conditional composite mappers avoided",
-    prop_cache_copies_avoided: "Augmented property cache copies avoided",
-    prop_cache_shared_hits: "Augmented lookups served by the other cache",
 }

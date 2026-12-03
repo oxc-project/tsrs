@@ -57,6 +57,7 @@ mod recycle_checkers;
 mod reference_path_resolve_file;
 mod rewrite_import_cross_drive_reference;
 mod server_signals;
+mod shared_interface_base_types;
 mod show_config;
 mod sourcemap_mid_character_position;
 mod split_check;

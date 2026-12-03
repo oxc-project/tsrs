@@ -469,21 +469,33 @@ impl Checker {
     // TODO: GH#18217 If `checkBase` is undefined, we should not call this because this will always return false.
     // checker.go:19892
     pub(crate) fn has_base_type(&mut self, t: P<Type>, check_base: Option<P<Type>>) -> bool {
-        has_base_type_check(self, t, check_base)
+        // Paths through base types only branch at types with several base types and at
+        // intersections. Searching each of those once keeps shared base types from making
+        // the search exponential, and single inheritance allocates nothing.
+        let mut visited = collections::Set::<P<Type>>::new();
+        has_base_type_check(self, t, check_base, &mut visited)
     }
 }
 
-fn has_base_type_check(c: &mut Checker, t: P<Type>, check_base: Option<P<Type>>) -> bool {
+fn has_base_type_check(
+    c: &mut Checker,
+    t: P<Type>,
+    check_base: Option<P<Type>>,
+    visited: &mut collections::Set<P<Type>>,
+) -> bool {
     if t.object_flags().intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Reference) {
         let target = get_target_type(t);
         if target == check_base {
             return true;
         }
-        let base_types = c.get_base_types(target.unwrap());
-        return base_types.iter().any(|b| has_base_type_check(c, *b, check_base));
+        let target = target.unwrap();
+        let base_types = c.get_base_types(target);
+        return (base_types.len() < 2 || visited.add_if_absent(target))
+            && base_types.iter().any(|b| has_base_type_check(c, *b, check_base, visited));
     }
     if t.flags().intersects(TypeFlags::Intersection) {
-        return t.types().iter().any(|t| has_base_type_check(c, *t, check_base));
+        return visited.add_if_absent(t)
+            && t.types().iter().any(|t| has_base_type_check(c, *t, check_base, visited));
     }
     false
 }
@@ -539,6 +551,9 @@ impl Checker {
         symbols: Option<P<SymbolTable>>,
         base_symbols: &[P<Symbol>],
     ) -> Option<P<SymbolTable>> {
+        // Go now calls isInheritedMember here; tsrs keeps the test inline because the call cost 0.08% more
+        // instructions across the benchmark catalog (this loop runs for every class and interface with base types),
+        // even with #[inline].
         let mut symbols = symbols;
         for &base in base_symbols {
             if !is_static_private_identifier_property(base) {
@@ -553,7 +568,19 @@ impl Checker {
         }
         symbols
     }
+}
 
+// Reports whether addInheritedMembers would add the base symbol to the given symbols.
+pub(crate) fn is_inherited_member(symbols: Option<P<SymbolTable>>, base: P<Symbol>) -> bool {
+    if is_static_private_identifier_property(base) {
+        return false;
+    }
+    symbols
+        .and_then(|table| table.lookup(base.name()))
+        .is_none_or(|s| !s.flags().intersects(SymbolFlags::Value))
+}
+
+impl Checker {
     // checker.go:19953
     pub(crate) fn resolve_declared_members(&mut self, t: P<Type>) -> &'static InterfaceType {
         let d = t.as_interface_type();
@@ -2194,10 +2221,16 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::Object | TypeFlags::Intersection | TypeFlags::TypeVariable)
             {
-                members = members.map(|m| m.clone_table());
+                // Base static members are usually all shadowed (e.g. 'prototype'), in which case
+                // the exports table can be used as is.
                 let base_properties = self.get_properties_of_type(base_constructor_type);
-                Self::add_inherited_members(members, base_properties);
-                self.set_structured_type_members(t, members, &[], &[], &[]);
+                if let Some(i) =
+                    base_properties.iter().position(|&base| is_inherited_member(members, base))
+                {
+                    members = members.map(|m| m.clone_table());
+                    Self::add_inherited_members(members, &base_properties[i..]);
+                    self.set_structured_type_members(t, members, &[], &[], &[]);
+                }
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = Some(self.any_base_type_index_info);
             }

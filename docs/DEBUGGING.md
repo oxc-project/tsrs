@@ -66,8 +66,8 @@ preset by default; `TSRS_FAST=0` disables it.
 the environment preset but leaves per-feature overrides in effect. See [performance options](USAGE.md#performance-options)
 for the full preset and its diagnostic, memory, counter and cache-reuse effects.
 
-The lazy-member master switch also enables `TSRS_LAZY_COND_MAPPER`, `TSRS_LAZY_PROP_CACHE` and
-`TSRS_LAZY_INFERENCE_MAPPERS` by default. Each accepts `0` to disable it; all require the master switch
+The lazy-member master switch also enables `TSRS_LAZY_COND_MAPPER` and `TSRS_LAZY_INFERENCE_MAPPERS`
+by default. Each accepts `0` to disable it; all require the master switch
 ([implementation](../crates/tsrs_core/src/lazymembers.rs)). The master switch alone controls the tuple literal-index
 shortcuts and the lazy conditional simplification branches. tsrs's earlier port of microsoft/TypeScript#64475 (lazy
 member tables of instantiated classes, interfaces and tuples) was retired for the reference's member layouts; its

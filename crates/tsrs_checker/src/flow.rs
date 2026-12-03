@@ -4424,6 +4424,7 @@ impl Checker {
                     let post_super =
                         self.is_post_super_flow_node_worker(f, flow, true /*noCacheCheck*/);
                     self.flow_node_post_super.insert(flow, post_super);
+                    return post_super;
                 }
                 no_cache_check = false;
             }

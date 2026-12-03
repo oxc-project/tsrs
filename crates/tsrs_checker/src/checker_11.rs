@@ -20,17 +20,18 @@ impl Checker {
         name: &str,
         skip_object_function_property_augment: bool,
     ) -> Option<P<Symbol>> {
-        if self.lazy_prop_cache {
-            return self.get_union_or_intersection_property_lazy_cache(
-                t,
-                name,
-                skip_object_function_property_augment,
-            );
+        let d = t.as_union_or_intersection_type();
+        if let Some(prop) =
+            d.property_cache(skip_object_function_property_augment).and_then(|c| c.lookup(name))
+        {
+            return Some(prop);
         }
-        let cache = t
-            .as_union_or_intersection_type()
-            .property_cache_for_write(skip_object_function_property_augment);
-        if let Some(prop) = cache.lookup(name) {
+        // Complete non-augmented properties are also valid for augmented lookup. Share the entry instead of
+        // retaining it in both tables.
+        if !skip_object_function_property_augment
+            && let Some(prop) = d.property_cache(true).and_then(|c| c.lookup(name))
+            && !prop.check_flags().intersects(CheckFlags::Partial)
+        {
             return Some(prop);
         }
         let prop = self.create_union_or_intersection_property(
@@ -40,60 +41,9 @@ impl Checker {
         );
         if let Some(prop) = prop {
             // The caches are only looked up by name, so the key can be the property's own name when it is the same
-            // text (it is for every property this creates), and both caches can share one copy otherwise.
-            let key = if prop.name() == name { prop.name() } else { alloc_str(name) };
-            cache.set(key, prop);
-            // Propagate an entry from the non-augmented cache to the augmented cache unless the property is partial.
-            if skip_object_function_property_augment
-                && !prop.check_flags().intersects(CheckFlags::Partial)
-            {
-                let augmented_cache =
-                    t.as_union_or_intersection_type().property_cache_for_write(false);
-                if augmented_cache.lookup(name).is_none() {
-                    augmented_cache.set(key, prop);
-                }
-            }
-        }
-        prop
-    }
-
-    // notes/mem-lazy.md L6: the same lookups without allocating a cache before there is something to store, and
-    // without copying non-partial entries of the non-augmented cache into the augmented one: an augmented lookup
-    // that misses reads them from the non-augmented cache, which is what the copy would have given it.
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    fn get_union_or_intersection_property_lazy_cache(
-        &mut self,
-        t: P<Type>,
-        name: &str,
-        skip_object_function_property_augment: bool,
-    ) -> Option<P<Symbol>> {
-        let d = t.as_union_or_intersection_type();
-        if let Some(prop) =
-            d.property_cache(skip_object_function_property_augment).and_then(|c| c.lookup(name))
-        {
-            return Some(prop);
-        }
-        if !skip_object_function_property_augment
-            && let Some(prop) = d.property_cache(true).and_then(|c| c.lookup(name))
-            && !prop.check_flags().intersects(CheckFlags::Partial)
-        {
-            self.lazy_member_stats.prop_cache_shared_hits += 1;
-            return Some(prop);
-        }
-        let prop = self.create_union_or_intersection_property(
-            t,
-            name,
-            skip_object_function_property_augment,
-        );
-        if let Some(prop) = prop {
+            // text (it is for every property this creates).
             let key = if prop.name() == name { prop.name() } else { alloc_str(name) };
             d.property_cache_for_write(skip_object_function_property_augment).set(key, prop);
-            if skip_object_function_property_augment
-                && !prop.check_flags().intersects(CheckFlags::Partial)
-                && d.property_cache(false).is_none_or(|c| c.lookup(name).is_none())
-            {
-                self.lazy_member_stats.prop_cache_copies_avoided += 1;
-            }
         }
         prop
     }

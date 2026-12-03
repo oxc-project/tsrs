@@ -24,6 +24,8 @@ use crate::tsconfigparsing::{ParseConfigHost, ResolverHost};
 pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
+    // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
+    // It determines declaration filenames and their module format; canonical virtual outputs must agree.
     pub output_extensions: FxHashMap<String, String>,
     // Go distinguishes a nil map from an explicitly empty map in Mapper.Equals.
     pub output_extensions_present: bool,

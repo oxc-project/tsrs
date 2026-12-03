@@ -16583,6 +16583,8 @@ pub static THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_N
     reports_deprecated: false,
 };
 
+pub static THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2: Message = Message { code: 18125, category: Category::Error, key: Key("The_content_mapper_0_returned_virtual_extension_1_whose_module_format_does_not_match_declaration_out_18125"), text: "The content mapper '{0}' returned virtual extension '{1}', whose module format does not match declaration output '{2}'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
 pub static X_NODENEXT_IF_MODULE_IS_NODENEXT_NODE16_IF_MODULE_IS_NODE16_OR_NODE18_OTHERWISE_BUNDLER: Message = Message { code: 69010, category: Category::Message, key: Key("nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler_69010"), text: "`nodenext` if `module` is `nodenext`; `node16` if `module` is `node16` or `node18`; otherwise, `bundler`.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 static FILE_IS_A_COMMON_JS_MODULE_IT_MAY_BE_CONVERTED_TO_AN_ES_MODULE: Message = Message {
@@ -19279,7 +19281,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2231] = [
+pub static ALL_MESSAGES: [&Message; 2232] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -21241,6 +21243,7 @@ pub static ALL_MESSAGES: [&Message; 2231] = [
     &THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_MUST_BE_AN_OBJECT_WITH_STRING_VALUES,
     &CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
     &THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED,
+    &THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2,
     &X_NODENEXT_IF_MODULE_IS_NODENEXT_NODE16_IF_MODULE_IS_NODE16_OR_NODE18_OTHERWISE_BUNDLER,
     &FILE_IS_A_COMMON_JS_MODULE_IT_MAY_BE_CONVERTED_TO_AN_ES_MODULE,
     &THIS_CONSTRUCTOR_FUNCTION_MAY_BE_CONVERTED_TO_A_CLASS_DECLARATION,

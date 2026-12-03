@@ -3969,3 +3969,53 @@ baselines. All 155 `jsdoc` fixture variants still pass (one upstream-skipped), a
 warnings-denied Clippy on `tsrs_parser`, rustfmt and the source lint. The gate should gain the new fixture in both
 histories (errors, types, symbols, JavaScript) and lose nothing, with no tsc/tsbuild/watch scenario change. Gate:
 `g119-3195055a3`; results in the batch 4 gate table at the end of this file.
+
+### 120. `753fc92a62` — Fix content mapper's virtual file module format
+
+Upstream `753fc92a62a2ec34a18a88f0d3c337c957207d70` (#65432) makes every module-format question about a content-mapped
+file (`GetEmitModuleFormatOfFile`, `GetEmitSyntaxForUsageLocation`, `GetImpliedNodeFormatForEmit`,
+`GetModeForUsageLocation`, `GetDefaultResolutionModeForFile`, and the import and type-reference modes the file loader
+computes) answer from the file's virtual name, so a `.vue` file mapped to `.cts` is CommonJS everywhere, not only in
+its metadata (`getModuleFormatFileName`, `compiler/fileloader.go`). It also adds error TS18125 ("The content mapper
+'{0}' returned virtual extension '{1}', whose module format does not match declaration output '{2}'."), reported by
+`GetSyntacticDiagnostics` at the start of a mapped file whose virtual extension implies another module format than its
+declaration output (named by the mapper's output extension and placed in the output directory's package.json scope);
+failure stubs, supplemental files and JSON outputs are exempt (`getContentMapperModuleFormatDiagnostic`,
+`compiler/program.go`). Upstream adds the compiler fixture `contentMapperModuleFormat` (three TS18125 errors), gives
+`Widget.y.z` in `contentMapperOutputExtensions` and `contentMapperOutputExtensionsOverlap` a `.mts` virtual extension
+so they stay error-free, documents the rule on `Definition.OutputExtensions` and `Result.VirtualExtension`, and adds
+Go tests in `compiler`, `project` and `fourslash`. Its compiler test runner now baselines content-mapped text in copies
+of the test files instead of overwriting them.
+
+tsrs follows with `get_module_format_file_name` (`crates/tsrs_compiler/src/fileloader.rs`, taking a `P<SourceFile>`
+because every caller has one, as in tsrs_checker's `Program` trait) at both of the loader's import-mode sites (tsrs's
+prefetch and the main loop) and in `get_mode_for_type_reference_directive_in_file`, and in the five `Program`
+methods; `Program::get_content_mapper` (Go's `GetContentMapper`, not ported before),
+`get_content_mapper_module_format_diagnostic` and `get_content_mapped_file_module_format`
+(`crates/tsrs_compiler/src/program.rs`), called from `get_syntactic_diagnostics` in Go's position;
+`get_emit_syntax_for_usage_location` becomes public as in Go. The message is generated with
+`tools/gen-diagnostics/gen.mjs`, and `message_count_matches_go` moves to Go's 2232 at this commit. The two comments are
+copied to `tsrs_tsoptions` `Definition` and `tsrs_contentmapper` `TransformResultFiles`. The runner change needs no
+tsrs counterpart: tsrs-test skips `runExternalCode` fixtures before it would baseline mapped text, so it never had
+that loop. Ported tests: the updated `TestContentMapperVirtualExtensionSetsImpliedNodeFormat`, the new
+`TestContentMapperVirtualExtensionDeterminesModuleFormat`, `TestContentMapperDeclarationModuleFormat` (160 cases, on
+one thread per output extension as Go runs them in parallel), `...SkipsJSON`, `...WithoutNodeResolution`,
+`...UsesEmitRoot` and `TestContentMapperMissingSourceFile` in `crates/tsrs_compiler/tests/integration/contentmapper_test.rs`;
+the two updated project tests and the new `TestContentMapperModuleFormatDiagnosticsSurviveEdits` in
+`crates/tsrs_project/tests/integration/contentmapper_test.rs`. The fourslash test runs from `ts-ref`. No deviation
+from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 18 `tsrs_compiler` content-mapper tests (48 in its
+integration binary), the 167 `tsrs_project` integration tests, `tsrs_diagnostics`, `tsrs_contentmapper`, and the
+content-mapper tests of `tsrs_incremental`, `tsrs_lsp`, `tsrs_api` and `tsrs_cli` pass, as does
+`tools/contentmapper-e2e.sh`; with `get_module_format_file_name` reverted, the new module-format test fails. Through
+`tools/go-fourslash/run.mjs` (Go tests extracted at this commit) all 60 `ContentMapper` groups pass, including the new
+`TestContentMapperOutputExtensionsModuleFormatRedirects` (which also passes at the parent commit). tsrs-test skips all
+30 content-mapper fixture variants in both histories, so the 27 `contentMapper*` fixtures were run through the `tsrs`
+CLI with `--runExternalCode` and a stand-in for the harness's transforming mapper (its preamble and
+`// @box-extension:` rule): `contentMapperModuleFormat` gives upstream's three TS18125 errors with the same declaration
+names and emits upstream's three declaration files, the two changed fixtures stay error-free, and the other 24 give the
+same output as the parent build. Warnings-denied Clippy on the five touched crates, rustfmt, the source lint and the
+diagnostics generator's checks pass. The gate should show no pass-list change in either history (the new fixture is a
+skipped `runExternalCode` fixture) and no scenario change, and with `--fourslash` gain the new fourslash test and lose
+nothing. Gate: `g120-753fc92a6`; results in the batch 4 gate table at the end of this file.

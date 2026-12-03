@@ -3,20 +3,26 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use tsrs_ast::{Diagnostic, MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy};
+use tsrs_ast::{
+    Diagnostic, MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy, SourceFile,
+    SourceFileParseOptions,
+};
 use tsrs_contentmapper::{
     self as contentmapper, Definition, Manifest, MappedResult, Mapper, OptionDiagnostic,
     ProjectError, ProjectErrorKind, Request, TransformErrorKind, TransformResultFiles,
 };
+use tsrs_core::tspath::Path;
 use tsrs_core::{
     CompilerOptions, ModuleKind, ModuleResolutionKind, P, ResolutionMode, TextRange, Tristate,
 };
 use tsrs_diagnostics as diagnostics;
 use tsrs_spanmap::{Feature, Kind, Segment};
-use tsrs_tsoptions::{ParsedCommandLine, new_parsed_command_line};
+use tsrs_tsoptions::{ParsedCommandLine, new_parsed_command_line, outputpaths};
 use tsrs_vfs::{FS, bundled, vfstest};
 
-use tsrs_compiler::{Context, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{
+    CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program,
+};
 
 type TransformFn =
     dyn Fn(&str, &str) -> Result<TransformResultFiles, contentmapper::Error> + Send + Sync;
@@ -171,15 +177,16 @@ fn result(
     }
 }
 
-// contentmapper_test.go:73. The mapper's virtual extension decides the module format: a `.mts` output is ESM even
+// contentmapper_test.go:75. The mapper's virtual extension decides the module format: a `.mts` output is ESM even
 // though `.vue` itself implies none.
 #[test]
 fn test_content_mapper_virtual_extension_sets_implied_node_format() {
-    let Some(program) = new_content_mapper_program_with_options(
+    let Some(program) = new_content_mapper_program_with_output_extensions(
         fake_host(|_, _| Ok(result("export {};", ".mts", tsrs_spanmap::new(&[])))),
         &[("/src/Component.vue", "<template />")],
         &["/src/Component.vue"],
         options(ModuleKind::NODE_NEXT, ModuleResolutionKind::NODE_NEXT),
+        &[(".vue", ".mjs")],
     ) else {
         return;
     };
@@ -189,6 +196,455 @@ fn test_content_mapper_virtual_extension_sets_implied_node_format() {
         program.get_source_file_meta_data(file.path()).implied_node_format,
         ResolutionMode::ESM
     );
+}
+
+// contentmapper_test.go:97. Every module-format query on a mapped file answers from its virtual file name, so a
+// `.vue` file mapped to `.cts` or `.mts` gets the same format (and the same absence of format errors) as a physical
+// `.cts` or `.mts` file with the same text.
+#[test]
+fn test_content_mapper_virtual_extension_determines_module_format() {
+    struct Case {
+        name: &'static str,
+        virtual_extension: &'static str,
+        text: &'static str,
+        module: ModuleKind,
+        module_resolution: ModuleResolutionKind,
+        expected_format: ModuleKind,
+        expected_diagnostic: i32,
+    }
+    let tests = [
+        Case {
+            name: "cts",
+            virtual_extension: ".cts",
+            text: r#"import type { Foo } from "./dep"; declare const styles: { foo: string }; export = styles;"#,
+            module: ModuleKind::ES_NEXT,
+            module_resolution: ModuleResolutionKind::NODE10,
+            expected_format: ModuleKind::COMMON_JS,
+            expected_diagnostic: diagnostics::EXPORT_ASSIGNMENT_CANNOT_BE_USED_WHEN_TARGETING_ECMA_SCRIPT_MODULES_CONSIDER_USING_EXPORT_DEFAULT_OR_ANOTHER_MODULE_FORMAT_INSTEAD.code(),
+        },
+        Case {
+            name: "mts",
+            virtual_extension: ".mts",
+            text: r#"import type { Foo } from "./dep"; export const value = 1;"#,
+            module: ModuleKind::COMMON_JS,
+            module_resolution: ModuleResolutionKind::NODE10,
+            expected_format: ModuleKind::ES_NEXT,
+            expected_diagnostic: diagnostics::A_TOP_LEVEL_EXPORT_MODIFIER_CANNOT_BE_USED_ON_VALUE_DECLARATIONS_IN_A_COMMON_JS_MODULE_WHEN_VERBATIM_MODULE_SYNTAX_IS_ENABLED.code(),
+        },
+    ];
+
+    for tt in tests {
+        let physical_file_name = format!("/src/physical{}", tt.virtual_extension);
+        let virtual_extension = tt.virtual_extension;
+        let Some(program) = new_content_mapper_program_with_output_extensions(
+            fake_host(move |_, content| {
+                Ok(result(content, virtual_extension, tsrs_spanmap::new(&[])))
+            }),
+            &[
+                ("/src/Component.vue", tt.text),
+                (&physical_file_name, tt.text),
+                ("/src/dep.ts", "export type Foo = {};"),
+            ],
+            &["/src/Component.vue", &physical_file_name],
+            CompilerOptions {
+                resolve_package_json_exports: Tristate::True,
+                verbatim_module_syntax: Tristate::True,
+                ..options(tt.module, tt.module_resolution)
+            },
+            &[(".vue", tt.virtual_extension)],
+        ) else {
+            return;
+        };
+
+        let mapped_file = program.get_source_file("/src/Component.vue").expect(tt.name);
+        assert_eq!(
+            mapped_file.virtual_file_name(),
+            format!("/src/Component.vue{}", tt.virtual_extension),
+            "{}",
+            tt.name
+        );
+        assert_eq!(
+            program.get_implied_node_format_for_emit(mapped_file),
+            tt.expected_format,
+            "{}",
+            tt.name
+        );
+        assert_eq!(
+            program.get_emit_module_format_of_file(mapped_file),
+            tt.expected_format,
+            "{}",
+            tt.name
+        );
+        assert_eq!(
+            program.get_default_resolution_mode_for_file(mapped_file),
+            tt.expected_format,
+            "{}",
+            tt.name
+        );
+
+        let imports = mapped_file.imports();
+        assert_eq!(imports.len(), 1, "{}", tt.name);
+        assert_eq!(
+            program.get_mode_for_usage_location(mapped_file, imports[0]),
+            tt.expected_format,
+            "{}",
+            tt.name
+        );
+        assert_eq!(
+            program.get_emit_syntax_for_usage_location(mapped_file, imports[0]),
+            tt.expected_format,
+            "{}",
+            tt.name
+        );
+
+        let ctx = Context::default();
+        let mapped_diagnostic_codes: Vec<i32> = program
+            .get_semantic_diagnostics(&ctx, Some(mapped_file))
+            .iter()
+            .map(|diagnostic| diagnostic.code())
+            .collect();
+        assert!(
+            !mapped_diagnostic_codes.contains(&tt.expected_diagnostic),
+            "{}: mapped file has the format diagnostic: {mapped_diagnostic_codes:?}",
+            tt.name
+        );
+
+        let physical_file = program.get_source_file(&physical_file_name).expect(tt.name);
+        let physical_diagnostic_codes: Vec<i32> = program
+            .get_semantic_diagnostics(&ctx, Some(physical_file))
+            .iter()
+            .map(|diagnostic| diagnostic.code())
+            .collect();
+        assert!(
+            !physical_diagnostic_codes.contains(&tt.expected_diagnostic),
+            "{}: physical file has the format diagnostic: {physical_diagnostic_codes:?}",
+            tt.name
+        );
+    }
+}
+
+fn is_module_format_mismatch(diagnostic: P<Diagnostic>) -> bool {
+    diagnostic.code()
+        == diagnostics::THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2.code()
+}
+
+// contentmapper_test.go:180. A mapped file's virtual extension must give the module format of its declaration
+// output (named by the output extension and placed in the output directory's package.json scope); otherwise the
+// file gets a syntactic diagnostic.
+#[test]
+fn test_content_mapper_declaration_module_format() {
+    let cases: [(&str, &str, bool); 10] = [
+        (".cjs", "Component.d.cts", false),
+        (".cts", "Component.d.cts", false),
+        (".mjs", "Component.d.mts", false),
+        (".mts", "Component.d.mts", false),
+        (".custom.mjs", "Component.custom.d.mts", false),
+        (".custom.cts", "Component.custom.d.cts", false),
+        (".js", "Component.d.ts", false),
+        ("", "Component.d.vue.ts", false),
+        (".js", "Component.d.ts", true),
+        ("", "Component.d.vue.ts", true),
+    ];
+    // Go runs the cases in parallel (t.Parallel); each output extension gets a thread here.
+    std::thread::scope(|scope| {
+        for (output_extension, declaration_name, different_package_scope) in cases {
+            scope.spawn(move || {
+                for package_type in ["module", "commonjs"] {
+                    for virtual_extension in
+                        [".cts", ".cjs", ".mts", ".mjs", ".ts", ".tsx", ".js", ".jsx"]
+                    {
+                        let mut name =
+                            format!("{output_extension}/{package_type}/{virtual_extension}");
+                        if different_package_scope {
+                            name += "/different-output-package";
+                        }
+                        let output_package_type = if different_package_scope {
+                            if package_type == "module" { "commonjs" } else { "module" }
+                        } else {
+                            package_type
+                        };
+                        let output_extensions: &[(&str, &str)] = if output_extension.is_empty() {
+                            &[]
+                        } else {
+                            &[(".vue", output_extension)]
+                        };
+                        let source_package_json = format!(r#"{{"type":"{package_type}"}}"#);
+                        let output_package_json = format!(r#"{{"type":"{output_package_type}"}}"#);
+                        let Some(program) = new_content_mapper_program_with_output_extensions(
+                            fake_host(move |_, _| {
+                                Ok(result(
+                                    "export const value = 1;",
+                                    virtual_extension,
+                                    tsrs_spanmap::new(&[]),
+                                ))
+                            }),
+                            &[
+                                ("/src/package.json", &source_package_json),
+                                ("/dist/package.json", &output_package_json),
+                                ("/src/Component.vue", "<template />"),
+                            ],
+                            &["/src/Component.vue"],
+                            CompilerOptions {
+                                declaration: Tristate::True,
+                                out_dir: "/dist".to_string(),
+                                rewrite_relative_import_extensions: Tristate::True,
+                                ..options(ModuleKind::NODE_NEXT, ModuleResolutionKind::NODE_NEXT)
+                            },
+                            output_extensions,
+                        ) else {
+                            return;
+                        };
+                        let file = program.get_source_file("/src/Component.vue").expect(&name);
+                        let declaration_path = format!("/dist/{declaration_name}");
+                        let expected_mode = tsrs_ast::get_implied_node_format_for_file(
+                            &declaration_path,
+                            output_package_type,
+                        );
+                        let virtual_mode = tsrs_ast::get_implied_node_format_for_file(
+                            &format!("/src/Component.vue{virtual_extension}"),
+                            package_type,
+                        );
+                        let file_diagnostics =
+                            program.get_syntactic_diagnostics(&Context::default(), Some(file));
+                        if virtual_mode == expected_mode {
+                            assert_eq!(file_diagnostics.len(), 0, "{name}: {file_diagnostics:?}");
+                            assert_eq!(
+                                program.get_source_file_meta_data(file.path()).implied_node_format,
+                                expected_mode,
+                                "{name}"
+                            );
+                            let paths = outputpaths::get_output_paths_for(
+                                file,
+                                &program.options(),
+                                program,
+                                outputpaths::ForceEmitPaths { dts: true, ..Default::default() },
+                            );
+                            assert_eq!(paths.declaration_file_path(), declaration_path, "{name}");
+                            assert_eq!(
+                                outputpaths::get_output_declaration_file_name_worker(
+                                    file.file_name(),
+                                    &program.options(),
+                                    program,
+                                ),
+                                declaration_path,
+                                "{name}"
+                            );
+                        } else {
+                            assert_eq!(file_diagnostics.len(), 1, "{name}: {file_diagnostics:?}");
+                            assert!(is_module_format_mismatch(file_diagnostics[0]), "{name}");
+                            assert_eq!(file.text(), "export const value = 1;", "{name}");
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+// contentmapper_test.go:253. A mapped file parsed as JSON has no declaration output, so it is never checked
+// against one.
+#[test]
+fn test_content_mapper_declaration_module_format_skips_json() {
+    for package_type in ["module", "commonjs"] {
+        let source_package_json = format!(r#"{{"type":"{package_type}"}}"#);
+        let Some(program) = new_content_mapper_program_with_options(
+            fake_host(|_, _| Ok(result(r#"{"value":1}"#, ".json", tsrs_spanmap::new(&[])))),
+            &[("/src/package.json", &source_package_json), ("/src/Component.vue", "<template />")],
+            &["/src/Component.vue"],
+            CompilerOptions {
+                module: ModuleKind::NODE_NEXT,
+                module_resolution: ModuleResolutionKind::NODE_NEXT,
+                resolve_json_module: Tristate::True,
+                declaration: Tristate::True,
+                out_dir: "/dist".to_string(),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        let file = program.get_source_file("/src/Component.vue").expect(package_type);
+        assert!(tsrs_ast::is_json_source_file(file), "{package_type}");
+        assert_eq!(
+            program.get_syntactic_diagnostics(&Context::default(), Some(file)).len(),
+            0,
+            "{package_type}"
+        );
+        let paths = outputpaths::get_output_paths_for(
+            file,
+            &program.options(),
+            program,
+            outputpaths::ForceEmitPaths::default(),
+        );
+        assert_eq!(paths.declaration_file_path(), "", "{package_type}");
+    }
+}
+
+// contentmapper_test.go:282. Without Node module resolution the package.json scope still decides the module
+// format of `.ts` names, so a `.cts` virtual file under a `"type": "module"` output is a mismatch.
+#[test]
+fn test_content_mapper_declaration_module_format_without_node_resolution() {
+    for module_resolution in [ModuleResolutionKind::BUNDLER, ModuleResolutionKind::NODE10] {
+        for virtual_extension in [".ts", ".mts", ".cts"] {
+            let name = format!("{module_resolution:?}/{virtual_extension}");
+            let Some(program) = new_content_mapper_program_with_options(
+                fake_host(move |_, _| {
+                    Ok(result("export const value = 1;", virtual_extension, tsrs_spanmap::new(&[])))
+                }),
+                &[
+                    ("/src/package.json", r#"{"type":"module"}"#),
+                    ("/dist/package.json", r#"{"type":"module"}"#),
+                    ("/src/Component.vue", "<template />"),
+                ],
+                &["/src/Component.vue"],
+                CompilerOptions {
+                    module: ModuleKind::ES_NEXT,
+                    module_resolution,
+                    out_dir: "/dist".to_string(),
+                    ..Default::default()
+                },
+            ) else {
+                return;
+            };
+            let file = program.get_source_file("/src/Component.vue").expect(&name);
+            let file_diagnostics =
+                program.get_syntactic_diagnostics(&Context::default(), Some(file));
+            if virtual_extension == ".cts" {
+                assert_eq!(file_diagnostics.len(), 1, "{name}: {file_diagnostics:?}");
+                assert!(is_module_format_mismatch(file_diagnostics[0]), "{name}");
+            } else {
+                assert_eq!(file_diagnostics.len(), 0, "{name}: {file_diagnostics:?}");
+                assert_eq!(file.text(), "export const value = 1;", "{name}");
+            }
+        }
+    }
+}
+
+// contentmapper_test.go:316
+struct MissingContentMappedCompilerHost {
+    inner: Arc<dyn CompilerHost>,
+}
+
+impl CompilerHost for MissingContentMappedCompilerHost {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+    fn default_library_path(&self) -> &str {
+        self.inner.default_library_path()
+    }
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+    fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
+        self.inner.trace(msg, args);
+    }
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+        self.inner.get_source_file(opts)
+    }
+    // contentmapper_test.go:320
+    fn get_content_mapped_source_files(
+        &self,
+        _parse_options: SourceFileParseOptions,
+        _mapper: &Mapper,
+    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+        Ok(contentmapper::SourceFiles::default())
+    }
+    fn content_mapper_project(&self) -> Option<Arc<dyn contentmapper::Project>> {
+        self.inner.content_mapper_project()
+    }
+    fn get_resolved_project_reference(
+        &self,
+        file_name: &str,
+        path: Path,
+    ) -> Option<P<ParsedCommandLine>> {
+        self.inner.get_resolved_project_reference(file_name, path)
+    }
+}
+
+// contentmapper_test.go:324. A content-mapped file the host cannot produce stays out of the program.
+#[test]
+fn test_content_mapper_missing_source_file() {
+    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+        [("/src/Component.vue", "export {};")],
+        true, /*useCaseSensitiveFileNames*/
+    ));
+    let mut config = new_parsed_command_line(
+        P::new(CompilerOptions { no_lib: Tristate::True, ..Default::default() }),
+        vec!["/src/Component.vue".to_string()],
+        Vec::new(),
+        tsrs_core::tspath::ComparePathsOptions::default(),
+    );
+    config.parsed_config.content_mappers = vec![Mapper {
+        definition: Definition {
+            package: "vue".to_string(),
+            extensions: vec![".vue".to_string()],
+            ..Default::default()
+        },
+        manifest: Manifest {
+            name: "vue-mapper".to_string(),
+            version: "1.0.0".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }]
+    .into();
+    let program = new_program(ProgramOptions::new(
+        P::new(config),
+        Arc::new(MissingContentMappedCompilerHost {
+            inner: new_compiler_host("/", fs, "/", None, None, None),
+        }),
+    ));
+    assert!(program.get_source_file("/src/Component.vue").is_none());
+}
+
+// contentmapper_test.go:336. The declaration output a mapped file is checked against is placed under the common
+// source directory of all program files (`/` here), so `/shared/Component.vue` declares into `/dist/shared`.
+#[test]
+fn test_content_mapper_declaration_module_format_uses_emit_root() {
+    for virtual_extension in [".ts", ".mts"] {
+        for output_package_type in ["module", "commonjs"] {
+            let name = format!("{virtual_extension}/{output_package_type}");
+            let output_package_json = format!(r#"{{"type":"{output_package_type}"}}"#);
+            let Some(program) = new_content_mapper_program_with_options(
+                fake_host(move |_, _| {
+                    Ok(result("export const value = 1;", virtual_extension, tsrs_spanmap::new(&[])))
+                }),
+                &[
+                    ("/src/main.ts", r#"import "../shared/Component.vue";"#),
+                    ("/shared/Component.vue", "<template />"),
+                    ("/shared/package.json", r#"{"type":"commonjs"}"#),
+                    ("/dist/shared/package.json", &output_package_json),
+                ],
+                &["/src/main.ts"],
+                CompilerOptions {
+                    declaration: Tristate::True,
+                    out_dir: "/dist".to_string(),
+                    ..options(ModuleKind::NODE_NEXT, ModuleResolutionKind::NODE_NEXT)
+                },
+            ) else {
+                return;
+            };
+            let file = program.get_source_file("/shared/Component.vue").expect(&name);
+            let paths = outputpaths::get_output_paths_for(
+                file,
+                &program.options(),
+                program,
+                outputpaths::ForceEmitPaths { dts: true, ..Default::default() },
+            );
+            assert_eq!(paths.declaration_file_path(), "/dist/shared/Component.d.vue.ts", "{name}");
+            let file_diagnostics =
+                program.get_syntactic_diagnostics(&Context::default(), Some(file));
+            let expect_mismatch =
+                (virtual_extension == ".mts") != (output_package_type == "module");
+            assert_eq!(
+                file_diagnostics.len(),
+                usize::from(expect_mismatch),
+                "{name}: {file_diagnostics:?}"
+            );
+            if expect_mismatch {
+                assert!(is_module_format_mismatch(file_diagnostics[0]), "{name}");
+            }
+        }
+    }
 }
 
 // contentmapper_test.go:95. A mapped diagnostic directive suppresses the file's diagnostics, but a missing global

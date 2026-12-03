@@ -2681,16 +2681,13 @@ impl Checker {
     /// the same answer and do nothing else. A memo that stored anything else would skip a repeat's TS2589, TS2590 or
     /// TS5115, its instantiation count, or the types it creates, in both modes: for example an answer read from an
     /// interface whose base types are still being resolved (it looks base-less until the cycle is reported and its
-    /// members are reset). Nothing is stored while any base types are being resolved either: a cycle's base types
-    /// stay provisional until `canonicalize_base_type_cycles` runs, after the inner `get_base_types` has returned.
-    /// Go has none of these memos, so the rule is the same under Go-compatible history.
+    /// members are reset). Go has none of these memos, so the rule is the same under Go-compatible history.
     pub(crate) fn effect_free_since(&self, mark: EffectMark, result: Option<P<Type>>) -> bool {
         let created = mark.type_count != self.type_count
             && !(self.type_count == mark.type_count + 1
                 && result.is_some_and(|r| r.id.0 == self.type_count));
         !created
             && self.members_resolving == 0
-            && self.base_types_depth == 0
             && mark == EffectMark { type_count: mark.type_count, ..self.effect_mark() }
     }
 

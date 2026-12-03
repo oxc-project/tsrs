@@ -1996,8 +1996,10 @@ impl Checker {
     /// union placeholder, the union of every combination). Only a call without side effects is (`effect_free_since`):
     /// a mapped type with an `as` clause among `types` instantiates its name type every time, and can report TS2589 or
     /// TS2590 while the result is still `string`, and reducing the union of combinations relates string literals to
-    /// `string & T` placeholders, which can read an interface whose base types are still being resolved. An error
-    /// result is not stored either, so a later call reports it again.
+    /// `string & T` placeholders, which can read an interface whose base types are still being resolved. Nothing is
+    /// stored while any base types are being resolved: a cycle's base types stay provisional until
+    /// `canonicalize_base_type_cycles` runs, after the inner `get_base_types` has returned. An error result is not
+    /// stored either, so a later call reports it again.
     pub(crate) fn get_template_literal_type(
         &mut self,
         texts: &[&str],
@@ -2009,7 +2011,9 @@ impl Checker {
         }
         let mark = self.effect_mark();
         let result = self.get_template_literal_type_uncached(texts, types);
-        if self.effect_free_since(mark, Some(result)) && !result.flags().intersects(TypeFlags::Any)
+        if self.effect_free_since(mark, Some(result))
+            && self.base_types_depth == 0
+            && !result.flags().intersects(TypeFlags::Any)
         {
             self.template_literal_results.insert(key, result);
         }

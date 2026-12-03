@@ -46,9 +46,11 @@ So the interning table itself was not the waste (misses are ~1% of lookups); ask
      types are still being resolved: it looks base-less (the cycle is only reported, and its members reset, when the
      outer resolution ends), and an answer stored from it dropped TS5115 and 146 instantiations
      (`testdata/regressions/template-literal-union-base-cycle`, three lines).
-   Unfinished state can only be read through the resolution stack's cycle check or while a member table is being
-   built, so the rule does not need an empty resolution stack (which would refuse stores under every variable's type
-   resolution). The rule holds under Go-compatible history as well: a stored call is a function of finished state and
+   This memo also stores nothing while any base types are being resolved (`base_types_depth`): a cycle's base types
+   stay provisional until `canonicalize_base_type_cycles` runs, after the inner `get_base_types` has returned.
+   Otherwise unfinished state can only be read through the resolution stack's cycle check or while a member table is
+   being built, so the rule does not need an empty resolution stack (which would refuse stores under every variable's
+   type resolution). The rule holds under Go-compatible history as well: a stored call is a function of finished state and
    caches that only grow, and Go has none of these memos.
 2. **One-byte template delimiters are found with a char search** instead of setting up the two-way substring
    searcher (lobehub: 5.6M of 6.0M delimiter searches were one byte).
@@ -88,6 +90,18 @@ on one m8g.4xlarge (`run-stack-check.sh`, code head `b6a45795` vs `c46549ae`):
   default and `--fast`; conformance 13,732 passing, no new failures; integration, clippy, rustfmt and source lint ok.
   Peak RSS default +0.11% geomean (worst Compiler-Unions +0.63%), `--fast` +0.06% (worst sentry +0.68%).
 - Wall time at the default checker count, 4 pairs per project against the base: whole stack -4.16% catalog geomean.
+
+## Not in this change: the indexed-access memo during base-type resolution
+
+A verifier found that `indexed_access_union_memo` (on under `--fast`, off under Go-compatible history) stores
+`B["a" | "b"]` while a base-type cycle through `B` is being resolved: `TSRS_IA_MEMO=shadow` panics on the program
+in testdata/regressions/indexed-access-during-base-cycle, and a three-file script variant of it printed a TS2322 under
+`--fast` single-threaded but not at 4 checkers. The base of this stack does the same. Adding the `base_types_depth`
+guard to that memo's store rule as well was tried and reverted: tsgo-ref reports that TS2322 at 1 and 4 checkers, and
+with the guard `--fast` lost it (the memo's early answer happens to be the one Go computes; `--fast` without the
+memo, `TSRS_IA_MEMO=0`, misses the error too). That fixture now runs in default and `--fast` at 1 and 4
+checkers (`indexed_access_during_base_cycle.rs` in tsrs_cli's integration tests); a fix for the memo's 1- vs
+4-checker difference has to keep it passing, and is left for a separate change.
 
 ## Measured and dropped
 

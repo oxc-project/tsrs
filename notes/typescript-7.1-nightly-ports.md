@@ -1273,3 +1273,29 @@ with no English counterpart); the importer unit tests and the `tsrs_diagnostics`
 input, fixture or baseline changes, so the gate should show identical pass lists in both histories, the same
 tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate: `g41-b2cfccf25`; results in the batch 2 gate
 table at the end of this file.
+
+### 42. `02ae10dee1` — Report overflow when ReadDirectoryChangesW returns zero bytes
+
+Upstream `02ae10dee1a4fddeb718b0d296638fd1cc5f0e0f` (#65027) fixes Go's Windows file watcher (`fswatch/windows.go`).
+When `ReadDirectoryChangesW` completes successfully with zero bytes, which Windows does when the changes did not fit
+in the buffer and were discarded, `windowsSubscription.processCompletion` used to walk the whole buffer as if it were
+full, replaying whatever an earlier read had left in it. It now records `ErrOverflow` on the watch's event list,
+notifies the subscriber and keeps the subscription, as it already did for `ERROR_NOTIFY_ENUM_DIR`; a Windows language
+server running the builtin watcher therefore logs an overflow (some changes missed) after a burst of changes instead
+of reporting stale events. A new Windows-only Go test (`windows_test.go`,
+`TestWindowsZeroByteCompletionReportsOverflow`) checks it. Only these two files change; no fixture, baseline or
+`packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+This is an evidence-only entry: tsrs has no Windows watcher backend. `windows.go` is one of the files
+`crates/tsrs_fswatch` does not port (its `lib.rs`, notes/lsp-robust.md and the known gaps in docs/LSP.md): the
+`windows()` watcher in `watcher.rs` is a `PlatformWatcher` with no backend, so on Windows every watch request fails
+with `ErrUnavailable` and no `ReadDirectoryChangesW` completion is ever read. There is no `processCompletion` to
+change and no home for the Go test, which builds a `windowsSubscription`. The only tsrs code that refers to
+windows.go's event handling, the `#[expect(dead_code)]` on `remove_and_get_sequence` in `event.rs` (its only Go caller
+is windows.go's `processOne`), is unaffected. What the fix uses, `ErrOverflow`, the event list's `setError` and
+`dirWatch.notify`, is already ported for the Unix backends, so a later port of the Windows backend takes this
+behavior with the rest of windows.go. With `ts-ref` at this commit, the Go package and its new test compile for
+Windows (`GOOS=windows GOARCH=amd64 go test -c ./internal/fswatch`, and `go vet` for the same target); the test cannot
+run on this macOS machine. No Rust, test or generated code changes, so there is nothing new to type-check for Windows
+(CI's `check-windows` job covers the workspace as before), the release binaries are unchanged, and this commit gets no
+gate of its own. The published pin is unchanged.

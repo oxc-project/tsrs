@@ -421,8 +421,8 @@ pub struct IdLinkStore<V: 'static> {
 }
 
 /// Slots as `slot - before` (0 = no links); `before` is one less than the first slot the group got (wrapping; slots
-/// only grow). When an offset does not fit, `dense` points at the 4-byte form (`slot + 1`, 0 = no links), which is
-/// read instead of `slots` from then on.
+/// only grow). When an offset does not fit, `dense` points at the 4-byte form (`slot + 1`, 0 = no links), which takes
+/// every later link; the offsets already in `slots` stay as they are and still name their slots.
 #[repr(C)]
 #[expect(
     clippy::too_long_first_doc_paragraph,
@@ -495,12 +495,9 @@ impl<V: 'static> IdLinkStore<V> {
     fn narrow_slot(&self, id: u32) -> Option<u32> {
         let group = (*self.index.get((id >> ID_GROUP_SHIFT) as usize)?)?;
         let i = id as usize & (ID_GROUP - 1);
-        // Narrow groups first: nearly all groups are narrow.
-        if let Some(dense) = group.dense.get() {
-            return Self::dense_slot(dense, i);
-        }
+        // A nonzero offset stays right after the group turns dense (`IdGroup`), so only a zero needs the dense form.
         match group.slots[i].get() {
-            0 => None,
+            0 => Self::dense_slot(group.dense.get()?, i),
             offset => Some(group.before.wrapping_add(offset as u32)),
         }
     }

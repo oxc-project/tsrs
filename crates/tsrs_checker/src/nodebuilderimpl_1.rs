@@ -226,13 +226,23 @@ impl NodeBuilderImpl {
         }
     }
 
-    // nodebuilderimpl.go:272
+    // nodebuilderimpl.go:273
     pub(crate) fn append_reference_to_type(
         &self,
         c: &mut Checker,
         root: P<Node>,
         ref_: P<Node>,
     ) -> P<Node> {
+        if !is_import_type_node(root)
+            && (is_expression_with_type_arguments(root) || is_expression_with_type_arguments(ref_))
+        {
+            // Type arguments precede the last name of root or ref, so the
+            // reference is an expression with type arguments rather than a
+            // qualified name.
+            let root = self.reference_to_expression(c, root);
+            let ref_ = self.reference_to_expression(c, ref_);
+            return self.append_reference_to_expression(root, ref_);
+        }
         if is_import_type_node(root) {
             // first shift type arguments
 
@@ -303,9 +313,54 @@ impl NodeBuilderImpl {
         });
         expr
     }
+
+    // nodebuilderimpl.go:334
+    // referenceToExpression returns a type reference, or a reference that is
+    // already an expression, as an expression.
+    fn reference_to_expression(&self, c: &mut Checker, ref_: P<Node>) -> P<Node> {
+        if is_type_reference_node(ref_) {
+            let access = self.create_access_expression(ref_.as_type_reference_node().type_name);
+            return self.create_expression_with_type_arguments(
+                c,
+                access,
+                ref_.type_argument_list(),
+            );
+        }
+        self.create_access_expression(ref_)
+    }
+
+    // nodebuilderimpl.go:343
+    // appendReferenceToExpression returns ref, a reference expression, as a
+    // reference to a member of root.
+    fn append_reference_to_expression(&self, root: P<Node>, ref_: P<Node>) -> P<Node> {
+        if is_identifier(ref_) {
+            self.f.new_property_access_expression(
+                root,
+                None, /*questionDotToken*/
+                ref_,
+                NodeFlags::None,
+            )
+        } else if is_property_access_expression(ref_) {
+            let expression = self.append_reference_to_expression(root, ref_.expression().unwrap());
+            self.f.new_property_access_expression(
+                expression,
+                None, /*questionDotToken*/
+                ref_.name().unwrap(),
+                NodeFlags::None,
+            )
+        } else if is_expression_with_type_arguments(ref_) {
+            let expression = self.append_reference_to_expression(root, ref_.expression().unwrap());
+            self.f.new_expression_with_type_arguments(
+                expression,
+                ref_.as_expression_with_type_arguments().type_arguments(),
+            )
+        } else {
+            panic!("unexpected reference kind: {}", ref_.kind_string());
+        }
+    }
 }
 
-// nodebuilderimpl.go:325
+// nodebuilderimpl.go:356
 fn get_access_stack(ref_: P<Node>) -> Vec<P<Node>> {
     let mut state: P<Node> = ref_.as_type_reference_node().type_name;
     let mut ids: Vec<P<Node>> = vec![];
@@ -318,7 +373,7 @@ fn get_access_stack(ref_: P<Node>) -> Vec<P<Node>> {
     ids
 }
 
-// nodebuilderimpl.go:337
+// nodebuilderimpl.go:368
 pub(crate) fn is_class_instance_side(c: &mut Checker, t: P<Type>) -> bool {
     t.symbol().is_some()
         && t.symbol().unwrap().flags().intersects(SymbolFlags::Class)

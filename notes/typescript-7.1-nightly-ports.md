@@ -4019,3 +4019,36 @@ same output as the parent build. Warnings-denied Clippy on the five touched crat
 diagnostics generator's checks pass. The gate should show no pass-list change in either history (the new fixture is a
 skipped `runExternalCode` fixture) and no scenario change, and with `--fourslash` gain the new fourslash test and lose
 nothing. Gate: `g120-753fc92a6`; results in the batch 4 gate table at the end of this file.
+
+### 121. `1b54f27457` — Fix language service crashes found in checker order fuzz
+
+Upstream `1b54f27457a7f8765ff8f5d0d3e2a14ccaae3951` (#65390) fixes two language service crashes. Hover over a local
+class declared inside a generic method or function expression inside a generic function no longer crashes: when
+`appendReferenceToType` (`checker/nodebuilderimpl.go`) joins two references and either one is an expression with
+type arguments (which the node builder makes only under `UseInstantiationExpressions`, set by hover), it now builds
+the whole reference as an expression with the new `referenceToExpression` and `appendReferenceToExpression`, so hover
+shows `X.m<number, boolean>.(Anonymous function)<Date>.Y<string>` instead of reading the expression as a type
+reference. Inlay hints for a variable whose type literal holds a get or set accessor (an object literal whose getter
+and setter types differ) no longer crash: `getInlayHintLabelParts` (`ls/inlay_hints.go`) prints accessor signatures
+as `get a(): number` and `set a(value: string)`. Upstream adds the Go fourslash tests
+`TestInlayHintsAccessorTypeCrash` and `TestQuickInfoLocalTypeInGenericFunctionCrash` with their baselines.
+
+tsrs follows in `append_reference_to_type`, with `reference_to_expression` and `append_reference_to_expression` after
+it (`crates/tsrs_checker/src/nodebuilderimpl_1.rs`; `reference_to_expression` takes the checker because tsrs's
+`create_expression_with_type_arguments` does), and in a `GetAccessor | SetAccessor` arm of `visit_for_display_parts`
+(`crates/tsrs_ls/src/inlay_hints.rs`). No deviation from Go. tsrs had both crashes: built from the parent commit, the
+two new Go tests fail with panics ("Unexpected node: GetAccessor" in inlay hints, "as_type_reference_node called on
+ExpressionWithTypeArguments" in hover). Declaration emit and `.types` printing never set `UseInstantiationExpressions`
+(only hover does, in Go and tsrs), so they cannot reach the new branch. The fourslash tests run from `ts-ref`. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: through `tools/go-fourslash/run.mjs` (Go tests extracted at
+this commit) both new tests pass; the 451 groups named `TestInlayHint*`, `TestQuickInfo*` or `TestHover*` give 389
+passed, none failed and 62 upstream skips, and the 667 groups whose files verify hover, quickInfo or inlay hints give
+541 passed, none failed and 126 skipped. In both histories, no baseline of the 338 `declarationEmit` fixtures fails,
+crashes or times out (316 pass, 22 are skipped), and the `localTypes*` (including `localTypes5`, the new quickInfo
+test's program), `declarationEmitLocalClass*`, `declarationEmitClassMixinLocalClass*` and `localClassesInLoop*`
+fixtures give 10 passes and one skip. The
+`tsrs_ls` and `tsrs_checker` integration tests, warnings-denied Clippy on both crates, rustfmt and the source lint
+pass. The gate should show no pass-list change in either history or the scenario replay, and with `--fourslash` gain
+the two new tests and lose nothing. Gate: `g121-1b54f2745`; results in the batch 4 gate table at the end of this file.

@@ -859,6 +859,23 @@ impl LabelPartsBuilder<'_, '_> {
                     self.visit_for_display_parts(node.type_node());
                 }
             }
+            Kind::GetAccessor | Kind::SetAccessor => {
+                if !node.modifier_nodes().is_empty() {
+                    self.visit_display_part_list(node.modifier_nodes(), " ");
+                    self.parts.push(part(" "));
+                }
+                if node.kind() == Kind::GetAccessor {
+                    self.parts.push(part("get "));
+                } else {
+                    self.parts.push(part("set "));
+                }
+                self.visit_for_display_parts(node.name());
+                self.visit_parameters_and_type_parameters(node);
+                if node.type_node().is_some() {
+                    self.parts.push(part(": "));
+                    self.visit_for_display_parts(node.type_node());
+                }
+            }
             Kind::CallSignature => {
                 self.visit_parameters_and_type_parameters(node);
                 if node.type_node().is_some() {

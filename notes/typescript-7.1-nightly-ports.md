@@ -3855,3 +3855,11 @@ and after the commit, and `packages/typescript/` changes only in `lib/getExePath
 `a6dfd1585ed9`), which the copy does not include, so `npm/tsrs/UPSTREAM.json` and the copy stay valid. This is an
 evidence-only entry, the result of the gate on entry 111 applies unchanged, and the commit gets no gate of its own. The
 published pin is unchanged.
+
+### 113. `490862d748` — Don't run go-test-wasm in merge queue CI
+
+Upstream `490862d74820d177a7883cd5f52210c79cd67305` (#65321) skips the `go-test-wasm` job of its
+`.github/workflows/ci.yml` for `merge_group` events. tsrs's own CI is separate. The upstream `tsc/` tree
+(`6e73be867c03`) and `packages/typescript/` tree (`a6dfd1585ed9`) are identical before and after the commit, so no
+compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate on entry 111
+applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

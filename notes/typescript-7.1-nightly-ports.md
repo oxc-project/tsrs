@@ -3516,3 +3516,12 @@ on both the source-built Go oracle and a dev build of tsrs; `sync/api.test.ts`, 
 so the gate should show no conformance pass-list change in either history and no tsc/tsbuild/watch scenario change; with
 `--node-api`, the SDK copy at `ee71fb304` and the new upstream tests passing on both binaries.
 Gate: `g97-ee71fb304`; results in the batch 4 gate table at the end of this file.
+
+### 98. `6aa91ad401` — Enable Node proxy support for GitHub App token steps
+
+Upstream `6aa91ad4015c3e6d0a8dc00ada77bbe842c1dc18` (#65349) sets `NODE_USE_ENV_PROXY=1` on the two script steps of its
+Azure Pipelines template `tools/pipelines/steps/create-github-app-token.yml`, so the Node script that mints and revokes
+a GitHub App token honors the build agents' proxy settings. tsrs has no copy of upstream's pipelines. The upstream
+`tsc/` tree (`223f7e99793a`) and `packages/typescript/` tree (`05cc70b1d283`) are identical before and after the
+commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
+on entry 97 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

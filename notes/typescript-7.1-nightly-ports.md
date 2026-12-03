@@ -491,3 +491,24 @@ each archive's payload equal to its catalog's active entries); the importer unit
 integration tests pass. No compiler input, fixture or baseline changes, so the gate should show identical pass lists in
 both histories and an unchanged generated-code stage. Gate: `c18-46b80be4d`; results in the batch 1 gate table at the
 end of this file.
+
+### 19. `b6a965883b` — Skip non-public members when resolving reverse-mapped types
+
+Upstream `b6a965883b8e357d89b4574c134b4f971bb70253` (#64594) stops a reverse-mapped type from copying the source's
+private and protected properties: `keyof` never produces them, but `resolveReverseMappedTypeMembers` copied every
+property, so the inferred type exposed them as public, and asserting such a value back to its class failed (for
+`getAccount() as Account` with `declare function getAccount<T extends object = object>(): Readonly<Account & T>`, TS2352
+"Property 'secret' is private in type 'Account' but not in type 'Readonly<Account & { secret: number; ... }>'"). The
+loop over the source's properties now skips any whose declaration modifier flags include a non-public accessibility
+modifier. tsrs follows it in `resolve_reverse_mapped_type_members` (crates/tsrs_checker inference.rs), with the same
+`get_declaration_modifier_flags_from_symbol` check placed before the limited-constraint filter, as in Go. The property
+list still comes from `get_properties_of_type`, so the lazy member layouts from entry 09 are unaffected. No deviation
+from Go. The published pin is unchanged.
+
+Upstream adds one compiler fixture, `reverseMappedTypePrivateMembers` (no errors, with `.symbols` and `.types`
+baselines). Locally it passes errors, `.types`, `.symbols` and `.js` in Go history and in fast mode; without the change
+its errors baseline fails with the TS2352 above. The 171 compiler and conformance fixtures matching reverse-mapped,
+mapped-type, isomorphic, homomorphic or readonly pass every baseline they have in both modes (3 or 4 skips, as before),
+and the `tsrs_checker` integration tests, warnings-denied Clippy on `tsrs_checker` and the source lint pass. The gate
+should show each history's error, `.types` and `.symbols` pass lists gain `reverseMappedTypePrivateMembers` and lose
+nothing, with no other stage changing. Gate: `c19-b6a965883`; results in the batch 1 gate table at the end of this file.

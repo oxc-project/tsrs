@@ -309,6 +309,11 @@ pub fn is_tuple_type_exported(t: P<Type>) -> bool {
     is_tuple_type(t)
 }
 
+// exports.go:237
+pub fn get_end_element_count_exported(t: &'static TupleType, flags: ElementFlags) -> usize {
+    get_end_element_count(t, flags)
+}
+
 // exports.go:235
 pub fn is_tuple_type_target(t: P<Type>) -> bool {
     is_tuple_type(t) && t.target() == Some(t)

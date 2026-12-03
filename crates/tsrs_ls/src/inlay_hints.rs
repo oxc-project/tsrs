@@ -18,11 +18,12 @@ use crate::astnav;
 use crate::languageservice::LanguageService;
 use crate::lsconv::{self, Converters};
 use crate::lsutil::{self, IncludeInlayParameterNameHints, InlayHintsPreferences, QuotePreference};
+use crate::signaturehelp::get_required_tuple_element_count;
 use crate::spanmap::Feature;
 use crate::utilities::get_leading_comment_ranges_of_node;
 
 impl LanguageService {
-    // inlay_hints.go:25
+    // inlay_hints.go:24
     #[expect(
         clippy::unnecessary_wraps,
         reason = "Language service operations share the fallible response signature used by LSP and cross-project dispatch."
@@ -67,7 +68,7 @@ impl LanguageService {
     }
 }
 
-// inlay_hints.go:61
+// inlay_hints.go:60
 struct InlayHintState<'a> {
     ctx: &'a Context,
     span: TextRange,
@@ -80,7 +81,7 @@ struct InlayHintState<'a> {
 }
 
 impl InlayHintState<'_> {
-    // inlay_hints.go:72
+    // inlay_hints.go:71
     fn visit(&mut self, node: P<Node>) -> bool {
         if node.end() == node.pos() || node.flags().intersects(ast::NodeFlags::Reparsed) {
             return false;
@@ -141,7 +142,7 @@ impl InlayHintState<'_> {
     }
 
     // FunctionDeclaration | MethodDeclaration | GetAccessor | FunctionExpression | ArrowFunction
-    // inlay_hints.go:117
+    // inlay_hints.go:116
     fn visit_function_declaration_like_for_return_type(&mut self, decl: P<Node>) {
         if ast::is_arrow_function(decl)
             && astnav::find_child_of_kind(decl, Kind::OpenParenToken, self.file).is_none()
@@ -175,7 +176,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(hint_parts, position);
     }
 
-    // inlay_hints.go:151
+    // inlay_hints.go:150
     fn visit_call_or_new_expression(&mut self, expr: P<Node>) {
         let args = expr.arguments();
         if args.is_empty() {
@@ -184,41 +185,57 @@ impl InlayHintState<'_> {
 
         let signature = self.checker.get_resolved_signature_exported(expr);
 
+        // A spread makes the effective argument count unknown, but explicit arguments after the last
+        // spread still have a known offset from the end.
+        let mut argument_count = Some(args.len());
+        let mut last_spread_index = None;
+        for (i, &arg) in args.iter().enumerate() {
+            if ast::is_spread_element(ast::skip_parentheses(arg)) {
+                argument_count = None;
+                last_spread_index = Some(i);
+            }
+        }
         let mut signature_param_pos: usize = 0;
-        for &original_arg in args {
+        let mut has_uncertain_tuple_spread = false;
+        for (i, &original_arg) in args.iter().enumerate() {
             let arg = ast::skip_parentheses(original_arg);
+            let mut spread_args = 0;
+            let mut skip_spread_hint = false;
+            if ast::is_spread_element(arg) {
+                let spread_type = self.checker.get_type_at_location(arg.expression().unwrap());
+                if spread_type.is_tuple_type() {
+                    let tuple_type = spread_type.target().unwrap().as_tuple_type();
+                    spread_args = get_required_tuple_element_count(tuple_type);
+                    // Optional or variable tuple elements make subsequent positional hints ambiguous.
+                    has_uncertain_tuple_spread = has_uncertain_tuple_spread
+                        || spread_args < tuple_type.element_infos().len();
+                    skip_spread_hint = tuple_type.fixed_length() == 0;
+                }
+            }
             if should_show_literal_parameter_name_hints_only(self.preferences)
                 && !is_hintable_literal(arg)
             {
                 signature_param_pos += 1;
                 continue;
             }
-
-            let mut spread_args = 0;
-            if ast::is_spread_element(arg) {
-                let spread_type = self.checker.get_type_at_location(arg.expression().unwrap());
-                if spread_type.is_tuple_type() {
-                    let tuple_type = spread_type.target().unwrap().as_tuple_type();
-                    let element_flags = tuple_type.element_flags();
-                    let fixed_length = tuple_type.fixed_length();
-                    if fixed_length == 0 {
-                        continue;
-                    }
-                    let required_args = element_flags
-                        .iter()
-                        .position(|f| !f.intersects(ElementFlags::Required))
-                        .unwrap_or(fixed_length);
-                    if required_args > 0 {
-                        spread_args = required_args;
-                    }
-                }
+            if skip_spread_hint {
+                continue;
             }
 
-            let identifier_info =
-                self.get_parameter_identifier_info_at_position(signature, signature_param_pos);
+            let offset_from_end = match last_spread_index {
+                Some(last_spread_index) if i > last_spread_index => Some(args.len() - i),
+                _ => None,
+            };
+            let identifier_info = self.get_parameter_identifier_info_at_position(
+                signature,
+                signature_param_pos,
+                argument_count,
+                offset_from_end,
+                has_uncertain_tuple_spread && !ast::is_spread_element(arg),
+            );
             signature_param_pos += if spread_args > 0 { spread_args } else { 1 };
             let Some(identifier_info) = identifier_info else {
-                return;
+                continue;
             };
 
             let parameter = identifier_info.parameter;
@@ -249,7 +266,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // inlay_hints.go:217
+    // inlay_hints.go:227
     fn visit_enum_member(&mut self, member: P<Node>) {
         if member.initializer().is_some() {
             return;
@@ -263,7 +280,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // inlay_hints.go:228
+    // inlay_hints.go:238
     fn visit_variable_like_declaration(&mut self, decl: P<Node>) {
         let missing_initializer_without_specific_property_type = decl.initializer().is_none()
             && (!ast::is_property_declaration(decl)
@@ -305,7 +322,7 @@ impl InlayHintState<'_> {
         );
     }
 
-    // inlay_hints.go:264
+    // inlay_hints.go:274
     fn visit_function_like_for_parameter_type(&mut self, node: P<Node>) {
         let signature = self.checker.get_signature_from_declaration_exported(node);
 
@@ -326,7 +343,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // inlay_hints.go:288
+    // inlay_hints.go:298
     fn add_parameter_type_hint(&mut self, node: P<Node>, symbol: Option<P<Symbol>>) {
         let type_annotation = node.type_node();
         let Some(symbol) = symbol.filter(|_| type_annotation.is_none()) else {
@@ -346,7 +363,7 @@ impl InlayHintState<'_> {
         self.add_type_hints(type_hints, pos);
     }
 
-    // inlay_hints.go:306
+    // inlay_hints.go:316
     fn get_parameter_declaration_type_hints(
         &mut self,
         symbol: P<Symbol>,
@@ -363,7 +380,7 @@ impl InlayHintState<'_> {
         Some(self.type_to_inlay_hint_parts(signature_param_type))
     }
 
-    // inlay_hints.go:320
+    // inlay_hints.go:330
     fn type_to_inlay_hint_parts(&mut self, t: P<Type>) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -385,7 +402,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // inlay_hints.go:332
+    // inlay_hints.go:342
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
         type_predicate: P<TypePredicate>,
@@ -410,7 +427,7 @@ impl InlayHintState<'_> {
         }
     }
 
-    // inlay_hints.go:344
+    // inlay_hints.go:354
     fn add_type_hints(&mut self, mut hint: lsproto::StringOrInlayHintLabelParts, position: u32) {
         let (lsp_position, fidelity) = self.converters.to_lsp_position_for_feature(
             &self.file,
@@ -437,7 +454,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // inlay_hints.go:362
+    // inlay_hints.go:372
     fn add_enum_member_value_hints(&mut self, text: &str, position: u32) {
         let (lsp_position, fidelity) = self.converters.to_lsp_position_for_feature(
             &self.file,
@@ -458,7 +475,7 @@ impl InlayHintState<'_> {
         });
     }
 
-    // inlay_hints.go:376
+    // inlay_hints.go:386
     fn add_parameter_hints(
         &mut self,
         text: &str,
@@ -494,19 +511,19 @@ impl InlayHintState<'_> {
     }
 }
 
-// inlay_hints.go:398
+// inlay_hints.go:408
 fn should_show_parameter_name_hints(preferences: &InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints == IncludeInlayParameterNameHints::Literals
         || preferences.include_inlay_parameter_name_hints == IncludeInlayParameterNameHints::All
 }
 
-// inlay_hints.go:403
+// inlay_hints.go:413
 fn should_show_literal_parameter_name_hints_only(preferences: &InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints == IncludeInlayParameterNameHints::Literals
 }
 
 // node is FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration | GetAccessor
-// inlay_hints.go:408
+// inlay_hints.go:418
 fn is_signature_supporting_return_annotation(node: P<Node>) -> bool {
     ast::is_arrow_function(node)
         || ast::is_function_expression(node)
@@ -515,7 +532,7 @@ fn is_signature_supporting_return_annotation(node: P<Node>) -> bool {
         || ast::is_get_accessor_declaration(node)
 }
 
-// inlay_hints.go:413
+// inlay_hints.go:423
 fn is_hintable_declaration(node: P<Node>) -> bool {
     if (ast::is_part_of_parameter_declaration(node)
         || ast::is_variable_declaration(node) && ast::is_var_const(node))
@@ -530,7 +547,7 @@ fn is_hintable_declaration(node: P<Node>) -> bool {
     true
 }
 
-// inlay_hints.go:423
+// inlay_hints.go:433
 fn is_hintable_literal(node: P<Node>) -> bool {
     match node.kind() {
         Kind::PrefixUnaryExpression => {
@@ -554,7 +571,7 @@ fn is_hintable_literal(node: P<Node>) -> bool {
     ast::is_literal_expression(node)
 }
 
-// inlay_hints.go:438
+// inlay_hints.go:448
 fn is_module_reference_type(t: P<Type>) -> bool {
     t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Module))
 }
@@ -936,7 +953,7 @@ impl LabelPartsBuilder<'_, '_> {
 }
 
 impl InlayHintState<'_> {
-    // inlay_hints.go:443
+    // inlay_hints.go:453
     fn get_inlay_hint_label_parts(
         &self,
         node: P<Node>,
@@ -947,7 +964,7 @@ impl InlayHintState<'_> {
         b.parts
     }
 
-    // inlay_hints.go:789
+    // inlay_hints.go:799
     fn get_node_display_part(&self, text: &str, node: P<Node>) -> lsproto::InlayHintLabelPart {
         let file = ast::get_source_file_of_node(node).unwrap();
         let pos = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
@@ -970,7 +987,7 @@ impl InlayHintState<'_> {
         part
     }
 
-    // inlay_hints.go:806
+    // inlay_hints.go:816
     fn get_literal_text(&self, node: P<Node>) -> String {
         match node.kind() {
             Kind::StringLiteral => {
@@ -1003,7 +1020,7 @@ impl InlayHintState<'_> {
     }
 }
 
-// inlay_hints.go:830
+// inlay_hints.go:840
 struct ParameterInfo {
     parameter: P<Node>,
     name: String,
@@ -1011,15 +1028,22 @@ struct ParameterInfo {
 }
 
 impl InlayHintState<'_> {
-    // inlay_hints.go:836
+    // inlay_hints.go:846
     fn get_parameter_identifier_info_at_position(
         &mut self,
         signature: P<Signature>,
         pos: usize,
+        argument_count: Option<usize>,
+        offset_from_end: Option<usize>,
+        uncertain_tuple_spread: bool,
     ) -> Option<ParameterInfo> {
         let parameters = signature.parameters();
         let param_count = parameters.len() - usize::from(signature.has_rest_parameter());
         if pos < param_count {
+            // In g(a, b?, ...rest), g(...x, "end") can't assign "end" to b when x is [number, number?].
+            if uncertain_tuple_spread {
+                return None;
+            }
             let param = parameters[pos];
             let param_id = get_parameter_declaration_identifier(param)?;
             return Some(ParameterInfo {
@@ -1040,15 +1064,59 @@ impl InlayHintState<'_> {
 
         let rest_type = self.checker.get_type_of_symbol(rest_parameter);
         if rest_type.is_tuple_type() {
-            let element_infos = rest_type.target().unwrap().as_tuple_type().element_infos();
-            let mut associated_names: Vec<Option<P<Node>>> =
-                Vec::with_capacity(element_infos.len());
-            associated_names.extend(
-                element_infos.iter().map(|element_info| element_info.labeled_declaration()),
-            );
-            let index = pos - param_count;
-            if index < associated_names.len()
-                && let Some(associated_name) = associated_names[index]
+            let tuple_type = rest_type.target().unwrap().as_tuple_type();
+            let element_infos = tuple_type.element_infos();
+            let mut index = pos - param_count;
+            let rest_argument_count =
+                argument_count.and_then(|argument_count| argument_count.checked_sub(param_count));
+            let first_variable_index = tuple_type.fixed_length();
+            let trailing_fixed_count =
+                checker::get_end_element_count_exported(tuple_type, ElementFlags::Fixed);
+            // Optional trailing elements may be omitted, so only required ones can be aligned from the end.
+            let required_trailing_count =
+                checker::get_end_element_count_exported(tuple_type, ElementFlags::Required);
+            // With [...head: T, first?: number], optional<T>(...x, 1) might consume 1 in T.
+            if uncertain_tuple_spread
+                && offset_from_end
+                    .is_none_or(|offset_from_end| offset_from_end > required_trailing_count)
+            {
+                return None;
+            }
+            // Go's count goes negative when every element is fixed; zero fails the same check below.
+            let variable_count =
+                element_infos.len().saturating_sub(first_variable_index + trailing_fixed_count);
+            if trailing_fixed_count > 0 && variable_count > 0 {
+                match offset_from_end {
+                    // In [...middle: string[], last: string], f(...xs, "end") has a known last argument.
+                    Some(offset_from_end) if offset_from_end <= required_trailing_count => {
+                        index = element_infos.len() - offset_from_end;
+                    }
+                    // In f(...xs, "middle", "end"), "middle" cannot be the trailing last element.
+                    Some(offset_from_end) if offset_from_end > trailing_fixed_count => {
+                        return None;
+                    }
+                    // With no spread, [...middle: string[], last: string] assigns the last argument to last.
+                    _ => {
+                        if let Some(rest_argument_count) = rest_argument_count
+                            && rest_argument_count >= first_variable_index + trailing_fixed_count
+                        {
+                            let trailing_start = rest_argument_count - trailing_fixed_count;
+                            // fn(true, 1, "a", "b", "end") associates "end" with last, not middle.
+                            if index >= trailing_start {
+                                index = element_infos.len() - (rest_argument_count - index);
+                            // In [...middle: string[], last: string], only the first middle argument gets a hint;
+                            // with multiple variadics, none can be assigned to a particular rest element.
+                            } else if index >= first_variable_index
+                                && (variable_count > 1 || index > first_variable_index)
+                            {
+                                return None;
+                            }
+                        }
+                    }
+                }
+            }
+            if index < element_infos.len()
+                && let Some(associated_name) = element_infos[index].labeled_declaration()
             {
                 let name = associated_name.name().unwrap();
                 assert!(ast::is_identifier(name));
@@ -1067,6 +1135,10 @@ impl InlayHintState<'_> {
             return None;
         }
 
+        // In g(...x, "end") with x: [number, number?], the rest position of "end" is uncertain.
+        if uncertain_tuple_spread {
+            return None;
+        }
         if pos == param_count {
             return Some(ParameterInfo {
                 parameter: rest_id,
@@ -1078,7 +1150,7 @@ impl InlayHintState<'_> {
     }
 }
 
-// inlay_hints.go:901
+// inlay_hints.go:948
 fn get_parameter_declaration_identifier(symbol: P<Symbol>) -> Option<P<Node>> {
     let value_declaration = symbol.value_declaration()?;
     if ast::is_parameter_declaration(value_declaration)
@@ -1089,7 +1161,7 @@ fn get_parameter_declaration_identifier(symbol: P<Symbol>) -> Option<P<Node>> {
     None
 }
 
-// inlay_hints.go:908
+// inlay_hints.go:955
 fn identifier_or_access_expression_postfix_matches_parameter_name(
     expr: P<Node>,
     parameter_name: &str,
@@ -1104,7 +1176,7 @@ fn identifier_or_access_expression_postfix_matches_parameter_name(
 }
 
 impl InlayHintState<'_> {
-    // inlay_hints.go:918
+    // inlay_hints.go:965
     fn leading_comments_contains_parameter_name(&self, node: P<Node>, name: &str) -> bool {
         if !scanner::is_identifier_text(name, self.file.language_variant.get()) {
             return false;
@@ -1124,7 +1196,7 @@ impl InlayHintState<'_> {
         })
     }
 
-    // inlay_hints.go:937
+    // inlay_hints.go:984
     fn get_type_annotation_position(&self, decl: P<Node>) -> u32 {
         if let Some(close_paren_token) =
             astnav::find_child_of_kind(decl, Kind::CloseParenToken, self.file)
@@ -1135,7 +1207,7 @@ impl InlayHintState<'_> {
     }
 }
 
-// inlay_hints.go:945
+// inlay_hints.go:992
 fn is_any_inlay_hint_enabled(preferences: &InlayHintsPreferences) -> bool {
     preferences.include_inlay_parameter_name_hints != IncludeInlayParameterNameHints::None
         || preferences.include_inlay_function_parameter_type_hints.is_true()

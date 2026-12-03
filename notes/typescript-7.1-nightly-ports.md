@@ -1452,3 +1452,38 @@ Go built at this commit and at its parent prints the same diagnostics as tsrs on
 each other on all 88 regression projects. Upstream adds and changes no fixtures or baselines, so the gate should show
 no pass-list change in either history. Gate: `g46-292e4f208`; results in the batch 2 gate table at the end of this
 file.
+
+### 47. `60cab4b37a` — Align inlay hints with trailing tuple arguments
+
+Upstream `60cab4b37a1e2fdb0e41fc2f9c606a60b1965184` (#64410) changes parameter-name inlay hints for calls whose rest
+parameter is a tuple with elements after its variable part, and for calls that spread a tuple with optional or variable
+elements. An argument after the last spread is matched from the end against the tuple's required trailing elements
+(`f(...xs, "end")` against `[...head: string[], tail: string]` labels `"end"` as `tail:`); without a spread, arguments
+past the variable part go to the trailing elements (`fn(true, 1, "a", "b", "end")` labels `"end"` as `last:` and `"b"`
+gets nothing); and an argument whose position a spread of `[number, number?]` leaves open gets no hint instead of a
+wrong one (`foo(...x, 3)` no longer labels `3` as `b:`). An argument without a hint no longer ends the hints for the
+rest of the call. Signature help's spread count moves into the new shared helper with unchanged results, and the
+checker exports `GetEndElementCount` for the language service.
+
+tsrs follows in `tsrs_ls` inlay_hints.rs (`visit_call_or_new_expression`; `get_parameter_identifier_info_at_position`
+takes the argument count, the offset from the end and the uncertain-spread flag) and signaturehelp.rs (new
+`get_required_tuple_element_count`, used by `get_spread_element_count` and the inlay hints), and in `tsrs_checker`
+exports.rs (`get_end_element_count_exported`, re-exported from lib.rs, with the `_exported` suffix because the crate
+already has `get_end_element_count`). Go's `-1` sentinels for the argument count, the last spread index and the offset
+from the end are `Option<usize>`. Go's variable element count goes negative when every tuple element is fixed; tsrs
+saturates it at zero, which fails the same `> 0` check. As in Go, literal-only hint mode now asks for a spread
+argument's type before skipping the argument. inlay_hints.rs's Go line references are renumbered. No deviation from
+Go. The checker part is a wrapper that only the language service calls, so diagnostics and the Types, Instantiations
+and Symbols counts cannot change. The published pin is unchanged.
+
+Locally, run at this commit through `tools/go-fourslash/run.mjs`, all 69 `TestInlayHints*` groups pass, including
+upstream's five new ones (`TestInlayHintsTupleRestTrailing`, `TestInlayHintsOptionalTrailingTupleAfterSpread`,
+`TestInlayHintsSingleRestWithSpreadAndSuffix`, `TestInlayHintsOptionalTrailingAfterTupleSpread`,
+`TestInlayHintsOptionalParameterAfterTupleSpread`) and the two whose baselines lose the `b:` hint
+(`TestInlayHintsRestParameters2`, `TestInlayHintsInteractiveRestParameters2`), and all 128 `TestSignatureHelp*`
+groups pass (one more is skipped upstream). The 35 compiler and conformance variants matching variadicTuple,
+restTuple, spreadOfTuple, namedTuple, optionalTuple, tupleElement, restParameter, spreadArgument or callWithSpread
+pass every baseline kind they have; warnings-denied Clippy on `tsrs_ls` and `tsrs_checker`, rustfmt and the source
+lint pass. Upstream adds no compiler fixtures, so the gate should show no conformance pass-list change; its fourslash
+stage should gain the five new groups and lose none. Gate: `g47-60cab4b37`; results in the batch 2 gate table at the
+end of this file.

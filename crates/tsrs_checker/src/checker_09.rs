@@ -2735,6 +2735,14 @@ impl Checker {
     // checker.go:19306
     pub(crate) fn get_layout_properties_of_type(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
         let t = self.get_reduced_apparent_type(t);
+        self.get_layout_properties_of_reduced_type(t)
+    }
+
+    /// `get_layout_properties_of_type` of `t`'s reduced apparent type `t`.
+    pub(crate) fn get_layout_properties_of_reduced_type(
+        &mut self,
+        t: P<Type>,
+    ) -> &'static [P<Symbol>] {
         let Some(lazy) = self.get_lazy_state_of_type(t) else {
             return self.get_properties_of_type(t);
         };
@@ -2964,6 +2972,21 @@ impl Checker {
         Some(ResolvedPropertySource { t, epoch: self.members_reset_epoch })
     }
 
+    /// `resolved_property_source` for a `t` that is known to be its own reduced apparent type, which a mapped type
+    /// can be too.
+    pub(crate) fn resolved_property_source_of_reduced(
+        &self,
+        t: P<Type>,
+    ) -> Option<ResolvedPropertySource> {
+        if t.flags() != TypeFlags::Object
+            || !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            || t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
+        {
+            return None;
+        }
+        Some(ResolvedPropertySource { t, epoch: self.members_reset_epoch })
+    }
+
     /// `get_property_of_type(source.t, name)`: a value member or a name no augmenting global type has is answered
     /// from the members; anything else (and any lookup after a type's members were reset) takes the full path.
     #[inline]
@@ -2983,6 +3006,31 @@ impl Checker {
             }
         }
         self.get_property_of_type(source.t, name)
+    }
+
+    /// `get_property_of_type(target.t, layout_prop.name())`, where `layout_prop` is at `index` in
+    /// `get_layout_properties_of_type(target.t)`: that position is the member's layout slot when `target.t` is lazy,
+    /// and otherwise `layout_prop` is the member itself (the properties of a plain object type are its members).
+    #[inline]
+    pub(crate) fn get_resolved_property_at(
+        &mut self,
+        target: &ResolvedPropertySource,
+        index: usize,
+        layout_prop: P<Symbol>,
+    ) -> Option<P<Symbol>> {
+        if target.epoch == self.members_reset_epoch {
+            let member = if get_lazy_state(target.t).is_some() {
+                self.get_property_at(target.t, index)
+            } else {
+                Some(layout_prop)
+            };
+            if let Some(member) = member
+                && member.flags().intersects(SymbolFlags::Value)
+            {
+                return Some(member);
+            }
+        }
+        self.get_property_of_type(target.t, layout_prop.name())
     }
 
     /// `get_property_of_type_ex(t, key.name, skip_object_function_property_augment, false)` when `t` is a plain

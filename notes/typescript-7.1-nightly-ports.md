@@ -663,3 +663,24 @@ baselines) and `tsrs_ls` import integration tests, warnings-denied Clippy on `ts
 --check` and the source lint pass. The gate should show no pass-list change in either history, an unchanged fourslash
 pass list with `--fourslash`, and with `--node-api` a passing SDK copy check and the ten new Node API tests passing.
 Gate: `c24-f25ef1c35`; results in the batch 1 gate table at the end of this file.
+
+### 25. `050fb369ee` — Fix the broken `augmentExportEquals2` test fixture
+
+Upstream `050fb369ee1f65acb3230edccacb9543df7bfccf` (#64748) removes a duplicated `// @filename: file3.ts` line from
+the compiler fixture `augmentExportEquals2.ts`. The duplicate gave the harness two files named `file3.ts`, so the old
+baselines recorded no errors, no symbols or types, and an empty `file3.js`. With it gone the fixture checks
+what it was written for: a new `.errors.txt` expects TS2671 on `declare module "./file1"` (the module resolves to a
+function, a non-module entity) and TS2503 on `x.A` in `file3.ts`, and the `.js`, `.symbols` and `.types` baselines
+now cover all three files. No Go source changes: the commit touches only that fixture and its four baselines, and
+upstream's `packages/typescript/` tree (`668cc62e67ef`) is identical before and after, so the SDK copy stays recorded
+at the preceding commit.
+
+This is an evidence-only entry: tsrs already produces the new baselines, and no tsrs file names the fixture. Locally,
+with `ts-ref` at this commit, `compiler/augmentExportEquals2` passes its errors, `.types`, `.symbols` and `.js`
+baselines in Go history (`TSRS_FAST=0`) and in fast mode (`TSRS_FAST=1`, `TS_TEST_PROGRAM_SINGLE_THREADED=false`),
+with source maps skipped as the fixture emits none; all twelve `augmentExportEquals*` cases pass every baseline kind
+they have in both histories. Run against the pre-change fixture and baselines (through `TSRS_TESTDATA`), tsrs also
+passed every kind in both histories, reproducing the harness's handling of the duplicate file name, so the case
+passes before and after and no pass list should change. No Rust, test or generated code changes, so this commit gets
+no gate of its own; the next gated commit's conformance runs cover the new baselines. The published pin is
+unchanged.

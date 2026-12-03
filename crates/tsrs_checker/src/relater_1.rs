@@ -2651,7 +2651,7 @@ impl Checker {
         &mut self,
         target: P<Type>,
         types: &[P<Type>],
-        name: &'static str,
+        name: &str,
     ) -> Option<DiscriminantPropertyTypes> {
         if types.len() < 2 {
             return None;
@@ -2674,8 +2674,15 @@ impl Checker {
             .map(|&t| std::cell::Cell::new(self.known_property_or_index_type(t, key)))
             .collect();
         let entries = self.discriminant_property_types.entry((target, key.hash())).or_default();
-        entries.retain(|e| e.0 != name);
-        entries.push((name, epoch, std::rc::Rc::clone(&known)));
+        // The entry holds a checker-owned copy of the name, which later lookups compare against: `name` can be a
+        // symbol name stored in a file's region, which is freed once that file is checked
+        // (notes/mem-free-leaf-files.md). A stale entry for the name keeps its copy.
+        if let Some(e) = entries.iter_mut().find(|e| e.0 == name) {
+            e.1 = epoch;
+            e.2 = std::rc::Rc::clone(&known);
+        } else {
+            entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&known)));
+        }
         Some(known)
     }
 

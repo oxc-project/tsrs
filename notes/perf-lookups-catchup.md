@@ -37,7 +37,9 @@ look up a name whose answer is already known:
 
 1. The discrimination memo covers unions of two or more members, intersections that are their own reduced apparent
    type and already hold the property in their augment-free property cache, and mapped properties with a resolved
-   type; members unknown when the entry was made are filled in after their full lookup.
+   type; members unknown when the entry was made are filled in after their full lookup. Each entry keeps its own copy
+   of the name: a property name can be stored in a checked file's region, which is freed once that file is checked
+   (notes/mem-free-leaf-files.md), and later lookups compare against the stored name.
 2. The JSX discriminant-member filter tests the union's own property symbols instead of looking each name up in the
    union again (`is_discriminant_union_property`).
 3. `get_base_types` bumps `members_reset_epoch` and drops the augment filter only when it cleared resolved members.

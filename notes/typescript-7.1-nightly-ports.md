@@ -3159,3 +3159,12 @@ layout). The upstream `tsc/` tree (`73eb894c134a`) and `packages/typescript/` tr
 before and after the commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry
 apart from that doc sentence, the result of the gate on entry 92 applies unchanged, and the commit gets no gate of its
 own. The published pin is unchanged.
+
+### 94. `b37cbdc688` — Bump the VS Code extension to 1.0.2
+
+Upstream `b37cbdc6886df3c2a34cbde8d20fbb4637a35503` (#65347) raises the version of its VS Code extension
+(`packages/vscode-typescript/package.json` and its `package-lock.json` entry) from 1.0.1 to 1.0.2, the release that
+ships entry 93's discovery fix. tsrs has no VS Code extension and does not track the extension's version. The upstream
+`tsc/` tree (`73eb894c134a`) and `packages/typescript/` tree (`3135207060f0`) are identical before and after the
+commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
+on entry 92 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.

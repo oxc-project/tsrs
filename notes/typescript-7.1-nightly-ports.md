@@ -994,3 +994,149 @@ loaded debug run pass alone). The gate should show identical pass lists in both 
 with `--node-api` 10 more Node API tests on both servers (the two `typeToTypeNode` tests and the eight transport tests)
 and a matching SDK copy; with `--fourslash` (the language server's entry point changed) an unchanged pass list. Gate:
 `c36-0b0aeb31e`; results in the batch 1 gate table at the end of this file.
+
+### Pin move — `typescript@7.1.0-dev.20261030.1`
+
+The batch ends on the published nightly `typescript@7.1.0-dev.20261030.1`, whose `gitHead` is
+`0b0aeb31e416c280bcbef7d7734aa21e7d999cdd` (entry 36), and moves the published pin to it, as the beta's
+`f0cea148` did. Cargo's `[workspace.metadata.typescript]` (version, commit and nightly), the root and `npm/`
+TypeScript dev dependencies, `bench/projects.json`'s `tsgo` and `reference` (no recipe changed) and the release stamp
+generated from Cargo (`crates/tsrs_execute/src/release_generated.rs`, by `tools/gen-check.sh --write`) now name it. The
+lockfile resolves the nightly with its seven native packages (the beta had 22); their integrities match the npm
+registry's, and a frozen install succeeds. The two minimum-release-age exceptions the beta's native packages needed
+are removed; the nightly is a month old. The SDK copy was synced at this commit by entry 36: `UPSTREAM.json` already
+names it and `sync-upstream.mjs --check` matches its 205 files. `tools/port/generated.mjs --write` changes only the
+API inventory header: `proto.go` has the same 177 methods as at the beta, so no method needs classifying. The root
+package version stays `7.1.0-beta.tsrs9` (`7.1.0-beta.tsrs8` before this branch was rebased onto the tsrs9 release). Documents that name the current pin follow it (COMPATIBILITY, DEFAULTS,
+EMIT, LSP, NODE_API, NODE_API_VALIDATION, the npm README, the codec and checker-lane READMEs and the Node test
+comments); release notes, STATUS entries and benchmark records keep the versions they were measured with.
+
+Version string: Go's source default on microsoft/TypeScript main is `7.1.0-dev`; the beta's `7.1.0-beta` lived only on
+the release branch. `crates/tsrs_core/src/version.rs` goes back to `7.1.0-dev`, the reverse of the beta's change. The
+handcrafted module resolver oracle (`tools/oracle/module/main.go`, built at the pin and rerun on its 18 scenarios)
+changes only the four `typesVersions` trace arguments the beta had moved, back to `7.1.0-dev`; resolutions,
+diagnostics and every other trace are unchanged, and the 45 `tsrs_module` tests pass. `build-published.mjs` builds a
+`noembed` CLI that reports `Version 7.1.0-dev.20261030.1 (tsrs 7.1.0-beta.tsrs8 before the rebase, microsoft/TypeScript@0b0aeb31e416)`,
+and `version-check.mjs` passes against the published compiler (tsbuildinfo `version`, `typesVersions` selection,
+version and source stamps, library hash).
+
+Benchmark oracle snapshots: `tsrs_determinism snapshot` rewrote all 22 from the published nightly's Go compiler
+(`@typescript/typescript-linux-arm64`, on a Linux arm64 machine with the catalog prepared). Every snapshot's
+diagnostics and exit status equal the beta's; only the source commit and the reference provenance change. The run
+used CI's work directory (`$RUNNER_TEMP/determinism-work`, `/home/runner/work/_temp/determinism-work`) because the
+output depends on where the catalog lives: under the checkout (`bench/.work`) storybook's `vite-plus/versions` import
+resolves to tsrs's own `node_modules`, so Go reports an extra TS2578 (the beta compiler does the same there), and with
+a shorter work path vscode's TS2322 elaboration is truncated later, before the path is normalized to `<work>`.
+
+Node API: the published oracle was installed with `tools/lib/typescript-reference.mjs --install-oracle`, the step
+`setup.sh --published-reference` runs once ts-ref is ready. The upstream and parity suites, 986 tests, give 980 passes,
+4 skips (Linux-only parity tests) and 2 todos on both the published Go compiler and the nightly-stamped tsrs, with no
+failures. Before a harness fix, both servers failed the same two upstream tests ("full file system with lib resolves
+the default library", sync and async, added by entry 23): `run-upstream.mjs` linked the binary as `built/local/tsc`,
+while a `noembed` server reads its default libraries beside its resolved executable, a directory the test's request
+file system does not mount. The harness now copies the server and its libraries into `built/local` when the binary has
+libraries beside it, as npm installs them; source-built and default builds, which embed their libraries, are still
+linked, so CI's runs are unchanged. No golden changed or was re-recorded. The one soft mismatch on Go is the
+buildinfo `version` in `build.soft.json`: the golden keeps the source default `7.1.0-dev` that the source-built
+server CI uses reports, while the published package stamps its nightly version. `method-coverage.mjs --require-pass`
+against the published Go compiler and the nightly-stamped tsrs passes 1,015 of 1,015 SDK tests on both (968 at the
+beta), with responses for 170 of 177 methods on both; `npm/sdk/METHODS.md` is regenerated.
+
+Known Node API differences (decided for this catch-up): a fresh recording of the checker lane's Go probe at the pin
+(`regen.sh`, kept out of the tree) equals the committed goldens after the tests' id normalization except for 15 shape
+responses. Since upstream `f3a9375b5` (microsoft/TypeScript#64774, source 85 of the 623 log) Go answers 14 wrong-kind
+requests with `panic: Invalid type cast`, and a `getSymbolAtPosition` request without `file` with `panic: path must
+not be empty`. tsrs keeps its earlier answers, which do not crash it, and the goldens keep them; `docs/NODE_API.md`
+lists the 15 requests. The probe also shows the documented Go json/v2 wording change for a malformed `type` parameter;
+the flags recording is byte-identical. Nothing else in `f3a9375b5` is unported: it replaces Go's `TypeData` interface
+field with a `typeKind` tag and checked casts. The embedded-base casts return the same nil or non-nil results as before
+(StructuredType still embeds ConstrainedType), tsrs's tagged `TypeAlloc` header already has the same structure (source
+85), and the tracer's `IntrinsicName` check is equivalent. The panic text is the only observable change.
+
+Checked locally on macOS: the dev CLI, test runner and determinism task build; the `noembed` nightly-stamped CLI
+builds; `cargo check -p tsrs_wasm -p tsrs_lint --lib --target wasm32-wasip1` with the nightly version stamp passes;
+`tools/gen-check.sh` and `generated.mjs --check` report no stale output; `sync-upstream.mjs --check`, the source lint,
+the script check and `git diff --check` pass; the `tsrs_core`, `tsrs_execute`, `tsrs_api_transport` (including the
+pinned Node client round trip), `tsrs_module` and `tsrs_api` checker tests pass. Not completed: the packed-package
+consumer smoke test, because the main package's optional dependency `@tsrs/darwin-arm64@7.1.0-beta.tsrs8` (now `tsrs9`, also published) names an
+already published version, so pnpm installs the registry's beta binary instead of the packed one and the test stops at
+its first executable check. Gate: `c37-pin-0b0aeb31e`; results below.
+
+Gate `c37-pin-0b0aeb31e` (Linux, the pin at `0b0aeb31e` in both Cargo and ts-ref) passes every stage: both conformance
+histories keep 13,733 diagnostic passes with all twelve pass lists equal to entry 36's; regressions, source lint, the
+eight generators and Clippy pass; the workspace runs 1,570 tests; Go's tsc, tsbuild and watch scenarios pass 523 of
+553 with the same pass list as entry 36 (the 30 failures are the 27 that predate this catch-up and entry 15's three
+`--generateTrace` scenarios, which tsrs does not port); Go Fourslash passes 4,163 groups and skips 409, the same list;
+the SDK copy matches `0b0aeb31e`; and the Node API suites pass 983 of 986 on both the Go server built at the pin and
+tsrs (3 upstream `todo`).
+
+GitHub CI's Fourslash job then failed before running any test: it restores a cached `target/` directory, which still
+held `target/go-fourslash/reference` extracted at the old pin, and `tools/go-fourslash/run.mjs` refused to reuse a
+directory whose commit stamp differs. It now deletes and re-extracts a checkout that carries its own stamp for another
+commit, and still refuses an unstamped directory, so every later pin move works with the cached directory.
+
+### Batch 1 gate table
+
+Entries 10-36 were ported while the previous entry's gate ran, so their notes point here. Each gate builds the
+commit with the `ci` profile on Linux, runs the full conformance suite in Go history and fast mode with ts-ref at the
+entry's upstream commit, and compares all twelve pass lists with the previous passing gate; then regressions, source
+lint, generated code, Clippy, workspace tests and Go's tsc/tsbuild/watch scenarios, plus Fourslash and the Node API
+suites where the entry touches them. "Gained" counts entries across the twelve lists (one new fixture is usually 6-8).
+Entries without a gate change no Rust, test or generated code; the next gate's suite covers their upstream fixtures.
+
+| Entry | Upstream | Gate | Passes (both histories) | Pass lists | Other stages |
+| --- | --- | --- | ---: | --- | --- |
+| 09 | `8d9b6da99` | `c09-8d9b6da99` | 13,707 | +56, none lost | workspace 1,544; Fourslash 4,157 |
+| 10 | `8a62bbe74` | `c10-8a62bbe74` | 13,707 | unchanged | Fourslash 4,157 |
+| 11 | `49e698302` | `c11-49e698302` | 13,710 | +12 | |
+| 12 | `1f82f368b` | `c12-1f82f368b` | 13,710 | unchanged | Fourslash 4,157 |
+| 13 | `ab8f71400` | `c13-ab8f71400` | 13,712 | +16 | |
+| 14 | `4163ca172` | `c14-4163ca172` | 13,712 | unchanged | workspace 1,545; Fourslash 4,157 |
+| 15 | `34285337b` | `c15-34285337b` | 13,729 | +136 | scenarios 553 (523 pass); Fourslash 4,157; Node API 947/950 |
+| 16 | `1b3e3f465` | `c16-1b3e3f465` | 13,729 | unchanged vs entry 15 | Fourslash 4,162 (+5 new upstream tests) |
+| 17 | `df33c6a9d` | `c17-df33c6a9d` | 13,730 | +8 | |
+| 18 | `46b80be4d` | `c18-46b80be4d` | 13,730 | unchanged | |
+| 19 | `b6a965883` | `c19-b6a965883` | 13,731 | +8 | |
+| 20 | `615d41593` | `c20-615d41593` | 13,731 | unchanged | workspace 1,546 |
+| 21 | `97aedd3b7` | `c21-97aedd3b7` | 13,731 | unchanged | |
+| 22 | `4a4b24d5d` | `c22-4a4b24d5d` | 13,731 | unchanged | Node API 947/950 |
+| 23 | `c58faddd9` | `c23-c58faddd9` | 13,731 | unchanged | workspace 1,566; Node API 963/966 |
+| 24 | `f25ef1c35` | `c24-f25ef1c35` | 13,731 | unchanged | Fourslash 4,162; Node API 973/976 |
+| 25-27 | `050fb369e`, `cc8253043`, `25f823dc1` | none (no code) | | | |
+| 28 | `bdec15a7b` | `c28-bdec15a7b-r2` | 13,732 | +8 (entry 26's fixture) | Fourslash 4,163 (+1) |
+| 29 | `e5ae01b9e` | `c29-e5ae01b9e` | 13,733 | +16 vs entry 24 | |
+| 30 | `2567eb917` | `c30-2567eb917` | 13,733 | unchanged | |
+| 31 | `b7cac4f95` | none (no code) | | | |
+| 32 | `96cbb3af6` | `c32-96cbb3af6` | 13,733 | unchanged | |
+| 33 | `b59ba4658` | `c33-b59ba4658` | 13,733 | unchanged | Fourslash 4,163 |
+| 34 | `996ab7176` | `c34-996ab7176` | 13,733 | unchanged | workspace 1,569; Fourslash 4,163 |
+| 35 | `dd8aad023` | `c35-dd8aad023` | 13,733 | +4 (`importTag5` map lists) | |
+| 36 | `0b0aeb31e` | `c36-0b0aeb31e` | 13,733 | unchanged | workspace 1,570; Fourslash 4,163; Node API 983/986 |
+| pin | `0b0aeb31e` | `c37-pin-0b0aeb31e` | 13,733 | unchanged | as above |
+
+Two gates needed a second look, neither for a code problem. Entry 16's first report compared it with entry 18's
+lists, because several queued gates started in the wrong order; its only "losses" were entry 17's new fixture, absent
+from entry 16's upstream tree, and compared with entry 15 its twelve lists are identical (gates then ran strictly in
+order). Entry 28's first run (`c28-bdec15a7b`) passed conformance but its Fourslash stage stopped with "no space left
+on device" on the gate machine; `-r2` passed everything after the disk was cleaned.
+
+### Batch 1 catalog check
+
+Release builds of tsrs main before this catch-up (`5ba55790`) and of the pin commit, on one AWS m8g.4xlarge, all 22
+benchmark catalog projects (`-p <project> --noEmit --incremental false --pretty false`). Against the published Go
+compiler `typescript@7.1.0-dev.20261030.1`, the pin commit prints byte-identical diagnostics and exit codes on all 22
+projects, both in default mode and with `--fast`. Symbols in `--extendedDiagnostics` match Go (single-threaded and
+with four checkers; nuxt differs by 0.06% with four checkers, as it did before). Types and Instantiations do not:
+tsrs reports 0.5-16% fewer types and 0.1-6% fewer instantiations than Go, a gap that already existed before this
+batch (main against `7.1.0-beta`: types 0.5-15.8% fewer, instantiations 0.1-8.3% fewer). This batch narrowed the gap
+or left it unchanged on every project (vscode types -15.8% -> -12.4%, playwright -8.5% -> -3.7%); the largest
+widening is mui-docs with four checkers, -6.48% -> -6.54%.
+
+Main against the pin commit, single-threaded user-space instructions and peak RSS, two alternating runs each:
+default mode -5.87% instructions (geometric mean; -10.4% to +1.7%) and -10.27% peak RSS (-0.9% to -23.7%); `--fast`
+-3.54% instructions (-9.1% to +2.0%) and -1.07% peak RSS (-4.8% to +2.9%). Nearly all of it comes from entry 09:
+measured alone (entry 08 against entry 09) it gave -5.56% / -10.12% in default mode and -3.50% / -1.08% with
+`--fast`. Projects that got worse: Compiler-Unions +1.7% instructions in default mode and +1.3% with `--fast`;
+with `--fast`, date-fns +2.0% instructions and +2.9% peak RSS, and peak RSS +2.8% on mikro-orm, +2.5% on
+formbricks-web, +1.0% on t3code-server and nuxt. Nothing got more than 3% slower. Wall time, single-threaded: -3.5%
+on lobehub, -4.2% on sentry and -4.0% on vscode in default mode; -2.7%, -2.7% and -2.3% with `--fast`.

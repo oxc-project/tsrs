@@ -86,7 +86,7 @@ Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs1, microsoft/TypeScript@3e9236361fa9)
 See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for nightly ordering, revision limits and
 migration from the previous `<tsrs version>-ts<TypeScript version>` format.
 
-Source builds default to `7.1.0-beta` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
+Source builds default to `7.1.0-dev` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
 npm package version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
 
 ## Building packages locally
@@ -121,9 +121,10 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `3e9236361fa9` (TypeScript 7.1 beta). The completed
-[#623 source upgrade](../notes/typescript-623-ports.md) and
-[beta follow-up](../notes/typescript-7.1-beta-ports.md) record the migration.
+The SDK and compiler both follow `0b0aeb31e416` (`typescript@7.1.0-dev.20261030.1`). The completed
+[#623 source upgrade](../notes/typescript-623-ports.md),
+[beta follow-up](../notes/typescript-7.1-beta-ports.md) and
+[nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.
 
 The package exports `tsrs/sync`, `tsrs/async`, `tsrs/ast`, `tsrs/vscode` and related upstream beta subpaths,
 plus the `tsconfig` and `jsconfig` JSON schemas. Deprecated SDK aliases are removed; package builds strip

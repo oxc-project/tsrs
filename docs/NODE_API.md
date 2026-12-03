@@ -7,7 +7,8 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`3e9236361fa9` (TypeScript 7.1 beta); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
+`0b0aeb31e416` (`typescript@7.1.0-dev.20261030.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
 | subpath | contents |
@@ -84,7 +85,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -95,7 +96,7 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded beta SDK inventory](../npm/sdk/METHODS.md) has 968/968 passing tests on both tsgo and tsrs,
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,015/1,015 passing tests on both tsgo and tsrs at the pin,
 with successful responses for 170 of 177 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
@@ -154,6 +155,18 @@ session.set_connection(Arc<dyn ClientConn>); session.close();  // Session: Handl
   `InvalidRequest` (`unknown API method "x"`).
 - Both protocols put errors on the wire as `jsonrpc.CodeInternalError` with `err.to_string()`.
 - Handler panics are caught and returned as `panic: ...` errors (Go conn recovers too).
+- Known differences: 15 malformed checker requests that make pinned Go panic get tsrs's earlier, non-panicking
+  answers. Since upstream `f3a9375b5` (microsoft/TypeScript#64774, compact type metadata) Go answers 14 wrong-kind
+  requests with `panic: Invalid type cast`: `getFreshTypeOfType` and `getRegularTypeOfType` on an object type, and
+  `getObjectTypeOfType`, `getIndexTypeOfType`, `getCheckTypeOfType`, `getExtendsTypeOfType`, `getBaseTypeOfType`,
+  `getConstraintOfType`, `getTypeParameterOfMappedType`, `getConstraintTypeOfMappedType`, `getNameTypeOfMappedType`,
+  `getTemplateTypeOfMappedType`, `getTrueTypeOfConditionalType` and `getFalseTypeOfConditionalType` on a literal.
+  tsrs checks the type's kind and returns Go's earlier first panic line as an error
+  (`panic: interface conversion: checker.TypeData is *checker.LiteralType, not *checker.MappedType`). A
+  `getSymbolAtPosition` request without `file` makes Go answer `panic: path must not be empty`; tsrs answers
+  `api: client error: source file not found: `. The checker lane's Go goldens
+  (`crates/tsrs_api/src/checker/testdata/go_probe`) keep these 15 answers; a fresh recording at the pin differs from
+  them only there.
 
 ### Runtime (`tsrs_api_transport`)
 
@@ -174,7 +187,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`3e9236361fa9`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`0b0aeb31e416`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and

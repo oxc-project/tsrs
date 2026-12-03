@@ -1,7 +1,7 @@
 # Node API checker lane
 
 Port of the checker / symbol / type / signature request handlers of the tsgo API
-(microsoft/TypeScript at the workspace Cargo pin `3e9236361fa97a9e6c685f4833ac457ae2d8c50a`,
+(microsoft/TypeScript at the workspace Cargo pin `0b0aeb31e416c280bcbef7d7734aa21e7d999cdd`,
 `tsc/internal/api/session.go` and `proto.go`). Wire shapes,
 id ownership and nullability follow the Go structs and handlers one to one;
 there is no separate "tsrs subset" API.
@@ -116,9 +116,11 @@ What `Tested` does **not** mean yet (open gaps, for the integration lead):
     and `flags` of signatures are `omitzero`; `isReadonly: false` is always sent, nil slices are `[]`
     (not `null`), and completion `kind: 0` is sent.
   * **Wrong-kind requests.** Pinned Go does not validate these; it panics and the connection reports
-    `panic: <value>`. tsrs returns the same first line as an error without panicking. Go answers some
-    of them normally (`getBaseTypes`, `getConstraintOfTypeParameter`, `getDefaultFromTypeParameter` on
-    a literal; `getSignaturesOfType` with an unknown kind), and so does tsrs.
+    `panic: <value>`. tsrs returns the first line recorded before upstream f3a9375b5 as an error without
+    panicking; since that commit Go's casts panic with `Invalid type cast`, a known difference for 14 of these
+    requests ([NODE_API.md](../../../../docs/NODE_API.md#session-boundary-core-tsrs_apihandler)) that the
+    goldens keep. Go answers some of them normally (`getBaseTypes`, `getConstraintOfTypeParameter`,
+    `getDefaultFromTypeParameter` on a literal; `getSignaturesOfType` with an unknown kind), and so does tsrs.
 * `testdata/node/identity.test.ts` is a probe for the pinned upstream **sync** client (not part of the
   parity suite). It checks cross-request object identity, symbols and types from a retained old snapshot
   after an update, disposal in both orders, and old-snapshot checker requests issued from inside a

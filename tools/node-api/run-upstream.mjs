@@ -110,12 +110,25 @@ fs.mkdirSync(local, { recursive: true });
 const traceDir = path.join(out, "trace");
 fs.mkdirSync(traceDir);
 const exe = path.join(local, process.platform === "win32" ? "tsc.exe" : "tsc");
+// A noembed server (the npm package, tools/port/build-published.mjs) reads its default libraries beside its resolved
+// executable, as npm installs them. createFileSystemWithLib mounts the directory of the client's default executable,
+// so the server and its libraries are copied into built/local instead of linked from elsewhere.
+const binaryDir = path.dirname(fs.realpathSync(opts.binary));
+const defaultLibraries = fs.readdirSync(binaryDir).filter(name => /^lib.*\.d\.ts$/.test(name));
+let server = opts.binary;
+if (defaultLibraries.length) {
+    server = opts.trace ? path.join(local, `tsc-server${path.extname(exe)}`) : exe;
+    fs.copyFileSync(opts.binary, server);
+    for (const name of defaultLibraries) fs.copyFileSync(path.join(binaryDir, name), path.join(local, name));
+}
 if (opts.trace) {
     if (process.platform !== "linux") usage("--trace needs Linux (/proc); pass --no-trace");
-    fs.writeFileSync(exe, `#!/bin/sh\nexec "${process.execPath}" "${path.join(here, "proxy.mjs")}" "${opts.binary}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(exe, `#!/bin/sh\nexec "${process.execPath}" "${path.join(here, "proxy.mjs")}" "${server}" "$@"\n`, { mode: 0o755 });
 }
-else if (process.platform === "win32") fs.copyFileSync(opts.binary, exe);
-else fs.symlinkSync(opts.binary, exe);
+else if (server !== exe) {
+    if (process.platform === "win32") fs.copyFileSync(opts.binary, exe);
+    else fs.symlinkSync(opts.binary, exe);
+}
 
 // ── select test files ───────────────────────────────────────────────
 // --filter is matched by path segments, never by raw substring: "sync/api.test" selects only test/sync/api.test.ts

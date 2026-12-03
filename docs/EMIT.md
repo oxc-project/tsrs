@@ -160,7 +160,8 @@ the current version. The tsrs commit comes from the `.cargo_vcs_info.json` that 
 Git when the repository is tsrs itself, never from another project's repository that holds a copy of the crate.
 Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name its commit (a source archive without
 either, or a package of uncommitted files) ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its
-own, since another such build of the same release would write the same value.
+own, since another such build of the same release would write the same value; `--build --verbose` then reports that
+`tsrsVersion` as both the output's and the current version.
 
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
 lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`

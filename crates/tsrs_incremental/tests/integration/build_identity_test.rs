@@ -103,7 +103,7 @@ fn a_copy_inside_another_repository_never_takes_its_commit() {
     std::fs::write(&info, record("")).unwrap();
     let recorded = identity::source(&vendored);
     assert_eq!(recorded.commit.as_deref(), Some(PACKAGED_COMMIT));
-    assert_eq!(recorded.watch, [info.clone()]);
+    assert_eq!(recorded.watch, std::slice::from_ref(&info));
 
     std::fs::write(&info, record(",\n    \"dirty\": true")).unwrap();
     assert_eq!(identity::source(&vendored).commit, None);

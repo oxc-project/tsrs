@@ -239,8 +239,8 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol from a 
 | 5 | `getSymbolOfDeclaration` | core | supported | sourcefile_test and upstream sync/async declaration-symbol, cache, and stale-descriptor cases |
 | 6 | `batchRequests` | core | supported | batch_test (nesting error, pagination with continuation tokens); binary-in-batch base64 path untested |
 | 7 | `initialize` | core | supported | config_test |
-| 8 | `createSnapshot` | core | supported | program_test, module_resolution_test, requestfs_test (full/layer request filesystems, removedPaths) |
-| 9 | `updateSnapshot` | core | supported | program_test, requestfs_test (layers compacted over full, retained base, release of base, fileNotifications expanded to request-symlink aliases) |
+| 8 | `createSnapshot` | core | supported | program_test, module_resolution_test, requestfs_test (full/layer request filesystems, removedPaths), session_snapshot_filesystem_test (snapshot filesystems with a nested layer or full filesystem, invalid descriptors) |
+| 9 | `updateSnapshot` | core | supported | program_test, requestfs_test (layers compacted over full, retained base, release of base, fileNotifications expanded to request-symlink aliases), session_snapshot_filesystem_test and session_snapshot_filesystem_changes_test (snapshot filesystems rebased over the target snapshot: kinds, inactive sources, change summaries, program reuse, auto-imports), requestfs_rebase_test |
 | 10 | `getCurrentLanguageServerSnapshot` | core | supported | session_apistate_test (port of Go's session_apistate_test.go: pending LSP changes, per-session open/close ownership, created programs released on close, standalone sessions rejected); tsrs_lsp server_apisession_test (`custom/initializeAPISession`, open-file overlays over the socket, shutdown) |
 | 11 | `createBuildOrchestrator` | core | supported | tsrs_cli api_test and tsrs_lsp server_apisession_test (shared in-process build backend; fresh orchestrator per call instead of Go's recheckAllProjects reuse) |
 | 12 | `disposeBuildOrchestrator` | core | supported | tsrs_cli api_test |

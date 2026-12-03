@@ -272,3 +272,110 @@ fn file_notifications_expand_to_request_symlink_aliases() {
         json::marshal(&d).unwrap()
     );
 }
+
+// session_requestfilesystem_test.go TestSnapshotFileSystemLayersPreserveIncrementalState, in an LSP-attached session
+// as in Go. Go also checks that the restored snapshot has no filesystem override; tsrs gives every API snapshot
+// without a request filesystem the host filesystem for callback attribution (`snapshots.rs`), so that flag is not
+// comparable, and the program checks below show what it guards: the old layer's contents do not survive.
+#[test]
+fn snapshot_file_system_layers_preserve_incremental_state() {
+    const OPEN: &str = r#""openProjects":["/a/tsconfig.json","/b/tsconfig.json"]"#;
+    const UPDATED_TEXT: &str = "export const value = 2;";
+    use crate::session_snapshot_filesystem_test::{Lsp, id, snapshot_fs};
+    use tsrs_project::ProgramUpdateKind;
+
+    let files = [
+        ("/a/tsconfig.json", r#"{ "compilerOptions": { "noLib": true }, "include": ["**/*.ts"] }"#),
+        ("/a/index.ts", "export const value = 1;"),
+        ("/a/removed/nested.ts", "export const nested = true;"),
+        ("/a/removed/deep/file.ts", "export const deep = true;"),
+        ("/b/tsconfig.json", r#"{ "compilerOptions": { "noLib": true }, "files": ["index.ts"] }"#),
+        ("/b/index.ts", "export const unrelated = true;"),
+    ];
+    for operation in ["update", "snapshot filesystem"] {
+        for base_kind in ["host", "full", "layer"] {
+            let name = format!("{operation}/{base_kind}");
+            let lsp = Lsp::new(&files);
+            let update = |snapshot: u64, file_system: &str| {
+                let file_system = if operation == "snapshot filesystem" {
+                    snapshot_fs(snapshot, Some(file_system))
+                } else {
+                    file_system.to_string()
+                };
+                id(&lsp
+                    .update(
+                        snapshot,
+                        &format!(r#"{{"ensurePrograms":true,"fileSystem":{file_system}}}"#),
+                    )
+                    .unwrap())
+            };
+            let params = if base_kind == "host" {
+                format!("{{{OPEN}}}")
+            } else {
+                format!(
+                    r#"{{{OPEN},"fileSystem":{{"kind":"{base_kind}","files":{}}}}}"#,
+                    files_json(&files)
+                )
+            };
+            let base = id(&lsp.create(&params).unwrap());
+            let base_program = lsp.program(base, "/a/tsconfig.json");
+            let unrelated_program = lsp.program(base, "/b/tsconfig.json");
+            let unrelated_file = lsp.snapshot(base).snapshot.get_file("/b/index.ts").unwrap();
+            let assert_unrelated_reused = |snapshot: u64| {
+                assert!(
+                    std::ptr::eq(lsp.program(snapshot, "/b/tsconfig.json"), unrelated_program),
+                    "{name}"
+                );
+                let file = lsp.snapshot(snapshot).snapshot.get_file("/b/index.ts").unwrap();
+                assert!(std::sync::Arc::ptr_eq(&file, &unrelated_file), "{name}");
+            };
+
+            let unchanged =
+                update(base, &format!(r#"{{"kind":"layer","files":{}}}"#, files_json(&[files[1]])));
+            assert!(
+                std::ptr::eq(lsp.program(unchanged, "/a/tsconfig.json"), base_program),
+                "{name}"
+            );
+            assert_unrelated_reused(unchanged);
+
+            let updated = update(
+                unchanged,
+                &format!(r#"{{"kind":"layer","files":{{"/a/index.ts":"{UPDATED_TEXT}"}}}}"#),
+            );
+            let updated_project = lsp.project(updated, "/a/tsconfig.json");
+            let updated_program = updated_project.get_program().unwrap();
+            assert!(!std::ptr::eq(updated_program, base_program), "{name}");
+            assert_eq!(updated_project.program_update_kind, ProgramUpdateKind::Cloned, "{name}");
+            assert_eq!(
+                updated_program.get_source_file("/a/index.ts").unwrap().text(),
+                UPDATED_TEXT,
+                "{name}"
+            );
+            assert_unrelated_reused(updated);
+
+            let removed =
+                update(updated, r#"{"kind":"layer","files":{},"removedPaths":["/a/removed"]}"#);
+            let removed_program = lsp.program(removed, "/a/tsconfig.json");
+            for path in ["/a/removed/nested.ts", "/a/removed/deep/file.ts"] {
+                assert!(removed_program.get_source_file(path).is_none(), "{name} {path}");
+                assert!(lsp.snapshot(removed).snapshot.get_file(path).is_none(), "{name} {path}");
+                assert!(base_program.get_source_file(path).is_some(), "{name} {path}");
+            }
+            assert_unrelated_reused(removed);
+
+            // A request without a base snapshot returns to the host, so the old
+            // layer's changed contents and directory tombstones must not survive.
+            let restored = id(&lsp.create(&format!("{{{OPEN}}}")).unwrap());
+            let restored_program = lsp.program(restored, "/a/tsconfig.json");
+            assert_eq!(
+                restored_program.get_source_file("/a/index.ts").unwrap().text(),
+                files[1].1,
+                "{name}"
+            );
+            assert!(
+                restored_program.get_source_file("/a/removed/deep/file.ts").is_some(),
+                "{name}"
+            );
+        }
+    }
+}

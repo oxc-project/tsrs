@@ -45,7 +45,7 @@ fn setup_in(
     (project_session, fs)
 }
 
-fn setup(files: &[(&str, &str)]) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
+pub fn setup(files: &[(&str, &str)]) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
     setup_in(files, "/")
 }
 

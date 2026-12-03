@@ -1,6 +1,7 @@
 // Port of tsc/internal/api/requestfilesystem (requestfilesystem.go, pathtree.go, filechanges.go): the
 // `fileSystem` of createSnapshot / updateSnapshot. A `full` filesystem is canonical and total; a `layer` is
-// checked before the session host filesystem. Layers over request filesystems are compacted eagerly.
+// checked before the session host filesystem. Layers over request filesystems are compacted eagerly. A
+// `snapshot` filesystem reapplies another snapshot's request entries over the base (`rebase`).
 //
 // Like Go, the request filesystem enters the project snapshot as a layered, rebasable file system
 // (`LayeredFileSystem` + `RebasableFileSystem` + `FileChangeExpander`): the snapshot's overlay file system is
@@ -13,6 +14,7 @@ use std::time::SystemTime;
 use rustc_hash::FxHashSet;
 use tsrs_core::json::Value;
 use tsrs_core::tspath::{self, Path};
+use tsrs_lsproto::FileChangeType;
 use tsrs_project::{
     FileChangeExpander, FileChangeSummary, FileHandle, FileHandleSource, FsRef, LayeredFileSystem,
     OverlayMap, RebasableFileSystem,
@@ -25,6 +27,8 @@ use crate::wire::Params;
 pub enum Kind {
     Full,
     Layer,
+    /// Overlays a retained snapshot's request entries before applying an optional filesystem.
+    Snapshot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -42,7 +46,7 @@ enum Entry {
     Directory { directory_name: String, listing: Option<Entries> },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Symlink {
     link_name: String,
     target: String,
@@ -77,6 +81,8 @@ fn dir_info(name: &str) -> FileInfo {
 struct Node {
     entry: Option<Arc<Entry>>,
     fallback: Fallback,
+    /// The removed path as the request spelled it (absolute, original casing); empty unless removed.
+    fallback_path: String,
     children: FxHashMap<Path, Arc<Node>>,
     has_symlinks: bool,
 }
@@ -257,6 +263,7 @@ fn compose(
     let mut result: Node = base.map_or_default(|b| (**b).clone());
     if overlay.fallback != Fallback::Inherit || overlay.replaces_subtree() {
         result.fallback = fallback;
+        result.fallback_path.clone_from(&overlay.fallback_path);
     }
     let previous_listing = match result.entry.as_deref() {
         Some(Entry::Directory { listing, .. }) => Some(listing.clone()),
@@ -341,7 +348,12 @@ fn compose(
 
 /// Parsed `RequestFileSystem` params.
 pub struct RequestParams {
-    pub(crate) kind: Kind,
+    /// Go's `Kind` is a string: an unknown kind is rejected where Go rejects it, not while decoding.
+    kind: String,
+    /// The retained snapshot supplying request entries for `Kind::Snapshot`.
+    pub(crate) snapshot: u64,
+    /// An optional layer or full filesystem applied on top of `Kind::Snapshot`.
+    pub(crate) file_system: Option<Box<RequestParams>>,
     files: Vec<(String, String)>,
     directories: Vec<(String, Entries)>,
     symlinks: Vec<(String, String, bool)>,
@@ -351,12 +363,15 @@ pub struct RequestParams {
 impl RequestParams {
     pub fn parse(v: &Value) -> Result<RequestParams, String> {
         let p = Params(v);
-        let o = p.object().map_err(|e| e.message)?;
-        let kind = match o.get("kind") {
-            Some(Value::String(k)) if k == "full" => Kind::Full,
-            Some(Value::String(k)) if k == "layer" => Kind::Layer,
-            Some(Value::String(k)) => return Err(format!("unknown request filesystem kind {k:?}")),
-            _ => return Err("unknown request filesystem kind \"\"".to_string()),
+        p.object().map_err(|e| e.message)?;
+        let kind = match p.get("kind") {
+            Value::String(k) => k.clone(),
+            _ => String::new(),
+        };
+        let snapshot = p.u64("snapshot").map_err(|e| e.message)?;
+        let file_system = match p.get("fileSystem") {
+            Value::Null => None,
+            nested => Some(Box::new(RequestParams::parse(nested)?)),
         };
         let str_list = |v: &Value, what: &str| -> Result<Vec<String>, String> {
             match v {
@@ -434,11 +449,41 @@ impl RequestParams {
         }
         Ok(RequestParams {
             kind,
+            snapshot,
+            file_system,
             files,
             directories,
             symlinks,
             removed_paths: str_list(p.get("removedPaths"), "removedPaths")?,
         })
+    }
+
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        match self.kind.as_str() {
+            "full" => Some(Kind::Full),
+            "layer" => Some(Kind::Layer),
+            "snapshot" => Some(Kind::Snapshot),
+            _ => None,
+        }
+    }
+
+    /// Go `ReplacesFileSystem`: whether the request includes an explicit full replacement.
+    pub(crate) fn replaces_file_system(&self) -> bool {
+        match self.kind() {
+            Some(Kind::Full) => true,
+            Some(Kind::Snapshot) => {
+                self.file_system.as_ref().is_some_and(|fs| fs.kind() == Some(Kind::Full))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether any entries are supplied directly (Go checks this for a snapshot filesystem).
+    pub(crate) fn has_entries(&self) -> bool {
+        !self.files.is_empty()
+            || !self.directories.is_empty()
+            || !self.symlinks.is_empty()
+            || !self.removed_paths.is_empty()
     }
 }
 
@@ -483,7 +528,7 @@ pub fn new_for_update(
     file_changes: &mut FileChangeSummary,
 ) -> Result<RequestFileSystem, String> {
     // Full filesystems never build on a previous request filesystem; layers compact onto it.
-    let layered_base = if params.kind == Kind::Full { None } else { base_request };
+    let layered_base = if params.kind() == Some(Kind::Full) { None } else { base_request };
     let base_fs: Arc<dyn FS> = host;
     let mut fs = RequestFileSystem::new_worker(params, base_fs, current_directory)?;
     if let Some(b) = layered_base {
@@ -493,10 +538,68 @@ pub fn new_for_update(
         fs.base = Arc::clone(&b.base);
         fs.base_ref = b.base_ref.clone();
     }
-    if params.kind == Kind::Layer {
+    if params.kind() == Some(Kind::Layer) {
         add_file_changes(file_changes, params, layered_base, &fs, current_directory);
     }
     Ok(fs)
+}
+
+/// Go `Rebase`: reapplies `file_system`'s request entries over `base`.
+///
+/// `base` is the target snapshot's request filesystem (`None` is `host`, the session filesystem; so is `None` in
+/// the result). `base_contents` is the target snapshot's cached/editor view, used only to report changes relative
+/// to that snapshot; it must not become part of the composed filesystem.
+pub fn rebase(
+    file_system: Option<&Arc<RequestFileSystem>>,
+    base: Option<&Arc<RequestFileSystem>>,
+    host: &Arc<dyn FS>,
+    base_contents: &dyn FS,
+    file_changes: &mut FileChangeSummary,
+) -> Option<Arc<RequestFileSystem>> {
+    let Some(source) = file_system else {
+        return base.cloned();
+    };
+    let mut paths = Arc::clone(&source.paths);
+    let mut kind = source.kind;
+    let mut base_fs = Arc::clone(host);
+    let mut base_ref = FsRef::Host(Arc::clone(host));
+    if let Some(target) = base {
+        base_fs = Arc::clone(&target.base);
+        base_ref = target.base_ref.clone();
+        if source.kind == Kind::Layer {
+            paths = compose(Some(&target.paths), Some(&source.paths), Fallback::Allowed, source.cs)
+                .unwrap_or_default();
+            kind = target.kind;
+        }
+    }
+    let result = RequestFileSystem {
+        kind,
+        base: base_fs,
+        base_ref,
+        current_directory: source.current_directory.clone(),
+        cs: source.cs,
+        paths,
+    };
+    if !base.is_some_and(|target| Arc::ptr_eq(source, target)) {
+        let base_file_system: &dyn FS = match base {
+            Some(target) => &**target,
+            None => &**host,
+        };
+        add_rebase_file_changes(
+            file_changes,
+            source,
+            base_file_system,
+            base.map(|target| &**target),
+            base_contents,
+            &result,
+        );
+        // Listings need not expose every readable entry, so only a self-rebase can
+        // establish that a full replacement preserves all of the target's paths.
+        if source.kind == Kind::Full {
+            file_changes.invalidate_all = true;
+        }
+    }
+    Some(Arc::new(result))
 }
 
 impl RequestFileSystem {
@@ -505,9 +608,12 @@ impl RequestFileSystem {
         base: Arc<dyn FS>,
         current_directory: &str,
     ) -> Result<RequestFileSystem, String> {
+        let Some(kind @ (Kind::Full | Kind::Layer)) = params.kind() else {
+            return Err(format!("unknown request filesystem kind {:?}", params.kind));
+        };
         let cs = base.use_case_sensitive_file_names();
         let mut r = RequestFileSystem {
-            kind: params.kind,
+            kind,
             base_ref: FsRef::Host(Arc::clone(&base)),
             base,
             current_directory: current_directory.to_string(),
@@ -586,8 +692,10 @@ impl RequestFileSystem {
             r.register_directory(&mut root, &d);
         }
         for p in &params.removed_paths {
-            let path = r.to_path(&r.to_absolute_path(p));
-            root.ensure(&path).fallback = Fallback::Missing;
+            let absolute_path = r.to_absolute_path(p);
+            let node = root.ensure(&r.to_path(&absolute_path));
+            node.fallback = Fallback::Missing;
+            node.fallback_path = absolute_path;
         }
         r.paths = compose(None, Some(&Arc::new(root)), Fallback::Allowed, cs).unwrap_or_default();
         Ok(r)
@@ -945,6 +1053,194 @@ impl FS for RequestFileSystem {
             return l.path;
         }
         path.to_string()
+    }
+}
+
+/// Go `addRebaseFileChanges`. `base_fs` is the target snapshot's filesystem: its request filesystem
+/// `base_request`, or the host.
+fn add_rebase_file_changes(
+    summary: &mut FileChangeSummary,
+    source: &RequestFileSystem,
+    base_fs: &dyn FS,
+    base_request: Option<&RequestFileSystem>,
+    base_contents: &dyn FS,
+    rebased: &RequestFileSystem,
+) {
+    // The state Go's recursive closures share.
+    struct Changes<'a> {
+        summary: &'a mut FileChangeSummary,
+        source: &'a RequestFileSystem,
+        base_fs: &'a dyn FS,
+        base_request: Option<&'a RequestFileSystem>,
+        base_contents: &'a dyn FS,
+        rebased: &'a RequestFileSystem,
+    }
+
+    impl Changes<'_> {
+        fn add_change(&mut self, path: &str, kind: FileChangeType) {
+            let uri = tsrs_ls::lsconv::file_name_to_document_uri(path);
+            if kind == FileChangeType::DELETED {
+                if self.base_contents.file_exists(path) || self.base_contents.directory_exists(path)
+                {
+                    self.summary.deleted.add(uri);
+                }
+            } else if kind == FileChangeType::CREATED {
+                self.summary.created.add(uri);
+            } else if self.base_contents.file_exists(path) {
+                self.summary.changed.add(uri);
+            } else {
+                self.summary.created.add(uri);
+            }
+        }
+
+        fn add_change_and_aliases(&mut self, path: &str, kind: FileChangeType) {
+            self.add_change(path, kind);
+            if let Some(base_request) = self.base_request {
+                for alias in base_request.aliases_for_path(path) {
+                    self.add_change(&alias, kind);
+                }
+            }
+        }
+
+        fn add_removed_entries(&mut self, node: Option<&Node>) {
+            let Some(node) = node else { return };
+            match node.entry.as_deref() {
+                Some(Entry::File { file_name, .. }) if !self.rebased.file_exists(file_name) => {
+                    self.add_change_and_aliases(file_name, FileChangeType::DELETED);
+                    return;
+                }
+                Some(Entry::Directory { directory_name, .. })
+                    if !self.rebased.directory_exists(directory_name) =>
+                {
+                    self.add_change_and_aliases(directory_name, FileChangeType::DELETED);
+                    return;
+                }
+                Some(Entry::Symlink(symlink))
+                    if !self.rebased.file_exists(&symlink.link_name)
+                        && !self.rebased.directory_exists(&symlink.link_name) =>
+                {
+                    self.add_change_and_aliases(&symlink.link_name, FileChangeType::DELETED);
+                    return;
+                }
+                _ => {}
+            }
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "order-independent: changes are collected into sets; Go ranges the map too"
+            )]
+            for child in node.children.values() {
+                self.add_removed_entries(Some(child));
+            }
+        }
+
+        fn visit(&mut self, node: &Node) {
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "order-independent: changes are collected into sets; Go ranges the map too"
+            )]
+            for (path, child) in &node.children {
+                let is_file = matches!(child.entry.as_deref(), Some(Entry::File { .. }));
+                if child.fallback == Fallback::Missing
+                    && !child.fallback_path.is_empty()
+                    && !is_file
+                {
+                    let base_request = self.base_request;
+                    let previous_fallback =
+                        base_request.map_or(Fallback::Allowed, |b| b.paths.lookup(path).1);
+                    if previous_fallback != Fallback::Missing {
+                        self.add_change_and_aliases(&child.fallback_path, FileChangeType::DELETED);
+                    } else if let Some(base_request) = base_request {
+                        // A tombstone can still have explicit descendants. Reapplying
+                        // it drops target descendants not supplied by the source.
+                        let (previous, _) = base_request.paths.lookup(path);
+                        self.add_removed_entries(previous);
+                    }
+                }
+                match child.entry.as_deref() {
+                    Some(Entry::File { file_name, content }) => {
+                        if self.base_contents.read_file(file_name).as_deref() != Some(&**content) {
+                            self.add_change_and_aliases(file_name, FileChangeType::CHANGED);
+                        }
+                    }
+                    Some(Entry::Directory { directory_name, listing }) => {
+                        if listing.is_some() {
+                            // The snapshot view merges cached files into listings, even
+                            // when omitted explicitly. Compare the supplied listings.
+                            let previous = self.base_fs.get_accessible_entries(directory_name);
+                            let current = self.rebased.get_accessible_entries(directory_name);
+                            if previous.files != current.files
+                                || previous.directories != current.directories
+                                || !equal_symlink_names(&previous, &current)
+                            {
+                                self.add_change_and_aliases(
+                                    directory_name,
+                                    FileChangeType::DELETED,
+                                );
+                                self.add_change_and_aliases(
+                                    directory_name,
+                                    FileChangeType::CREATED,
+                                );
+                            }
+                        }
+                        if self.source.kind == Kind::Full {
+                            let previous =
+                                self.base_contents.get_accessible_entries(directory_name);
+                            for name in &previous.files {
+                                let file_name = tspath::combine_paths(directory_name, &[name]);
+                                if !self.rebased.file_exists(&file_name) {
+                                    self.add_change_and_aliases(
+                                        &file_name,
+                                        FileChangeType::DELETED,
+                                    );
+                                }
+                            }
+                            for name in &previous.directories {
+                                let name = tspath::combine_paths(directory_name, &[name]);
+                                if !self.rebased.directory_exists(&name) {
+                                    self.add_change_and_aliases(&name, FileChangeType::DELETED);
+                                }
+                            }
+                        }
+                    }
+                    Some(Entry::Symlink(symlink)) => {
+                        let unchanged = self.base_request.is_some_and(|b| {
+                            matches!(
+                                b.paths.lookup(path).0.and_then(|n| n.entry.as_deref()),
+                                Some(Entry::Symlink(previous)) if previous == symlink
+                            )
+                        });
+                        if !unchanged {
+                            self.add_change_and_aliases(
+                                &symlink.link_name,
+                                FileChangeType::DELETED,
+                            );
+                            self.add_change_and_aliases(
+                                &symlink.link_name,
+                                FileChangeType::CREATED,
+                            );
+                        }
+                    }
+                    None => {}
+                }
+                self.visit(child);
+            }
+        }
+    }
+
+    let mut changes = Changes { summary, source, base_fs, base_request, base_contents, rebased };
+    changes.visit(&source.paths);
+    let summary = changes.summary;
+    if summary.changed.len() + summary.created.len() + summary.deleted.len() > 0 {
+        summary.includes_watch_change_outside_node_modules = true;
+    }
+}
+
+/// Go `maps.Equal` on two listings' symlink sets (a nil set is empty).
+fn equal_symlink_names(a: &Entries, b: &Entries) -> bool {
+    match (&a.symlinks, &b.symlinks) {
+        (Some(a), Some(b)) => a == b,
+        (Some(s), None) | (None, Some(s)) => s.is_empty(),
+        (None, None) => true,
     }
 }
 

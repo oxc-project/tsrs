@@ -25,7 +25,9 @@ use crate::configfileregistry::ConfigFileRegistry;
 use crate::dirty::Shared;
 use crate::filechange::FileChangeSummary;
 use crate::logging::{LogTree, Logger, new_log_tree};
-use crate::overlayfs::{FileHandle, FsRef, OverlayMap, layer_overlay_file_system};
+use crate::overlayfs::{
+    FileHandle, FsRef, LayeredFileSystem, OverlayMap, layer_overlay_file_system,
+};
 use crate::parsecache::{
     content_mapped_parse_cache_key_for_duplicate, content_mapped_parse_cache_key_for_file,
     parse_cache_key_for_duplicate, parse_cache_key_for_file,
@@ -475,6 +477,9 @@ impl Snapshot {
 
     // snapshot.go:275
     // FileSystem returns the filesystem backing this snapshot.
+    pub fn file_system(&self) -> Arc<dyn LayeredFileSystem> {
+        Arc::clone(&self.fs.fs)
+    }
 
     // snapshot.go:281
     // HasFileSystemOverride reports whether this snapshot uses an API-supplied

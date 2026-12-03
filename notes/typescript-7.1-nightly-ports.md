@@ -586,3 +586,45 @@ Locally `tools/gen-check.sh --write` reran all eight generators with no change t
 pass. No compiler input changes, so the gate should show identical pass lists in both histories, an unchanged
 generated-code stage and, with `--node-api`, a passing SDK copy check and unchanged Node API results. Gate:
 `c22-4a4b24d5d`; results in the batch 1 gate table at the end of this file.
+
+### 23. `c58faddd97` — Add `createFileSystemFromSnapshot(oldSnapshot, extraFSLayer)`
+
+Upstream `c58faddd97051725bb27ee5e22da2d4cc3e0ec15` (#64679) lets an API client build a snapshot from another active
+snapshot's request filesystem without resending it: a new `snapshot` request-filesystem kind names the source
+snapshot and may carry a nested layer or full filesystem, and the SDK gains `createFileSystemFromSnapshot`, so
+`Snapshot.update` can apply one snapshot's files to another while keeping the receiving snapshot's projects and
+incremental state. In Go, `createRequestFileSystem` validates the descriptor, retains the source, reapplies its request
+entries over the target with the new `requestfilesystem.Rebase`, then applies the nested filesystem.
+`addRebaseFileChanges` reports what changed relative to the target snapshot's cached and editor view: files whose
+text differs, removed paths (including target descendants under a matching tombstone), changed listings and
+symlinks, and, for a full source, every target entry it drops plus a full invalidation. Removed paths now keep the
+client's spelling (`fallbackPath`) for those deletions.
+
+tsrs follows without deviation: `tsrs_api` `requestfs.rs` (`Kind::Snapshot`, the `snapshot` and nested `fileSystem`
+members of `RequestParams`, `replaces_file_system`, `rebase`, `add_rebase_file_changes`, `Node::fallback_path`),
+`snapshots.rs` (`create_request_file_system`; both snapshot handlers pass the base snapshot's view) and
+`predecode.rs` (decode-time type checks of the two new members, the nested filesystem checked like the outer one).
+As in Go, the kind stays a string, so an unknown kind is rejected after the snapshot checks rather than while
+decoding, and `createRequestFileSystem`'s own client errors carry Go's doubled `api: client error:` prefix. A
+snapshot filesystem whose source has no request filesystem yields the session filesystem, which tsrs represents,
+like a request without `fileSystem`, by the host filesystem it already passes for callback attribution. `tsrs_project`
+gains Go's `Snapshot.FileSystem()` accessor for the tests. The SDK copy is re-synced (`fs.ts`, both `api.ts`,
+`proto.generated.ts` and three test files); no SDK patch is affected, and `proto.go` changes only in a comment. The
+published pin is unchanged.
+
+Ported tests (20): the three new rebase change-summary tests of `filechanges_test.go` and `rebase_test.go`'s
+`TestRebaseDoesNotMutateInputs` (it compares what each input answers before and after, instead of Go's struct
+comparison) in a new `requestfs_rebase_test.rs`; all five tests of the new `session_snapshot_filesystem_test.go` and
+all eight of `session_snapshot_filesystem_changes_test.go` in two new modules over an LSP-attached session; the new
+`TestSnapshotFileSystemRejectsUnpreparedAutoImports` and the extended
+`TestSnapshotCreatesProgramsAndPreparesAutoImportsInOneClone` in `session_completion_test.rs`; and the extended
+`TestSnapshotFileSystemLayersPreserveIncrementalState` in `requestfs_test.rs`. The last three were not ported before;
+the last omits Go's check that the restored snapshot has no filesystem override, which every tsrs API snapshot has
+because of that attribution filesystem (its program checks cover the behavior). Go's `refCount == 1` checks become a
+release that must unregister the snapshot. Disabling the rebase change summary fails eight of the new tests. Locally
+the `tsrs_api` integration binary passes 137 of 137, warnings-denied Clippy on `tsrs_api` and `tsrs_project` and the
+source lint pass, `tools/gen-check.sh --write` changes nothing, `sync-upstream.mjs --check` matches all 194 files,
+and against tsrs the upstream `sync/api.test.ts` and `async/api.test.ts` pass 741 of 741 (with the new
+snapshot-filesystem tests) and `sync/api-generators.test.ts` 44 of 44. No compiler input changes, so the gate should
+show identical pass lists in both histories, 20 more workspace tests and, with `--node-api`, a passing SDK copy check
+and the new Node API tests passing. Gate: `c23-c58faddd9`; results in the batch 1 gate table at the end of this file.

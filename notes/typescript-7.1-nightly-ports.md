@@ -2937,3 +2937,15 @@ source lint pass, and the 35 fixture variants matching rootDir, commonSourceDir,
 `rewriteRelativeImport` pass errors, types, symbols and JS in the Go history. Upstream adds and changes no fixtures or
 baselines, so the gate should show no pass-list change in either history and no change in the tsc/tsbuild/watch
 scenarios. Gate: `g84-61e5bd8c4`; results in the batch 3 gate table at the end of this file.
+
+### 85. `e1a9b0b849` — Avoid unnecessary localization branch rebases
+
+Upstream `e1a9b0b84997afa3757edd9d079bb499669ed20d` (#64910) changes its Azure Pipelines localization job
+(`tools/pipelines/localization-update.yml`) and adds `tools/scripts/preserve-localization-base.mjs`, so the job reuses
+the previous localization branch's base when only the generated translation delta changed instead of rebasing the
+branch every run. This is upstream's own CI for producing the `loc/*.generated.json` catalogs; tsrs copies those
+catalogs from `ts-ref` when an upstream commit changes them (entries 74 and 81 in this batch) and has no copy of the
+pipeline or script. The upstream `tsc/` tree (`75cb817a4ba9`) and `packages/typescript/` tree (`ad752bee8e0a`) are
+identical before and after the commit, so no compiler, SDK, fixture or generated input changes: this is an
+evidence-only entry, the result of the gate on entry 84 applies unchanged, and the commit gets no gate of its own. The
+published pin is unchanged.

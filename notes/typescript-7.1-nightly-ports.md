@@ -3806,3 +3806,12 @@ two new ones, which both fail with the condition reverted; the `tsrs_lsp` watch 
 `tsrs_project`, rustfmt and the source lint pass too. No compiler fixture or baseline changes upstream, so the gate
 should show no pass-list change in either history or the scenario replay; it runs `--fourslash` because the language
 server's project watching changes. Gate: `g109-24e587ab1`; results in the batch 4 gate table at the end of this file.
+
+### 110. `46ce96f5ed` — Bump the github-actions group with 3 updates
+
+Upstream `46ce96f5ed8614407643e03d5272307d59d4bdb0` (#65397) moves the pinned `github/codeql-action` steps (`init`,
+`analyze` and `upload-sarif`) in its `.github/workflows/codeql.yml` and `scorecard.yml` from v4.39.1 to v4.39.3. tsrs's
+own workflows are separate and are not synced from upstream's. The upstream `tsc/` tree (`a77b524e352b`) and
+`packages/typescript/` tree (`e755a1f20969`) are identical before and after the commit, so no compiler, SDK, fixture or
+generated input changes: this is an evidence-only entry, the result of the gate on entry 109 applies unchanged, and the
+commit gets no gate of its own. The published pin is unchanged.

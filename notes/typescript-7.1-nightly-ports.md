@@ -628,3 +628,38 @@ and against tsrs the upstream `sync/api.test.ts` and `async/api.test.ts` pass 74
 snapshot-filesystem tests) and `sync/api-generators.test.ts` 44 of 44. No compiler input changes, so the gate should
 show identical pass lists in both histories, 20 more workspace tests and, with `--node-api`, a passing SDK copy check
 and the new Node API tests passing. Gate: `c23-c58faddd9`; results in the batch 1 gate table at the end of this file.
+
+### 24. `f25ef1c35d` — Restore the behavior of `getImmediateAliasedSymbol`
+
+Upstream `f25ef1c35dc2d88bc8d22075e3c084c3173471a5` (#64867) makes `getImmediateAliasedSymbol` for a namespace import
+(`import * as X from "./mod"`) or a namespace re-export (`export * as X from "./mod"`) return the module's own symbol,
+or the alias its `export =` names, as TypeScript 5's checker did. Before, it returned what `resolveESModuleSymbol`
+derives for value use: the transitively resolved `export =` target or, for a module with a `default` export, a cloned
+module symbol with a synthetic default. So the API's `getImmediateAliasedSymbol` did not return the module symbol, and
+the language service's import tracker (find all references, rename) started one alias too far along.
+`getTargetOfAliasDeclaration`, `getTargetOfNamespaceImport`, `getTargetOfNamespaceExport` and `resolveESModuleSymbol`
+gain a `dontRecursivelyResolve` parameter. `getImmediateAliasedSymbol` passes true, which makes `resolveESModuleSymbol`
+stop after `resolveExternalModuleSymbol`; every other caller passes false, so alias resolution, `getTypeOfAlias`,
+external module members and quick info's module expansion are unchanged.
+
+tsrs follows without deviation: `get_immediate_aliased_symbol` (crates/tsrs_checker checker_02.rs),
+`get_target_of_namespace_import`, `get_target_of_namespace_export` and `get_external_module_member` (checker_07.rs),
+`resolve_es_module_symbol`, `get_target_of_alias_declaration` and `resolve_alias` (checker_08.rs), `get_type_of_alias`
+(checker_09.rs) and `expand_module_decl` (nodebuilder_hover.rs). The two tsrs lint rules that walk alias chains with
+it (`consistent-type-exports`, `no-deprecated`) now see the same immediate targets that tsgolint gets from the Go
+checker. The SDK copy is re-synced (`test/sync/api.test.ts`, `test/async/api.test.ts`); no SDK patch is affected. The
+published pin is unchanged.
+
+Upstream adds five Node API tests to each of the sync and async suites (module symbol identity for both declaration
+forms with a default and with a named class export, and the `export =` alias of a namespace import) and changes no
+compiler fixtures or baselines. Locally, against tsrs, the upstream `sync/api.test.ts` and `async/api.test.ts` pass 751
+of 751; with `get_immediate_aliased_symbol` passing false, two of the five new sync tests fail (the namespace import of
+a default-exported class, and the `export =` alias). The 329 compiler and conformance cases whose names match
+namespace import or export, export assignment or equals, esModuleInterop, synthetic default, import star or deprecat
+pass every baseline kind they have in Go history and fast mode; the 72 Go fourslash tests that combine namespace
+imports, `export * as` or `export =` with references, rename, highlights, definition or quick info pass (4 more are
+skipped upstream); all 88 regressions, the `tsrs_checker`, `tsrs_api` (137), `tsrs_lint` (139, with the imported rule
+baselines) and `tsrs_ls` import integration tests, warnings-denied Clippy on `tsrs_checker`, `sync-upstream.mjs
+--check` and the source lint pass. The gate should show no pass-list change in either history, an unchanged fourslash
+pass list with `--fourslash`, and with `--node-api` a passing SDK copy check and the ten new Node API tests passing.
+Gate: `c24-f25ef1c35`; results in the batch 1 gate table at the end of this file.

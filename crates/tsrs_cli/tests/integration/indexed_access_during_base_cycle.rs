@@ -1,8 +1,10 @@
 // testdata/regressions/indexed-access-during-base-cycle: resolving `C`'s base types resolves the cycle through `A` and
 // `B`, and `C`'s second base clause asks for `B["a" | "b"]` while those base types are still being resolved. tsgo-ref
-// reports TS2322 on the final assignment (expected.txt, the same at 1 and 4 checkers). Under --fast, tsrs's
-// indexed-access memo (`TSRS_IA_MEMO`) answers `ReadB<B, "a" | "b">`: refusing to store answers computed during
-// base-type resolution changes which answer it gets and loses the error.
+// enters the cycle at `B`, so `B` does not inherit `a` and reports TS2322 on the final assignment (expected.txt, the
+// same at 1 and 4 checkers). With --fast tsrs enters every cycle at the member declared first in program order, `A`
+// (notes/fix-history-dependent-diagnostics.md): `B` inherits `a` and the program checks (expected.fast.txt). The
+// memos tsrs adds (`TSRS_IA_MEMO`, the template literal memo) must not keep an answer read before the cycle was
+// resolved, in either mode.
 
 use std::path::Path;
 use std::process::Command;
@@ -12,7 +14,7 @@ fn case() -> std::path::PathBuf {
         .join("../../testdata/regressions/indexed-access-during-base-cycle")
 }
 
-fn run(mode: &[&str], args: &[&str]) -> String {
+fn run(mode: &[&str], args: &[&str]) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .current_dir(case())
         .args(["-p", ".", "--pretty", "false"])
@@ -24,19 +26,14 @@ fn run(mode: &[&str], args: &[&str]) -> String {
         .env_remove("TSRS_IA_MEMO")
         .output()
         .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "{mode:?} {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
 }
 
 #[test]
-fn indexed_access_during_base_type_cycle_matches_go() {
-    let expected = std::fs::read_to_string(case().join("expected.txt")).unwrap();
-    for mode in [&[][..], &["--fast"][..]] {
+fn indexed_access_during_base_type_cycle_matches_expected_output() {
+    for (mode, file) in [(&[][..], "expected.txt"), (&["--fast"][..], "expected.fast.txt")] {
+        let expected = std::fs::read_to_string(case().join(file)).unwrap();
+        let expected = (Some(if expected.contains("error TS") { 2 } else { 0 }), expected);
         assert_eq!(run(mode, &["--singleThreaded"]), expected, "{mode:?} --singleThreaded");
         for checkers in ["1", "4"] {
             assert_eq!(

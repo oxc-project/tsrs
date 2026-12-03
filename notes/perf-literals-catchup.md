@@ -99,9 +99,11 @@ in testdata/regressions/indexed-access-during-base-cycle, and a three-file scrip
 `--fast` single-threaded but not at 4 checkers. The base of this stack does the same. Adding the `base_types_depth`
 guard to that memo's store rule as well was tried and reverted: tsgo-ref reports that TS2322 at 1 and 4 checkers, and
 with the guard `--fast` lost it (the memo's early answer happens to be the one Go computes; `--fast` without the
-memo, `TSRS_IA_MEMO=0`, misses the error too). That fixture now runs in default and `--fast` at 1 and 4
-checkers (`indexed_access_during_base_cycle.rs` in tsrs_cli's integration tests); a fix for the memo's 1- vs
-4-checker difference has to keep it passing, and is left for a separate change.
+memo, `TSRS_IA_MEMO=0`, misses the error too). The memo was fixed separately: it is emptied when members are reset
+and neither read nor written during a member resolution. `--fast` now enters that cycle at `A`, its member declared
+first, as it does every cycle (notes/fix-history-dependent-diagnostics.md), so it reports nothing there: the fixture
+keeps tsgo-ref's TS2322 in expected.txt for default mode and `--fast`'s output in expected.fast.txt, both checked at
+1 and 4 checkers (`indexed_access_during_base_cycle.rs` in tsrs_cli's integration tests).
 
 ## Measured and dropped
 

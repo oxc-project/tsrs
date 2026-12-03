@@ -1992,11 +1992,32 @@ impl Checker {
     }
 
     // checker.go:29623
+    /// tsrs: the same texts and types give the same type, so the result is remembered (Go builds it again: for a
+    /// union placeholder, the union of every combination). Only a call without side effects is (`effect_free_since`):
+    /// a mapped type with an `as` clause among `types` instantiates its name type every time, and can report TS2589 or
+    /// TS2590 while the result is still `string`, and reducing the union of combinations relates string literals to
+    /// `string & T` placeholders, which can read an interface whose base types are still being resolved. An error
+    /// result is not stored either, so a later call reports it again.
     pub(crate) fn get_template_literal_type(
         &mut self,
         texts: &[&str],
         types: &[P<Type>],
     ) -> P<Type> {
+        let key = get_template_type_key(texts, types);
+        if let Some(t) = self.template_literal_results.get(&key) {
+            return t;
+        }
+        let mark = self.effect_mark();
+        let result = self.get_template_literal_type_uncached(texts, types);
+        if self.effect_free_since(mark, Some(result)) && !result.flags().intersects(TypeFlags::Any)
+        {
+            self.template_literal_results.insert(key, result);
+        }
+        result
+    }
+
+    /// Combinations of a union placeholder recurse here, so only the whole union is remembered.
+    fn get_template_literal_type_uncached(&mut self, texts: &[&str], types: &[P<Type>]) -> P<Type> {
         let union_index =
             find_index(types, |t| t.flags().intersects(TypeFlags::Never | TypeFlags::Union));
         if let Some(union_index) = union_index {
@@ -2008,7 +2029,7 @@ impl Checker {
             return self
                 .map_type(types[union_index], |c, t| {
                     replaced[union_index] = t;
-                    Some(c.get_template_literal_type(texts, &replaced))
+                    Some(c.get_template_literal_type_uncached(texts, &replaced))
                 })
                 .unwrap();
         }

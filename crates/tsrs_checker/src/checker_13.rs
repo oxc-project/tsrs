@@ -29,6 +29,19 @@ fn literal_value_to_string(value: Option<LiteralValue>) -> String {
     }
 }
 
+/// tsrs-only: `Checker::effect_mark`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EffectMark {
+    type_count: u32,
+    instantiation_count: u32,
+    total_instantiation_count: u32,
+    impure: u32,
+    diagnostic_adds: u32,
+    too_complex_reports: u32,
+    resolution_cycles: u32,
+    members_reset_epoch: u32,
+}
+
 impl Checker {
     // checker.go:26123
     #[cfg_attr(
@@ -2621,12 +2634,7 @@ impl Checker {
             }
             return cached;
         }
-        let type_count = self.type_count;
-        let instantiation_count = self.instantiation_count;
-        let total_instantiation_count = self.total_instantiation_count;
-        let impure = self.union_front_cache.impure;
-        let diagnostic_count = self.diagnostics.count() + self.suggestion_diagnostics.count();
-        let too_complex_reports = self.too_complex_reports;
+        let mark = self.effect_mark();
         let resets = self.indexed_access_memo_resets;
         let result = self.get_indexed_access_type_or_undefined_inner(
             object_type,
@@ -2635,22 +2643,9 @@ impl Checker {
             None,
             AliasArg::None,
         );
-        let created = type_count != self.type_count
-            && !(self.type_count == type_count + 1
-                && result.is_some_and(|r| r.id.0 == self.type_count));
-        let instantiated = instantiation_count != self.instantiation_count
-            || total_instantiation_count != self.total_instantiation_count;
-        let impure = impure != self.union_front_cache.impure;
-        let reported = diagnostic_count
-            != self.diagnostics.count() + self.suggestion_diagnostics.count()
-            || too_complex_reports != self.too_complex_reports;
-        let reset = resets != self.indexed_access_memo_resets;
-        if !(created
-            || instantiated
-            || impure
-            || reported
-            || reset
-            || result == Some(self.error_type))
+        if self.effect_free_since(mark, result)
+            && resets == self.indexed_access_memo_resets
+            && result != Some(self.error_type)
         {
             self.indexed_access_union_memo.insert(key, result);
         }
@@ -2662,6 +2657,38 @@ impl Checker {
     pub(crate) fn forget_indexed_access_memo(&mut self) {
         self.indexed_access_union_memo.clear();
         self.indexed_access_memo_resets = self.indexed_access_memo_resets.wrapping_add(1);
+    }
+
+    /// tsrs-only: the counters a computation's side effects move, for the memos that Go does not have
+    /// (`indexed_access_union_memo`, `template_literal_results`).
+    pub(crate) fn effect_mark(&self) -> EffectMark {
+        EffectMark {
+            type_count: self.type_count,
+            instantiation_count: self.instantiation_count,
+            total_instantiation_count: self.total_instantiation_count,
+            impure: self.union_front_cache.impure,
+            diagnostic_adds: self.diagnostic_adds,
+            too_complex_reports: self.too_complex_reports,
+            resolution_cycles: self.resolution_cycles,
+            members_reset_epoch: self.members_reset_epoch,
+        }
+    }
+
+    /// tsrs-only: whether the computation since `mark` may be memoized: it created no type but `result` (the last one
+    /// created), instantiated nothing, took no impure union reduction (unioncache.rs), added no diagnostic (duplicates
+    /// and ones dropped while serializing included), hit no resolution cycle, reset no members, and ran outside every
+    /// member resolution. Such a computation read only finished state and caches that grow, so a repeat would return
+    /// the same answer and do nothing else. A memo that stored anything else would skip a repeat's TS2589, TS2590 or
+    /// TS5115, its instantiation count, or the types it creates, in both modes: for example an answer read from an
+    /// interface whose base types are still being resolved (it looks base-less until the cycle is reported and its
+    /// members are reset). Go has none of these memos, so the rule is the same under Go-compatible history.
+    pub(crate) fn effect_free_since(&self, mark: EffectMark, result: Option<P<Type>>) -> bool {
+        let created = mark.type_count != self.type_count
+            && !(self.type_count == mark.type_count + 1
+                && result.is_some_and(|r| r.id.0 == self.type_count));
+        !created
+            && self.members_resolving == 0
+            && mark == EffectMark { type_count: mark.type_count, ..self.effect_mark() }
     }
 
     /// A literal index into a tuple of required elements is that element's type argument, and `"length"` is the

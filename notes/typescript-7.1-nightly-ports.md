@@ -732,3 +732,28 @@ or after this commit would get a different hash and the same goldens. Timings of
 earlier ones. The published pin (`3e9236361fa9`, whose tree has no `default.pgo`) is unchanged.
 
 No Rust, test or generated code changes, so no pass list can change and this commit gets no gate of its own.
+
+### 28. `bdec15a7b3` — Fix a signature help hang caused by a loop in `findPrecedingMatchingToken`
+
+Upstream `bdec15a7b3a4a82a076f93344fb6011d6ba309c3` (#65006) stops signature help from hanging on unbalanced input
+such as `<()(` with the cursor at the end. `findPrecedingMatchingToken`'s text fast path took the last matching open
+token anywhere in the file; when that token came after the close token being matched (the second `(` after `)`), the
+type-argument scan that signature help and completions share (`getPossibleTypeArgumentsInfo`) jumped forward to it
+and then stepped back onto the same `)`, forever. Both `strings.LastIndex` searches now look only at the text before
+the close token's position. Upstream adds the Go fourslash test `TestSignatureHelpUnclosedTypeArgumentHang`, which
+expects no signature help at the end of `<()(`. No `packages/typescript/` file changes, so the SDK copy stays
+recorded at its earlier commit.
+
+tsrs follows in utilities.rs `find_preceding_matching_token`: both `rfind` calls search
+`&source_file.text()[..token.pos()]` instead of the whole text. The slice is safe for a `str`, because a token's full
+start is the previous token's end and so a character boundary. No deviation from Go. The published pin is unchanged.
+
+Locally, with `ts-ref` at this commit and the Go fourslash runner extracting it (the Cargo pin pointed at this commit
+in the worktree only for the run, as the gate does), the new `TestSignatureHelpUnclosedTypeArgumentHang` hits the
+runner's two-minute per-test timeout with the server built before the change and passes in 0.03 s with it. The 267
+Go fourslash groups matching `SignatureHelp`, `TypeArg`, `Generic` or `LessThan` pass (255) or are skipped upstream
+(12), as do the 1,052 matching `Completion` or `Jsx` (940 pass, 112 skipped); the 81 `tsrs_ls` integration tests,
+warnings-denied Clippy on `tsrs_ls` and the source lint pass. No compiler input changes, so the gate should show no
+conformance pass-list change in either history; with `--fourslash` it should gain exactly
+`TestSignatureHelpUnclosedTypeArgumentHang` and lose nothing. Gate: `c28-bdec15a7b`; results in the batch 1 gate
+table at the end of this file.

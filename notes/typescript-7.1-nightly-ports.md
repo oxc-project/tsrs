@@ -2665,3 +2665,23 @@ and the source lint. No compiler, checker or language service code changes and u
 should show no conformance pass-list change in either history, no tsc/tsbuild/watch scenario change, one more
 workspace test and, with `--node-api`, an unchanged upstream and parity Node API result (the SDK copy is untouched).
 Gate: `g75-86b1f67e6`; results in the batch 3 gate table at the end of this file.
+
+### 76. `9aaf14873a` — Remove unused parameters from recursive functions
+
+Upstream `9aaf14873ad3e123faa253c5ce486cab2500a3a5` (#65129) drops parameters that recursive functions only passed
+to themselves, with no change in behavior: `getIterationTypesOfIterableWorker` loses `noCache`, and in the language
+service `getExhaustiveCaseSnippets` loses its compiler options (and the unused emit-target local),
+`typeNodeToExpression` loses `target`, and `entityNameToExpression` loses `target` and `quotePreference`. tsrs had
+the same parameters, each marked with an `only_used_in_recursion` Clippy exception that pointed at the Go signature,
+so it makes the same removals: `get_iteration_types_of_iterable_worker` in `crates/tsrs_checker/src/checker_03.rs`,
+and `get_exhaustive_case_snippets`, `type_node_to_expression` and `entity_name_to_expression` in
+`crates/tsrs_ls/src/completions_4.rs` with the caller in `completions_2.rs`. Both Clippy exceptions go away with the
+parameters. No deviation from Go. The published pin is unchanged.
+
+Validation: locally, the 246 compiler and conformance variants whose names contain "forOf", "iterable" or "iterator"
+pass or skip every compared baseline in the default run and in fast mode, the 14 Go `TestExhaustiveCaseCompletions*`
+fourslash tests pass through `tools/go-fourslash/run.mjs`, and warnings-denied Clippy on `tsrs_checker` and
+`tsrs_ls`, rustfmt and the source lint pass. Upstream adds no fixtures or tests, so the gate should show no
+conformance pass-list change in either history, no tsc/tsbuild/watch scenario change and, with `--fourslash`, an
+unchanged fourslash result.
+Gate: `g76-9aaf14873`; results in the batch 3 gate table at the end of this file.

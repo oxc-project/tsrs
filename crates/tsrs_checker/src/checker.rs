@@ -1085,6 +1085,13 @@ pub struct VarianceStackEntry {
     pub(crate) type_parameters: &'static [P<Type>],
 }
 
+pub(crate) struct ResolvingObjectType {
+    pub(crate) t: P<Type>,                            // Type being resolved
+    pub(crate) mapper: Option<P<TypeMapper>>,         // Instantiation mapper
+    pub(crate) base_types: &'static [P<Type>],        // Instantiated base types
+    pub(crate) resolved_members: Option<SymbolTable>, // Members resolved by getDeclaredPropertyOfResolvingType
+}
+
 pub(crate) const MAX_SERIALIZATION_LEVEL: u32 = 2;
 
 // Checker
@@ -1441,6 +1448,7 @@ pub struct Checker {
     pub(crate) awaited_type_stack: Vec<P<Type>>,
     pub(crate) reverse_mapped_source_stack: Vec<P<Type>>,
     pub(crate) reverse_mapped_target_stack: Vec<P<Type>>,
+    pub(crate) resolving_object_type_stack: Vec<ResolvingObjectType>,
     pub(crate) reverse_expanding_flags: ExpandingFlags,
     pub(crate) free_relater: Option<P<Relater>>,
     pub(crate) subtype_relation: P<Relation>,
@@ -1911,6 +1919,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         awaited_type_stack: Vec::new(),
         reverse_mapped_source_stack: Vec::new(),
         reverse_mapped_target_stack: Vec::new(),
+        resolving_object_type_stack: Vec::new(),
         reverse_expanding_flags: ExpandingFlags::None,
         free_relater: None,
         subtype_relation: P::new(Relation::default()),
@@ -2457,6 +2466,7 @@ impl Checker {
             awaited_type_stack: Vec::new(),
             reverse_mapped_source_stack: Vec::new(),
             reverse_mapped_target_stack: Vec::new(),
+            resolving_object_type_stack: Vec::new(),
             reverse_expanding_flags: base.reverse_expanding_flags,
             free_relater: None,
             subtype_relation: P::new(Relation::default()),

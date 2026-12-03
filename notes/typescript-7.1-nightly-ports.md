@@ -1766,3 +1766,45 @@ skip; warnings-denied Clippy and rustfmt on `tsrs_compiler`, `tsrs_project`, `ts
 `tsrs_contentmappertest` and the source lint pass. Upstream changes no fixtures or baselines, so the gate should show
 no pass-list change in either history, an unchanged Fourslash pass list and two more workspace tests. Gate:
 `g55-f71e70d4f`; results in the batch 2 gate table at the end of this file.
+
+### 56. `059d4c0349` — Allow accessing named declared members during a type's resolution
+
+Upstream `059d4c0349270ad14b696aa1ec74b215eb7c3d84` (#65059) removes circularity errors that lazy member layouts
+(entry 09) made more likely: a property access on a class or interface while its members are being resolved (from a
+base type's layout, an inherited signature or a `this`-indexed member) now finds the member instead of resolving the
+type again. `resolveObjectTypeMembers` pushes the type, its mapper and its instantiated base types on a new
+`resolvingObjectTypeStack` before computing the layout; `getPropertyOfTypeEx`, for an unresolved object type while
+that stack is not empty, first asks `getDeclaredPropertyOfResolvingType`, which answers from the type's own named
+declared members (instantiated with the entry's mapper) or else the first base type that has the property, and
+remembers each answer; `propagateResolvedDeclaredMembers` then puts those symbols in their layout slots, so the
+resolved type returns the same symbols. `isStringIndexSignatureOnlyTypeWorker` now answers false for class,
+interface and reference types without reading their layout. The new fixture `circularDeclaredPropertyAccess` (the
+zod-like case of issue #64605 and a `this["kind"]` member inherited through an intersection base) has no errors;
+`mutuallyRecursiveInference` loses a TS5114, `recursiveIndexedAccessSimplification` a TS4109 and two TS2589, and
+`sharedMemberLayoutThisIntersectionBase` four TS2589.
+
+tsrs follows in `tsrs_checker`: checker.rs adds `ResolvingObjectType` and `Checker::resolving_object_type_stack`;
+checker_09.rs ports `get_declared_property_of_resolving_type`, the check in `get_property_of_type_ex` (in the branch
+for types without resolved members, before the fast-mode lazy mapped table lookup) and
+`propagate_resolved_declared_members`, called with the push and pop in `resolve_object_type_members`; checker_13.rs
+adds the flag test to `is_string_index_signature_only_type_worker`. Deviations: the remembered members are an owned
+`SymbolTable` (no arena allocation, dropped with the entry), keyed by a copy of the name since table keys are
+`&'static str`; the stack is walked by index because the lookups re-enter the checker; and propagation fills the lazy
+state's slots, where tsrs keeps Go's `t.properties` slots (the slot allocation moved into `LazyState::get_slots`,
+shared with `get_property_at`). Fast mode needs no choice: the stack only holds class, interface and reference types,
+so the new lookup runs the same in both modes and a `keyof` mapped type still reaches its lazy table. The published
+pin is unchanged.
+
+Locally the new fixture and the three changed ones (and the other sharedMemberLayout, lateBoundMemberLayoutReentrancy
+and lazyInheritedMemberLookup cases) pass every baseline kind in Go history and in fast mode (`TSRS_FAST=1`); without
+the new lookup three of them fail, and without the flag test all four do. The 898 compiler and conformance variants
+matching circular, recursive, this, layout, lazy, inherit, baseType, extends, mixin or indexedAccess pass every
+baseline kind they have in both modes; all 89 regressions, the `tsrs_checker` integration tests (25), warnings-denied
+Clippy and rustfmt on `tsrs_checker` and the source lint pass. On a small class-heavy project (generic entities and repositories, mixins,
+`this`-typed members, event emitters, the zod-like interfaces) Go's tsc built from ts-ref and tsrs print the same
+diagnostics before and after this commit (both drop the same one TS5115 and three TS2589), and single-threaded both
+lose 198 Symbols, 2 Types and 356 Instantiations, in default mode and with `--fast` (Symbols equal Go's; the Types and
+Instantiations gaps, 402 and 137, are unchanged); on the benchmark suite's Compiler solution no counter moves in
+either. The gate should show `circularDeclaredPropertyAccess` gained in the error, `.types`, `.symbols` and `.js`
+lists of both histories and no other pass-list change. Gate: `g56-059d4c034`; results in the batch 2 gate table at
+the end of this file.

@@ -2805,6 +2805,11 @@ impl Checker {
             let symbol = if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
                 self.get_member_hashed(t, key)
             } else {
+                if !self.resolving_object_type_stack.is_empty()
+                    && let Some(symbol) = self.get_declared_property_of_resolving_type(t, name)
+                {
+                    return Some(symbol);
+                }
                 self.get_member_of_unresolved_structured_type(t, name)
             };
             if let Some(symbol) = symbol {
@@ -2873,6 +2878,58 @@ impl Checker {
                 name,
                 skip_object_function_property_augment,
             );
+        }
+        None
+    }
+
+    // We allow accessing declared members of a class or interface while building its member layout. This
+    // means that base classes of a class or interface can access members declared in the class or interface
+    // during its resolution without causing a circularity error. Members resolved by this function are
+    // eventually propagated into the resolved members of the class or interface.
+    // checker.go:19449
+    fn get_declared_property_of_resolving_type(
+        &mut self,
+        t: P<Type>,
+        name: &str,
+    ) -> Option<P<Symbol>> {
+        // Nested resolutions push and pop their own entries, so `i` stays valid across the calls below.
+        for i in (0..self.resolving_object_type_stack.len()).rev() {
+            if self.resolving_object_type_stack[i].t == t {
+                let mut resolved = self.resolving_object_type_stack[i]
+                    .resolved_members
+                    .as_ref()
+                    .and_then(|members| members.get(name));
+                if resolved.is_none() {
+                    let declared_members = self
+                        .resolve_declared_members(get_target_type(t).unwrap())
+                        .declared_members
+                        .get();
+                    if let Some(symbol) = declared_members.and_then(|members| members.lookup(name))
+                        && self.is_named_member(symbol, name)
+                    {
+                        let mapper = self.resolving_object_type_stack[i].mapper;
+                        resolved = Some(self.instantiate_symbol(symbol, mapper));
+                    } else {
+                        for &base_type in self.resolving_object_type_stack[i].base_types {
+                            if let Some(symbol) = self.get_property_of_type_ex(
+                                base_type, name, true,  /*skipObjectFunctionPropertyAugment*/
+                                false, /*includeTypeOnlyMembers*/
+                            ) && !is_static_private_identifier_property(symbol)
+                            {
+                                resolved = Some(symbol);
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(resolved) = resolved {
+                        self.resolving_object_type_stack[i]
+                            .resolved_members
+                            .get_or_insert_with(|| SymbolTable::with_capacity_value(1))
+                            .set(alloc_str(name), resolved);
+                    }
+                }
+                return resolved;
+            }
         }
         None
     }
@@ -3365,6 +3422,12 @@ impl Checker {
             }
             instantiated_base_types = alloc_vec(instantiated);
         }
+        self.resolving_object_type_stack.push(ResolvingObjectType {
+            t,
+            mapper,
+            base_types: instantiated_base_types,
+            resolved_members: None,
+        });
         // Member layout must be computed before inherited signatures, which may circularly depend on it
         let layout = self.get_member_layout(t, instantiated_base_types);
         for &instantiated_base_type in instantiated_base_types {
@@ -3402,6 +3465,25 @@ impl Checker {
             slots: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
         });
         t.as_type_reference().lazy.set(Some(lazy_state));
+        self.propagate_resolved_declared_members();
+        self.resolving_object_type_stack.pop();
+    }
+
+    // Propagate members resolved by getDeclaredPropertyOfResolvingType
+    // checker.go:19681
+    fn propagate_resolved_declared_members(&mut self) {
+        let r = self.resolving_object_type_stack.last_mut().unwrap();
+        let Some(resolved_members) = r.resolved_members.take() else {
+            return;
+        };
+        let lazy = get_lazy_state(r.t).unwrap();
+        for symbol in resolved_members.values() {
+            if let Some(slot_index) =
+                lazy.layout.member_info_map.index_of_hashed(HashedName::new(symbol.name()))
+            {
+                lazy.get_slots()[slot_index].set(Some(symbol));
+            }
+        }
     }
 
     // checker.go:19619

@@ -110,6 +110,7 @@ fn process_changes_multiple_watch_changes_deduplicated() {
 
     assert!(result.changed.has(&test_uri1()));
     assert_eq!(result.changed.len(), 1);
+    assert!(result.disk_changed.has(&test_uri1()));
 }
 
 // overlayfs_test.go:137 TestProcessChanges/save marks overlay as matching disk
@@ -122,13 +123,78 @@ fn process_changes_save_marks_overlay_as_matching_disk() {
     // Then save
     fs.write_file(&test_uri1().file_name(), "const x = 1;").unwrap();
     let (result, _) = fs.process_changes(&[change(FileChangeKind::Save, test_uri1())]);
-    // We don't observe saves for snapshot changes,
-    // so they're not included in the summary
-    assert!(result.is_empty());
+    assert_eq!(result.changed.len(), 0);
+    assert!(result.disk_changed.has(&test_uri1()));
+    assert!(!result.is_empty());
 
     // Check that the overlay is marked as matching disk text
     let fh = fs.get_file(&test_uri1().file_name()).unwrap();
     assert!(fh.matches_disk_text());
+}
+
+// overlayfs_test.go:167 TestProcessChanges/save followed by edit records disk change
+#[test]
+fn process_changes_save_followed_by_edit_records_disk_change() {
+    const SAVED_CONTENT: &str = "const x = 1;";
+    let fs = create_overlay_fs();
+    fs.process_changes(&[open(test_uri1(), 1, SAVED_CONTENT, lsproto::LanguageKind::TYPE_SCRIPT)]);
+    fs.write_file(&test_uri1().file_name(), SAVED_CONTENT).unwrap();
+
+    let (result, _) = fs.process_changes(&[
+        change(FileChangeKind::Save, test_uri1()),
+        FileChange {
+            kind: FileChangeKind::Change,
+            uri: test_uri1(),
+            version: 2,
+            changes: vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                    text: "const x = 2;".to_string(),
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ]);
+
+    assert!(result.disk_changed.has(&test_uri1()));
+    assert!(!fs.get_file(&test_uri1().file_name()).unwrap().matches_disk_text());
+}
+
+// overlayfs_test.go:198 TestProcessChanges/watch then open, save then reopen, save then close
+#[test]
+fn process_changes_disk_change_then_transition_records_disk_change() {
+    const SAVED_CONTENT: &str = "const x = 1;";
+    for (name, disk_change, transition) in [
+        ("watch then open", FileChangeKind::WatchChange, FileChangeKind::Open),
+        ("save then reopen", FileChangeKind::Save, FileChangeKind::Open),
+        ("save then close", FileChangeKind::Save, FileChangeKind::Close),
+    ] {
+        let fs = create_overlay_fs();
+        if disk_change == FileChangeKind::Save {
+            fs.process_changes(&[open(
+                test_uri1(),
+                1,
+                SAVED_CONTENT,
+                lsproto::LanguageKind::TYPE_SCRIPT,
+            )]);
+        }
+        fs.write_file(&test_uri1().file_name(), SAVED_CONTENT).unwrap();
+
+        let (result, _) = fs.process_changes(&[
+            change(disk_change, test_uri1()),
+            FileChange {
+                kind: transition,
+                uri: test_uri1(),
+                version: 2,
+                content: SAVED_CONTENT.to_string(),
+                language_kind: lsproto::LanguageKind::TYPE_SCRIPT,
+                changes: Vec::new(),
+            },
+        ]);
+
+        assert!(result.disk_changed.has(&test_uri1()), "{name}");
+        assert_eq!(result.changed.len(), 0, "{name}");
+    }
 }
 
 // overlayfs_test.go:166 TestProcessChanges/open falls back to file extension for unknown language kind
@@ -185,7 +251,9 @@ fn process_changes_watch_change_on_overlay_marks_as_not_matching_disk() {
 
     // Now process a watch change
     fs.write_file(&test_uri1().file_name(), "const x = 2;").unwrap();
-    fs.process_changes(&[change(FileChangeKind::WatchChange, test_uri1())]);
+    let (result, _) = fs.process_changes(&[change(FileChangeKind::WatchChange, test_uri1())]);
+    assert_eq!(result.changed.len(), 0);
+    assert!(result.disk_changed.has(&test_uri1()));
     assert!(!fs.get_file(&test_uri1().file_name()).unwrap().matches_disk_text());
 }
 

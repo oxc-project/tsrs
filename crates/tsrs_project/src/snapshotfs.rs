@@ -116,24 +116,25 @@ impl FS for CachedLayeredFileSystem {
 // realpathAliasSet is a thread-safe set of symlink paths that alias a single realpath.
 // It implements dirty.Cloneable so it can be used as a value in dirty.SyncMap.
 // (Go guards `paths` with a mutex; here it is only mutated through `&mut` inside a dirty-map change.)
+// Go `aliasPaths`: each symlink path key maps to the file name it was read through.
 #[derive(Clone, Default)]
 pub struct RealpathAliasSet {
-    paths: Set<Path>,
+    paths: FxHashMap<Path, String>,
 }
 
 impl RealpathAliasSet {
-    // snapshotfs.go:76
-    fn add(&mut self, path: Path) {
-        self.paths.add(path);
+    // snapshotfs.go:87
+    fn add(&mut self, path: Path, file_name: String) {
+        self.paths.insert(path, file_name);
     }
 }
 
 impl Cloneable for RealpathAliasSet {
-    // snapshotfs.go:82
+    // snapshotfs.go:96
     fn clone_value(&self) -> RealpathAliasSet {
         let mut clone = RealpathAliasSet::default();
         if !self.paths.is_empty() {
-            clone.paths = self.paths.clone();
+            clone.paths.clone_from(&self.paths);
         }
         clone
     }
@@ -267,7 +268,7 @@ pub struct SnapshotFSBuilder {
 }
 
 // snapshotfs.go:186
-pub(crate) fn new_snapshot_fs_builder_from_source(
+pub fn new_snapshot_fs_builder_from_source(
     fs: Arc<dyn LayeredFileSystem>,
     cache_files: SharedMap<Path, CachedFile>,
     cache_directories: CacheDirectories,
@@ -333,7 +334,7 @@ impl SnapshotFSBuilder {
     }
 
     // snapshotfs.go:208
-    pub(crate) fn finalize(&self) -> (SnapshotFS, bool) {
+    pub fn finalize(&self) -> (SnapshotFS, bool) {
         // Synchronize directory structure based on added and deleted cache entries.
         let mut deleted: Option<FxHashMap<Path, Option<Shared<CachedFile>>>> = None;
         let mut added: Vec<(Path, String)> = Vec::new();
@@ -387,7 +388,7 @@ impl SnapshotFSBuilder {
                 {
                     entry.locked(&mut |e: &dyn Value<RealpathAliasSet>| {
                         e.change(&mut |alias_set: &mut RealpathAliasSet| {
-                            alias_set.paths.delete(deleted_path);
+                            alias_set.paths.remove(deleted_path);
                         });
                         if e.value().unwrap().paths.is_empty() {
                             e.delete();
@@ -488,8 +489,9 @@ impl SnapshotFSBuilder {
                 .load_or_store(realpath_path, Shared::new(RealpathAliasSet::default()));
             if let Some(entry) = entry {
                 let sp = symlink_path.clone();
+                let file_name = symlink_file_name.to_string();
                 entry.change(|alias_set| {
-                    alias_set.add(sp);
+                    alias_set.add(sp, file_name);
                 });
             }
         }
@@ -1011,14 +1013,11 @@ impl FileSource for SnapshotFSBuilder {
 
 impl SnapshotFS {
     // snapshotfs.go:611
-    // expandRealpathAliases adds synthetic URIs to the Changed, Created, and Deleted sets for
+    // expandRealpathAliases adds synthetic URIs to the Changed, Created, Deleted, and DiskChanged sets for
     // files that were accessed through node_modules symlinks. When a watch event arrives
     // using a realpath, this expands it to include the symlink-based path so that
     // downstream consumers (markDirtyFiles, markFilesChanged) can find cached entries.
-    pub(crate) fn expand_realpath_aliases(
-        &self,
-        mut change: FileChangeSummary,
-    ) -> FileChangeSummary {
+    pub fn expand_realpath_aliases(&self, mut change: FileChangeSummary) -> FileChangeSummary {
         if self.node_modules_realpath_aliases.is_empty() {
             return change;
         }
@@ -1038,9 +1037,8 @@ impl SnapshotFS {
                     additional.m.extend(
                         aliases
                             .paths
-                            .keys()
-                            .iter()
-                            .map(|alias_path| lsconv::file_name_to_document_uri(alias_path)),
+                            .values()
+                            .map(|file_name| lsconv::file_name_to_document_uri(file_name)),
                     );
                 }
             }
@@ -1051,6 +1049,7 @@ impl SnapshotFS {
         expand_set(&mut change.changed);
         expand_set(&mut change.created);
         expand_set(&mut change.deleted);
+        expand_set(&mut change.disk_changed);
 
         if !change.created.is_empty() {
             let mut created_directories: Set<Path> =
@@ -1070,9 +1069,8 @@ impl SnapshotFS {
                         change.created.m.extend(
                             aliases
                                 .paths
-                                .keys()
-                                .iter()
-                                .map(|alias_path| lsconv::file_name_to_document_uri(alias_path)),
+                                .values()
+                                .map(|file_name| lsconv::file_name_to_document_uri(file_name)),
                         );
                         break;
                     }

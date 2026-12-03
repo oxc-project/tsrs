@@ -1223,6 +1223,192 @@ fn dynamic_content_mapper_in_project() {
     session.close();
 }
 
+// contentmapper_test.go:912
+#[test]
+fn dynamic_content_mapper_refreshes_for_saved_overlay() {
+    const SAVED_CONTENT: &str = r#"{ "version": 2 }"#;
+    struct Case {
+        name: &'static str,
+        save: bool,
+        watch: bool,
+        edit_after_save: bool,
+        open_after_watch: bool,
+        close_after_save: bool,
+    }
+    let case = |name| Case {
+        name,
+        save: false,
+        watch: false,
+        edit_after_save: false,
+        open_after_watch: false,
+        close_after_save: false,
+    };
+    for test in [
+        Case { save: true, ..case("save") },
+        Case { watch: true, ..case("watch") },
+        Case { save: true, watch: true, ..case("save and watch") },
+        Case { save: true, edit_after_save: true, ..case("save then edit") },
+        Case { watch: true, open_after_watch: true, ..case("watch then open") },
+        Case { save: true, close_after_save: true, ..case("save then close") },
+    ] {
+        let name = test.name;
+        let manifest = contentmappertest::package_json(contentmappertest::DYNAMIC_VERBATIM_MAPPER);
+        let files = [
+            (
+                "/home/project/tsconfig.json",
+                r#"{ "contentMappers": [{ "package": "mapper", "extensions": [".box"] }] }"#,
+            ),
+            ("/home/project/node_modules/mapper/package.json", manifest.as_str()),
+            ("/home/project/mapper.config.json", r#"{ "version": 1 }"#),
+            ("/home/project/app.box", "export const value = 1;\n"),
+            ("/home/project/main.ts", r#"import { value } from "./app.box"; value;"#),
+        ];
+        let lifecycle = Arc::new(contentmappertest::ProjectLifecycle::default());
+        let (session, utils) = new_mapper_session(
+            &files,
+            session_options("/home/project", true),
+            contentmappertest::new_spawner_with_project_lifecycle(Arc::clone(&lifecycle)),
+        );
+
+        let main = uri("file:///home/project/main.ts");
+        let config = uri("file:///home/project/mapper.config.json");
+        session.did_open_file(
+            &ctx(),
+            main.clone(),
+            1,
+            file(&files, "/home/project/main.ts").to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        if !test.open_after_watch {
+            session.did_open_file(
+                &ctx(),
+                config.clone(),
+                1,
+                file(&files, "/home/project/mapper.config.json").to_string(),
+                lsproto::LanguageKind::JSON,
+            );
+        }
+        let mut language_service = session.get_language_service(&ctx(), &main).unwrap();
+        let opens = lifecycle.opens.load(Ordering::SeqCst);
+        let closes = lifecycle.closes.load(Ordering::SeqCst);
+        assert!(opens > 0, "{name}");
+
+        if !test.open_after_watch {
+            session.did_change_file(&ctx(), config.clone(), 2, whole(SAVED_CONTENT));
+            // Flush the edit before saving; the mapper cannot observe unsaved overlay content.
+            language_service = session.get_language_service(&ctx(), &main).unwrap();
+        }
+        assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens, "{name}");
+        assert_eq!(lifecycle.closes.load(Ordering::SeqCst), closes, "{name}");
+        let program = language_service.get_program();
+
+        utils.fs().write_file(&config.file_name(), SAVED_CONTENT).unwrap();
+        if test.save {
+            session.did_save_file(&ctx(), config.clone());
+        }
+        if test.watch {
+            session
+                .did_change_watched_files(&ctx(), &[changed("/home/project/mapper.config.json")]);
+        }
+        if test.edit_after_save {
+            session.did_change_file(&ctx(), config.clone(), 3, whole(r#"{ "version": 3 }"#));
+        }
+        if test.open_after_watch {
+            session.did_open_file(
+                &ctx(),
+                config.clone(),
+                1,
+                SAVED_CONTENT.to_string(),
+                lsproto::LanguageKind::JSON,
+            );
+        }
+        if test.close_after_save {
+            session.did_close_file(&ctx(), config);
+        }
+        session.wait_for_background_tasks();
+        let language_service = session.get_language_service(&ctx(), &main).unwrap();
+        assert_eq!(lifecycle.closes.load(Ordering::SeqCst), closes + 1, "{name}");
+        assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens + 1, "{name}");
+        assert!(!std::ptr::eq(language_service.get_program(), program), "{name}");
+
+        session.did_save_file(&ctx(), main.clone());
+        session.did_change_watched_files(&ctx(), &[changed("/home/project/main.ts")]);
+        session.wait_for_background_tasks();
+        session.get_language_service(&ctx(), &main).unwrap();
+        assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens + 1, "{name}");
+        session.close();
+    }
+}
+
+// contentmapper_test.go:1011
+#[test]
+fn dynamic_content_mapper_refreshes_for_watched_overlay_alias() {
+    const PROJECT_DIRECTORY: &str = "/home/project/node_modules/pkg";
+    const CONFIG_CONTENT: &str = r#"{ "version": 1 }"#;
+    const MAIN_CONTENT: &str = r#"import { value } from "./app.box"; value;"#;
+    let manifest = contentmappertest::package_json(contentmappertest::DYNAMIC_VERBATIM_MAPPER);
+    let files = [
+        (PROJECT_DIRECTORY, "symlink:/packages/pkg"),
+        ("/home/project/node_modules/mapper/package.json", manifest.as_str()),
+        (
+            "/packages/pkg/tsconfig.json",
+            r#"{ "compilerOptions": { "resolveJsonModule": true }, "files": ["main.ts", "mapper.config.json"], "contentMappers": [{ "package": "mapper", "extensions": [".box"] }] }"#,
+        ),
+        ("/packages/pkg/mapper.config.json", CONFIG_CONTENT),
+        ("/packages/pkg/app.box", "export const value = 1;\n"),
+        ("/packages/pkg/main.ts", MAIN_CONTENT),
+    ];
+    let lifecycle = Arc::new(contentmappertest::ProjectLifecycle::default());
+    let (session, utils) = new_mapper_session(
+        &files,
+        SessionOptions {
+            current_directory: PROJECT_DIRECTORY.to_string(),
+            default_library_path: bundled::lib_path(),
+            position_encoding: lsproto::PositionEncodingKind::UTF8,
+            run_external_code: true,
+            ..Default::default()
+        },
+        contentmappertest::new_spawner_with_project_lifecycle(Arc::clone(&lifecycle)),
+    );
+
+    let main = uri(&format!("file://{PROJECT_DIRECTORY}/main.ts"));
+    let config = uri(&format!("file://{PROJECT_DIRECTORY}/mapper.config.json"));
+    session.did_open_file(
+        &ctx(),
+        main.clone(),
+        1,
+        MAIN_CONTENT.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.get_language_service(&ctx(), &main).unwrap();
+    session.did_open_file(
+        &ctx(),
+        config.clone(),
+        1,
+        CONFIG_CONTENT.to_string(),
+        lsproto::LanguageKind::JSON,
+    );
+    session.get_language_service(&ctx(), &main).unwrap();
+    let opens = lifecycle.opens.load(Ordering::SeqCst);
+    let closes = lifecycle.closes.load(Ordering::SeqCst);
+    assert!(opens > 0);
+
+    session.did_change_file(&ctx(), config.clone(), 2, whole(r#"{ "version": 3 }"#));
+    session.get_language_service(&ctx(), &main).unwrap();
+    assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens);
+    assert_eq!(lifecycle.closes.load(Ordering::SeqCst), closes);
+
+    utils.fs().write_file("/packages/pkg/mapper.config.json", r#"{ "version": 2 }"#).unwrap();
+    session.did_change_watched_files(&ctx(), &[changed("/packages/pkg/mapper.config.json")]);
+    session.wait_for_background_tasks();
+    session.get_language_service(&ctx(), &main).unwrap();
+    assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens + 1);
+    assert_eq!(lifecycle.closes.load(Ordering::SeqCst), closes + 1);
+    let content = session.snapshot().read_file(&config.file_name());
+    assert_eq!(content.as_deref(), Some(r#"{ "version": 3 }"#));
+    session.close();
+}
+
 // contentmapper_test.go:575
 #[test]
 fn dynamic_content_mapper_refreshes_for_mixed_watch_batches() {

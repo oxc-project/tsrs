@@ -28,7 +28,7 @@ use crate::configfileregistrybuilder::{
 };
 use crate::dirty::{self, Shared, SyncMapEntry, Value};
 use crate::extendedconfigcache::ExtendedConfigCache;
-use crate::filechange::FileChangeSummary;
+use crate::filechange::{EXCESSIVE_CHANGE_THRESHOLD, FileChangeSummary};
 use crate::logging::LogTree;
 use crate::overlayfs::{OverlayMap, ToPath};
 use crate::parsecache::{ContentMappedParseCache, ParseCache, ParseCacheJournal};
@@ -618,16 +618,27 @@ impl ProjectCollectionBuilder {
         let deleted_files = to_paths(&summary.deleted);
         let created_files = to_paths(&summary.created);
         if self.content_mapper_host.is_some() {
-            let mut all_watch_changes =
-                Vec::with_capacity(changed_files.len() + deleted_files.len() + created_files.len());
-            all_watch_changes.extend(changed_files.iter().cloned());
+            // Mapper processes read from disk, so overlay-only changes cannot affect their configuration.
+            let mut all_watch_changes = to_paths(&summary.disk_changed);
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "the refresh only tests membership of each path; Go ranges the set too"
+            )]
+            for uri in summary.changed.keys() {
+                let path = (self.to_path)(&uri.file_name());
+                if !self.overlays.contains_key(&path) && !summary.disk_changed.has(uri) {
+                    all_watch_changes.push(path);
+                }
+            }
             all_watch_changes.extend(deleted_files.iter().cloned());
+            let refresh_all =
+                summary.invalidate_all || all_watch_changes.len() > EXCESSIVE_CHANGE_THRESHOLD;
             all_watch_changes.extend(created_files.iter().cloned());
             self.for_each_project(|entry| {
                 self.refresh_content_mapper_project_for_changes(
                     entry,
                     &all_watch_changes,
-                    summary.has_excessive_non_create_watch_events(),
+                    refresh_all,
                     logger,
                 );
                 true

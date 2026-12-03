@@ -12,6 +12,7 @@ mod projecttestutil;
 mod refcountcache_test;
 mod session_test;
 mod snapshot_test;
+mod snapshotfs_test;
 mod watch_test;
 
 mod snapshot_perf_tests;

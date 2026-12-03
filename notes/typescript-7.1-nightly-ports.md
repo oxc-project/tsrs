@@ -4052,3 +4052,47 @@ fixtures give 10 passes and one skip. The
 `tsrs_ls` and `tsrs_checker` integration tests, warnings-denied Clippy on both crates, rustfmt and the source lint
 pass. The gate should show no pass-list change in either history or the scenario replay, and with `--fourslash` gain
 the two new tests and lose nothing. Gate: `g121-1b54f2745`; results in the batch 4 gate table at the end of this file.
+
+### 122. `330fad80c1` — Refresh content mapper configuration when open watched files are saved
+
+Upstream `330fad80c186cf2b8326c2cc3642fdef71553d53` (#65446) makes a dynamic content mapper restart when a file it
+reads its configuration from is saved while open in the editor, and stops unsaved edits to such a file from restarting
+it (the mapper reads from disk). The file change summary gains `DiskChanged`, which `processChanges`
+(`overlayfs.go`) fills with every file whose disk content may have changed: a save, a watch change, or any watch event
+on a file that is or becomes open. `DidChangeFiles` (`projectcollectionbuilder.go`) now builds the mapper refresh list
+from `DiskChanged` plus the changed files that have no overlay, then deleted and created files, and refreshes every
+mapper project when that list without the created files passes the excessive-change threshold. `IsEmpty`, `Clone`,
+`mergeFileChangeSummary`, the realpath alias expansion (`snapshotfs.go`) and the API request file system's
+`ExpandFileChanges` cover the new set, and an open file's disk-match check also runs when a save is followed by an
+edit, close or reopen in the same batch.
+
+tsrs follows in `FileChangeSummary::disk_changed`, `is_empty` and `merge_file_change_summary` (`filechange.rs`; Rust's
+`clone` already copies every set, and `EXCESSIVE_CHANGE_THRESHOLD` becomes `pub(crate)` for the builder),
+`process_changes` with its new `save_observed` event (`overlayfs.rs`), `did_change_files`
+(`projectcollectionbuilder.rs`), `expand_realpath_aliases` (`snapshotfs.rs`) and `RequestFileSystem`'s
+`expand_file_changes` (`crates/tsrs_api/src/requestfs.rs`). No deviation from Go. Ported tests: in
+`crates/tsrs_project/tests/integration/overlayfs_test.rs` the three updated `TestProcessChanges` subtests (with their new
+`DiskChanged` assertions), "save followed by edit records disk change" and the three-case "watch then open / save then
+reopen / save then close" table as one test; in `contentmapper_test.rs` `TestDynamicContentMapperRefreshesForSavedOverlay`
+(its six cases run in sequence in one test) and `TestDynamicContentMapperRefreshesForWatchedOverlayAlias`; and
+`TestRequestFileSystemExpandDiskChangedAliases` in `crates/tsrs_api/tests/integration/requestfs_rebase_test.rs`, beside
+the other ported `requestfilesystem` tests. With the four behavior files reverted, all eight new or updated tests fail.
+A review found that tsrs's realpath alias sets kept only each symlink's case-folded lookup key and expanded a realpath
+event to that key, so on a case-insensitive host a file read as `node_modules/MyLib/…` came back as an extra lower-case
+URI that Go never adds, which this commit's disk-change count would carry toward the refresh-every-mapper threshold;
+`RealpathAliasSet` now maps each key to the file name it was read through and `expand_realpath_aliases` expands to
+that name, as Go's `aliasPaths` does (`snapshotfs.go`). Go's `TestRealpathAliasLifecycle` subtest "expandRealpathAliases
+expands change events" (the one this commit extends) is ported in a new `snapshotfs_test.rs`, the first of that Go
+file's tests tsrs ports, by making the snapshot file-system builder's constructor, `finalize` and
+`expand_realpath_aliases` public; a tsrs-only mixed-case case beside it checks that a realpath event and the
+`MyLib` spelling expand to exactly those two URIs, which a scratch Go test at this commit also gives, and it fails
+with the expansion reading the lookup keys again. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_project` integration tests (171, four new), the
+`tsrs_api` integration tests (153, one new), the `tsrs_lsp` integration tests and the CLI's API content mapper test
+pass, as do warnings-denied Clippy on `tsrs_project` and `tsrs_api`, rustfmt and the source lint. Through
+`tools/go-fourslash/run.mjs` (Go tests extracted at this commit) the 58 `TestContentMapper*` groups pass, and the 37
+file-rename groups (which send watch events) pass 36 and skip 1. Nothing in the checker or compiler changes, so the
+gate should show no pass-list change in either history or the scenario replay, five more workspace tests, and with
+`--fourslash` and `--node-api` the same pass lists as the previous gate. Gate: `g122-330fad80c`; results in the batch 4
+gate table at the end of this file.

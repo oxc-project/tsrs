@@ -1,10 +1,10 @@
 // Ports of the rebase tests in tsc/internal/api/requestfilesystem: filechanges_test.go (the change summary of
-// `Rebase`) and rebase_test.go.
+// `Rebase`) and rebase_test.go, and requestfilesystem_test.go's test of `ExpandFileChanges` (filechanges.go).
 
 use std::sync::Arc;
 
 use tsrs_api::requestfs::{RequestFileSystem, RequestParams, new_for_update, rebase};
-use tsrs_project::FileChangeSummary;
+use tsrs_project::{FileChangeExpander, FileChangeSummary};
 use tsrs_vfs::FS;
 use tsrs_vfs::vfstest::{self, MapFile};
 
@@ -40,6 +40,25 @@ fn summary(changes: &FileChangeSummary) -> (Vec<String>, Vec<String>, Vec<String
         changes.includes_watch_change_outside_node_modules,
         changes.invalidate_all,
     )
+}
+
+// requestfilesystem_test.go TestRequestFileSystemExpandDiskChangedAliases
+#[test]
+fn request_file_system_expand_disk_changed_aliases() {
+    let file_system = request_file_system(
+        r#"{"kind":"full","files":{"/packages/pkg/package.json":"{\"name\":\"pkg\"}"},
+            "symlinks":{"/project/node_modules/pkg":{"target":"../../../packages/pkg"}}}"#,
+        &host(&[], true),
+        "/",
+    );
+
+    let uri = |s: &str| tsrs_lsproto::DocumentUri(s.to_string());
+    let mut change = FileChangeSummary::default();
+    change.disk_changed.add(uri("file:///packages/pkg/package.json"));
+    let expanded = file_system.expand_file_changes(change);
+
+    assert!(expanded.disk_changed.has(&uri("file:///packages/pkg/package.json")));
+    assert!(expanded.disk_changed.has(&uri("file:///project/node_modules/pkg/package.json")));
 }
 
 // filechanges_test.go TestRebaseFileChangesMatchLayerUpdate

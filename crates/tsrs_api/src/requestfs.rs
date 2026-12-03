@@ -1403,6 +1403,7 @@ impl FileChangeExpander for RequestFileSystem {
         expand(&mut summary.changed);
         expand(&mut summary.created);
         expand(&mut summary.deleted);
+        expand(&mut summary.disk_changed);
         summary
     }
 }

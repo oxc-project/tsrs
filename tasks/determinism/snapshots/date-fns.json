@@ -1,12 +1,12 @@
 {
   "format_version": 1,
-  "typescript_commit": "a59fafb8e7b5b2efef0568149fea03caad02356a",
+  "typescript_commit": "056d69edb807d4cd4351059f084a7f191c6aea0f",
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261106.1",
+    "version": "7.1.0-dev.20261113.1",
     "native_package": "@typescript/typescript-linux-arm64",
-    "native_version": "7.1.0-dev.20261106.1",
-    "binary_sha256": "1ebd107678e2badac268386bafa00b719219507c6cbfed7e9d10d54fecc51e2a"
+    "native_version": "7.1.0-dev.20261113.1",
+    "binary_sha256": "a40e79b9e2d67b3a0888d266547d6b6694a32cdb72283dc57eab452d103c6205"
   },
   "input": {
     "overlay": "e2cf3e6c2f4c32bb",

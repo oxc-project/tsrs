@@ -6,6 +6,6 @@
     "devDependencies": {
         "@types/node": "24.19.2",
         "tinybench": "6.2.2",
-        "typescript": "7.1.0-dev.20261106.1"
+        "typescript": "7.1.0-dev.20261113.1"
     }
 }

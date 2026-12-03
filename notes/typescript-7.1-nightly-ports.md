@@ -3585,3 +3585,23 @@ task that does not run). The touched crates' integration tests (tsrs_api 155, ts
 Validation: on the dev box the `tsrs_contentmapper` (35) and `tsrs_ipc` (33) integration tests pass, and Clippy with
 warnings denied is clean on both crates. No compiler behavior changes, so the gate should show no conformance,
 scenario or other pass-list change. Gate: `g100-64aa467e8`; results in the batch 4 gate table at the end of this file.
+
+### 101. `c1181741ae` — Require `declare` before `abstract` in class declarations
+
+Upstream `c1181741ae6ecbfe0f7588aa2e4f013dc23ccaaa` (#65360) reports TS1029 ("'declare' modifier must precede 'abstract'
+modifier.") on the `declare` of `abstract declare class B {}`, in `.ts` and `.d.ts` files and after `export` (#65356:
+modifier-order validation accepted both orders); `declare abstract class` stays valid. `checkGrammarModifiers`'s
+`declare` case gains the check right after "already seen", skipped for reparsed (JSDoc-derived) modifiers like the other
+ordering checks. It adds the compiler fixture `declareAbstractModifierOrder.ts` with its error, `.types` and `.symbols`
+baselines; no other baseline and no `packages/typescript/` file changes.
+
+tsrs adds the same branch in the same place in `check_grammar_modifiers` (`grammarchecks.rs`), using the function's
+existing `modifier_not_reparsed`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes every baseline it has in the Go history
+and in fast mode with canonical history (its error baseline fails without the change), and the 213 fixtures matching
+`abstract`, `modifier` or `declare` (case-insensitive) have no failure in either history. The `tsrs_checker`
+integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should show
+`compiler/declareAbstractModifierOrder` as a gained pass in both histories (suite, `.types` and `.symbols` lists, and
+`.js`, which it does not emit) and no losses. Gate: `g101-c1181741a`; results in the batch 4 gate table at the end of
+this file.

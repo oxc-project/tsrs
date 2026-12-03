@@ -3065,3 +3065,21 @@ two importer unit tests and the 7 `tsrs_diagnostics` integration tests pass. Ups
 fixture or baseline, so the gate should show identical pass lists in both histories, the same tsc/tsbuild/watch
 scenario passes and a clean generated-code stage.
 Gate: `g89-7d0980895`; results in the batch 3 gate table at the end of this file.
+
+### 90. `8d35aa9d60` — Preserve the launcher's environment when using `process.execve`
+
+Upstream `8d35aa9d60e1d8d533acffe0e055f0613731f970` (#65336) passes `process.env` explicitly as the third argument of
+`process.execve` in the npm package's `lib/tsc.js` launcher, working around nodejs/node#60029 (on affected Node
+versions, `execve` without an environment argument hands the binary the environment the process started with, so
+changes a wrapper script made to `process.env` before loading the launcher were lost). No Go source, fixture or
+baseline changes.
+
+`lib/tsc.js` is not part of the SDK copy; tsrs's own launcher, `npm/tsrs/lib/tsrs.js`, mirrors it, so it gets the same
+one-line change with upstream's comment. The SDK copy is otherwise unchanged; `sync-upstream.mjs` records this commit in
+`npm/tsrs/UPSTREAM.json`, as for the other commits in this catch-up that touch `packages/typescript/`. No Rust code
+changes; no deviation from upstream. The published pin is unchanged.
+
+Locally `sync-upstream.mjs --check --source-commit` matches all 205 files, `node --check` and the source lint and script
+checks pass, and the launcher, run with `TSRS_BINARY=/usr/bin/env` from a wrapper that sets a variable on
+`process.env` before importing it, hands that variable to the binary. The gate should show identical pass lists in both
+histories. Gate: `g90-8d35aa9d6`; results in the batch 3 gate table at the end of this file.

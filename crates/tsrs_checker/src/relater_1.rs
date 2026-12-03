@@ -2139,6 +2139,15 @@ impl Checker {
         )
     }
 
+    /// Whether `get_layout_properties_of_type(t)` are the properties of the union or intersection `t` reduces to, so
+    /// that `get_property_of_type(t, p.name())` is `p` for each of them: that union's or intersection's cached lookup
+    /// of the name, which listing its properties made. Asks only what listing them computed.
+    fn layout_properties_are_union_properties(&mut self, t: P<Type>) -> bool {
+        let reduced = self.get_reduced_apparent_type(t);
+        reduced.flags().intersects(TypeFlags::UnionOrIntersection)
+            && self.get_reduced_apparent_type(reduced) == reduced
+    }
+
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -2156,6 +2165,9 @@ impl Checker {
         let properties = self.get_layout_properties_of_type(target);
         let mut found = found;
         let resolved_source = self.resolved_property_source(source);
+        // Whether looking each target property up in the target again gives it back.
+        let own_properties = target.flags() != TypeFlags::Object
+            && self.layout_properties_are_union_properties(target);
         for (i, &target_prop) in properties.iter().enumerate() {
             // tsrs: the flag test first, the declaration-reading test only for a property that is looked up (both
             // only skip it).
@@ -2177,7 +2189,7 @@ impl Checker {
                     found.push(Some(source_prop));
                 }
                 let mut target_prop = Some(target_prop);
-                if source_prop.is_none() || match_discriminant_properties {
+                if (source_prop.is_none() || match_discriminant_properties) && !own_properties {
                     target_prop = self.get_property_of_type(target, target_prop.unwrap().name());
                 }
                 match source_prop {

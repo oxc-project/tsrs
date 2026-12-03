@@ -1564,13 +1564,14 @@ pub struct Checker {
     pub(crate) skip_direct_inference_nodes: Set<P<Node>>,
     pub(crate) ctx: Option<Context>, // Go nil until checkSourceFile
     pub(crate) active_mappers: Vec<P<TypeMapper>>,
+    /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
+    /// keeps them in the slice capacity).
     pub(crate) active_type_mappers_caches: Vec<PackedMap<CacheHashKey, P<Type>>>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
     pub(crate) scratch_mappers: Vec<P<TypeMapper>>,
     pub(crate) scratch_contexts: Vec<P<InferenceContext>>,
     /// `getTailRecursionRoot` mappers with the type-argument lists made for them, recycled with `scratch_mappers`.
     pub(crate) scratch_mapper_lists: Vec<(P<TypeMapper>, &'static [P<Type>])>,
-    pub(crate) free_type_mapper_caches: Vec<PackedMap<CacheHashKey, P<Type>>>, // Rust-only: cleared maps for reuse (Go keeps them in the slice capacity)
     pub(crate) free_type_lists: Vec<Vec<P<Type>>>, // Rust-only: empty buffers for `instantiate_types_changed`
     pub(crate) free_strings: Vec<String>, // Rust-only: empty buffers for text built and dropped in one call
     pub(crate) ambient_modules_once: bool, // Go sync.Once: true once ambient_modules has been computed
@@ -1996,7 +1997,6 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         scratch_mappers: Vec::new(),
         scratch_contexts: Vec::new(),
         scratch_mapper_lists: Vec::new(),
-        free_type_mapper_caches: Vec::new(),
         free_type_lists: Vec::new(),
         free_strings: Vec::new(),
         ambient_modules_once: false,
@@ -2571,7 +2571,6 @@ impl Checker {
             scratch_mappers: Vec::new(),
             scratch_contexts: Vec::new(),
             scratch_mapper_lists: Vec::new(),
-            free_type_mapper_caches: Vec::new(),
             free_type_lists: Vec::new(),
             free_strings: Vec::new(),
             ambient_modules_once: base.ambient_modules_once,

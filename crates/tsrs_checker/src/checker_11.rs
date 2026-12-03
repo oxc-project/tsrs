@@ -1306,9 +1306,7 @@ impl Checker {
                 // A newly pushed mapper has an empty cache, and the result is not cached below.
                 self.push_active_mapper(m);
                 debug_assert!(
-                    self.active_type_mappers_caches
-                        .last()
-                        .is_some_and(super::packedmap::PackedMap::is_empty)
+                    self.active_type_mappers_caches[self.active_mappers.len() - 1].is_empty()
                 );
             }
             Some(index) => {
@@ -1429,26 +1427,26 @@ impl Checker {
 
     // checker.go:22571
     fn push_active_mapper(&mut self, mapper: P<TypeMapper>) {
+        // The cap may contain an empty cache from popActiveMapper; reuse it (here: the caches past `active_mappers`).
+        if self.active_mappers.len() == self.active_type_mappers_caches.len() {
+            self.active_type_mappers_caches.push(PackedMap::default());
+        }
         self.active_mappers.push(mapper);
-        // The cap may contain an empty cache from popActiveMapper; reuse it (here: a pool of cleared caches).
-        let cache = self.free_type_mapper_caches.pop().unwrap_or_default();
-        self.active_type_mappers_caches.push(cache);
     }
 
     // checker.go:22586
     fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
-        // Clear the cache, but leave it in the list for later reuse (here: the pool).
-        let mut cache = self.active_type_mappers_caches.pop().unwrap();
+        // Clear the cache, but leave it in the list for later reuse.
+        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
         // Go's caches are `clearableMap`s, which clear in constant time by starting a new generation. A `PackedMap`
         // clears an empty table in constant time and otherwise rewrites a control byte per bucket, so a table one large
         // instantiation grew is dropped instead of cleared (notes/cpu-checker.md).
         if cache.capacity() > 64 && cache.capacity() > 4 * cache.len() {
-            cache = PackedMap::default();
+            *cache = PackedMap::default();
         } else {
             cache.clear();
         }
-        self.free_type_mapper_caches.push(cache);
     }
 
     // checker.go:22596
@@ -1458,7 +1456,7 @@ impl Checker {
 
     // checker.go:22600
     pub(crate) fn clear_active_mapper_caches(&mut self) {
-        for cache in &mut self.active_type_mappers_caches {
+        for cache in &mut self.active_type_mappers_caches[..self.active_mappers.len()] {
             cache.clear();
         }
     }

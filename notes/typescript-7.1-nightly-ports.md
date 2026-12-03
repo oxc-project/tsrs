@@ -3883,3 +3883,30 @@ field npm's provenance check requires. tsrs has neither the workflow nor that pa
 (`a6dfd1585ed9`) are identical before and after the commit, so no compiler, SDK, fixture or generated input changes:
 this is an evidence-only entry, the result of the gate on entry 111 applies unchanged, and the commit gets no gate of
 its own. The published pin is unchanged.
+
+### 116. `b7917e5e4c` — Adjust a folding range's end line only when its closing bracket is followed by code
+
+Upstream `b7917e5e4c278f132ed19f777d968b6b1180fc24` (#65319) changes folding for clients that fold whole lines only
+(`lineFoldingOnly`, as VS Code does): a range ending in a closing bracket now keeps its closing line inside the fold
+unless something other than whitespace follows the bracket on that line (an `else`, a statement, a comment, or JSX
+text), so a closed `if` block or function hides its `}` line instead of leaving it visible. `adjustFoldingEnd`
+(`ls/folding.go`) decides this from the original text of a content-mapped file (mapping the range end back with
+`FromLSPRangeToOriginal`, so host markup after a mapped `}` keeps the line visible), and otherwise from the TypeScript
+text, treating JSX text starting on the same line as code. Upstream updates the expectations of the two existing
+`foldingRangeLineFoldingOnly_test.go` tests and adds `TestFoldingRangeTerminatingLine`,
+`TestFoldingRangeLineFoldingOnlyWithTrailingJSXText` and `TestFoldingRangeLineFoldingOnlyWithUnmappedTrailingMarkup`.
+
+tsrs follows in `adjust_folding_end` (`crates/tsrs_ls/src/folding.rs`) with the same two branches, using
+`is_content_mapped`, `original_text` and `Converters::from_lsp_range_to_original` for the content-mapped case and
+`astnav::get_token_at_position`, `ast::is_jsx_text` and `astnav::get_start_of_node` for the TypeScript case, and
+`stringutil::decode_rune` with `is_white_space_like` for Go's `utf8.DecodeRuneInString` scan. No deviation from Go. The
+Go fourslash tests run from `ts-ref` against tsrs's Rust port of the test mappers, so nothing is copied. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: through `tools/go-fourslash/run.mjs` (Go tests extracted at
+this commit), the 52 groups in the test files that verify folding or outlining ranges (including the 14 content-mapper
+groups among them and the three new tests) give 51 passed, none failed and one skipped (upstream's own skip in
+`getJSXOutliningSpans_test.go`). Warnings-denied Clippy on `tsrs_ls`, rustfmt and the source lint pass. No compiler
+fixture changes upstream, so the gate should show no pass-list change in either history or the scenario replay, and
+with `--fourslash` gain the three new folding tests and lose nothing (the two existing tests keep passing under their
+new expectations). Gate: `g116-b7917e5e4`; results in the batch 4 gate table at the end of this file.

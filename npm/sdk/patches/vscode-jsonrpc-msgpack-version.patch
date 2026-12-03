@@ -3,6 +3,6 @@ version already used by tsrs tooling while syncing the SDK sources from TypeScri
 
 --- a/vendor/vscode-jsonrpc/package.json
 +++ b/vendor/vscode-jsonrpc/package.json
-@@ -34 +34 @@
+@@ -36 +36 @@
 -		"msgpack-lite": "^0.1.26"
 +		"msgpack-lite": "^0.2.0"

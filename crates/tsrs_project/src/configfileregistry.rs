@@ -3,8 +3,11 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::P;
 use tsrs_core::collections::Set;
-use tsrs_core::tspath::Path;
+use tsrs_core::tspath::{self, Path};
 use tsrs_tsoptions::ParsedCommandLine;
+use tsrs_vfs::vfsmatch;
+
+use crate::client::{ContentMapperSelector, content_mapper_extension_pattern};
 
 use crate::dirty::{Cloneable, SharedMap};
 use crate::project::{ID, PendingReload};
@@ -27,24 +30,95 @@ pub struct ConfigFileRegistry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfiguredContentMappers {
     pub(crate) extensions: Vec<String>,
+    pub selectors: Vec<ContentMapperSelector>,
 }
 
-// configfileregistry.go:32
-pub(crate) fn collect_configured_content_mappers(
+// configfileregistry.go:35
+pub fn content_mapper_selector_pattern(include: &str, extension: &str) -> Option<String> {
+    let mut pattern = tspath::normalize_slashes(include);
+    if vfsmatch::is_implicit_glob(&tspath::get_base_file_name(&pattern)) {
+        pattern = tspath::combine_paths(&pattern, &["**/*"]);
+    }
+    pattern = pattern.replace(['[', ']', '{', '}'], "?");
+    let lower_pattern = tsrs_core::stringutil::go_strings_to_lower(&pattern);
+    let lower_extension = tsrs_core::stringutil::go_strings_to_lower(extension);
+    if lower_pattern.ends_with(&lower_extension) {
+        return Some(pattern);
+    }
+    if !pattern.contains(['*', '?']) {
+        return None;
+    }
+    if pattern.ends_with('*') {
+        // Append only after a literal prefix and one terminal wildcard.
+        // Broader selectors are safe because the server rechecks claims.
+        let last = tspath::get_base_file_name(&pattern);
+        if !last[..last.len() - 1].contains(['.', '*', '?']) {
+            return Some(pattern + extension);
+        }
+    }
+    Some(pattern)
+}
+
+// configfileregistry.go:60
+fn content_mapper_selector(base: &str, pattern: &str, extension: &str) -> ContentMapperSelector {
+    let mut base = base.to_string();
+    let mut pattern = pattern;
+    let prefix = pattern.find(['*', '?']).map_or(pattern, |wildcard| &pattern[..wildcard]);
+    let base_length = tspath::get_root_length(pattern).max(prefix.rfind('/').unwrap_or(0));
+    if base_length > 0 {
+        base = tspath::get_normalized_absolute_path(&pattern[..base_length], &base);
+        pattern = pattern[base_length..].strip_prefix('/').unwrap_or(&pattern[base_length..]);
+    }
+    ContentMapperSelector { base, pattern: pattern.to_string(), extension: extension.to_string() }
+}
+
+// configfileregistry.go:73
+pub fn collect_configured_content_mappers(
     command_lines: &[P<ParsedCommandLine>],
 ) -> Arc<ConfiguredContentMappers> {
     let mut seen_extensions: Set<String> = Set::default();
     let mut extensions: Vec<String> = Vec::new();
-    extensions.extend(
-        command_lines
-            .iter()
-            .flat_map(|command_line| command_line.content_mappers())
-            .flat_map(|mapper| &mapper.definition.extensions)
-            .filter(|extension| seen_extensions.add_if_absent((*extension).clone()))
-            .cloned(),
-    );
+    let mut selectors: Vec<ContentMapperSelector> = Vec::new();
+    for command_line in command_lines {
+        for mapper in command_line.content_mappers() {
+            extensions.extend(
+                mapper
+                    .definition
+                    .extensions
+                    .iter()
+                    .filter(|extension| seen_extensions.add_if_absent((*extension).clone()))
+                    .cloned(),
+            );
+            for include in mapper.definition.include.iter().flatten() {
+                let include = tspath::get_normalized_absolute_path(
+                    include,
+                    command_line.get_current_directory(),
+                );
+                for extension in &mapper.definition.extensions {
+                    if let Some(pattern) = content_mapper_selector_pattern(&include, extension) {
+                        selectors.push(content_mapper_selector(
+                            command_line.get_current_directory(),
+                            &pattern,
+                            extension,
+                        ));
+                    }
+                }
+            }
+
+            if mapper.definition.include.is_none() {
+                selectors.extend(mapper.definition.extensions.iter().map(|extension| {
+                    ContentMapperSelector {
+                        pattern: content_mapper_extension_pattern(extension),
+                        extension: extension.clone(),
+                        ..Default::default()
+                    }
+                }));
+            }
+        }
+    }
     extensions.sort();
-    Arc::new(ConfiguredContentMappers { extensions })
+    selectors.sort();
+    Arc::new(ConfiguredContentMappers { extensions, selectors })
 }
 
 impl ConfigFileRegistry {

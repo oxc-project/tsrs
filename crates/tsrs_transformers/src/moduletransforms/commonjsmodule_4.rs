@@ -731,6 +731,8 @@ impl CommonJSModuleTransformer {
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
                     self.use_case_sensitive_file_names,
+                    self.current_source_file.get(),
+                    self.content_mapper_extension_for_file_name.as_deref(),
                 )
             } else {
                 Some(f.new_rewrite_relative_import_extensions_helper(
@@ -851,6 +853,8 @@ impl CommonJSModuleTransformer {
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
                     self.use_case_sensitive_file_names,
+                    self.current_source_file.get(),
+                    self.content_mapper_extension_for_file_name.as_deref(),
                 )
                 .unwrap();
                 first_argument_changed = rewritten != first_argument;

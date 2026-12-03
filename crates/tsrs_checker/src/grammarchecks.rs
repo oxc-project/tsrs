@@ -773,6 +773,13 @@ impl Checker {
                                 &diagnostics::X_0_MODIFIER_ALREADY_SEEN,
                                 &[&"declare"],
                             );
+                        } else if flags.intersects(ModifierFlags::Abstract) && modifier_not_reparsed
+                        {
+                            return self.grammar_error_on_node(
+                                modifier,
+                                &diagnostics::X_0_MODIFIER_MUST_PRECEDE_1_MODIFIER,
+                                &[&"declare", &"abstract"],
+                            );
                         } else if flags.intersects(ModifierFlags::Async) {
                             return self.grammar_error_on_node(
                                 modifier,

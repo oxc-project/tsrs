@@ -6,9 +6,16 @@
 // later cycles. `--watch` ignores the events of its own outputs. The signature job, which the harness otherwise skips,
 // spares the first edit of a file the recheck of its importers in both modes.
 
-use rustc_hash::FxHashMap;
+use std::sync::atomic::Ordering;
 
-use super::{LATE_EVENT_WRITE, Scenario, ScenarioEdit, ScenarioFile, ScenarioOp, run_scenario};
+use rustc_hash::FxHashMap;
+use tsrs_contentmappertest::{VERBATIM_MAPPER, package_json};
+
+use super::mockwatch::FileChange;
+use super::{
+    LATE_EVENT_WRITE, Scenario, ScenarioEdit, ScenarioFile, ScenarioOp, apply_ops, execute_command,
+    new_test_sys, run_scenario,
+};
 
 const LIB_FILE: &str = "/home/src/tslibs/TS/Lib/lib.esnext.full.d.ts";
 const LIB: &str = "/// <reference no-default-lib=\"true\"/>\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ninterface Array<T> { length: number; [n: number]: T; }\ninterface ReadonlyArray<T> {}\n";
@@ -70,6 +77,190 @@ fn content_mapper_output_extension_edit_reemits_imports() {
                 "{mode}/{override_extension}: edited output extension is used\n{baseline}"
             );
         }
+    }
+}
+
+// contentmapper_watch_test.go:151. Adding an `include` filter to a mapper with an output extension mapping makes the
+// non-literal import an error and drops the runtime mapping from the rewrite helper; removing it restores both. The
+// harness has only the esnext lib, hence the target.
+#[test]
+fn content_mapper_include_incremental_emit() {
+    const CONFIG: &str = r#"{
+					"compilerOptions": {
+						"composite": true, "module": "preserve", "target": "esnext",
+						"rewriteRelativeImportExtensions": true, "outDir": "dist"
+					},
+					"files": ["main.ts", "globals.d.ts"],
+					"contentMappers": [{
+						"package": "mapper", "extensions": [".vue"],
+						"outputExtensions": {".vue": ".js"}
+					}]
+				}"#;
+    for (mode, args) in [
+        ("incremental", &["-p", "app", "--pretty", "false", "--runExternalCode"][..]),
+        ("build", &["--build", "app", "--pretty", "false", "--runExternalCode"][..]),
+    ] {
+        for include in [r#"["**/*.vue"]"#, "[]"] {
+            let name = format!("{mode}/{include}");
+            let filtered = CONFIG.replacen(
+                r#""extensions":"#,
+                &format!(r#""include": {include}, "extensions":"#),
+                1,
+            );
+            let baseline = run(
+                &format!("content-mapper-include-incremental-emit-{mode}-{}", include.len()),
+                args,
+                &[
+                    ("app/tsconfig.json", CONFIG),
+                    (
+                        "app/main.ts",
+                        "export function dynamic(path: string) { return import(path); }",
+                    ),
+                    ("app/globals.d.ts", "interface Promise<T> {} declare const Promise: any;"),
+                    (
+                        "app/node_modules/mapper/package.json",
+                        r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["verbatim-mapper"] } } }"#,
+                    ),
+                ],
+                vec![
+                    ("mapper include added", vec![write("app/tsconfig.json", &filtered)]),
+                    ("mapper include removed", vec![write("app/tsconfig.json", CONFIG)]),
+                ],
+            );
+            let runs: Vec<&str> = baseline
+                .split(
+                    "
+Edit [",
+                )
+                .collect();
+            assert_eq!(
+                runs.len(),
+                3,
+                "{name}
+{baseline}"
+            );
+            for (index, run, runtime_mapping) in
+                [(0, runs[0], true), (1, runs[1], false), (2, runs[2], true)]
+            {
+                let main_js = format!("//// [{ROOT}/app/dist/main.js]");
+                let text = run.split(&main_js).nth(1).map_or("", |rest| {
+                    rest.split(
+                        "
+//// [",
+                    )
+                    .next()
+                    .unwrap_or_default()
+                });
+                assert_eq!(
+                    text.contains(r#"".vue": ".js""#),
+                    runtime_mapping,
+                    "{name} run {index}
+{run}"
+                );
+                if runtime_mapping {
+                    assert!(
+                        run.contains("ExitStatus:: Success"),
+                        "{name} run {index}
+{run}"
+                    );
+                } else {
+                    assert!(
+                        run.contains("TS18133"),
+                        "{name} run {index}
+{run}"
+                    );
+                    assert!(
+                        run.contains("ExitStatus:: DiagnosticsPresent_OutputsGenerated"),
+                        "{name} run {index}
+{run}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// contentmapper_watch_test.go:295. Replacing the mapper package in the configuration closes its process and spawns the
+// new one; removing the mapper closes that one; adding it back spawns another. Go then cancels the command and sees the
+// last process close; the tsrs watch takes no context to cancel.
+#[test]
+fn content_mapper_watch_lifecycle() {
+    const PROJECT: &str = "/home/src/workspaces/project";
+    let config_file_name = format!("{PROJECT}/tsconfig.json");
+    let config = |mapper: Option<&str>| match mapper {
+        Some(mapper) => format!(
+            r#"{{
+                "compilerOptions": {{ "composite": true }},
+                "contentMappers": [{{ "package": "{mapper}", "extensions": [".vue"] }}]
+            }}"#
+        ),
+        None => r#"{ "compilerOptions": { "composite": true } }"#.to_string(),
+    };
+    for args in
+        [&["--watch", "--runExternalCode"][..], &["--build", "--watch", "--runExternalCode"][..]]
+    {
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.iter().map(std::string::ToString::to_string).collect(),
+            cwd: PROJECT.to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case: false,
+            windows_style_root: String::new(),
+            files: vec![
+                file(&config_file_name, &config(Some("mapper-a"))),
+                file(&format!("{PROJECT}/app.vue"), "export const app = 1;"),
+                file(
+                    &format!("{PROJECT}/node_modules/mapper-a/package.json"),
+                    &package_json(VERBATIM_MAPPER),
+                ),
+                file(
+                    &format!("{PROJECT}/node_modules/mapper-b/package.json"),
+                    &package_json(VERBATIM_MAPPER).replacen(
+                        r#""version": "1.0.0""#,
+                        r#""version": "2.0.0""#,
+                        1,
+                    ),
+                ),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let mut watcher = execute_command(sys, &mut baseline, &test.args).expect("a watcher");
+        let counts = || {
+            (
+                sys.content_mapper_spawns.load(Ordering::SeqCst),
+                sys.content_mapper_closes.load(Ordering::SeqCst),
+            )
+        };
+        assert_eq!(counts(), (1, 0), "{args:?}\n{baseline}");
+        let mut edit_config = |content: &str| {
+            let op = ScenarioOp {
+                op: "write".to_string(),
+                path: config_file_name.clone(),
+                content: content.to_string(),
+                target: String::new(),
+            };
+            apply_ops(sys, &[op]);
+            sys.mock_watch_backend.get().unwrap().send_changed_paths(&[FileChange {
+                path: config_file_name.clone(),
+                deleted: false,
+            }]);
+            watcher.do_cycle();
+        };
+
+        edit_config(&config(Some("mapper-b")));
+        assert_eq!(counts(), (2, 1), "{args:?}: mapper-b replaces mapper-a");
+
+        edit_config(&config(None));
+        assert_eq!(counts(), (2, 2), "{args:?}: the mapper is removed");
+
+        edit_config(&config(Some("mapper-a")));
+        assert_eq!(counts(), (3, 2), "{args:?}: mapper-a is added back");
     }
 }
 
@@ -455,7 +646,7 @@ fn a_first_edit_after_the_signature_job_rechecks_only_the_edited_file() {
     }
 }
 
-// Runs `tsgo <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
+// Runs `tsc <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
 // baseline. An edit that only touches files starts no cycle: its output is empty, unlike a fresh build's.
 fn run(
     name: &str,

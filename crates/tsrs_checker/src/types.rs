@@ -117,6 +117,15 @@ impl<K: Eq + Hash + Clone + 'static, V: Clone + 'static> GoMap<K, V> {
     }
 }
 
+// types.go:17
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct RelationCacheSizes {
+    pub assignable: usize,
+    pub identity: usize,
+    pub subtype: usize,
+    pub strict_subtype: usize,
+}
+
 // ParseFlags
 
 bitflags! {

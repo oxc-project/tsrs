@@ -113,7 +113,7 @@ fn api_session_sees_the_language_servers_open_files() {
     );
     assert!(msg.error.is_none(), "{:?}", msg.error);
     let result = result.unwrap();
-    assert!(result.pipe.contains("tsgo-api-"), "{}", result.pipe);
+    assert!(result.pipe.contains("typescript-api-"), "{}", result.pipe);
     assert!(client.server.api_sessions.lock().unwrap().contains_key(&result.session_id));
 
     let mut api = ApiClient::connect(&result.pipe);

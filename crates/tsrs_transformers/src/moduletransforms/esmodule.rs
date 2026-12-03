@@ -7,6 +7,7 @@ struct ESModuleTransformer {
     current_source_file: Cell<Option<P<SourceFile>>>,
     import_require_statements: RefCell<Option<ImportRequireStatements>>,
     content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
+    content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String>>,
     use_case_sensitive_file_names: bool,
 }
 
@@ -30,6 +31,7 @@ pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<P<Transforme
         current_source_file: Cell::new(None),
         import_require_statements: RefCell::new(None),
         content_mapper_extension_rewrites: opts.content_mapper_extension_rewrites.clone(),
+        content_mapper_extension_for_file_name: opts.content_mapper_extension_for_file_name.clone(),
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
     });
     Some(tx.get().base.new_transformer(
@@ -148,6 +150,8 @@ impl ESModuleTransformer {
             &self.compiler_options,
             &self.content_mapper_extension_rewrites,
             self.use_case_sensitive_file_names,
+            self.current_source_file.get(),
+            self.content_mapper_extension_for_file_name.as_deref(),
         );
         let mut v = self.visitor();
         self.factory().update_import_declaration(
@@ -256,6 +260,8 @@ impl ESModuleTransformer {
             &self.compiler_options,
             &self.content_mapper_extension_rewrites,
             self.use_case_sensitive_file_names,
+            self.current_source_file.get(),
+            self.content_mapper_extension_for_file_name.as_deref(),
         );
         if self.compiler_options.module > ModuleKind::ES2015
             || n.export_clause.is_none_or(|c| !ast::is_namespace_export(c))
@@ -343,6 +349,8 @@ impl ESModuleTransformer {
                 &self.compiler_options,
                 &self.content_mapper_extension_rewrites,
                 self.use_case_sensitive_file_names,
+                self.current_source_file.get(),
+                self.content_mapper_extension_for_file_name.as_deref(),
             )
             .unwrap()
         } else {
@@ -397,6 +405,8 @@ impl ESModuleTransformer {
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
                     self.use_case_sensitive_file_names,
+                    self.current_source_file.get(),
+                    self.content_mapper_extension_for_file_name.as_deref(),
                 )
                 .unwrap(),
             );

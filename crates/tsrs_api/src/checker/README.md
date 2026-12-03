@@ -1,7 +1,7 @@
 # Node API checker lane
 
 Port of the checker / symbol / type / signature request handlers of the tsgo API
-(microsoft/TypeScript at the workspace Cargo pin `a59fafb8e7b5b2efef0568149fea03caad02356a`,
+(microsoft/TypeScript at the workspace Cargo pin `056d69edb807d4cd4351059f084a7f191c6aea0f`,
 `tsc/internal/api/session.go` and `proto.go`). Wire shapes,
 id ownership and nullability follow the Go structs and handlers one to one;
 there is no separate "tsrs subset" API.
@@ -59,13 +59,13 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
 ## Coverage
 
 `crates/tsrs_api/tests/integration/checker/coverage_table.rs` has one row per `Method` constant in ported `proto.go`
-(189 at the pin, same order as core's `methods.rs`). 130 are owned by this lane (the 126 checker/symbol/type/signature methods plus the four
+(190 at the pin, same order as core's `methods.rs`). 131 are owned by this lane (the 127 checker/symbol/type/signature methods plus the four
 language-service backed ones: `getCompletionsAtPosition`, `getReferencedSymbolsForNode`,
 `getSignatureUsages`, `getImportAdderEdits`). `crates/tsrs_api/tests/integration/checker_test.rs` checks the table
 against core's inventory and `ts-ref/tsc/internal/api/proto.go` (when checked out) and that every
 `Implemented`/`Tested` row is dispatched.
 
-Status today: all 130 are `Tested` = dispatched and exercised by a real-program Rust test (real
+Status today: all 131 are `Tested` = dispatched and exercised by a real-program Rust test (real
 `tsrs_project` snapshot of a tsconfig project + the program's persistent API checker; fixtures cover
 generics, unions, aliases, overloads, `.d.ts` imports, labeled tuples, mapped / conditional /
 substitution / template-literal types, enums, JSDoc, unicode identifiers and UTF-16 positions after

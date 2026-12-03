@@ -1,5 +1,5 @@
-// buildinfo_contentmapper_test.go (TestStaticContentMapperTransformIdentity is in tsrs_tsoptions'
-// contentmappers_test.rs): content mapper identities in the build info decide whether the old program is reused.
+// buildinfo_contentmapper_test.go (TestStaticContentMapperTransformIdentity and TestContentMapperIncludeAffectsIdentity
+// are in tsrs_tsoptions' contentmappers_test.rs): content mapper identities in the build info decide whether the old program is reused.
 
 use std::sync::Arc;
 

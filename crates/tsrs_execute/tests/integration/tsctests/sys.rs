@@ -2,7 +2,8 @@
 // harnessutil.TracerForBaselining.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -176,6 +177,10 @@ pub struct TestSys {
     pub(crate) clock: Arc<TestClock>,
     pub(crate) mock_watch_backend: std::sync::OnceLock<Arc<super::mockwatch::MockWatchBackend>>,
     pub(crate) signature_job: bool,
+    // contentmapper_watch_test.go recordingContentMapperSpawner, which Go wraps around a TestSys: the content mapper
+    // processes spawned and closed.
+    pub(crate) content_mapper_spawns: AtomicI32,
+    pub(crate) content_mapper_closes: Arc<AtomicI32>,
 }
 
 impl TestSys {
@@ -206,6 +211,8 @@ impl TestSys {
             clock,
             mock_watch_backend: std::sync::OnceLock::new(),
             signature_job: false,
+            content_mapper_spawns: AtomicI32::new(0),
+            content_mapper_closes: Arc::new(AtomicI32::new(0)),
         }
     }
 
@@ -689,7 +696,41 @@ impl System for TestSys {
         dir: &str,
         stderr: Option<Box<dyn std::io::Write + Send>>,
     ) -> Result<tsrs_execute::tsc::ReadWriteCloser, String> {
-        tsrs_contentmappertest::new_spawner().spawn(command, dir, stderr)
+        // contentmapper_watch_test.go:38 recordingContentMapperSpawner.Spawn
+        let process = tsrs_contentmappertest::new_spawner().spawn(command, dir, stderr)?;
+        self.content_mapper_spawns.fetch_add(1, Ordering::SeqCst);
+        Ok(tsrs_execute::tsc::ReadWriteCloser {
+            reader: process.reader,
+            writer: process.writer,
+            closer: Arc::new(RecordingContentMapperProcess {
+                inner: process.closer,
+                closes: Arc::clone(&self.content_mapper_closes),
+                once: Once::new(),
+            }),
+        })
+    }
+}
+
+// contentmapper_watch_test.go:47
+struct RecordingContentMapperProcess {
+    inner: Arc<dyn tsrs_ipc::Closer>,
+    closes: Arc<AtomicI32>,
+    once: Once,
+}
+
+impl tsrs_ipc::Closer for RecordingContentMapperProcess {
+    // contentmapper_watch_test.go:54
+    fn close(&self) -> std::io::Result<()> {
+        let mut result = Ok(());
+        self.once.call_once(|| {
+            self.closes.fetch_add(1, Ordering::SeqCst);
+            result = self.inner.close();
+        });
+        result
+    }
+
+    fn exit_code(&self) -> Option<i32> {
+        self.inner.exit_code()
     }
 }
 

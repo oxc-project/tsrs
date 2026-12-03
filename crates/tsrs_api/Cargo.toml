@@ -40,6 +40,7 @@ tsrs_api_transport.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tsrs_contentmappertest.workspace = true
 
 [lib]
 test = false

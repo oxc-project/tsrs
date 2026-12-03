@@ -626,6 +626,7 @@ struct FileEvents {
     watch_changed: bool,
     changes: Vec<FileChange>,
     saved: bool,
+    save_observed: bool,
     created: bool,
     deleted: bool,
     watch_observed: bool,
@@ -691,6 +692,7 @@ impl OverlayFS {
                 }
                 FileChangeKind::Save => {
                     events.saved = true;
+                    events.save_observed = true;
                 }
                 FileChangeKind::WatchCreate => {
                     if events.deleted {
@@ -725,6 +727,13 @@ impl OverlayFS {
             let events = &file_event_map[uri];
             let path = uri.path(self.host.fs().use_case_sensitive_file_names());
             let mut o = new_overlays.get(&path).cloned();
+
+            if events.save_observed
+                || events.watch_changed
+                || ((o.is_some() || events.open_change.is_some()) && events.watch_observed)
+            {
+                result.disk_changed.add(uri.clone());
+            }
 
             if let Some(open_change) = &events.open_change {
                 assert!(
@@ -824,7 +833,7 @@ impl OverlayFS {
             }
 
             if let Some(existing) = &o
-                && (events.watch_observed || events.saved)
+                && (events.watch_observed || events.save_observed)
             {
                 let (matches_disk_text, _) = existing.compute_matches_disk_text(self.host.fs());
                 if matches_disk_text != existing.matches_disk_text() {

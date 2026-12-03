@@ -280,7 +280,8 @@ fn get_output_path(
     path: &str,
     ext: &str,
 ) -> String {
-    let mut path = tspath::resolve_path(host.get_current_directory(), &[path]);
+    let file_path = tspath::resolve_path(host.get_current_directory(), &[path]);
+    let mut path = file_path.clone();
     let lowercase_ext = ext.to_ascii_lowercase();
     let out_dir = if lowercase_ext == ".d.ts"
         || lowercase_ext == ".d.mts"
@@ -310,7 +311,11 @@ fn get_output_path(
         }
     }
     if ext == tspath::get_declaration_emit_extension_for_path(&path) {
-        return outputpaths::change_to_declaration_extension(&path, program);
+        let declaration_path = outputpaths::change_to_declaration_extension(&file_path, program);
+        return tspath::combine_paths(
+            &tspath::get_directory_path(&path),
+            &[&tspath::get_base_file_name(&declaration_path)],
+        );
     }
     tspath::change_extension(&path, ext)
 }

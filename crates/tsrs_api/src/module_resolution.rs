@@ -600,6 +600,14 @@ impl Session {
                 let sd = self.snapshot_data(snapshot)?;
                 let fs = sd.snapshot.fs();
                 extra_extensions = sd.snapshot.content_mapper_extensions();
+                let config_path = &data.compiler_options.config_file_path;
+                if !config_path.is_empty()
+                    && let Some(config) = sd.snapshot.config_file_registry.get_config(
+                        &tspath::to_path(config_path, "", self.use_case_sensitive_file_names()),
+                    )
+                {
+                    extra_extensions = config.content_mapper_extensions();
+                }
                 _sd_pin = sd;
                 fs
             } else {

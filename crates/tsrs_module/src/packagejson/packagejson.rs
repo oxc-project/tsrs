@@ -95,6 +95,7 @@ impl Fields {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContentMapperFields {
+    pub extensions: Expected<Vec<String>>,
     pub exec: Expected<Vec<String>>,
     pub compiler_options: Expected<Vec<String>>,
     pub dynamic_config: Expected<bool>,

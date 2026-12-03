@@ -383,17 +383,25 @@ impl DeclarationTransformer {
         if ast::is_string_literal(input)
             && self.compiler_options.rewrite_relative_import_extensions.is_true()
         {
-            let rewrites = self.host.content_mapper_extension_rewrites();
+            let all_rewrites = self.host.content_mapper_extension_rewrites();
             let use_case_sensitive_file_names = self.host.use_case_sensitive_file_names();
+            let host = self.host;
+            let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
+                &all_rewrites,
+                self.state.current_source_file.get().unwrap().file_name(),
+                input.text(),
+                Some(&|file_name: &str| host.content_mapper_extension_for_file_name(file_name)),
+                use_case_sensitive_file_names,
+            );
             if !tspath::should_rewrite_extension(
                 input.text(),
-                &rewrites,
+                rewrites,
                 use_case_sensitive_file_names,
             ) {
                 return Some(input);
             }
             let (rewritten, changed) =
-                tspath::rewrite_extension(input.text(), &rewrites, use_case_sensitive_file_names);
+                tspath::rewrite_extension(input.text(), rewrites, use_case_sensitive_file_names);
             if changed {
                 let result = self.factory().new_string_literal(
                     alloc_str(&rewritten),

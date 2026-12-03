@@ -58,6 +58,7 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
             emit_resolver: Some(resolver),
             get_emit_module_format_of_file: Rc::new(|_| tsrs_core::ModuleKind::ES_NEXT),
             content_mapper_extension_rewrites: Vec::new(),
+            content_mapper_extension_for_file_name: None,
             use_case_sensitive_file_names: true,
         };
         let mut result = source_file;

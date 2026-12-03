@@ -28,6 +28,7 @@ mod requestfs_rebase_test;
 mod requestfs_test;
 mod session_apistate_test;
 mod session_completion_test;
+mod session_program_test;
 mod session_snapshot_filesystem_changes_test;
 mod session_snapshot_filesystem_test;
 mod sourcefile_test;

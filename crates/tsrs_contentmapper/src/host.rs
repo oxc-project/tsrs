@@ -237,7 +237,8 @@ impl InitializeError {
 pub struct TransformResultFiles {
     // Text is the virtual TypeScript source text that is parsed into the program.
     pub text: String,
-    // VirtualExtension determines how Text is parsed.
+    // VirtualExtension determines how Text is parsed. Its module format must match the declaration
+    // output determined by OutputExtensions and the declaration's package.json scope.
     pub virtual_extension: String,
     // Diagnostics are syntax errors in the original content.
     pub diagnostics: Vec<P<ast::Diagnostic>>,

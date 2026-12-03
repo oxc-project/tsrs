@@ -16583,6 +16583,55 @@ pub static THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_N
     reports_deprecated: false,
 };
 
+pub static THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2: Message = Message { code: 18125, category: Category::Error, key: Key("The_content_mapper_0_returned_virtual_extension_1_whose_module_format_does_not_match_declaration_out_18125"), text: "The content mapper '{0}' returned virtual extension '{1}', whose module format does not match declaration output '{2}'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_A_CONFLICTING_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME: Message = Message { code: 18127, category: Category::Error, key: Key("Content_mapper_0_is_also_registered_for_the_extension_1_but_has_a_conflicting_outputExtensions_mappi_18127"), text: "Content mapper '{0}' is also registered for the extension '{1}', but has a conflicting 'outputExtensions' mapping. Each registration for this extension must produce the same output file name.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_NO_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME: Message = Message { code: 18128, category: Category::Error, key: Key("Content_mapper_0_is_also_registered_for_the_extension_1_but_has_no_outputExtensions_mapping_Each_reg_18128"), text: "Content mapper '{0}' is also registered for the extension '{1}', but has no 'outputExtensions' mapping. Each registration for this extension must produce the same output file name.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THE_CONFLICTING_MAPPER_REGISTRATION_IS_DECLARED_HERE: Message = Message {
+    code: 18130,
+    category: Category::Message,
+    key: Key("The_conflicting_mapper_registration_is_declared_here_18130"),
+    text: "The conflicting mapper registration is declared here.",
+    reports_unnecessary: false,
+    elided_in_compatibility_pyramid: false,
+    reports_deprecated: false,
+};
+
+pub static THE_CONFLICTING_MAPPER_REGISTRATION_IS_DECLARED_HERE_ITS_OUTPUT_EXTENSIONS_SETTING_IS_INHERITED_FROM_THE_MAPPER_S_PACKAGE_JSON: Message = Message { code: 18131, category: Category::Message, key: Key("The_conflicting_mapper_registration_is_declared_here_Its_outputExtensions_setting_is_inherited_from__18131"), text: "The conflicting mapper registration is declared here. Its 'outputExtensions' setting is inherited from the mapper's package.json.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_THE_CONTENT_MAPPER_S_OUTPUT_EXTENSIONS_MAPPING_DEPENDS_ON_MODULE_RESOLUTION: Message = Message { code: 18132, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_the_content_mapper_s_outputExtensions_mapping_18132"), text: "This relative import path is unsafe to rewrite because the content mapper's 'outputExtensions' mapping depends on module resolution.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static NON_LITERAL_IMPORT_PATHS_CANNOT_BE_REWRITTEN_WHEN_A_CONTENT_MAPPER_USES_BOTH_INCLUDE_AND_AN_OUTPUT_EXTENSIONS_MAPPING_SET_DISABLE_DYNAMIC_IMPORT_EXTENSION_REWRITING_TO_DISABLE_REWRITING_OF_NON_LITERAL_IMPORT_PATHS: Message = Message { code: 18133, category: Category::Error, key: Key("Non_literal_import_paths_cannot_be_rewritten_when_a_content_mapper_uses_both_include_and_an_outputEx_18133"), text: "Non-literal import paths cannot be rewritten when a content mapper uses both 'include' and an 'outputExtensions' mapping. Set 'disableDynamicImportExtensionRewriting' to disable rewriting of non-literal import paths.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_ROOT_DIRS: Message = Message { code: 18134, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_incl_18134"), text: "This relative import path is unsafe to rewrite because it appears to match the content mapper's 'include', but does not after resolution with 'rootDirs'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS: Message = Message { code: 18135, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s__18135"), text: "This relative import path is unsafe to rewrite because it appears not to match the content mapper's 'include', but does after resolution with 'rootDirs'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_MODULE_SUFFIXES: Message = Message { code: 18136, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_incl_18136"), text: "This relative import path is unsafe to rewrite because it appears to match the content mapper's 'include', but does not after resolution with 'moduleSuffixes'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_MODULE_SUFFIXES: Message = Message { code: 18137, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s__18137"), text: "This relative import path is unsafe to rewrite because it appears not to match the content mapper's 'include', but does after resolution with 'moduleSuffixes'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_ROOT_DIRS_AND_MODULE_SUFFIXES: Message = Message { code: 18138, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_to_match_the_content_mapper_s_incl_18138"), text: "This relative import path is unsafe to rewrite because it appears to match the content mapper's 'include', but does not after resolution with 'rootDirs' and 'moduleSuffixes'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS_AND_MODULE_SUFFIXES: Message = Message { code: 18139, category: Category::Error, key: Key("This_relative_import_path_is_unsafe_to_rewrite_because_it_appears_not_to_match_the_content_mapper_s__18139"), text: "This relative import path is unsafe to rewrite because it appears not to match the content mapper's 'include', but does after resolution with 'rootDirs' and 'moduleSuffixes'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE: Message = Message { code: 18140, category: Category::Error, key: Key("File_0_has_a_registered_content_mapper_extension_but_does_not_match_any_content_mapper_s_include_18140"), text: "File '{0}' has a registered content mapper extension but does not match any content mapper's 'include'.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
+
+pub static CONTENT_MAPPER_0_MUST_SPECIFY_EXTENSIONS_IN_TSCONFIG_OR_ITS_PACKAGE_MANIFEST: Message =
+    Message {
+        code: 18141,
+        category: Category::Error,
+        key: Key(
+            "Content_mapper_0_must_specify_extensions_in_tsconfig_or_its_package_manifest_18141",
+        ),
+        text: "Content mapper '{0}' must specify 'extensions' in tsconfig or its package manifest.",
+        reports_unnecessary: false,
+        elided_in_compatibility_pyramid: false,
+        reports_deprecated: false,
+    };
+
 pub static X_NODENEXT_IF_MODULE_IS_NODENEXT_NODE16_IF_MODULE_IS_NODE16_OR_NODE18_OTHERWISE_BUNDLER: Message = Message { code: 69010, category: Category::Message, key: Key("nodenext_if_module_is_nodenext_node16_if_module_is_node16_or_node18_otherwise_bundler_69010"), text: "`nodenext` if `module` is `nodenext`; `node16` if `module` is `node16` or `node18`; otherwise, `bundler`.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
 static FILE_IS_A_COMMON_JS_MODULE_IT_MAY_BE_CONVERTED_TO_AN_ES_MODULE: Message = Message {
@@ -19279,7 +19328,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2231] = [
+pub static ALL_MESSAGES: [&Message; 2246] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -21241,6 +21290,21 @@ pub static ALL_MESSAGES: [&Message; 2231] = [
     &THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_MUST_BE_AN_OBJECT_WITH_STRING_VALUES,
     &CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
     &THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED,
+    &THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2,
+    &CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_A_CONFLICTING_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME,
+    &CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_NO_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME,
+    &THE_CONFLICTING_MAPPER_REGISTRATION_IS_DECLARED_HERE,
+    &THE_CONFLICTING_MAPPER_REGISTRATION_IS_DECLARED_HERE_ITS_OUTPUT_EXTENSIONS_SETTING_IS_INHERITED_FROM_THE_MAPPER_S_PACKAGE_JSON,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_THE_CONTENT_MAPPER_S_OUTPUT_EXTENSIONS_MAPPING_DEPENDS_ON_MODULE_RESOLUTION,
+    &NON_LITERAL_IMPORT_PATHS_CANNOT_BE_REWRITTEN_WHEN_A_CONTENT_MAPPER_USES_BOTH_INCLUDE_AND_AN_OUTPUT_EXTENSIONS_MAPPING_SET_DISABLE_DYNAMIC_IMPORT_EXTENSION_REWRITING_TO_DISABLE_REWRITING_OF_NON_LITERAL_IMPORT_PATHS,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_ROOT_DIRS,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_MODULE_SUFFIXES,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_MODULE_SUFFIXES,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_NOT_AFTER_RESOLUTION_WITH_ROOT_DIRS_AND_MODULE_SUFFIXES,
+    &THIS_RELATIVE_IMPORT_PATH_IS_UNSAFE_TO_REWRITE_BECAUSE_IT_APPEARS_NOT_TO_MATCH_THE_CONTENT_MAPPER_S_INCLUDE_BUT_DOES_AFTER_RESOLUTION_WITH_ROOT_DIRS_AND_MODULE_SUFFIXES,
+    &FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE,
+    &CONTENT_MAPPER_0_MUST_SPECIFY_EXTENSIONS_IN_TSCONFIG_OR_ITS_PACKAGE_MANIFEST,
     &X_NODENEXT_IF_MODULE_IS_NODENEXT_NODE16_IF_MODULE_IS_NODE16_OR_NODE18_OTHERWISE_BUNDLER,
     &FILE_IS_A_COMMON_JS_MODULE_IT_MAY_BE_CONVERTED_TO_AN_ES_MODULE,
     &THIS_CONSTRUCTOR_FUNCTION_MAY_BE_CONVERTED_TO_A_CLASS_DECLARATION,

@@ -21,6 +21,8 @@ pub fn rewrite_module_specifier(
     compiler_options: &CompilerOptions,
     rewrites: &[tspath::ExtensionRewrite],
     use_case_sensitive_file_names: bool,
+    source_file: Option<P<SourceFile>>,
+    get_mapper_extension: Option<&dyn Fn(&str) -> String>,
 ) -> Option<P<Node>> {
     let node = node?;
     if !ast::is_string_literal_like(node)
@@ -28,6 +30,13 @@ pub fn rewrite_module_specifier(
     {
         return Some(node);
     }
+    let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
+        rewrites,
+        source_file.map_or("", |source_file| source_file.get().file_name()),
+        node.text(),
+        get_mapper_extension,
+        use_case_sensitive_file_names,
+    );
     if !tspath::should_rewrite_extension(node.text(), rewrites, use_case_sensitive_file_names) {
         return Some(node);
     }

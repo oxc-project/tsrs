@@ -172,7 +172,7 @@ fn test_content_mapper_output_paths_case_insensitive() {
     command_line.parsed_config.content_mappers = vec![mapper].into();
     assert_eq!(
         command_line.content_mapper_extension_rewrites(),
-        &[ExtensionRewrite { source: ".y.z".into(), target: ".mjs".into() }]
+        &[ExtensionRewrite { source: ".y.z".into(), target: ".mjs".into(), runtime: true }]
     );
     let options = command_line.compiler_options().unwrap();
     assert_eq!(
@@ -203,6 +203,30 @@ fn test_transform_identity_includes_output_extensions() {
     let mapped = mapper.transform_identity(None);
     mapper.manifest.default_output_extensions.insert(".vue".into(), ".cjs".into());
     assert_eq!(mapper.transform_identity(None), mapped);
+}
+
+// buildinfo_contentmapper_test.go:72 (execute/incremental; Mapper::transform_identity is in this crate)
+#[test]
+fn test_content_mapper_include_affects_identity() {
+    let mut mapper = mapper("", &[".toml"]);
+    mapper.manifest.name = "mapper".into();
+    mapper.manifest.version = "1.0.0".into();
+    mapper.definition.output_extensions.insert(".toml".into(), ".js".into());
+    let options = CompilerOptions::default();
+    let unfiltered = mapper.transform_identity(Some(&options));
+    mapper.definition.include = Some(Vec::new());
+    let empty = mapper.transform_identity(Some(&options));
+    assert_ne!(empty, unfiltered);
+    mapper.definition.include = Some(vec!["**/*.toml".into()]);
+    let all = mapper.transform_identity(Some(&options));
+    assert_ne!(all, unfiltered);
+    assert_ne!(all, empty);
+    mapper.definition.include = Some(vec!["src/**/*.toml".into()]);
+    assert_ne!(mapper.transform_identity(Some(&options)), all);
+    mapper.definition.include = Some(vec!["**/*.toml".into()]);
+    assert_eq!(mapper.transform_identity(Some(&options)), all);
+    mapper.definition.include = None;
+    assert_eq!(mapper.transform_identity(Some(&options)), unfiltered);
 }
 
 #[test]
@@ -670,4 +694,597 @@ fn test_transform_identity_hashes_declared_options_json() {
         undeclared.transform_identity(Some(&options)),
         xxhash_rust::xxh3::xxh3_128(b"vue\0\0{}")
     );
+}
+
+fn run_external_code() -> CompilerOptions {
+    CompilerOptions { run_external_code: Tristate::True, ..Default::default() }
+}
+
+fn parse_project(
+    files: &[(&str, &str)],
+    config: &str,
+    options: &CompilerOptions,
+) -> (ParsedCommandLine, Vec<P<tsrs_ast::Diagnostic>>) {
+    let host = new_vfs_parse_config_host(files, "/", true /*useCaseSensitiveFileNames*/);
+    let (command_line, errors) =
+        get_parsed_command_line_of_config_file(config, Some(options), None, host, None);
+    (command_line.unwrap(), errors)
+}
+
+fn with_include(mut mapper: Mapper, include: Option<&[&str]>) -> Mapper {
+    mapper.definition.include =
+        include.map(|include| include.iter().map(ToString::to_string).collect());
+    mapper
+}
+
+// contentmappers_test.go:43
+#[test]
+fn test_content_mapper_include_inheritance() {
+    // Inherited src is rebased; ${configDir} still refers to the extending config.
+    let (config, errors) = parse_project(
+        &[
+            (
+                "/shared/base.json",
+                r#"{
+			"contentMappers": [{"package": "mapper", "include": ["src", "${configDir}/local"]}]
+		}"#,
+            ),
+            (
+                "/project/tsconfig.json",
+                r#"{
+			"extends": "../shared/base.json",
+			"compilerOptions": {"noLib": true},
+			"include": ["../shared/src", "local", "other"]
+		}"#,
+            ),
+            (
+                "/shared/node_modules/mapper/package.json",
+                r#"{
+			"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"], "extensions": [".toml"]}}
+		}"#,
+            ),
+            ("/shared/src/a.toml", ""),
+            ("/project/local/b.toml", ""),
+            ("/project/other/c.toml", ""),
+        ],
+        "/project/tsconfig.json",
+        &run_external_code(),
+    );
+    assert_eq!(errors.len(), 0);
+    assert_eq!(config.errors.len(), 0, "{:?}", config.errors);
+    assert_eq!(config.file_names(), ["/shared/src/a.toml", "/project/local/b.toml"]);
+}
+
+// contentmappers_test.go:70
+#[test]
+fn test_content_mapper_manifest_extension_validation() {
+    for extensions in
+        [r"null", r#""toml""#, r"[1]", r#"["toml"]"#, r#"[".ts"]"#, r#"[".foo.ts"]"#, r#"[".a/b"]"#]
+    {
+        let manifest = format!(
+            r#"{{
+					"name": "mapper", "typescript": {{"contentMapper": {{"exec": ["run"], "extensions": {extensions}}}}}
+				}}"#
+        );
+        let (config, errors) = parse_project(
+            &[
+                ("/project/tsconfig.json", r#"{"contentMappers": [{"package": "mapper"}]}"#),
+                ("/project/index.ts", ""),
+                ("/project/node_modules/mapper/package.json", &manifest),
+            ],
+            "/project/tsconfig.json",
+            &run_external_code(),
+        );
+        assert_eq!(errors.len(), 0, "{extensions}");
+        assert_eq!(config.errors.len(), 1, "{extensions}: {:?}", config.errors);
+        assert!(config.errors[0].file().is_some(), "{extensions}");
+        assert_eq!(config.content_mapper_extensions().len(), 0, "{extensions}");
+    }
+}
+
+// contentmappers_test.go:93
+#[test]
+fn test_content_mapper_filtered_duplicate_extensions() {
+    for definition in [
+        r#"{"package": "mapper", "include": ["src"]}"#,
+        r#"{"package": "mapper", "include": ["src"], "extensions": [".toml", ".toml"]}"#,
+    ] {
+        let config_text = format!(r#"{{"contentMappers": [{definition}]}}"#);
+        let (config, errors) = parse_project(
+            &[
+                ("/project/tsconfig.json", &config_text),
+                ("/project/index.ts", ""),
+                (
+                    "/project/node_modules/mapper/package.json",
+                    r#"{
+					"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"], "extensions": [".toml", ".toml"]}}
+				}"#,
+                ),
+            ],
+            "/project/tsconfig.json",
+            &run_external_code(),
+        );
+        assert_eq!(errors.len(), 0, "{definition}");
+        assert_eq!(config.errors.len(), 1, "{definition}: {:?}", config.errors);
+        assert_eq!(config.content_mapper_extensions().len(), 1, "{definition}");
+    }
+}
+
+// contentmappers_test.go:118
+#[test]
+fn test_content_mapper_output_extension_consistency() {
+    for (name, definitions, conflict, conflicting_extension) in [
+        (
+            "same extension agrees",
+            r#"[
+				{"package": "mapper", "include": ["src"], "outputExtensions": {".vue": ".js"}},
+				{"package": "mapper", "outputExtensions": {".vue": ".js"}}
+			]"#,
+            false,
+            "",
+        ),
+        (
+            "same extension conflicts",
+            r#"[
+				{"package": "mapper", "include": ["src"], "outputExtensions": {".vue": ".js"}},
+				{"package": "mapper", "outputExtensions": {".vue": ".mjs"}}
+			]"#,
+            true,
+            "",
+        ),
+        (
+            "implicit identity conflicts",
+            r#"[
+				{"package": "mapper"},
+				{"package": "mapper", "include": ["src"], "outputExtensions": {".vue": ".js"}}
+			]"#,
+            true,
+            "",
+        ),
+        (
+            "suffix overlap produces the same name",
+            r#"[
+				{"package": "mapper", "extensions": [".part.vue"], "include": ["src"], "outputExtensions": {".part.vue": ".part.js"}},
+				{"package": "mapper", "outputExtensions": {".vue": ".js"}}
+			]"#,
+            false,
+            "",
+        ),
+        (
+            "suffix overlap produces different names",
+            r#"[
+				{"package": "mapper", "extensions": [".part.vue"], "include": ["src"], "outputExtensions": {".part.vue": ".js"}},
+				{"package": "mapper", "outputExtensions": {".vue": ".js"}}
+			]"#,
+            true,
+            ".part.vue",
+        ),
+        (
+            "unfiltered overlap preserves legacy behavior",
+            r#"[
+				{"package": "mapper", "extensions": [".part.vue"], "outputExtensions": {".part.vue": ".js"}},
+				{"package": "mapper", "outputExtensions": {".vue": ".js"}}
+			]"#,
+            false,
+            "",
+        ),
+        (
+            "filtered overlap within one registration",
+            r#"[
+				{"package": "mapper", "extensions": [".vue", ".part.vue"], "include": ["src"], "outputExtensions": {".vue": ".js", ".part.vue": ".mjs"}}
+			]"#,
+            false,
+            "",
+        ),
+    ] {
+        let config_text = format!(r#"{{"contentMappers": {definitions}}}"#);
+        let (config, errors) = parse_project(
+            &[
+                ("/project/tsconfig.json", &config_text),
+                ("/project/index.ts", ""),
+                (
+                    "/project/node_modules/mapper/package.json",
+                    r#"{
+					"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"], "extensions": [".vue"]}}
+				}"#,
+                ),
+            ],
+            "/project/tsconfig.json",
+            &CompilerOptions {
+                rewrite_relative_import_extensions: Tristate::True,
+                ..run_external_code()
+            },
+        );
+        assert_eq!(errors.len(), 0, "{name}");
+        if conflict {
+            assert_eq!(config.errors.len(), 1, "{name}: {:?}", config.errors);
+            assert!(config.errors[0].localize().contains("'outputExtensions'"), "{name}");
+            let extension =
+                if conflicting_extension.is_empty() { ".vue" } else { conflicting_extension };
+            assert_eq!(config.errors[0].message_args(), ["mapper", extension], "{name}");
+            assert_eq!(config.errors[0].related_information().len(), 1, "{name}");
+        } else {
+            assert_eq!(config.errors.len(), 0, "{name}: {:?}", config.errors);
+        }
+    }
+}
+
+// contentmappers_test.go:205
+#[test]
+fn test_content_mapper_output_conflict_locations() {
+    struct Case {
+        name: &'static str,
+        first: &'static str,
+        second: &'static str,
+        manifest: &'static str,
+        second_package: &'static str,
+        second_manifest: &'static str,
+        extended: bool,
+        unresolved: bool,
+        no_mapping: bool,
+        inherited_output: bool,
+    }
+    let case = Case {
+        name: "",
+        first: "",
+        second: "",
+        manifest: "",
+        second_package: "",
+        second_manifest: "",
+        extended: false,
+        unresolved: false,
+        no_mapping: false,
+        inherited_output: false,
+    };
+    for test in [
+        Case {
+            name: "same package with disjoint includes",
+            first: r#""outputExtensions": {".vue": ".js"},"#,
+            second: r#""outputExtensions": {".vue": ".mjs"},"#,
+            ..case
+        },
+        Case {
+            name: "manifest default overridden in tsconfig",
+            manifest: r#", "outputExtensions": {".vue": ".js"}"#,
+            second: r#""outputExtensions": {".vue": ".mjs"},"#,
+            inherited_output: true,
+            ..case
+        },
+        Case {
+            name: "tsconfig overridden by manifest default",
+            manifest: r#", "outputExtensions": {".vue": ".mjs"}"#,
+            first: r#""outputExtensions": {".vue": ".js"},"#,
+            ..case
+        },
+        Case {
+            name: "implicit identity",
+            second: r#""outputExtensions": {".vue": ".mjs"},"#,
+            no_mapping: true,
+            ..case
+        },
+        Case {
+            name: "implicit identity on second registration",
+            first: r#""outputExtensions": {".vue": ".js"},"#,
+            ..case
+        },
+        Case {
+            name: "inherited registrations",
+            first: r#""outputExtensions": {".vue": ".js"},"#,
+            second: r#""outputExtensions": {".vue": ".mjs"},"#,
+            extended: true,
+            ..case
+        },
+        Case {
+            name: "different package manifests",
+            manifest: r#", "outputExtensions": {".vue": ".js"}"#,
+            second_package: "other-mapper",
+            second_manifest: r#", "outputExtensions": {".vue": ".mjs"}"#,
+            inherited_output: true,
+            ..case
+        },
+        Case {
+            name: "unresolved registration before conflict",
+            first: r#""outputExtensions": {".vue": ".js"},"#,
+            second: r#""outputExtensions": {".vue": ".mjs"},"#,
+            unresolved: true,
+            ..case
+        },
+    ] {
+        let name = test.name;
+        let second_package =
+            if test.second_package.is_empty() { "mapper" } else { test.second_package };
+        let first_registration =
+            format!(r#"{{"package": "mapper", {} "include": ["src"]}}"#, test.first);
+        let second_registration =
+            format!(r#"{{"package": "{second_package}", {} "include": ["other"]}}"#, test.second);
+        let mut config_text =
+            format!(r#"{{"contentMappers": [{first_registration},{second_registration}]}}"#);
+        if test.unresolved {
+            config_text = config_text.replacen(
+                r#""contentMappers": ["#,
+                r#""contentMappers": [{"package": "missing", "extensions": [".test"]},"#,
+                1,
+            );
+        }
+        let mapper_manifest = format!(
+            r#"{{
+					"name": "mapper", "typescript": {{"contentMapper": {{"exec": ["run"], "extensions": [".vue"]{}}}}}
+				}}"#,
+            test.manifest
+        );
+        let second_mapper_manifest = format!(
+            r#"{{
+					"name": "{second_package}", "typescript": {{"contentMapper": {{"exec": ["run"], "extensions": [".vue"]{}}}}}
+				}}"#,
+            test.second_manifest
+        );
+        let second_manifest_path = format!("/project/node_modules/{second_package}/package.json");
+        let mut files: Vec<(&str, &str)> = vec![
+            ("/project/tsconfig.json", &config_text),
+            ("/project/index.ts", ""),
+            ("/project/node_modules/mapper/package.json", &mapper_manifest),
+        ];
+        if !test.second_package.is_empty() {
+            files.push((&second_manifest_path, &second_mapper_manifest));
+        }
+        let mut config_path = "/project/tsconfig.json";
+        if test.extended {
+            files[0] = ("/project/tsconfig.json", r#"{"extends": "../shared/base.json"}"#);
+            files.push(("/shared/base.json", &config_text));
+            files.push(("/shared/node_modules/mapper/package.json", &mapper_manifest));
+            config_path = "/shared/base.json";
+        }
+        let (config, errors) = parse_project(
+            &files,
+            "/project/tsconfig.json",
+            &CompilerOptions {
+                rewrite_relative_import_extensions: Tristate::True,
+                ..run_external_code()
+            },
+        );
+        assert_eq!(errors.len(), 0, "{name}");
+        assert_eq!(
+            config.errors.len(),
+            if test.unresolved { 2 } else { 1 },
+            "{name}: {:?}",
+            config.errors
+        );
+        let diagnostic = *config.errors.last().unwrap();
+        assert_eq!(diagnostic.message_args(), ["mapper", ".vue"], "{name}");
+        let mapping_description = if test.no_mapping {
+            "no 'outputExtensions' mapping"
+        } else {
+            "a conflicting 'outputExtensions' mapping"
+        };
+        assert_eq!(
+            diagnostic.localize(),
+            format!(
+                "Content mapper 'mapper' is also registered for the extension '.vue', but has {mapping_description}. Each registration for this extension must produce the same output file name."
+            ),
+            "{name}"
+        );
+        assert_eq!(diagnostic.related_information().len(), 1, "{name}");
+        let related = diagnostic.related_information()[0];
+        assert_eq!(related.message_args().len(), 0, "{name}");
+        let mut related_text = "The conflicting mapper registration is declared here.".to_string();
+        if test.inherited_output {
+            related_text +=
+                " Its 'outputExtensions' setting is inherited from the mapper's package.json.";
+        }
+        assert_eq!(related.localize(), related_text, "{name}");
+        for (location, text) in [(diagnostic, &second_registration), (related, &first_registration)]
+        {
+            let file = location.file().unwrap();
+            assert_eq!(file.file_name(), config_path, "{name}");
+            let (pos, end) = (location.pos().unwrap() as usize, location.end().unwrap() as usize);
+            assert_eq!(&file.text()[pos..end], text.as_str(), "{name}");
+        }
+    }
+}
+
+// contentmappers_test.go:316
+#[test]
+fn test_content_mapper_include_and_manifest_extensions() {
+    let (command_line, errors) = parse_project(
+        &[
+            (
+                "/project/tsconfig.json",
+                r#"{
+				"compilerOptions": { "noLib": true },
+				"contentMappers": [
+					{ "package": "mapper", "include": ["src", "**/blob.toml"] }
+				]
+			}"#,
+            ),
+            (
+                "/project/node_modules/mapper/package.json",
+                r#"{
+				"name": "mapper",
+				"typescript": { "contentMapper": { "exec": ["run"], "extensions": [".toml"] } }
+			}"#,
+            ),
+            ("/project/src/config.toml", ""),
+            ("/project/src/.hidden/config.toml", ""),
+            ("/project/blob.toml", ""),
+            ("/project/other.toml", ""),
+            ("/project/index.ts", ""),
+            ("/project/node_modules/pkg/blob.toml", ""),
+            ("/project/node_modules/pkg/other.toml", ""),
+        ],
+        "/project/tsconfig.json",
+        &run_external_code(),
+    );
+    assert_eq!(errors.len(), 0);
+    assert_eq!(command_line.get_config_file_parsing_diagnostics().len(), 0);
+    assert_eq!(command_line.content_mapper_extensions(), [".toml"]);
+    assert_eq!(
+        command_line.file_names(),
+        ["/project/blob.toml", "/project/index.ts", "/project/src/config.toml"]
+    );
+    for file in [
+        "/project/src/config.toml",
+        "/project/src/.hidden/config.toml",
+        "/project/blob.toml",
+        "/project/node_modules/pkg/blob.toml",
+    ] {
+        assert!(command_line.get_content_mapper_for_file_name(file).is_some(), "{file}");
+    }
+    for file in
+        ["/project/other.toml", "/project/node_modules/pkg/other.toml", "/project/src/file.ts"]
+    {
+        assert!(command_line.get_content_mapper_for_file_name(file).is_none(), "{file}");
+    }
+}
+
+// contentmappers_test.go:361 (Go compares the *Mapper pointers; here the elements of the command line's list.)
+#[test]
+fn test_content_mapper_include_precedence() {
+    let fallback = mapper("", &[".toml"]);
+    let first = with_include(mapper("", &[".config.toml"]), Some(&["src"]));
+    let second = with_include(mapper("", &[".toml"]), Some(&["**/blob.config.toml"]));
+    let mut command_line = new_parsed_command_line(
+        P::new(CompilerOptions::default()),
+        Vec::new(),
+        Vec::new(),
+        ComparePathsOptions {
+            current_directory: "/project".to_string(),
+            use_case_sensitive_file_names: true,
+        },
+    );
+    command_line.parsed_config.content_mappers = vec![fallback, first, second].into();
+    let mappers = command_line.content_mappers();
+    for (file, expected) in [
+        ("/project/src/blob.config.toml", &mappers[1]),
+        ("/project/blob.config.toml", &mappers[2]),
+        ("/project/other.toml", &mappers[0]),
+    ] {
+        assert!(
+            std::ptr::eq(command_line.get_content_mapper_for_file_name(file).unwrap(), expected),
+            "{file}"
+        );
+    }
+}
+
+// contentmappers_test.go:373
+#[test]
+fn test_content_mapper_include_reload_and_empty_filter() {
+    for include in [r#"["src"]"#, "[]"] {
+        let config_text = format!(
+            r#"{{
+					"compilerOptions": {{"noLib": true}},
+					"contentMappers": [{{"package": "mapper", "extensions": [".toml"], "include": {include}}}]
+				}}"#
+        );
+        let host = new_vfs_parse_config_host(
+            &[
+                ("/project/tsconfig.json", &config_text),
+                ("/project/index.ts", ""),
+                ("/project/src/a.toml", ""),
+                ("/project/other.toml", ""),
+                (
+                    "/project/node_modules/mapper/package.json",
+                    r#"{
+						"name": "mapper", "typescript": {"contentMapper": {"exec": ["run"], "extensions": [".vue"]}}
+					}"#,
+                ),
+            ],
+            "/",
+            true, /*useCaseSensitiveFileNames*/
+        );
+        let (config, errors) = get_parsed_command_line_of_config_file(
+            "/project/tsconfig.json",
+            Some(&run_external_code()),
+            None,
+            host,
+            None,
+        );
+        let config = config.unwrap();
+        assert_eq!(errors.len(), 0, "{include}");
+        assert_eq!(config.errors.len(), 0, "{include}: {:?}", config.errors);
+        assert_eq!(config.content_mapper_extensions(), [".toml"], "{include}");
+        assert_eq!(
+            config.reload_file_names_of_parsed_command_line(host.fs()).file_names(),
+            config.file_names(),
+            "{include}"
+        );
+        assert!(!config.file_names().iter().any(|f| f == "/project/other.toml"), "{include}");
+        assert_eq!(
+            config.file_names().iter().any(|f| f == "/project/src/a.toml"),
+            include != "[]",
+            "{include}"
+        );
+    }
+}
+
+// contentmappers_test.go:422
+#[test]
+fn test_content_mapper_output_paths_use_winning_mapper() {
+    let mut config = new_parsed_command_line(
+        P::new(CompilerOptions {
+            declaration: Tristate::True,
+            out_dir: "/dist".to_string(),
+            ..Default::default()
+        }),
+        vec!["/project/src/a.config.toml".to_string(), "/project/other/b.config.toml".to_string()],
+        Vec::new(),
+        ComparePathsOptions {
+            current_directory: "/project".to_string(),
+            use_case_sensitive_file_names: true,
+        },
+    );
+    let mut fallback = mapper("", &[".toml"]);
+    fallback.definition.output_extensions.insert(".toml".to_string(), ".js".to_string());
+    config.parsed_config.content_mappers =
+        vec![fallback, with_include(mapper("", &[".config.toml"]), Some(&["src"]))].into();
+    assert_eq!(
+        config.content_mapper_extension_for_file_name("/project/src/a.config.toml"),
+        ".config.toml"
+    );
+    assert_eq!(
+        config.content_mapper_extension_for_file_name("/project/other/b.config.toml"),
+        ".toml"
+    );
+    assert_eq!(
+        config.get_output_file_names(),
+        ["/dist/src/a.d.config.toml.ts", "/dist/other/b.config.d.ts"]
+    );
+}
+
+// contentmappers_test.go:472
+#[test]
+fn test_content_mapper_extension_rewrite_runtime_flags() {
+    let filtered: &[&str] = &["src"];
+    let empty: &[&str] = &[];
+    for (name, include, fallback, want_runtime) in [
+        ("unfiltered", None, false, &[true][..]),
+        ("filtered", Some(filtered), false, &[false][..]),
+        ("empty include", Some(empty), false, &[false][..]),
+        ("unfiltered fallback", Some(filtered), true, &[false, true][..]),
+    ] {
+        let mut command_line = new_parsed_command_line(
+            P::new(CompilerOptions::default()),
+            Vec::new(),
+            Vec::new(),
+            ComparePathsOptions {
+                current_directory: "/".to_string(),
+                use_case_sensitive_file_names: true,
+            },
+        );
+        let mut first = with_include(mapper("", &[".toml"]), include);
+        first.definition.output_extensions.insert(".toml".to_string(), ".js".to_string());
+        let mut mappers = vec![first];
+        if fallback {
+            let mut fallback = mapper("", &[".toml"]);
+            fallback.definition.output_extensions.insert(".toml".to_string(), ".js".to_string());
+            mappers.push(fallback);
+        }
+        command_line.parsed_config.content_mappers = mappers.into();
+        let rewrites = command_line.content_mapper_extension_rewrites();
+        assert_eq!(rewrites.len(), want_runtime.len(), "{name}");
+        for (rewrite, want_runtime) in rewrites.iter().zip(want_runtime) {
+            assert_eq!(rewrite.source, ".toml", "{name}");
+            assert_eq!(rewrite.target, ".js", "{name}");
+            assert_eq!(rewrite.runtime, *want_runtime, "{name}");
+        }
+    }
 }

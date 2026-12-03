@@ -572,8 +572,11 @@ fn test_host_closes_process_when_read_loop_fails() {
     let host = new_host(spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
     assert!(host.transform(mapper, request("/a.vue", "")).is_err());
-    let process_closed = closed.recv_timeout(Duration::from_secs(1)).is_ok();
-    assert!(process_closed, "mapper process was not closed after its read loop failed");
+    // Go waits without a deadline in a synctest bubble, which reports a deadlock rather than slowness; the long
+    // deadline only keeps a regression from hanging the test.
+    closed
+        .recv_timeout(Duration::from_secs(10))
+        .expect("mapper process was not closed after its read loop failed");
     host.close().unwrap();
 }
 
@@ -598,7 +601,7 @@ impl Closer for ExitOnCloseReadWriteCloser {
 }
 
 // host_test.go:364 (The mapper waits for the end of the test, Go's `<-t.Context().Done()`, which here is the drop of
-// `test_done`. The test takes the initialize timeout, five seconds.)
+// `test_done`. The test takes the initialize timeout, five seconds, where Go's runs on synctest's fake clock.)
 #[test]
 fn test_host_reports_initialization_timeout_before_closing_process() {
     let (test_done, done) = mpsc::channel::<()>();

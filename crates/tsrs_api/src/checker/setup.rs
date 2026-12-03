@@ -154,6 +154,10 @@ impl<'h> Setup<'h> {
         &mut self.checker
     }
 
+    pub(crate) fn program(&self) -> &'static Program {
+        self.program
+    }
+
     fn symbol_response(&self, symbol: P<Symbol>) -> CheckerResult<Value> {
         self.sd.symbol_response(symbol, self.sd.project)
     }

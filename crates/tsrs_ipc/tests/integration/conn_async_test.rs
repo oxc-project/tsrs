@@ -325,11 +325,19 @@ fn test_async_conn_run_waits_for_request_after_peer_closes() {
     let ReadWriteCloser { reader, writer, closer } = client;
     let client_protocol = new_jsonrpc_protocol(reader, writer);
     client_protocol.write_request(&new_id_int(1), "transform", None).unwrap();
-    started.recv_timeout(Duration::from_secs(1)).expect("request handler did not start");
+    started.recv_timeout(PATIENCE).expect("request handler did not start");
     // client.Close(). Every handle on the client end goes, so that the response write fails on macOS too (pipe()).
     closer.close().unwrap();
     drop((client_protocol, closer));
 
+    // Go checks this after synctest.Wait(). Here the test first waits for the read loop to record the closed
+    // connection, which notify then reports and which comes just before Run waits for its handlers, so the short
+    // wait after it cannot pass merely because the read loop has not seen the close yet.
+    let start = Instant::now();
+    while !conn.notify("changed", None).is_err_and(|err| err.is(ErrorTag::ConnClosed)) {
+        assert!(start.elapsed() < PATIENCE, "the read loop did not see the peer close");
+        thread::yield_now();
+    }
     match run_done.recv_timeout(Duration::from_millis(100)) {
         Err(RecvTimeoutError::Timeout) => {}
         result => panic!("connection stopped while request handler was blocked: {result:?}"),

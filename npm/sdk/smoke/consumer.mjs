@@ -38,7 +38,7 @@ function writeProject(dir) {
 }
 
 const results = [];
-// An unhandled rejection would terminate Node (the unpatched vscode-jsonrpc did this on a failed write); record it
+// An unhandled rejection would terminate Node (vscode-jsonrpc before 10.0.0 did this on a failed write); record it
 // as a failure instead so the remaining steps still run.
 const unhandled = [];
 process.on("unhandledRejection", reason => unhandled.push(String(reason?.message ?? reason)));

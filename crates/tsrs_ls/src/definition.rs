@@ -403,6 +403,17 @@ impl LanguageService {
 
         locations.extend(declarations.iter().filter_map(|&decl| {
             let file = ast::get_source_file_of_node(decl).unwrap();
+            if decl.kind() == Kind::SourceFile && !file.content_mapper().is_empty() {
+                if location_ranges.insert(FileRange { file, file_range: TextRange::new(0, 0) }) {
+                    return Some(lsproto::LocationLink {
+                        origin_selection_range: Some(origin_selection_range),
+                        target_uri: lsconv::file_name_to_document_uri(file.original_file_name()),
+                        target_range: lsproto::Range::default(),
+                        target_selection_range: lsproto::Range::default(),
+                    });
+                }
+                return None;
+            }
             // The `this` parameter a JSDoc `@this` tag adds has a name without a position; Go converts its -1
             // range to the start of the file. Point at the declaration (the tag name) instead.
             let name = ast::get_name_of_declaration(decl)

@@ -167,6 +167,8 @@ impl CommonJSModuleTransformer {
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
                     self.use_case_sensitive_file_names,
+                    self.current_source_file.get(),
+                    self.content_mapper_extension_for_file_name.as_deref(),
                 )
                 .unwrap(),
             );

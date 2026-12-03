@@ -567,7 +567,6 @@ impl FileLoader {
         SourceFileParser {
             opts: &self.opts,
             host: &*self.host,
-            content_mapper_extensions: &self.content_mapper_extensions,
             content_mapper_mu: &self.content_mapper_mu,
         }
     }
@@ -580,7 +579,6 @@ impl FileLoader {
 pub struct SourceFileParser<'a> {
     opts: &'a ProgramConfig,
     host: &'a dyn CompilerHost,
-    content_mapper_extensions: &'a [String],
     content_mapper_mu: &'a Mutex<ContentMapperBookkeeping>,
 }
 
@@ -590,10 +588,7 @@ impl SourceFileParser<'_> {
         &self,
         parse_options: SourceFileParseOptions,
     ) -> Option<P<SourceFile>> {
-        if tspath::file_extension_is_one_of(
-            &parse_options.file_name,
-            &str_slice(self.content_mapper_extensions),
-        ) {
+        if self.opts.config.get_content_mapper_for_file_name(&parse_options.file_name).is_some() {
             return self.parse_content_mapped_file(parse_options);
         }
         self.host.get_source_file(parse_options)
@@ -1199,7 +1194,6 @@ impl PrefetchContext<'_> {
         SourceFileParser {
             opts: self.opts,
             host: self.host,
-            content_mapper_extensions: self.content_mapper_extensions,
             content_mapper_mu: self.content_mapper_mu,
         }
     }
@@ -1275,8 +1269,12 @@ pub(crate) fn prefetch_resolutions(
                 imports.push(None);
                 continue;
             }
-            let mode =
-                get_mode_for_usage_location(file.file_name(), meta, entry, Some(&options_for_file));
+            let mode = get_mode_for_usage_location(
+                get_module_format_file_name(file),
+                meta,
+                entry,
+                Some(&options_for_file),
+            );
             // A module declared in this file resolves locally, even if a package with the same name exists.
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(ResolvedModule::default());
@@ -1634,7 +1632,7 @@ impl FileLoader {
                     (prefetched.resolution, prefetched.mode, Some(prefetched.prepared))
                 } else {
                     let mode = get_mode_for_usage_location(
-                        file.file_name(),
+                        get_module_format_file_name(file),
                         meta.as_ref().expect("metadata"),
                         entry,
                         Some(&options_for_file),
@@ -2088,10 +2086,19 @@ fn get_mode_for_type_reference_directive_in_file(
     options: &CompilerOptions,
 ) -> ResolutionMode {
     if ref_.resolution_mode == ModuleKind::NONE {
-        get_default_resolution_mode_for_file(file.file_name(), meta, options)
+        get_default_resolution_mode_for_file(get_module_format_file_name(file), meta, options)
     } else {
         ref_.resolution_mode
     }
+}
+
+// fileloader.go:1036 (Go takes any `ast.HasFileName` and checks for a source file; every caller here has one.)
+pub(crate) fn get_module_format_file_name(file: P<SourceFile>) -> &'static str {
+    let virtual_file_name = file.virtual_file_name();
+    if !virtual_file_name.is_empty() {
+        return virtual_file_name;
+    }
+    file.get().file_name()
 }
 
 pub(crate) fn get_default_resolution_mode_for_file(

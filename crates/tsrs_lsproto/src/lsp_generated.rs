@@ -3089,6 +3089,10 @@ pub struct InlineValueParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     text_document: TextDocumentIdentifier,
 
@@ -3111,8 +3115,9 @@ impl Json for InlineValueParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.field("context", &self.context);
@@ -3129,6 +3134,9 @@ impl Json for InlineValueParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3212,6 +3220,10 @@ pub struct InlayHintParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -3230,8 +3242,9 @@ impl Json for InlayHintParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(3);
+        let mut w = ObjectWriter::new(4);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.finish()
@@ -3247,6 +3260,9 @@ impl Json for InlayHintParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3775,6 +3791,10 @@ pub struct InlineCompletionParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // Additional information about the context in which inline completions were
     // requested.
     context: InlineCompletionContext,
@@ -3797,10 +3817,11 @@ impl Json for InlineCompletionParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.field("textDocument", &self.text_document);
         w.field("position", &self.position);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("context", &self.context);
         w.finish()
     }
@@ -3823,6 +3844,9 @@ impl Json for InlineCompletionParams {
                 }
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "context" => {
                     seen |= 1 << 2;
@@ -20877,6 +20901,9 @@ pub struct ContentMapperManifest {
 
     // Default source-to-runtime output extension mappings.
     pub output_extensions: Option<OrderedMap<String, String>>,
+
+    // Default source extensions handled by the mapper.
+    pub extensions: Option<Vec<String>>,
 }
 
 impl Json for ContentMapperManifest {
@@ -20884,7 +20911,7 @@ impl Json for ContentMapperManifest {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.field("name", &self.name);
         w.opt("version", self.version.as_ref());
         w.field("exec", &self.exec);
@@ -20892,6 +20919,7 @@ impl Json for ContentMapperManifest {
         w.opt("compilerOptions", self.compiler_options.as_ref());
         w.opt("dynamicConfig", self.dynamic_config.as_ref());
         w.opt("outputExtensions", self.output_extensions.as_ref());
+        w.opt("extensions", self.extensions.as_ref());
         w.finish()
     }
 
@@ -20925,6 +20953,9 @@ impl Json for ContentMapperManifest {
                 }
                 "outputExtensions" => {
                     s.output_extensions = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "extensions" => {
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 _ => {}
             }
@@ -20985,7 +21016,7 @@ pub struct ContentMapperContribution {
     pub contributor_id: String,
 
     // File extensions handled by this content mapper.
-    pub extensions: Vec<String>,
+    pub extensions: Option<Vec<String>>,
 
     // When present, contributes this mapper to inferred projects.
     pub inferred_project_contribution: Option<InferredProjectContentMapperContribution>,
@@ -20998,7 +21029,7 @@ impl Json for ContentMapperContribution {
     fn to_json(&self) -> Value {
         let mut w = ObjectWriter::new(3);
         w.field("contributorId", &self.contributor_id);
-        w.field("extensions", &self.extensions);
+        w.opt("extensions", self.extensions.as_ref());
         w.opt("inferredProjectContribution", self.inferred_project_contribution.as_ref());
         w.finish()
     }
@@ -21016,8 +21047,7 @@ impl Json for ContentMapperContribution {
                     s.contributor_id = field(k, v)?;
                 }
                 "extensions" => {
-                    seen |= 1 << 1;
-                    s.extensions = field_non_null(k, v, Self::GO_TYPE)?;
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "inferredProjectContribution" => {
                     s.inferred_project_contribution = opt_non_null(k, v, Self::GO_TYPE)?;
@@ -21025,7 +21055,7 @@ impl Json for ContentMapperContribution {
                 _ => {}
             }
         }
-        check_required(seen, &["contributorId", "extensions"], Self::GO_TYPE)?;
+        check_required(seen, &["contributorId"], Self::GO_TYPE)?;
         Ok(s)
     }
 }
@@ -30943,7 +30973,7 @@ pub struct ResolvedTextDocumentFilterClientCapabilities {
     // The client supports Relative Patterns.
     //
     // Since: 3.18.0
-    relative_pattern_support: bool,
+    pub relative_pattern_support: bool,
 }
 
 impl TextDocumentFilterClientCapabilities {
@@ -32291,7 +32321,7 @@ pub struct ResolvedTextDocumentClientCapabilities {
     // Defines which filters the client supports.
     //
     // Since: 3.18.0
-    filters: ResolvedTextDocumentFilterClientCapabilities,
+    pub filters: ResolvedTextDocumentFilterClientCapabilities,
     // Capabilities specific to the `textDocument/completion` request.
     pub completion: ResolvedCompletionClientCapabilities,
     // Capabilities specific to the `textDocument/hover` request.

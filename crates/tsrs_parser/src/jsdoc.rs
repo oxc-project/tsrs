@@ -1484,6 +1484,7 @@ impl Parser {
                         if let (Some(child), Some(name)) = (child, name)
                             && (child.kind() == Kind::JSDocParameterTag
                                 || child.kind() == Kind::JSDocPropertyTag)
+                            && !ast::node_is_missing(child.name())
                             && (ast::is_identifier(child.name().unwrap())
                                 || !texts_equal(
                                     name,

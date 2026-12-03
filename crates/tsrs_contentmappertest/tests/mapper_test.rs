@@ -15,7 +15,7 @@ use tsrs_ipc::{Closer, ReadWriteCloser};
 // lets the out-of-process test spawn a real subprocess (itself) that speaks the mapper protocol over
 // stdio, exercising the same handler code that the in-process spawner runs over a pipe.
 // mapper_test.go:21
-const HELPER_ENV: &str = "TSGO_CONTENT_MAPPER_HELPER";
+const HELPER_ENV: &str = "TS_CONTENT_MAPPER_HELPER";
 
 // mapper_test.go:23
 fn main() {

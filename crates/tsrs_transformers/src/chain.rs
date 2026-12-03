@@ -34,6 +34,7 @@ pub struct TransformOptions {
     pub emit_resolver: Option<Resolver>,
     pub get_emit_module_format_of_file: Rc<dyn Fn(P<SourceFile>) -> ModuleKind>,
     pub content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
+    pub content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String>>,
     pub use_case_sensitive_file_names: bool,
 }
 

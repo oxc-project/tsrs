@@ -124,7 +124,7 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `a59fafb8e7b5` (`typescript@7.1.0-dev.20261106.1`). The completed
+The SDK and compiler both follow `056d69edb807` (`typescript@7.1.0-dev.20261113.1`). The completed
 [#623 source upgrade](../notes/typescript-623-ports.md),
 [beta follow-up](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.
@@ -164,14 +164,13 @@ Deliberate patches (the only differences from the recorded SDK sources; each pat
   pending and later request rejects with an `Error` whose message starts with `API server connection lost: `.
   The patch preserves upstream's idempotent `close()` and timing-dump behavior; `close()` after a crash rejects
   promptly with that error if it had snapshots to release.
-- `npm/sdk/patches/vscode-jsonrpc-send-request-write-error.patch` (vendored vscode-jsonrpc 9.0.2): a request written
-  to a dead server also became an unhandled rejection that terminated Node; the request's own rejection is kept.
 - `npm/sdk/patches/vscode-jsonrpc-msgpack-version.patch`: keeps tsrs's existing vendored development dependency
   adjustment when the upstream SDK copy advances.
 
 The sync client is unpatched: after a server crash its next call throws at once with the raw pipe error.
 `npm/sdk/smoke/consumer.mjs` kills the real server with work in flight to cover all of this (the unpatched
-package hangs those requests and crashes on the unhandled rejection).
+package hangs those requests; the vendored vscode-jsonrpc 10.0.0 already keeps a request written to a dead
+server from becoming an unhandled rejection, which tsrs patched in 9.0.2).
 
 Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `tsc/internal/ipc`, `src/api/options.ts`):
 

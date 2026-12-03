@@ -23,8 +23,14 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     fn common_source_directory(&self) -> String {
         self.current_dir.clone()
     }
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        let extensions: Vec<&str> =
+            self.content_mapper_extensions.iter().map(String::as_str).collect();
+        tspath::get_longest_extension_from_path(
+            file_name,
+            &extensions,
+            !self.use_case_sensitive_file_names,
+        )
     }
     fn get_current_directory(&self) -> &str {
         &self.current_dir

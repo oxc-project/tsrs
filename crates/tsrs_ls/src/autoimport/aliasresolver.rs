@@ -266,9 +266,9 @@ impl OutputPathsHost for AliasResolver {
         panic!("unimplemented")
     }
 
-    // aliasresolver.go:158
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        Vec::new()
+    // aliasresolver.go:164
+    fn content_mapper_extension_for_file_name(&self, _file_name: &str) -> String {
+        String::new()
     }
 
     // aliasresolver.go:66

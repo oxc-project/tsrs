@@ -832,6 +832,9 @@ mod emit {
                 host.get_emit_module_format_of_file(file)
             }),
             content_mapper_extension_rewrites: host.content_mapper_extension_rewrites(),
+            content_mapper_extension_for_file_name: Some(std::rc::Rc::new(
+                move |file_name: &str| host.content_mapper_extension_for_file_name(file_name),
+            )),
             use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
         };
 

@@ -3,7 +3,7 @@
 use rustc_hash::FxHashSet;
 use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile};
 use tsrs_core::context::Context;
-use tsrs_core::{P, TextRange};
+use tsrs_core::{P, TextRange, stringutil};
 use tsrs_lsproto as lsproto;
 use tsrs_printer as printer;
 use tsrs_scanner as scanner;
@@ -130,7 +130,71 @@ impl LanguageService {
                     if matches!(fold_end_char, b'}' | b']' | b')' | b'`' | b'>')
                         && r.end_line > r.start_line
                     {
-                        r.end_line -= 1;
+                        let mut adjust_line = false;
+                        // Decide whether to adjust the end line based on the original content following the folding range
+                        if source_file.is_content_mapped() {
+                            let original_text = source_file.original_text().as_bytes();
+                            let end =
+                                lsproto::Position { line: r.end_line, character: end_character };
+                            let offset = self
+                                .converters
+                                .from_lsp_range_to_original(
+                                    &source_file,
+                                    lsproto::Range { start: end, end },
+                                )
+                                .end()
+                                .expect_source("original text offsets are source positions");
+                            let mut next_pos = offset as usize;
+                            while next_pos < original_text.len() {
+                                let (ch, width) =
+                                    stringutil::decode_rune(&original_text[next_pos..]);
+                                if !stringutil::is_white_space_like(ch) {
+                                    adjust_line = true;
+                                    break;
+                                }
+                                if ch == u32::from(b'\r') || ch == u32::from(b'\n') {
+                                    break;
+                                }
+                                next_pos += width;
+                            }
+                        } else {
+                            // Decide based on the TS content
+                            let token_after_fold =
+                                astnav::get_token_at_position(source_file, end_offset);
+                            let is_jsx_text = ast::is_jsx_text(token_after_fold);
+                            let jsx_start = astnav::get_start_of_node(
+                                token_after_fold,
+                                source_file,
+                                false, /*includeJSDoc*/
+                            );
+                            let is_jsx_text_same_line = is_jsx_text
+                                && jsx_start >= end_offset
+                                && !source_text[end_offset as usize..jsx_start as usize]
+                                    .iter()
+                                    .any(|&c| c == b'\r' || c == b'\n');
+                            if is_jsx_text_same_line {
+                                // Keep JSX text visible on same line
+                                adjust_line = true;
+                            } else {
+                                let mut next_pos = end_offset as usize;
+                                while next_pos < source_text.len() {
+                                    let (ch, width) =
+                                        stringutil::decode_rune(&source_text[next_pos..]);
+                                    if !stringutil::is_white_space_like(ch) {
+                                        // Non-whitespace after closing bracket on the same line
+                                        adjust_line = true;
+                                        break;
+                                    }
+                                    if ch == u32::from(b'\r') || ch == u32::from(b'\n') {
+                                        break;
+                                    }
+                                    next_pos += width;
+                                }
+                            }
+                        }
+                        if adjust_line {
+                            r.end_line -= 1;
+                        }
                     }
                 }
             }

@@ -115,8 +115,9 @@ fn get_set_accessor_type_annotation_node(node: Option<P<Node>>) -> Option<P<Node
 // typeserializer.go:78
 fn get_accessor_type_node(node: P<Node>, container: P<Node>) -> Option<P<Node>> {
     let accessors = ast::get_all_accessor_declarations(container.members(), node);
-    if accessors.set_accessor.is_some() {
-        return get_set_accessor_type_annotation_node(accessors.set_accessor);
+    let type_node = get_set_accessor_type_annotation_node(accessors.set_accessor);
+    if type_node.is_some() {
+        return type_node;
     }
     if let Some(get_accessor) = accessors.get_accessor {
         return get_accessor.type_node();

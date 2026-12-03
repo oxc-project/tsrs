@@ -516,6 +516,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getWellKnownSymbols"
         | "getWellKnownSignatures"
         | "getProgramDiagnostics"
+        | "getProgramStatistics"
         | "getGlobalDiagnostics"
         | "getConfigFileParsingDiagnostics" => &[
             FieldSpec {

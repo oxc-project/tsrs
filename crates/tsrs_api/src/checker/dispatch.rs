@@ -216,6 +216,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTrueType" => ty::get_intrinsic_type(h, p, Intrinsic::True),
         "getWellKnownSymbols" => ty::get_well_known_symbols(h, p),
         "getWellKnownSignatures" => ty::get_well_known_signatures(h, p),
+        "getProgramStatistics" => ty::get_program_statistics(h, p),
         _ => unreachable!("is_checker_method and dispatch disagree on {method}"),
     })
 }
@@ -352,6 +353,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getNonPrimitiveType",
     "getWellKnownSymbols",
     "getWellKnownSignatures",
+    "getProgramStatistics",
 ];
 
 pub fn is_checker_method(method: &str) -> bool {

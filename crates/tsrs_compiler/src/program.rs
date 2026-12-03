@@ -13,7 +13,7 @@ use tsrs_ast::{
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{
     CompilerOptions, JsxEmit, ModuleKind, ModuleResolutionKind, P, ResolutionMode, ScriptKind,
-    ScriptTarget, Tristate,
+    ScriptTarget, TextRange, Tristate,
 };
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_module::{
@@ -29,7 +29,8 @@ use crate::fileloader::str_slice;
 use crate::fileloader::{
     DuplicateSourceFile, EXTERNAL_HELPERS_MODULE_NAME_TEXT, LibFile, ProcessedFiles,
     get_default_resolution_mode_for_file, get_emit_syntax_for_usage_location_worker,
-    get_mode_for_usage_location, new_synthetic_import, process_all_program_files,
+    get_mode_for_usage_location, get_module_format_file_name, new_synthetic_import,
+    process_all_program_files,
 };
 use crate::host::CompilerHost;
 use crate::includeprocessor::IncludeProcessor;
@@ -1086,6 +1087,19 @@ impl Program {
 
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
+    // program.go:578
+    pub fn get_content_mapper(&self, file: P<SourceFile>) -> Option<&'static tsoptions::Mapper> {
+        if file.content_mapper().is_empty() {
+            return None;
+        }
+        let mapper = self.opts.config.get().get_content_mapper_for_file_name(file.file_name());
+        mapper.filter(|mapper| mapper.identity() == file.content_mapper())
+    }
+
+    // program.go:589
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.opts.config.content_mapper_extension_for_file_name(file_name)
+    }
 
     pub(crate) fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
         self.opts.config.content_mapper_extension_rewrites().to_vec()
@@ -1440,6 +1454,9 @@ impl Program {
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {
             let mut diags: Vec<P<Diagnostic>> = file.diagnostics().to_vec();
             diags.extend_from_slice(file.js_diagnostics());
+            if let Some(diagnostic) = self.get_content_mapper_module_format_diagnostic(file) {
+                diags.push(diagnostic);
+            }
             // For JS files that won't be checked by the checker (no checkJs/ts-check), we need
             // program-level syntactic checks that require compiler options. This mirrors Strada's
             // getJSSyntacticDiagnosticsForFile in program.ts.
@@ -1450,6 +1467,62 @@ impl Program {
             }
             diags
         })
+    }
+
+    // program.go:827
+    fn get_content_mapper_module_format_diagnostic(
+        &self,
+        file: P<SourceFile>,
+    ) -> Option<P<Diagnostic>> {
+        if file.is_content_mapper_failure_stub()
+            || file.is_content_mapper_supplemental()
+            || ast::is_json_source_file(file)
+        {
+            return None;
+        }
+        let mapper = self.get_content_mapper(file)?;
+        let redirect = self.get_redirect_for_resolution(file);
+        let options =
+            redirect.map_or_else(|| self.options(), |config| config.compiler_options().unwrap());
+        let host: &dyn outputpaths::OutputPathsHost = match redirect {
+            Some(config) => config.get(),
+            None => self,
+        };
+        // Declaration paths depend on the complete source graph, so validate here rather than during loading.
+        let declaration_path =
+            outputpaths::get_output_declaration_file_name_worker(file.file_name(), &options, host);
+        let virtual_file_name = file.virtual_file_name();
+        if self.get_content_mapped_file_module_format(virtual_file_name)
+            == self.get_content_mapped_file_module_format(&declaration_path)
+        {
+            return None;
+        }
+        Some(new_diagnostic(
+            Some(file),
+            TextRange::new(0, 0),
+            &diagnostics::THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2,
+            &[
+                &mapper.diagnostic_name(),
+                &tspath::try_get_extension_from_path(virtual_file_name),
+                &tspath::get_base_file_name(&declaration_path),
+            ],
+        ))
+    }
+
+    // program.go:852
+    fn get_content_mapped_file_module_format(&self, file_name: &str) -> ModuleKind {
+        let mut package_json_type = "";
+        if !self.opts.skip_module_resolution {
+            let scope = self
+                .new_resolver()
+                .get_package_scope_for_path(&tspath::get_directory_path_cow(file_name));
+            if let Some(scope) = scope.filter(|scope| scope.exists())
+                && let Some(value) = scope.contents.unwrap().get().fields.type_.get_value()
+            {
+                package_json_type = value;
+            }
+        }
+        ast::get_implied_node_format_for_file(file_name, package_json_type)
     }
 
     // program.go:795
@@ -1553,6 +1626,40 @@ impl Program {
             self.include_processor.get_diagnostics(self).lock().unwrap().get_global_diagnostics(),
         );
         sort_and_deduplicate_diagnostics(&all)
+    }
+
+    // program.go:896
+    pub fn get_options_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+        let mut config_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
+        let mut add_config = |config: Option<P<ParsedCommandLine>>| {
+            if let Some(config_file) = config.and_then(|config| config.config_file) {
+                config_files
+                    .insert(config_file.source_file.path().clone(), config_file.source_file);
+            }
+        };
+        add_config(Some(self.command_line()));
+        self.range_resolved_project_reference(|_, config, _, _| {
+            add_config(config);
+            true
+        });
+        let mut result: Vec<P<Diagnostic>> = self
+            .get_program_diagnostics()
+            .into_iter()
+            .filter(|d| d.file().is_none_or(|file| config_files.contains_key(file.path())))
+            .collect();
+        // Go ranges over the map too: the result is sorted and deduplicated, and the comparator only ties on equal
+        // diagnostics, so the order of the files cannot be seen.
+        #[expect(clippy::iter_over_hash_type, reason = "see the comment above")]
+        for file in config_files.values() {
+            result.extend(
+                self.include_processor
+                    .get_diagnostics(self)
+                    .lock()
+                    .unwrap()
+                    .get_diagnostics_for_file(*file),
+            );
+        }
+        sort_and_deduplicate_diagnostics(&result)
     }
 
     // program.go:836
@@ -2941,7 +3048,7 @@ impl Program {
 
     pub fn get_emit_module_format_of_file(&self, source_file: P<SourceFile>) -> ModuleKind {
         ast::get_emit_module_format_of_file_worker(
-            source_file.file_name(),
+            get_module_format_file_name(source_file),
             &self
                 .project_reference_file_mapper
                 .get_compiler_options_for_file(source_file.file_name(), source_file.path()),
@@ -2949,13 +3056,13 @@ impl Program {
         )
     }
 
-    pub(crate) fn get_emit_syntax_for_usage_location(
+    pub fn get_emit_syntax_for_usage_location(
         &self,
         source_file: P<SourceFile>,
         location: P<Node>,
     ) -> ResolutionMode {
         get_emit_syntax_for_usage_location_worker(
-            source_file.file_name(),
+            get_module_format_file_name(source_file),
             self.get_source_file_meta_data(source_file.path()),
             location,
             &self
@@ -2966,7 +3073,7 @@ impl Program {
 
     pub fn get_implied_node_format_for_emit(&self, source_file: P<SourceFile>) -> ResolutionMode {
         ast::get_implied_node_format_for_emit_worker(
-            source_file.file_name(),
+            get_module_format_file_name(source_file),
             self.project_reference_file_mapper
                 .get_compiler_options_for_file(source_file.file_name(), source_file.path())
                 .get_emit_module_kind(),
@@ -2980,7 +3087,7 @@ impl Program {
         location: P<Node>,
     ) -> ResolutionMode {
         get_mode_for_usage_location(
-            source_file.file_name(),
+            get_module_format_file_name(source_file),
             self.get_source_file_meta_data(source_file.path()),
             location,
             Some(
@@ -3018,7 +3125,7 @@ impl Program {
         source_file: P<SourceFile>,
     ) -> ResolutionMode {
         get_default_resolution_mode_for_file(
-            source_file.file_name(),
+            get_module_format_file_name(source_file),
             self.get_source_file_meta_data(source_file.path()),
             &self
                 .project_reference_file_mapper
@@ -4019,8 +4126,8 @@ impl tsoptions::outputpaths::OutputPathsHost for Program {
         Program::common_source_directory(self).to_string()
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.opts.config.content_mapper_extensions()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        Program::content_mapper_extension_for_file_name(self, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {

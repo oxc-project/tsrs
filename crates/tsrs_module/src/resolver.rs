@@ -2303,7 +2303,7 @@ impl<'r> ResolutionState<'r> {
                 // A path mapping may have an extension
                 let extension_from_subst = tspath::try_get_extension_from_path(subst);
                 if !extension_from_subst.is_empty()
-                    && let Some(path) = self.try_file(&candidate)
+                    && let Some(path) = self.try_file(&candidate, extension_from_subst)
                 {
                     return Some(Resolved {
                         path,
@@ -2753,7 +2753,9 @@ impl<'r> ResolutionState<'r> {
                 continue_searching()
             }
             _ => {
-                if self.resolver.extra_extensions.iter().any(|e| e == original_extension) {
+                let is_extra_extension =
+                    self.resolver.extra_extensions.iter().any(|e| e == original_extension);
+                if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let mut resolved = self.try_extension(original_extension, extensionless, false);
                     if let Some(r) = resolved.as_mut() {
@@ -2766,6 +2768,10 @@ impl<'r> ResolutionState<'r> {
                         "{extensionless}{original_extension}"
                     ))
                 {
+                    // Overlapping registrations can emit declaration names using different extensions.
+                    // tsrs: Go's first name, `fileName.RemoveExtension(originalExtension)`, is `extensionless`, and a
+                    // shorter extension can only come from registered extensions, so the loop runs only when there are
+                    // any; a lookup without content mappers does the single lookup it did before.
                     let resolved = self.try_extension(
                         &format!(".d{original_extension}.ts"),
                         extensionless,
@@ -2773,6 +2779,32 @@ impl<'r> ResolutionState<'r> {
                     );
                     if !resolved.should_continue_searching() {
                         return resolved;
+                    }
+                    let resolver = self.resolver;
+                    if !resolver.extra_extensions.is_empty() {
+                        let file_name = format!("{extensionless}{original_extension}");
+                        let extra_extensions: Vec<&str> =
+                            resolver.extra_extensions.iter().map(String::as_str).collect();
+                        let mut extension = tspath::get_longest_extension_from_path(
+                            &original_extension[1..],
+                            &extra_extensions,
+                            false,
+                        );
+                        while !extension.is_empty() {
+                            let resolved = self.try_extension(
+                                &format!(".d{extension}.ts"),
+                                tspath::remove_extension(&file_name, &extension),
+                                false,
+                            );
+                            if !resolved.should_continue_searching() {
+                                return resolved;
+                            }
+                            extension = tspath::get_longest_extension_from_path(
+                                &extension[1..],
+                                &extra_extensions,
+                                false,
+                            );
+                        }
                     }
                 }
                 continue_searching()
@@ -2789,7 +2821,7 @@ impl<'r> ResolutionState<'r> {
         let path = with_path_buffer(PathBuffer::Extension, |file_name| {
             file_name.push_str(extensionless);
             file_name.push_str(extension);
-            self.try_file(file_name)
+            self.try_file(file_name, extension)
         });
         if let Some(path) = path {
             return Some(Resolved {
@@ -2804,7 +2836,9 @@ impl<'r> ResolutionState<'r> {
     }
 
     // Go returns `(fileName, ok)`; the name is only used when `ok`.
-    fn try_file(&mut self, file_name: &str) -> Option<String> {
+    // tsrs: Go picks the extension before the moduleSuffixes check; only the suffix lookup reads it, so it is picked
+    // after the check, keeping the common lookup free of the extension scan.
+    fn try_file(&mut self, file_name: &str, extension: &str) -> Option<String> {
         let compiler_options = self.compiler_options.get();
         let module_suffixes: &[String] = compiler_options.module_suffixes.as_deref().unwrap_or(&[]);
         if module_suffixes.is_empty() {
@@ -2814,7 +2848,12 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
 
-        let ext = tspath::try_get_extension_from_path(file_name);
+        let is_extra_extension = self.resolver.extra_extensions.iter().any(|e| e == extension);
+        let ext = if is_extra_extension {
+            extension
+        } else {
+            tspath::try_get_extension_from_path(file_name)
+        };
         let file_name_no_extension = tspath::remove_extension(file_name, ext);
         with_path_buffer(PathBuffer::Suffix, |path| {
             if let Some(result) = module_suffixes.iter().find_map(|suffix| {
@@ -3016,7 +3055,9 @@ impl<'r> ResolutionState<'r> {
             || extensions.intersects(Extensions::Declaration)
                 && tspath::is_declaration_file_name(candidate)
         {
-            if let Some(path) = self.try_file(candidate) {
+            if let Some(path) =
+                self.try_file(candidate, tspath::try_get_extension_from_path(candidate))
+            {
                 let extension = tspath::try_extract_ts_extension(&path);
                 // resolvedUsingTsExtension should be true when the pattern ends with * and the
                 // candidate file ends in a TS extension. This means the * matched a TS extension
@@ -3039,7 +3080,7 @@ impl<'r> ResolutionState<'r> {
         if self.is_config_lookup
             && extensions.intersects(Extensions::Json)
             && tspath::file_extension_is(candidate, tspath::EXTENSION_JSON)
-            && let Some(path) = self.try_file(candidate)
+            && let Some(path) = self.try_file(candidate, tspath::EXTENSION_JSON)
         {
             return Some(Resolved {
                 path,

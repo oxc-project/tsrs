@@ -10,7 +10,7 @@ use tsrs_diagnostics::Message;
 use tsrs_lsproto as lsproto;
 use tsrs_vfs::{FS, bundled, vfstest};
 
-use tsrs_project::client::Client;
+use tsrs_project::client::{Client, ContentMapperSelector};
 use tsrs_project::logging::{LogCollector, Logger, new_test_logger};
 use tsrs_project::session::{Session, SessionInit, SessionOptions, new_session};
 use tsrs_project::watch::WatcherID;
@@ -41,7 +41,7 @@ pub struct ClientMock {
     get_locale_calls: Mutex<usize>,
     // Go's SetLocaleFunc: when set, `set_locale` also stores the locale `get_locale` returns.
     pub(crate) set_locale_updates_locale: std::sync::atomic::AtomicBool,
-    register_content_mapper_extensions_calls: Mutex<Vec<Vec<String>>>,
+    register_content_mapper_selectors_calls: Mutex<Vec<Vec<ContentMapperSelector>>>,
     pub(crate) refresh_code_lens_func: Mutex<Option<Box<dyn Fn(&Context) + Send + Sync>>>,
     watch_files_func:
         Mutex<Option<Box<dyn Fn(&WatcherID) -> Result<(), lsproto::Error> + Send + Sync>>>,
@@ -61,8 +61,10 @@ impl ClientMock {
     pub(crate) fn refresh_diagnostics_calls(&self) -> usize {
         *self.refresh_diagnostics_calls.lock().unwrap()
     }
-    pub(crate) fn register_content_mapper_extensions_calls(&self) -> Vec<Vec<String>> {
-        self.register_content_mapper_extensions_calls.lock().unwrap().clone()
+    pub(crate) fn register_content_mapper_selectors_calls(
+        &self,
+    ) -> Vec<Vec<ContentMapperSelector>> {
+        self.register_content_mapper_selectors_calls.lock().unwrap().clone()
     }
     pub(crate) fn get_locale_calls(&self) -> usize {
         *self.get_locale_calls.lock().unwrap()
@@ -93,12 +95,12 @@ impl Client for ClientMock {
         self.unwatch_files_calls.lock().unwrap().push(id);
         Ok(())
     }
-    fn register_content_mapper_extensions(
+    fn register_content_mapper_selectors(
         &self,
         _ctx: &Context,
-        extensions: Vec<String>,
+        selectors: Vec<ContentMapperSelector>,
     ) -> Result<(), lsproto::Error> {
-        self.register_content_mapper_extensions_calls.lock().unwrap().push(extensions);
+        self.register_content_mapper_selectors_calls.lock().unwrap().push(selectors);
         Ok(())
     }
     fn refresh_diagnostics(&self, _ctx: &Context) -> Result<(), lsproto::Error> {

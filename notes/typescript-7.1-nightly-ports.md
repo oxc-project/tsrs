@@ -1522,3 +1522,28 @@ tests, warnings-denied Clippy on `tsrs_scanner`, rustfmt and the source lint pas
 conformance variants matching parser and the 59 matching Keyword pass every baseline kind they have. Upstream adds and
 changes no fixtures or baselines, so the gate should show no pass-list change in either history. Gate:
 `g48-1f6d8e331`; results in the batch 2 gate table at the end of this file.
+
+### 49. `9fa923a844` — Cover protected optional property completion
+
+Upstream `9fa923a8446b2f4b141b2e255802b70e0de41d6c` (#65055, for issue #65053) only extends a Go fourslash test:
+`TestCompletionsOverridingProperties1` now runs with `strict` on and gives `Base` a second member,
+`protected bar?: number = 1;`, and expects the class member snippet completion inside `Sub` to offer `bar?` with the
+insert text `protected bar?: number | undefined;` (filter text `bar`, location-priority sort text) next to the existing
+`protected foo: string;`. That is, overriding an optional protected property keeps both the `protected` modifier and
+the `?`, with the property's declared type written out. No Go source, compiler fixture, baseline or
+`packages/typescript/` file changes, so the SDK copy stays recorded at its earlier commit.
+
+This is an evidence-only entry: the commit changes no Go code, so Go already produced this completion, and tsrs
+does too through its ports of Go's `getEntryForMemberCompletion` (crates/tsrs_ls/src/completions_2.rs) and
+`missingMemberFixer.createMemberFromSymbol` (crates/tsrs_ls/src/codeactions_missingmemberfixer.rs). No Rust, test or
+generated code changes, and the release binaries are unchanged. The published pin is unchanged.
+
+Locally, run at this commit through `tools/go-fourslash/run.mjs` against the tsrs fourslash server built from this
+branch (with the reference extracted at `9fa923a84`), `TestCompletionsOverridingProperties1` passes with upstream's
+new expectation, as do the 40 nearby class member completion groups (`TestCompletionsOverridingMethod*`,
+`TestCompletionsOverridingProperties2`/`3`, `TestCompletionsWithOverride1`/`2`, `TestCompletionsClassMember*`,
+`TestCompletionClassMember*`, `TestCompletionEntry*ClassMembers*`, `TestCompletionListClassMembers*`,
+`TestClassMemberCompletionKeepsNameFallback`, `TestBasicClassMembers`, `TestBasicClassElementKeywords`): 41 passed,
+none failed or skipped. The test group already existed, so the gate's fourslash stage should show no gained or lost
+groups, and with no fixture changes no conformance pass-list change either. Gate: `g49-9fa923a84`; results in the
+batch 2 gate table at the end of this file.

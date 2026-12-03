@@ -2417,3 +2417,65 @@ change) pass. No compiler code changes, so the gate should show no pass-list cha
 tsc/tsbuild/watch scenarios; with `--fourslash` it should gain `TestCallHierarchyFileWorkspace` and its five subtests
 (new upstream) and keep `TestCallHierarchyFile` and the other call hierarchy groups whose baselines changed passing.
 Gate: `g67-6df5e729f`; results in the batch 3 gate table at the end of this file.
+
+### 68. `f0accfdfe0` — Use SymbolTables instead of maps for member layouts
+
+Upstream `f0accfdfe02cb199b0f6c8ccab68e3419f33862a` (#65093) changes the member order of classes and interfaces: a
+member layout (entry 09) no longer sorts its members (declared ones first, each part in declaration order) but keeps
+them as they are added, the type's own named members in declaration order and then each base type's layout in turn
+(a name in several bases comes from the first). So an interface that only inherits (`interface C<T> extends B<T> {}`) lists `B`'s
+own members before `A`'s, and issue #65052 is fixed: the new fixture `inheritedMemberOrder` reports
+`own, inherited` instead of `inherited, own` in TS2739, and `C<{ a: string }>` is no longer accepted where
+`C<{ a: string; b?: number }>` is expected (the same assignment of `B`s was already an error); the implement-interface
+code fix of `codeFixClassImplementDeepInheritance` now adds `e f a b d c` instead of `c a b d e f`. The layout's
+member map and sorted `MemberInfo` list become one `SymbolTable` (an entry's position is its slot) plus `baseIndices`,
+built in a reused scratch table with the new `SymbolMap.AddIfAbsent` and `Clear`. `getNamedMembers` drops its
+container argument and the declared-members-first split (`isDeclarationContainedBy` goes), so the anonymous type of a
+class (its static side, with inherited statics) sorts all its members together, and `resolveAnonymousTypeMembers`
+sets those members once, after adding the inherited statics, and stores index infos and signatures only when there
+are some. `SymbolMap` exports `Find`/`KeyAt`/`SymbolAt`, and its `Clone` builds an index only past the linear limit.
+
+Entry 09 had mapped `memberInfoMap` to a `SymbolTable` whose entry positions were the slot indexes, beside a sorted
+`MemberInfo` slice; tsrs now follows Go exactly. `MemberLayout` (types.rs) holds `members` and `base_indices` and
+`MemberInfo` is gone; `get_member`, `get_property_at`, `get_properties`, `has_properties`, `peek_member_hashed` and
+`LazyState::get_slots` read them; `create_member_layout` (checker_09.rs) adds members to `Checker::layout_members` /
+`layout_base_indices` (replacing `layout_member_infos`) with `insert_if_absent`, walks each base layout by position,
+clones the table into the layout and clears the scratch; `get_layout_properties_of_type`,
+`propagate_resolved_declared_members`, the augment-name filter and the spread sizing in checker_07.rs follow;
+`get_named_members` (checker_11.rs) and its callers in checker_12.rs and services.rs drop the container; and
+`resolve_anonymous_type_members` (checker_10.rs) is reordered as Go's. `tsrs_ast` gains `SymbolTable::clear` (Go
+`Clear`: keeps the entry buffer, drops the index and key filter, so a refilled small table and its clone are linear as
+in Go) and `symbol_at` (Go `SymbolAt`); `Find` and `AddIfAbsent` already had counterparts (`index_of_hashed`,
+`insert_if_absent`), and Go's other `SymbolMap` changes (index kept on `Delete`, reused on rebuild, `Keys`/`Values`
+without `All`) change no lookup or order. The order also reaches the Node API: Go's `getPropertiesOfType` for
+`string` (the `properties.empty` shape) now lists `String`'s late-bound `[Symbol.iterator]` member last, after the
+members of every lib file, where the sorted layout put it between `sup` and `padStart`; tsrs answers the same. That
+response, recorded from Go's API session built at this commit (the `regen.sh` probe, run from a copy of this commit's
+`tsc` since `ts-ref` is shared), is the new override `go_shapes_f0accfdf_layouts.jsonl`, read after the 6b2907c5 one
+in `session_tests.rs`; the other 83 shape, 71 probe and 17 flags responses recorded at this commit equal those at its
+parent. `crates/tsrs_api/src/checker/README.md` still lists only the two older override files (READMEs wait for a
+maintainer). No deviation from Go. The published pin is unchanged.
+
+Locally `inheritedMemberOrder` passes its error, `.types`, `.symbols` and `.js` baselines in Go history and fast mode
+(`TSRS_FAST=1`); tsrs built before the change gave the old TS2739 order and missed the `wideC` error, as Go before
+this commit does. The 2,397 compiler and conformance variants matching class, interface, inherit, extend, implement,
+mixin, base type, layout, lazy, weak type, missing property or discriminant pass every baseline kind they have in
+both modes. With the Go Fourslash reference extracted at this commit, the 488 code fix, missing-member, inheritance,
+implement, override, class completion, mixin and class/interface quick info groups give 438 passed, none failed and 50
+skipped (upstream's skips); `TestCodeFixClassImplementDeepInheritance` fails against the batch pin's expectation.
+Single-threaded on typeorm (3,372 files, no `node_modules`), Go's tsc built at the parent and at this commit and tsrs
+before and after print the same diagnostics, and both gain 11 Symbols (Go 351,416 to 351,427; tsrs the same, and
+351,340 to 351,351 with `--fast`) with Types and Instantiations unchanged in both (Go 197,508 and 320,622; tsrs
+194,526 and 314,328); on the benchmark suite's Compiler solution no counter moves in either. A new `tsrs_ast` test
+refills a cleared table past the linear limit. The `tsrs_ast` (34), `tsrs_checker` (25) and `tsrs_api` (138)
+integration tests, all 89 regressions, warnings-denied Clippy and rustfmt on the three crates and the source lint pass.
+The first gate run (`g68-f0accfdfe`) passed every stage except the workspace tests, which stopped at
+`session_responses_match_go_with_overrides` (`properties.empty`, before the new override); since cargo stops at the
+first failing test binary, the `tsrs_ls`, `tsrs_lsp`, `tsrs_lint`, `tsrs_compiler`, `tsrs_execute`,
+`tsrs_incremental`, `tsrs_project` and `tsrs_transformers` integration tests were run locally and pass, as do all but
+four of `tsrs_cli`'s, which are path tests that cannot pass on macOS (a lone-surrogate file name the file system
+refuses, and a temporary directory reported through `/private/var`). The gate should show `inheritedMemberOrder`
+gained in the error, `.types`, `.symbols` and `.js` lists of both histories, no other pass-list change, unchanged
+tsc/tsbuild/watch scenarios, with `--fourslash` the same pass list (`TestCodeFixClassImplementDeepInheritance`
+passing against its new expectation), and with `--node-api` the SDK tests passing for both the Go oracle and tsrs.
+Gate: `g68-f0accfdfe`; results in the batch 3 gate table at the end of this file.

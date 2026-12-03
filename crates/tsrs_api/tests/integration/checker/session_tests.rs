@@ -5,7 +5,9 @@
 // separately in go_shapes_ed4807212c_docid.jsonl, verified against exact-source Go. Upstream 6b2907c5
 // (project handles, exact-AST node handles, `omitzero` response fields) changes 23 responses; those are
 // in go_shapes_6b2907c5_handles.jsonl, the lines of an exact-source 6b2907c5 recording (regen.sh) that
-// differ from a recording at its parent.
+// differ from a recording at its parent. Upstream f0accfdf (member layouts in insertion order) moves the
+// late-bound `[Symbol.iterator]` member to the end of `String`'s properties; that one response, from an
+// exact-source f0accfdf recording, is in go_shapes_f0accfdf_layouts.jsonl and replaces the 6b2907c5 line.
 //
 // Compared as JSON values after one normalization: ids that are per-process or per-checker counters
 // (type / signature / symbol ids, source-file node ids, also inside node handles, project handles) are
@@ -51,6 +53,10 @@ const GO_SHAPES_SOURCE31_DOCID: &str = include_str!(concat!(
 const GO_SHAPES_PROJECT_HANDLES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/checker/testdata/go_probe/go_shapes_6b2907c5_handles.jsonl"
+));
+const GO_SHAPES_MEMBER_LAYOUTS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_f0accfdf_layouts.jsonl"
 ));
 
 const ID_KEYS: &[&str] = &[
@@ -875,16 +881,18 @@ fn shapes() -> Vec<(String, Value)> {
 #[test]
 fn session_responses_match_go_with_overrides() {
     let ours: FxHashMap<String, Value> = shapes().into_iter().collect();
-    let overrides: FxHashMap<String, Value> = [GO_SHAPES_SOURCE31_DOCID, GO_SHAPES_PROJECT_HANDLES]
-        .into_iter()
-        .flat_map(str::lines)
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let value = json::unmarshal(line).unwrap();
-            let Value::String(query) = get(&value, "q") else { panic!() };
-            (query, get(&value, "r"))
-        })
-        .collect();
+    // Later files win: each holds the responses a later upstream commit changed.
+    let overrides: FxHashMap<String, Value> =
+        [GO_SHAPES_SOURCE31_DOCID, GO_SHAPES_PROJECT_HANDLES, GO_SHAPES_MEMBER_LAYOUTS]
+            .into_iter()
+            .flat_map(str::lines)
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let value = json::unmarshal(line).unwrap();
+                let Value::String(query) = get(&value, "q") else { panic!() };
+                (query, get(&value, "r"))
+            })
+            .collect();
     if let Ok(out) = std::env::var("TSRS_CHECKER_SHAPES_OUT") {
         let mut text = String::new();
         text = ours.iter().fold(text, |mut text, (q, r)| {

@@ -1132,52 +1132,18 @@ impl Checker {
     }
 
     // checker.go:22445
-    pub(crate) fn get_named_members(
-        &mut self,
-        members: Option<P<SymbolTable>>,
-        container: Option<P<Symbol>>,
-    ) -> Vec<P<Symbol>> {
+    pub(crate) fn get_named_members(&mut self, members: Option<P<SymbolTable>>) -> Vec<P<Symbol>> {
         let Some(members) = members.filter(|m| !m.is_empty()) else {
             return Vec::new();
         };
-        // For classes and interfaces, we store explicitly declared members ahead of inherited members. This ensures we process
-        // explicitly declared members first in type relations, which is beneficial because explicitly declared members are more
-        // likely to contain discriminating differences. See for example https://github.com/microsoft/TypeScript/tsc/issues/1968.
         let n = members.len();
         let mut result: Vec<P<Symbol>> = Vec::with_capacity(n);
         result.extend((0..n).filter_map(|i| {
             let (id, symbol) = members.entry(i);
             self.is_named_member(symbol, id).then_some(symbol)
         }));
-        let Some(container) =
-            container.filter(|c| c.flags().intersects(SymbolFlags::Class | SymbolFlags::Interface))
-        else {
-            self.sort_symbols(&mut result);
-            return result;
-        };
-        // Move the members declared in the container to the front. Both parts are sorted below, so the order the split
-        // leaves them in does not matter.
-        let mut contained_count = 0;
-        for i in 0..result.len() {
-            if Self::is_declaration_contained_by(result[i], container) {
-                result.swap(contained_count, i);
-                contained_count += 1;
-            }
-        }
-        let (contained, rest) = result.split_at_mut(contained_count);
-        self.sort_symbols(contained);
-        self.sort_symbols(rest);
+        self.sort_symbols(&mut result);
         result
-    }
-
-    // checker.go:22472
-    pub(crate) fn is_declaration_contained_by(symbol: P<Symbol>, container: P<Symbol>) -> bool {
-        if let Some(declaration) = symbol.value_declaration()
-            && container.declarations().iter().any(|d| declaration.loc().contained_by(d.loc()))
-        {
-            return true;
-        }
-        false
     }
 
     // checker.go:22483

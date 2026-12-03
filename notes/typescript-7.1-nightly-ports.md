@@ -2879,3 +2879,33 @@ Upstream `03e86dfd7593fdf1756af3cf987530b14f2df180` (#65320) adds entry 81's lin
 `tsc/` tree (`40ebc5100235`) and `packages/typescript/` tree (`ad752bee8e0a`) are identical before and after the
 commit, so no compiler, SDK, fixture or generated input changes: this is an evidence-only entry, the result of the gate
 on entry 81 applies unchanged, and the commit gets no gate of its own. The published pin is unchanged.
+
+### 83. `565a5ec6b9` — Check ASCII identifier bytes with a lookup table
+
+Upstream `565a5ec6b94ac7890996e6031355555a71fc9a0f` (#64989) makes identifier scanning faster with no change in
+output. `scanIdentifier`'s ASCII fast path stops testing each byte against a chain of ranges and reads the new
+package-level `isASCIIIdentifierPart`, a 256-entry table built at init that is true for `[A-Za-z0-9_$]`; the call is
+still `scanASCIIWhile`, which stops at the first byte from 0x80.
+
+tsrs already scanned these bytes through a table (scanner.rs `ASCII_IDENTIFIER_PART`, from the earlier parse speedup in
+notes/perf-parse.md item 5), and both of its ASCII identifier fast paths (`scan_byte_identifier` and
+`scan_identifier`) call `scan_ascii_identifier_parts`, a tsrs loop that walks the table in 32-byte batches with no
+per-byte ASCII or end test (commit `33c418ed`). The two tables accept the same bytes: tsrs filled entries 0 to 127 with
+`is_ascii_alphanumeric() || _ || $` and left 128 to 255 false, Go fills all 256 with its range expression, which is
+false from 128 up, and the two compare equal entry by entry. scanner.rs now builds the table Go's way under Go's name
+and comment (`IS_ASCII_IDENTIFIER_PART`, all 256 entries, at compile time instead of at init) and documents
+`scan_ascii_identifier_parts` as Go's `scanASCIIWhile` call with this table. One deviation stays, and is older than
+this commit: the call sites keep the batched loop instead of `scan_ascii_while(|b| IS_ASCII_IDENTIFIER_PART[b])`.
+Measured with an optimized scanner over TypeScript's checker.ts fixture, lib.dom.d.ts and TypeScript 6.0.3's
+typescript.js and typescript.d.ts (15.3 MB, 1.86M tokens per pass with parser-like rescans, 20 passes, five
+alternating runs on an Apple M5 Max), Go's loop shape retires 5.67-5.78 G instructions against 5.29-5.39 G, about 7%
+more scanner work; wall time showed no difference beyond noise on that machine (best pass 20.0 ms against 20.7 ms).
+`33c418ed` had measured the batched loop at 0.45% fewer instructions for a whole single-threaded check. Both loops give
+identical scanner token streams, errors and comment directives (the scanner oracle hashes) for 13,040 compiler and
+conformance case files and the four large files. The published pin is unchanged.
+
+Validation: the `tsrs_scanner` integration tests, warnings-denied Clippy on `tsrs_scanner`, rustfmt and the source
+lint pass, and the fixtures matching `scanner` (43), `Identifier` (125), `identifier` (2) and `unicode` (145) have no
+failure in any baseline kind (skips are fixtures without that baseline). Upstream adds and changes no fixtures or
+baselines, so the gate should show no pass-list change in either history, and no change in the tsc/tsbuild/watch
+scenarios. Gate: `g83-565a5ec6b`; results in the batch 3 gate table at the end of this file.

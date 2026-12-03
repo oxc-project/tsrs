@@ -467,12 +467,9 @@ fn tsctests() {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(test) = scenarios.get(i) else { break };
-                    // SAFETY: scenarios stays immutable and alive until every scoped worker ends; the inner thread is joined below.
-                    let test_ref: &'static Scenario =
-                        unsafe { &*std::ptr::from_ref::<Scenario>(test) };
                     let outcome = std::thread::Builder::new()
                         .stack_size(512 << 20)
-                        .spawn(move || std::panic::catch_unwind(|| run_scenario(test_ref)))
+                        .spawn_scoped(scope, || std::panic::catch_unwind(|| run_scenario(test)))
                         .unwrap()
                         .join()
                         .unwrap();

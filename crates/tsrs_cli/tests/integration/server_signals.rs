@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 #[test]
 fn sigterm_cancels_the_language_server() {
     let mut child = spawn(&["--lsp", "-stdio"]);
-    signal(&child, libc::SIGTERM);
+    signal(&child, "TERM");
     let status =
         wait(&mut child, Duration::from_secs(10)).expect("the language server did not exit");
     let mut stderr = String::new();
@@ -24,7 +24,7 @@ fn sigterm_cancels_the_language_server() {
 #[test]
 fn sigterm_stops_the_api_server_after_the_next_message() {
     let mut child = spawn(&["--api"]);
-    signal(&child, libc::SIGTERM);
+    signal(&child, "TERM");
     assert!(
         wait(&mut child, Duration::from_millis(500)).is_none(),
         "the API server exited before the next message"
@@ -53,7 +53,7 @@ fn sigterm_stops_the_api_server_after_the_next_message() {
 #[test]
 fn sigint_stops_the_async_api_server_at_eof() {
     let mut child = spawn(&["--api", "--async"]);
-    signal(&child, libc::SIGINT);
+    signal(&child, "INT");
     assert!(
         wait(&mut child, Duration::from_millis(500)).is_none(),
         "the API server exited before EOF"
@@ -78,9 +78,13 @@ fn spawn(args: &[&str]) -> Child {
     child
 }
 
-fn signal(child: &Child, signal: i32) {
-    // SAFETY: kill only sends a signal to the child process.
-    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
+fn signal(child: &Child, signal: &str) {
+    let status = Command::new("/bin/kill")
+        .args(["-s", signal])
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(status.success(), "kill -s {signal} failed: {status}");
 }
 
 fn wait(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {

@@ -1446,13 +1446,36 @@ impl Checker {
                     n /= length;
                 }
             }
-            let t =
-                self.get_intersection_type_ex(&constituents, flags, AliasArg::None /*alias*/);
+            let t = match self.intersect_literal_types(&constituents) {
+                Some(t) => t,
+                None => {
+                    self.get_intersection_type_ex(&constituents, flags, AliasArg::None /*alias*/)
+                }
+            };
             if !t.flags().intersects(TypeFlags::Never) {
                 intersections.push(t);
             }
         }
         intersections
+    }
+
+    /// tsrs-only: `get_intersection_type_ex` of literal types, which creates and caches nothing: their common regular
+    /// type, or never for two distinct ones (distinct unit types). None when one is not a literal type. A literal
+    /// crossed with a union of thousands of literals spent most of its time building one-element type sets.
+    fn intersect_literal_types(&mut self, types: &[P<Type>]) -> Option<P<Type>> {
+        let mut common = None;
+        for &t in types {
+            if !t.flags().intersects(TypeFlags::Literal) {
+                return None;
+            }
+            let regular = self.get_regular_type_of_literal_type(t);
+            if common.is_some_and(|c| c != regular) {
+                common = Some(self.never_type);
+            } else if common.is_none() {
+                common = Some(regular);
+            }
+        }
+        common
     }
 }
 

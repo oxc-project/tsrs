@@ -902,3 +902,43 @@ file rename) pass. The change fires only after 30 idle seconds, which no compile
 or Node API suite waits for, and upstream changes no fixtures or baselines, so the gate should show identical pass
 lists in both histories and, with `--fourslash`, no fourslash change. Gate: `c34-996ab7176`; results in the batch 1
 gate table at the end of this file.
+
+
+### 35. `dd8aad0232` — Lint writes to protected record kind fields
+
+Upstream `dd8aad0232fb7ee3af77b62581d1d5c293b3ea25` (#64791) adds a Go analyzer to `tools/customlint`
+(`protectedfield.go`) that rejects writes to struct fields tagged `customlint:"protected"`, and tags the three kind
+fields the generated casts trust: `ast.Node.Kind`, `checker.Type.kind` and `checker.TypeMapper.kind`. Their
+constructors (`newNode`, `newType`, the eight mapper constructors) mark their one write `//nolint:customlint`. The
+only other writes were in tests and in `transformTopLevelDeclaration`, which turned a `JSImportDeclaration` into an
+`ImportDeclaration` by cloning it and overwriting `Kind`; it now builds a new `ImportDeclaration` from the same
+modifiers, clause, specifier and attributes, copies flags and range, and sets the original node. The output is
+unchanged: the pinned 7.1.0-beta Go binary, whose `transform.go` has the old clone code, produces exactly the new
+`importTag5` baselines, and so did tsrs before this commit. The fixture gains `@declarationMap` and a JS file whose
+`@import` tags (named, with an unused specifier elided, and namespace) take this path, so the replaced declaration's
+range now shows in a declaration map. Three Go tests stop setting `Kind` by hand: `TestNodeAccessorsSharedKinds` and
+the scanner's `TestIsJSDocTypeExpressionOrChild` and `TestGetTextOfNodeFromJSDocTypePreservesAsteriskType` now build
+their nodes with factory constructors instead of assigning `Kind` or writing node struct literals.
+
+tsrs follows in `crates/tsrs_declarations/src/transform_2.rs` `transform_top_level_declaration` with Go's new code
+inline (`new_import_declaration`, `set_flags`, `set_loc`, `set_original`). It removes the helper this function used
+before, `ast::clone_as_import_declaration` (utilities_3.rs), which made the clone with the target kind because Rust
+cannot assign a kind. The lint itself has no Rust counterpart, and Rust already rules out what it guards against. A
+node's kind lives in bits of the private `Node::header` word, written only by `NodeHeaderWord::new` from
+`node_header` at allocation; the two later writers, `with_parent` and `with_trailing_comma`, change only the parent
+bits and bit 63, and there is no kind setter. Go's `Type.kind` is the private, non-`Cell` `Type::data_tag`, set only
+by `Type::alloc` (from `Checker::new_type` and the placeholder type) and immutable after, since arena objects are
+reached through `&`. A mapper's kind is the tag in the low bits of the private, non-`Cell` `TypeMapper::first`, set
+only by the struct literals in mapper.rs's `new_*_type_mapper` constructors (Go's `initInferenceTypeMapper` is
+`new_inference_type_mapper`); the mutable `second` word holds payload and the escaped bit only. The two scanner tests
+already built their nodes through the factory; the type-expression case now wraps the ordinary type reference, as
+Go's does. Go's `TestNodeAccessorsSharedKinds` has no tsrs counterpart (its base-data structs are private), so its
+rewrite needs none. No deviation from Go. The published pin is unchanged.
+
+Locally `conformance/importTag5` passes its errors, `.types`, `.symbols`, `.js`, `.js.map` and `.sourcemap.txt`
+baselines, and the eight fixtures with a JSDoc `@import` tag and declaration emit pass every baseline kind they have
+in Go history (`TSRS_FAST=0`) and fast mode (`TSRS_FAST=1`); the 9 `tsrs_scanner` and 31 `tsrs_ast` integration
+tests, warnings-denied Clippy on the three touched crates, rustfmt and the source lint pass. The fixture's `.js.map`
+and `.sourcemap.txt` baselines are new, so the gate should show `conformance/importTag5` as a gained pass in the
+JS-map and source-map lists of both histories, its other lists unchanged (its changed baselines already pass), and
+no losses. Gate: `c35-dd8aad023`; results in the batch 1 gate table at the end of this file.

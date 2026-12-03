@@ -171,8 +171,7 @@ fn test_is_jsdoc_type_expression_or_child() {
         None,
     );
     let js_doc_tag_child = with(f.new_identifier("c"), NodeFlags::JSDoc, Some(js_doc_tag));
-    let all_type = f.new_jsdoc_all_type();
-    let type_expression = f.new_jsdoc_type_expression(all_type);
+    let type_expression = f.new_jsdoc_type_expression(ordinary_type);
 
     let tests = [
         ("type expression", type_expression, true),

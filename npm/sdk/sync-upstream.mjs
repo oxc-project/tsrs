@@ -8,7 +8,7 @@
 //
 // Source files are copied byte for byte, except files listed in PATCHES, which get a deliberate tsrs patch from
 // npm/sdk/patches applied (strictly: every hunk must match the selected original exactly). Test files get the small, listed edits in editTest (package name, the
-// places upstream hard-codes its repo build of the server, and the compiler fixture root). npm/tsrs/UPSTREAM.json records the commit and a
+// places upstream hard-codes its repo build of the server, the compiler fixture root, and the WebAssembly test hook). npm/tsrs/UPSTREAM.json records the commit and a
 // sha256 of every copied file.
 
 import { execFileSync } from "node:child_process";
@@ -54,9 +54,11 @@ const TEST_FILES = [
     "test/sync/ast.bench.ts",
     "test/sync/astnav.test.ts",
     "test/sync/shutdown.test.ts",
+    "test/sync/transport.test.ts",
     "test/async/api.testUtils.ts",
     "test/async/api.test.ts",
     "test/async/astnav.test.ts",
+    "test/async/transport.test.ts",
 ];
 
 function parseArgs(argv) {
@@ -86,6 +88,12 @@ function editTest(rel, text, packageName) {
     if (rel === "test/sync/astnav.test.ts" || rel === "test/async/astnav.test.ts") {
         // Upstream reads compiler fixtures from its repo root; here they come from the ignored pinned checkout.
         edits.push([/^const repoRoot = resolve\(import\.meta\.dirname!, "\.\.", "\.\.", "\.\.", "\.\."\);$/gm, `const repoRoot = resolve(import.meta.dirname!, "..", "..", "..", "..", "ts-ref");`, 1]);
+    }
+    if (rel === "test/sync/api.testUtils.ts" || rel === "test/async/api.testUtils.ts") {
+        // TS_API_TEST_WASM runs the suites on upstream's WebAssembly build (test/wasm.ts, the separate
+        // @typescript/typescript-wasip1-wasm package), which tsrs does not build; the suites use the native API.
+        edits.push([/^import \{ withWasm \} from "\.\.\/wasm\.ts";\r?\n/gm, "", 1]);
+        edits.push([/^export const API = process\.env\.TS_API_TEST_WASM \? withWasm\(NativeAPI\) : NativeAPI;(\r?)$/gm, "export const API = NativeAPI;$1", 1]);
     }
     if (rel === "test/sync/ast.test.ts" || rel === "test/sync/ast.bench.ts") {
         // Upstream points at its repo build (built/local/tsc); use the package's own binary resolution instead.

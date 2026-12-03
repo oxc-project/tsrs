@@ -6,6 +6,8 @@ use std::time::Duration;
 use tsrs_core::context::{CancelFunc, Context};
 use tsrs_vfs::{FS, bundled, osvfs};
 
+use crate::platform;
+
 // lsp.go:20
 pub fn run_lsp(args: &[String]) -> i32 {
     let mut flag = FlagSet::new("lsp");
@@ -36,16 +38,12 @@ pub fn run_lsp(args: &[String]) -> i32 {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
     let default_library_path = bundled::default_lib_path();
     let typings_location = osvfs::get_global_typings_cache_location();
-
-    // signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM); main started catching the signals.
-    let (ctx, stop) = Context::background().with_cancel();
-    let on_signal = stop.clone();
-    crate::signals::on_interrupt(move || on_signal.call());
-
-    let cwd = match osvfs::getwd() {
+    let cwd = match platform::get_current_directory() {
         Ok(cwd) => cwd,
         Err(err) => panic!("{}", err),
     };
+
+    let (ctx, stop) = platform::notify_context(&Context::background());
 
     let s = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
         in_: tsrs_lsp::to_reader(std::io::stdin()),
@@ -56,19 +54,8 @@ pub fn run_lsp(args: &[String]) -> i32 {
         default_library_path,
         typings_location,
         parse_cache: None,
-        npm_install: Some(Arc::new(|cwd: &str, args: &[String]| {
-            let output = std::process::Command::new("npm")
-                .args(args)
-                .current_dir(cwd)
-                .stderr(std::process::Stdio::piped())
-                .output();
-            match output {
-                Ok(output) if output.status.success() => Ok(output.stdout),
-                Ok(output) => Err(format!("exit status {}", output.status.code().unwrap_or(-1))),
-                Err(err) => Err(err.to_string()),
-            }
-        })),
-        spawn: Some(Arc::new(tsrs_contentmapper::spawn_process)),
+        npm_install: Some(platform::get_npm_install()),
+        spawn: Some(platform::get_lsp_spawn()),
         progress_delay: Duration::from_millis(250),
         set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, client_process_id),
     });

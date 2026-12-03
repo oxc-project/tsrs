@@ -1,11 +1,12 @@
-import fs from "node:fs";
-import module from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { getPlatformPackageName } from "./platform.js";
 
+// Node modules are passed in rather than imported so that this file can be loaded in any environment (upstream
+// lib/getExePath.js since 0b0aeb31e); callers choose how to obtain them.
+/** @typedef {import("./getExePath.d.ts").NodeModules} NodeModules */
+
 // The native binary ships in a per-platform optional dependency, with GNU/musl suffixes on Linux as in Oxc.
-export default function getExePath() {
+/** @param {NodeModules} modules */
+export default function getExePath({ fs, module, path, url }) {
     const override = process.env.TSRS_BINARY;
     if (override) {
         if (!fs.existsSync(override)) {
@@ -14,15 +15,15 @@ export default function getExePath() {
         return override;
     }
 
-    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
     const platformPackagePrefix = "@tsrs/";
-    const platformPackageName = getPlatformPackageName();
+    const require = module.createRequire(import.meta.url);
+    const platformPackageName = getPlatformPackageName({ fs, childProcess: require("node:child_process") });
     const exeName = process.platform === "win32" ? "tsrs.exe" : "tsrs";
 
     let packageDir;
     try {
-        const require = module.createRequire(import.meta.url);
         packageDir = path.dirname(require.resolve(`${platformPackageName}/package.json`));
     }
     catch {

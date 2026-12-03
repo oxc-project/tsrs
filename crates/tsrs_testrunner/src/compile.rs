@@ -26,7 +26,7 @@ use crate::test_case_parser;
 use crate::tsbaseline;
 
 thread_local! {
-    // harnessutil sourceFileCache: parsed files are shared across the tests a worker runs (lib files above all).
+    // harnessutil sourceFileCache: parsed library files are shared across the tests a worker runs.
     static SOURCE_FILE_CACHE: RefCell<FxHashMap<(String, String, bool, bool, String), P<SourceFile>>> = RefCell::new(FxHashMap::default());
 }
 
@@ -56,6 +56,18 @@ impl CompilerHost for CachedCompilerHost {
             "Unknown script kind for file  {}",
             opts.file_name
         );
+
+        // Only library files are shared across tests; caching test files would retain every test's ASTs.
+        let compare = ComparePathsOptions {
+            current_directory: String::new(),
+            use_case_sensitive_file_names: self.fs().use_case_sensitive_file_names(),
+        };
+        if !tspath::contains_path(self.default_library_path(), &opts.file_name, &compare)
+            && !tspath::contains_path(TEST_LIB_FOLDER, &opts.file_name, &compare)
+        {
+            return Some(tsrs_parser::parse_source_file(opts, &text, script_kind));
+        }
+
         let key = (
             opts.file_name.clone(),
             opts.path.as_str().to_string(),

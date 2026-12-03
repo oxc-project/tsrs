@@ -97,6 +97,13 @@ for (const entry of fs.readdirSync(refModules)) {
     if (entry === "@typescript" || entry.startsWith(".")) continue;
     fs.symlinkSync(path.join(refModules, entry), path.join(nm, entry));
 }
+// Since 0b0aeb31e the suites' test utilities import test/wasm.ts, which imports the sibling workspace package
+// @typescript/typescript-wasip1-wasm (only its wasm file URL; nothing loads it unless TS_API_TEST_WASM is set).
+const wasmPackage = path.join(opts.ref, "packages", "typescript-wasip1-wasm");
+if (fs.existsSync(wasmPackage)) {
+    fs.mkdirSync(path.join(nm, "@typescript"));
+    fs.symlinkSync(wasmPackage, path.join(nm, "@typescript", "typescript-wasip1-wasm"), "junction");
+}
 // The upstream client spawns built/local/tsc when run from source (lib/getExePath.js).
 const local = path.join(tree, "built", "local");
 fs.mkdirSync(local, { recursive: true });
@@ -127,10 +134,14 @@ for (const f of opts.filters) {
 }
 const files = [];
 const dirs = { upstream: ["test/sync", "test/async"], parity: ["test/parity"], all: ["test/sync", "test/async", "test/parity"] }[opts.suite];
+// test/sync/wasm.test.ts tests upstream's WebAssembly build of the compiler (lib/tsc.wasm from its wasip1 build, and
+// the binaryen root dev dependency), not the --api server this harness runs; neither server under test provides it.
+const notServerTests = new Set(["test/sync/wasm.test.ts"]);
 for (const d of dirs) {
     for (const f of fs.readdirSync(path.join(pkg, d)).sort()) {
         if (!f.endsWith(".test.ts")) continue;
         const rel = `${d}/${f}`;
+        if (notServerTests.has(rel)) continue;
         if (opts.filters.length && !opts.filters.some(s => matchesFilter(rel, s))) continue;
         files.push(rel);
     }

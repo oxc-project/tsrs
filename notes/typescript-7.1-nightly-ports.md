@@ -942,3 +942,55 @@ tests, warnings-denied Clippy on the three touched crates, rustfmt and the sourc
 and `.sourcemap.txt` baselines are new, so the gate should show `conformance/importTag5` as a gained pass in the
 JS-map and source-map lists of both histories, its other lists unchanged (its changed baselines already pass), and
 no losses. Gate: `c35-dd8aad023`; results in the batch 1 gate table at the end of this file.
+
+### 36. `0b0aeb31e4` — Add wasip1 support, enabling CLI, API, browser, sync/async
+
+Upstream `0b0aeb31e416c280bcbef7d7734aa21e7d999cdd` (#64174) builds tsgo for `wasip1`, as a command line and as an
+API server (a WebAssembly reactor over an in-memory file system), and reworks the JS API around it. The sync and async
+clients now sit on a transport layer (`SyncTransport`, `AsyncTransport`, a `transport` option, new `./sync/transport`
+and `./async/transport` exports, and a `./wasm` transport for the reactor); the API loads Node's modules lazily through
+`process.getBuiltinModule`, so starting or connecting to a server needs Node 20.16 or later, and `getExePath` takes the
+Node modules as an argument. The async client's `close()` now rejects queued requests. When `typeToTypeNode` or
+`signatureToSignatureDeclaration` builds no node, a binary-response session now answers with an empty `RawBinary`
+(the sync client's `undefined`) instead of `null`, which that client used to decode as a node. Platform-independent
+Go changes: `cmd/tsc` calls new seams in `platform.go` (`getCurrentDirectory`, `notifyContext`, `stdioStdin`,
+`getNpmInstall`, `getLSPSpawn`), `MessagePackProtocol` becomes `TupleProtocol` over a `TupleTransport` with the framing
+in `messagePackTransport`, `StdioServerOptions` gains `FS` and `Tuples` (set only by the reactor), osvfs's realpath maps
+its result through `fromOSPath` (the identity off WASI), the compiler test harness caches only library files across
+tests, and several Go tests skip on wasip1.
+
+tsrs follows in `tsrs_api` (`CheckerResponse::EncodedNode` holds an `Option`; no node is an empty binary or `null`, as
+in Go), `tsrs_cli` (new `platform.rs` with `get_current_directory`, `notify_context`, `get_npm_install` and
+`get_lsp_spawn`, used by `lsp.rs` and `api.rs`), `tsrs_vfs` (new `osvfs/ospath.rs` `from_os_path`, called by
+`os_fs_realpath`) and `tsrs_testrunner` (`CachedCompilerHost::get_source_file` parses files outside the default library
+path and `/.lib` without the cache); `msgpack.rs` comments and the Go frame generator use the new names. The SDK copy is
+synced (205 files). Both tsrs patches are rebased: the windows-hide hunks moved, and the async connection-loss patch now
+listens for write errors on the server's stdin, because the new `jsonrpc.ts` builds the connection without exposing its
+writer (`connloss_repro.mjs`: all five cases settle with the patch; the unpatched client still hangs in two and raises
+an unhandled rejection in a third). tsrs's own `lib/getExePath.js` and `lib/platform.js` take the Node modules (the
+synced declaration's signature) and the launcher passes them; the package exports `./sync/transport` and
+`./async/transport` but not `./wasm`. `sync-upstream.mjs` copies the two new transport tests and removes the
+`TS_API_TEST_WASM` hook from the two test utilities; the Node API harness links `packages/typescript-wasip1-wasm`
+(the utilities import its wasm URL) and does not run `test/sync/wasm.test.ts`, which tests upstream's WebAssembly build
+rather than an `--api` server; the transport round-trip test, the repro scripts and the coverage recorder use the async
+`createClient`. Not ported: `platform_wasip1.go`, `wasmapi_wasip1.go`, `api/wasmreactor`, `ospath_wasip1.go`, the
+`TupleTransport` seam with `StdioServerOptions.FS`/`Tuples` (only the reactor uses them), `stdioStdin`, the wasip1 test
+skips and `runtime.Gosched` in a Go test, `packages/typescript-wasip1-wasm`, the VS Code extension, and the build and CI
+tooling. tsrs's WebAssembly build (`crates/tsrs_wasm`, `@tsrs/wasm`) is a separate command-line module that reads files
+through host imports and has no API server, so none of upstream's wasip1 code applies to it; `tsrs_execute`'s
+`new_system` keeps `osvfs::getwd`, the native `getCurrentDirectory`. The published pin is unchanged.
+
+Locally the new `type_to_type_node_without_a_node` test (binary, JSON and batch responses; it fails without the port)
+and the rest of the 138 `tsrs_api` tests, the 38 `tsrs_api_transport` tests including the Node round trip, the 94
+`tsrs_vfs` and 12 `tsrs_testrunner` tests, and warnings-denied Clippy on the five touched crates pass; `tsrs_cli` passes
+129 of 133 on macOS, the other four failing for macOS reasons unrelated to this change (APFS rejects a lone-surrogate
+file name in two tests' setup, and `/var` is a symlink: the two dot-segment tests pass with a resolved `TMPDIR`); the Go
+frame generator, rerun at this commit, reproduces `go_frames.json` exactly. `sync-upstream.mjs --check` matches, the SDK
+compiles with its declaration checks, its own tests pass from source against tsrs (1,015 of 1,015), and a packed package
+passes all 25 consumer smoke steps. The upstream and parity Node API suites give 986 tests with no failures on both tsrs
+and the Go server built from this commit (980 pass; the 4 skips are Linux-only parity tests). The full compiler and
+conformance suite in Go history fails nothing (13,733 / 13,028 / 13,659 passes; four stress tests that timed out in the
+loaded debug run pass alone). The gate should show identical pass lists in both histories, one more workspace test, and
+with `--node-api` 10 more Node API tests on both servers (the two `typeToTypeNode` tests and the eight transport tests)
+and a matching SDK copy; with `--fourslash` (the language server's entry point changed) an unchanged pass list. Gate:
+`c36-0b0aeb31e`; results in the batch 1 gate table at the end of this file.

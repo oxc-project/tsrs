@@ -3,4 +3,5 @@
 
 pub mod api;
 pub mod lsp;
+mod platform;
 pub mod signals;

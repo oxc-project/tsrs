@@ -714,8 +714,8 @@ pub fn type_to_type_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Ch
     let enclosing = enclosing(&s, p)?;
     let flags = NodeBuilderFlags::from_bits_retain(p.i32("flags")? as u32);
     match s.c().type_to_type_node(t, enclosing, flags, None) {
-        Some(node) => Ok(CheckerResponse::EncodedNode(host.encode_node(node)?)),
-        None => Ok(CheckerResponse::Json(Value::Null)),
+        Some(node) => Ok(CheckerResponse::EncodedNode(Some(host.encode_node(node)?))),
+        None => Ok(CheckerResponse::EncodedNode(None)),
     }
 }
 
@@ -734,7 +734,7 @@ pub fn signature_to_signature_declaration(
     let kind = Kind::from_i16(kind as i16);
     let flags = NodeBuilderFlags::from_bits_retain(p.i32("flags")? as u32);
     match s.c().signature_to_signature_declaration(sig, kind, enclosing, flags) {
-        Some(node) => Ok(CheckerResponse::EncodedNode(host.encode_node(node)?)),
-        None => Ok(CheckerResponse::Json(Value::Null)),
+        Some(node) => Ok(CheckerResponse::EncodedNode(Some(host.encode_node(node)?))),
+        None => Ok(CheckerResponse::EncodedNode(None)),
     }
 }

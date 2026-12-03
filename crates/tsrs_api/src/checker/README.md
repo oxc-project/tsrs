@@ -31,8 +31,9 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
     `"<index>.<kind>.#<sourceFileID>.<path>"`, requests send `"<index>.#<sourceFileID>"`, and the
     source-file id (the file's node id) selects the exact AST in the program.
   * `encode_node(node)` — Go `encoder.EncodeNode(node, nil)` for `typeToTypeNode` /
-    `signatureToSignatureDeclaration`; the handler returns `CheckerResponse::EncodedNode(bytes)` and the
-    transport emits raw binary (msgpack) or `{ "data": base64 }` (JSON-RPC).
+    `signatureToSignatureDeclaration`; the handler returns `CheckerResponse::EncodedNode(Some(bytes))` and the
+    transport emits raw binary (msgpack) or `{ "data": base64 }` (JSON-RPC). With no node (`None`) it emits
+    an empty binary (msgpack) or `null` (JSON-RPC), like Go's `RawBinary(nil)` / `nil`.
 * `CheckerRegistry` (checker/registry.rs) — one per API snapshot handle, stored in core's snapshot data.
   Core must call `registry.release()` before releasing the snapshot's last API reference. After release
   every lookup is a client error; no raw pointer outlives its snapshot.

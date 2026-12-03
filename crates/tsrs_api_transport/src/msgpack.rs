@@ -1,5 +1,8 @@
 // Port of tsc/internal/api/protocol_msgpack.go: the custom MessagePack tuple framing
-// [MessageType, method (bin), payload (bin)] used by the synchronous `--api` server.
+// [MessageType, method (bin), payload (bin)] used by the synchronous `--api` server. The readers and writers
+// below are Go's `messagePackTransport` (`ReadTuple`, `WriteTuple`) with `TupleProtocol`'s message mapping on
+// top; Go's `TupleTransport` seam, which lets the WebAssembly reactor pass tuples without framing, has no
+// counterpart.
 
 use std::io::{BufReader, BufWriter, Read, Write};
 
@@ -92,7 +95,7 @@ impl<R: Read> MessagePackReader<R> {
         Ok(buf)
     }
 
-    /// `protocol_msgpack.go` readTuple.
+    /// `protocol_msgpack.go` `messagePackTransport.ReadTuple`.
     pub fn read_tuple(&mut self) -> Result<Tuple, TransportError> {
         let t = self.read_byte(true)?;
         if t != MSGPACK_FIXED_ARRAY3 {
@@ -137,7 +140,7 @@ impl<R: Read> MessagePackReader<R> {
 }
 
 impl<R: Read + Send> ProtocolReader for MessagePackReader<R> {
-    /// `protocol_msgpack.go` `ReadMessage`. The protocol has no request IDs: the method name is the ID.
+    /// `protocol_msgpack.go` `TupleProtocol.ReadMessage`. The protocol has no request IDs: the method name is the ID.
     fn read_message(&mut self) -> Result<Message, TransportError> {
         let tuple = self.read_tuple()?;
         // Method names are UTF-8, so the bin's buffer usually becomes the string as it is.
@@ -180,8 +183,8 @@ impl<W: Write> MessagePackWriter<W> {
         MessagePackWriter { w: BufWriter::with_capacity(64 * 1024, w) }
     }
 
-    /// `protocol_msgpack.go` writeTuple: message type as a positive fixint, then two bin fields, then a
-    /// flush.
+    /// `protocol_msgpack.go` `messagePackTransport.WriteTuple`: message type as a positive fixint, then two bin
+    /// fields, then a flush.
     pub fn write_tuple(
         &mut self,
         msg_type: MessageType,

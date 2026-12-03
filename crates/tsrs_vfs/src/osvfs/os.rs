@@ -205,7 +205,7 @@ fn os_fs_realpath(path: &str) -> String {
     if tspath::is_network_path(&path) {
         return orig.to_string();
     }
-    tspath::normalize_slashes(&path)
+    tspath::normalize_slashes(&super::ospath::from_os_path(path, orig))
 }
 
 fn from_slash(path: &str) -> String {

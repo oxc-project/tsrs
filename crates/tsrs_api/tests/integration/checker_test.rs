@@ -170,9 +170,10 @@ impl TestHost {
             json::unmarshal(params).unwrap_or_else(|e| panic!("bad test params {e}: {params}"));
         match handle(self, method, &params).expect("checker method")? {
             CheckerResponse::Json(v) => Ok(v),
-            CheckerResponse::EncodedNode(bytes) => {
+            CheckerResponse::EncodedNode(Some(bytes)) => {
                 Ok(Value::String(String::from_utf8(bytes).unwrap()))
             }
+            CheckerResponse::EncodedNode(None) => Ok(Value::Null),
         }
     }
 

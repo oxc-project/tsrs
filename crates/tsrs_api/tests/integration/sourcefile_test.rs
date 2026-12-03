@@ -178,3 +178,55 @@ fn get_config_source_file_root_and_extended_repeatedly() {
     }
     assert_eq!(get_bin(&dir.path("other.json")), [] as [u8; 0]);
 }
+
+// Go session.go handleTypeToTypeNode (since 0b0aeb31e): a type the node builder cannot name has no type node, which
+// binary responses send as an empty RawBinary (the sync client's `undefined`) instead of `null`; JSON responses and
+// batches still send `null`.
+#[test]
+fn type_to_type_node_without_a_node() {
+    const TEXT: &str = "export const x = new (class { a = 1; })();\nexport const y = 1;\n";
+    let dir = TempDir::new("ttn");
+    let main = dir.write("main.ts", TEXT);
+    for binary in [true, false] {
+        let s = session(&dir.dir(), binary);
+        let (snap, project) = program(&s, &main);
+        let sp = format!("\"snapshot\":{snap},\"project\":{project}");
+        let file = s
+            .snapshot_data(snap)
+            .unwrap()
+            .get_program(tsrs_project::Handle(project))
+            .unwrap()
+            .get_source_file(&main)
+            .unwrap();
+        let location = quote(&format!("1.#{}", tsrs_ast::get_node_id(file.as_node()).0));
+        let type_to_type_node = |name: &str| {
+            let position = TEXT.find(&format!("{name} =")).unwrap();
+            let ty = call(
+                &s,
+                "getTypeAtPosition",
+                &format!("{{{sp},\"file\":{},\"position\":{position}}}", quote(&main)),
+            );
+            format!("{{{sp},\"type\":{},\"location\":{location}}}", num_of(get(&ty, "id")))
+        };
+
+        let params = type_to_type_node("x");
+        let response = s.handle_request("typeToTypeNode", params.as_bytes()).unwrap();
+        if binary {
+            assert_eq!(response, Response::Binary(Vec::new()));
+        } else {
+            assert_eq!(response, Response::Json("null".to_string()));
+        }
+        let batch = call(
+            &s,
+            "batchRequests",
+            &format!("{{\"requests\":[{{\"method\":\"typeToTypeNode\",\"params\":{params}}}]}}"),
+        );
+        assert_eq!(get(&batch, "responses.0.result"), &Value::Null);
+
+        // A nameable type still has a node.
+        match s.handle_request("typeToTypeNode", type_to_type_node("y").as_bytes()).unwrap() {
+            Response::Binary(data) => assert!(binary && !data.is_empty()),
+            Response::Json(text) => assert!(!binary && text.starts_with("{\"data\":"), "{text}"),
+        }
+    }
+}

@@ -720,6 +720,12 @@ impl Parser {
             if !should_consume_binary_operator(operator, new_precedence, precedence) {
                 break;
             }
+            if self.has_preceding_line_break()
+                && (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
+                && ast::node_is_present(left_operand)
+            {
+                break;
+            }
             if operator == Kind::InKeyword && self.in_disallow_in_context() {
                 break;
             }

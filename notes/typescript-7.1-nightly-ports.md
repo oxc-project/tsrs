@@ -3627,3 +3627,28 @@ no failure in either history. The `tsrs_transformers` integration tests and warn
 `tsrs_transformers` pass. The gate should show `decoratorOnClassAccessor8(target=es2015)` staying in both histories'
 pass lists (it passed against the old baselines at the previous commit) and no other change. Gate:
 `g102-fa62f87fb`; results in the batch 4 gate table at the end of this file.
+
+### 103. `f2dc8795ef` — Insert a semicolon before an escaped keyword on the next line
+
+Upstream `f2dc8795efe4244f2edd9296de46f989df4a20ae` (#64885) fixes #64883: in a class, a field initializer followed by a
+line holding `\u{69}n` or `instanceof` parsed the escaped name as the binary operator `in`/`instanceof` continuing the
+initializer, instead of as the next member (escaped keywords are identifiers there, and ASI applies).
+`parseBinaryExpressionRest` now stops before an operator token that follows a line break and contains a Unicode escape,
+when the left operand is present. Outside classes such a line now ends the statement too (`x` then `in` reports TS1109
+instead of parsing `x in`), and `"a" in {}` on one line still reports TS1260. The fixture
+`scannerUnicodeEscapeInKeyword2.ts` gains ten files (TypeScript and `checkJs` JavaScript classes, statements and
+private-name cases) and its error, `.js`, `.types` and `.symbols` baselines grow; no `packages/typescript/` file
+changes.
+
+tsrs adds the same check in the same place in `parse_binary_expression_rest` (`crates/tsrs_parser/src/parser_3.rs`),
+with the scanner's existing `has_unicode_escape` and `has_extended_unicode_escape` and `ast::node_is_present`. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `conformance/scannerUnicodeEscapeInKeyword2` passes its
+errors, `.js`, `.types` and `.symbols` baselines in the Go history and in fast mode with canonical history (all four
+fail without the change), and the 504 fixture variants matching `unicode`, `escape`, `scanner`, `asi`, `instanceof`,
+`parserin`, `binaryop` or `keyword` (case-insensitive) have no failure in either history. The 12 `tsrs_parser`
+integration tests and warnings-denied Clippy on `tsrs_parser` pass. The gate should show
+`conformance/scannerUnicodeEscapeInKeyword2` staying in both histories' suite, `.types`, `.symbols` and `.js` pass lists
+(it passed against the old baselines) and no other change. Gate: `g103-f2dc8795e`; results in the batch 4 gate table at
+the end of this file.

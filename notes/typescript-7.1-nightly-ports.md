@@ -703,3 +703,32 @@ cases pass every baseline kind they have in both histories. The fixture is new, 
 `compiler/narrowingNoInfer2` as a gained pass in both histories (suite, `.types`, `.symbols` and `.js` lists) and no
 losses. No Rust, test or generated code changes, so this commit gets no gate of its own; the next gated commit's
 conformance runs cover the new baselines. The published pin is unchanged.
+
+### 27. `25f823dc19` — Add a default PGO profile for the compiler
+
+Upstream `25f823dc198a00744b458a7bc6984359f0dd7cac` (#64986) adds `tsc/cmd/tsc/default.pgo`, a 1.2 MB gzipped pprof
+CPU profile of tsgo compiling the microsoft/typescript-benchmarking scenarios. Go's default `-pgo=auto` applies it to
+every build of the `cmd/tsc` main package (profile-guided inlining and devirtualization), so tsgo builds get faster
+with no change in behavior. The same commit sets `TMPDIR` to the runner's temp directory for the test and benchmark
+steps of upstream's `.github/workflows/ci.yml`. No Go source, fixture, baseline or `packages/typescript/` file
+changes, so the SDK copy stays recorded at its earlier commit.
+
+This is an evidence-only entry. A Go profile cannot apply to Rust: tsrs release builds have their own PGO (rustc
+`-Cprofile-generate`/`-Cprofile-use` trained by `.github/scripts/pgo-train.sh`, then BOLT on Linux; notes/perf-pgo.md),
+and upstream's CI workflow is not ported. The profile does change what tsrs builds from `ts-ref` in one place: from
+this commit on, every `go build ./cmd/tsc` is a PGO build. That covers the Go oracle of the gate's `--node-api` stage,
+`tools/node-api/setup.sh`, the reference binary in CONTRIBUTING.md, the repo-conformance and DefinitelyTyped
+workflows, and the server that `crates/tsrs_api_codec/gen/oracle.mjs` records. With `ts-ref` at this commit,
+`go build -n ./cmd/tsc` passes `-pgoprofile` to all 196 compile steps (none with `-pgo=off`). PGO changes only
+optimization decisions, so these oracles produce the same output; their speed, build time and executable hash change.
+Nothing else built from `ts-ref` uses the profile, because `-pgo=auto` reads only a `default.pgo` in the main package's
+own directory: `go test -n` shows no `-pgoprofile` for the gate's tsc/tsbuild/watch scenario dump
+(`go test ./internal/execute/tsctests/`) or the Go fourslash runner (`go test ./internal/fourslash/tests`), and the
+same holds for the `go test ./internal/api` probe and the oracle commands in their own `cmd/` directories (printer,
+AST, lsproto, codecprobe). No recorded oracle data changes: the codec goldens' manifest was recorded at upstream
+`2f9fd09a104e`, before this commit, and its executable `sha256` is provenance only (no test reads it); a re-record at
+or after this commit would get a different hash and the same goldens. Timings of tsrs against a tsgo built from
+`ts-ref` at or after this commit compare against a PGO-optimized tsgo, so they are not directly comparable with
+earlier ones. The published pin (`3e9236361fa9`, whose tree has no `default.pgo`) is unchanged.
+
+No Rust, test or generated code changes, so no pass list can change and this commit gets no gate of its own.

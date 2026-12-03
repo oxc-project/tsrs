@@ -3841,3 +3841,17 @@ run fails only the new test, on its baseline. The `tsrs_ls` definition integrati
 pass-list change in either history or the scenario replay, and with `--fourslash` gain
 `TestContentMapperModuleSpecifierDefinition` and lose nothing. Gate: `g111-87e2b2b5f`; results in the batch 4 gate
 table at the end of this file.
+
+### 112. `2fcf9bb833` — Publish PR builds to npm for installation and the Playground
+
+Upstream `2fcf9bb8330e6a85544b6e6f74cf61b14430c794` (#65406) adds a `pr-build.yml` workflow and Herebyfile and
+`tools/scripts/validate-pr-build.mjs` support for publishing pull-request builds under a separate npm scope, and makes
+its packages find their platform binaries in that scope: `packages/typescript/lib/getExePath.js` now takes the scope
+from the package's own name instead of hard-coding `@typescript/`, and the VS Code extension's tsdk lookup follows.
+tsrs ships its own `npm/tsrs/lib/getExePath.js`, which finds the `tsrs` binary in tsrs's `@tsrs/` platform packages
+(the SDK sync copies only upstream's `lib/getExePath.d.ts`, whose signature is unchanged), and has no VS Code extension
+or release pipeline of upstream's, so nothing applies. The upstream `tsc/` tree (`6e73be867c03`) is identical before
+and after the commit, and `packages/typescript/` changes only in `lib/getExePath.js` (`e755a1f20969` to
+`a6dfd1585ed9`), which the copy does not include, so `npm/tsrs/UPSTREAM.json` and the copy stay valid. This is an
+evidence-only entry, the result of the gate on entry 111 applies unchanged, and the commit gets no gate of its own. The
+published pin is unchanged.

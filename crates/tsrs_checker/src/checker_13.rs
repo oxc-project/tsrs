@@ -1438,7 +1438,8 @@ impl Checker {
         let mut constituents = types.to_vec();
         // tsrs-only: one union among literal operands: `intersect_literal_types` of the operands that stay, once, so
         // each literal member costs a comparison.
-        let mut unions = (0..types.len()).filter(|&k| types[k].flags().intersects(TypeFlags::Union));
+        let mut unions =
+            (0..types.len()).filter(|&k| types[k].flags().intersects(TypeFlags::Union));
         if let (Some(j), None) = (unions.next(), unions.next()) {
             let others: SmallVec<[P<Type>; 4]> =
                 types.iter().enumerate().filter(|&(k, _)| k != j).map(|(_, &t)| t).collect();
@@ -1474,7 +1475,11 @@ impl Checker {
             let t = match self.intersect_literal_types(&constituents) {
                 Some(t) => t,
                 None => {
-                    self.get_intersection_type_ex(&constituents, flags, AliasArg::None /*alias*/)
+                    self.get_intersection_type_ex(
+                        &constituents,
+                        flags,
+                        AliasArg::None, /*alias*/
+                    )
                 }
             };
             if !t.flags().intersects(TypeFlags::Never) {

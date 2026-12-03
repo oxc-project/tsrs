@@ -1,9 +1,9 @@
 // testdata/slow-checks/shared-interface-base-types is upstream's sharedInterfaceBaseTypes.ts (microsoft/TypeScript#64737)
 // without its test directives: diamond chains 40 levels deep through interfaces and through intersections, then three
 // real base-type cycles. Without the visited set in `has_base_type`, the circularity check walks all 2^40 paths to
-// the root and never finishes (28 levels took 48 s in a release build). The pinned reference cannot finish it either,
-// so testdata/regressions/shared-interface-base-types checks the output against it at 22 levels, and this test checks
-// that the full file finishes. Its expected output is upstream's baseline for the file
+// the root and never finishes (28 levels took 48 s in a release build). Go compilers before that upstream fix cannot
+// finish it either, so testdata/regressions/shared-interface-base-types checks the output against Go at 22 levels, and
+// this test checks that the full file finishes. Its expected output is upstream's baseline for the file
 // (sharedInterfaceBaseTypes.errors.txt at 6f5304d8936229bfdb4fcddfa41cff400fb741ee).
 
 use std::path::Path;

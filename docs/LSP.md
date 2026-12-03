@@ -297,7 +297,7 @@ retains the translated runner's historical results and verify-family breakdown.
 
 - A pending API session with no connected client is stopped by an explicit LSP `shutdown`, but EOF or context
   cancellation alone leaves its listener pending and its private Unix socket directory behind. This matches
-  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`0b0aeb31e416`).
+  `handleInitializeAPISession` and `closeAPISessions` in the pinned Go source (`042e0fb95749`).
 - Automatic type acquisition, performance/project telemetry, profiling requests and localized messages are not
   ported. Request-failure telemetry, including flaky diagnostics, is sent when enabled.
 - Eight `@tsc` fixture groups use Go's `tsctests.GetFileMapWithBuild` before the Rust LSP session starts;

@@ -257,9 +257,8 @@ pub fn is_implementation_of_overload(host: &dyn CheckerHost, p: &Params) -> Chec
     if !tsrs_ast::is_function_like(node) {
         return Ok(Value::Bool(false));
     }
-    let c = s.c();
-    let resolver = c.new_emit_resolver(tsrs_printer::new_emit_context());
-    Ok(Value::Bool(resolver.is_implementation_of_overload(c, node)))
+    // Go asks a new emit resolver, which reads only the checker; one built here would stay in the checker's arena.
+    Ok(Value::Bool(tsrs_checker::emitresolver::is_implementation_of_overload(s.c(), node)))
 }
 
 /// Go `handleGetPropertySymbolOfDestructuringAssignment`.

@@ -20,7 +20,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_compiler::Program;
 use tsrs_core::P;
 use tsrs_core::collections::Set;
-use tsrs_core::context::Context;
+use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_core::tspath::Path;
 use tsrs_project::{
@@ -216,6 +216,14 @@ impl TestHost {
             .expect("test source fits in a source position");
         let node = tsrs_astnav::get_touching_property_name(sf, utf8);
         self.node_handle(node).unwrap()
+    }
+
+    /// Bytes in use where the API checker allocates (its own region when it has one, else this thread's arena),
+    /// read while holding the checker as a request does.
+    fn api_checker_arena_bytes(&self) -> usize {
+        let ctx = with_checker_lifetime(&self.context(), CheckerLifetime::API);
+        let _checker = self.program().get_type_checker(&ctx);
+        tsrs_core::ptr::arena_used_bytes()
     }
 }
 
@@ -2181,4 +2189,80 @@ point;
     assert_eq!(names(&modules), [r#""foo""#, r#""bar""#]);
     let empty = TestHost::new(&[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const a = 1;")]);
     assert_eq!(empty.ok("getAmbientModules", &empty.sp("")), Value::Array(Vec::new()));
+}
+
+#[test]
+fn repeated_requests_leave_the_api_checker_arena_as_it_was() {
+    const MAIN: &str = r"export class Cache {
+    #bar = 1;
+    getBar(): number {
+        return this.#bar;
+    }
+}
+function f(x: number): number;
+function f(x: string): string;
+function f(x: number | string): number | string {
+    return x;
+}
+";
+    const VIEW: &str = "export const el = <div />;\n";
+    let h = TestHost::new(&[
+        (
+            "/p/tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
+        ),
+        ("/p/main.ts", MAIN),
+        ("/p/view.tsx", VIEW),
+        (
+            "/p/jsx.d.ts",
+            "declare namespace JSX {\n    interface IntrinsicElements { div: {}; }\n    interface Element {}\n}\n",
+        ),
+        ("/p/ambient.d.ts", "declare module \"foo\" { export const value: number; }\n"),
+    ]);
+    let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
+    let statements = h.program().get_source_file("/p/main.ts").unwrap().statements().nodes();
+    let implementation = h.node_handle(statements[3]).unwrap();
+    let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
+    let this_type = h.type_at("/p/main.ts", MAIN, "this.#bar");
+    let string = h.ok("getStringType", &h.sp(""));
+    // getPropertySymbolOfDestructuringAssignment is left out: like Go, the checker's destructuring check builds a
+    // synthetic element access (two nodes and the name) on every call, which Go collects and the arena keeps.
+    let requests = [
+        (
+            "getBigIntLiteralType",
+            h.sp(r#""negative":true,"base10Value":"123456789012345678901234567890""#),
+        ),
+        ("getStringLiteralType", h.sp(r#""value":"a string literal type""#)),
+        ("getNumberLiteralType", h.sp(r#""value":1.5"#)),
+        (
+            "getNullableType",
+            h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), TypeFlags::Null.bits())),
+        ),
+        ("getTrueType", h.sp("")),
+        ("getFalseType", h.sp("")),
+        ("getJsxIntrinsicTagNamesAt", location(&h.handle_at("/p/view.tsx", VIEW, "div"))),
+        ("isImplementationOfOverload", location(&implementation)),
+        (
+            "getPrivateIdentifierPropertyOfType",
+            h.sp(&format!(
+                r##""type":{},"name":"#bar","location":"{bar}""##,
+                num(&this_type, "id")
+            )),
+        ),
+        ("getAmbientModules", h.sp("")),
+    ];
+    // The first request may fill caches; a repeat must find everything there. Go keeps nothing from a repeat
+    // either: what it allocates per request is collected, while the checker's arena would keep it.
+    let first: Vec<Value> = requests.iter().map(|(method, params)| h.ok(method, params)).collect();
+    for ((method, params), first) in requests.iter().zip(&first) {
+        let before = h.api_checker_arena_bytes();
+        for _ in 0..3 {
+            assert_eq!(&h.ok(method, params), first, "{method}");
+        }
+        assert_eq!(h.api_checker_arena_bytes(), before, "{method} grew the API checker's arena");
+    }
+    // A bigint not seen before is a new type, and the measurement sees it.
+    let before = h.api_checker_arena_bytes();
+    h.ok("getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
+    assert!(h.api_checker_arena_bytes() > before);
 }

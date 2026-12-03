@@ -1174,7 +1174,9 @@ pub struct Checker {
     pub(crate) string_literal_types: StringLiteralTypes,
     pub(crate) number_literal_types: FxHashMap<Number, P<Type>>,
     pub(crate) nan_type: Option<P<Type>>,
-    pub(crate) bigint_literal_types: FxHashMap<PseudoBigInt, P<Type>>,
+    // hashbrown's map, so the API can look a value up by borrowed digits (`get_big_int_literal_type_exported`).
+    pub(crate) bigint_literal_types:
+        hashbrown::HashMap<PseudoBigInt, P<Type>, rustc_hash::FxBuildHasher>,
     pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey, P<Type>>,
     pub(crate) enum_nan_literal_types: FxHashMap<P<Symbol>, P<Type>>,
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
@@ -1695,7 +1697,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         string_literal_types: StringLiteralTypes::default(),
         number_literal_types: FxHashMap::default(),
         nan_type: None,
-        bigint_literal_types: FxHashMap::default(),
+        bigint_literal_types: hashbrown::HashMap::default(),
         enum_literal_types: FxHashMap::default(),
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),

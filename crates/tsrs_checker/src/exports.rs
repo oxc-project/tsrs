@@ -72,9 +72,20 @@ impl Checker {
         self.get_number_literal_type(value)
     }
 
-    // exports.go:71
-    pub fn get_big_int_literal_type_exported(&mut self, value: PseudoBigInt) -> P<Type> {
-        self.get_big_int_literal_type(value)
+    // exports.go:71. The digits come borrowed and are copied into the arena only for a value not seen before: Go's
+    // map lookup allocates nothing, and the arena would keep a copy from every repeated request.
+    pub fn get_big_int_literal_type_exported(
+        &mut self,
+        negative: bool,
+        base10_value: &str,
+    ) -> P<Type> {
+        if let Some(&t) = self.bigint_literal_types.get(&BigIntKey { negative, base10_value }) {
+            return t;
+        }
+        self.get_big_int_literal_type(PseudoBigInt {
+            negative,
+            base10_value: alloc_str(base10_value),
+        })
     }
 
     // exports.go:75
@@ -656,4 +667,18 @@ impl Checker {
 // exports.go:410
 pub fn is_distributed_type_parameter(t: P<Type>) -> bool {
     t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_distributed.get()
+}
+
+/// A `PseudoBigInt` with borrowed digits, to look one up in `bigint_literal_types`. The derived `Hash` feeds the same
+/// fields in the same order as `PseudoBigInt`'s, so equal values hash alike.
+#[derive(Hash)]
+struct BigIntKey<'a> {
+    negative: bool,
+    base10_value: &'a str,
+}
+
+impl hashbrown::Equivalent<PseudoBigInt> for BigIntKey<'_> {
+    fn equivalent(&self, key: &PseudoBigInt) -> bool {
+        self.negative == key.negative && self.base10_value == key.base10_value
+    }
 }

@@ -5,9 +5,8 @@ use tsrs_checker::{
     ContextFlags, Flags as NodeBuilderFlags, IndexKind, SignatureKind, Type, TypeDataTag,
     TypeFlags, TypeFormatFlags,
 };
-use tsrs_core::jsnum::PseudoBigInt;
+use tsrs_core::P;
 use tsrs_core::json::Value;
-use tsrs_core::{P, alloc_str};
 
 use super::host::{CheckerError, CheckerErrorKind, CheckerHost, CheckerResponse, CheckerResult};
 use super::json::obj;
@@ -331,11 +330,7 @@ pub fn get_number_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerRes
 /// Go `handleGetBigIntLiteralType`.
 pub fn get_big_int_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
-    let value = PseudoBigInt {
-        negative: p.bool("negative")?,
-        base10_value: alloc_str(p.string("base10Value")?),
-    };
-    let t = s.c().get_big_int_literal_type_exported(value);
+    let t = s.c().get_big_int_literal_type_exported(p.bool("negative")?, p.string("base10Value")?);
     s.type_response(t)
 }
 

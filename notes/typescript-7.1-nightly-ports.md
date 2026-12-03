@@ -4385,3 +4385,26 @@ lows stay: Go rejects a relative specifier with a query or fragment against a UR
 out as it does Go's other path panics, and tsrs program file names never have a URL root; and the background queue's
 "still blocked" check keeps its 100 ms wait, because `close()` gives no outside sign that it has started waiting, so
 tightening it would need a hook in the queue itself. The last low, this table, is above.
+
+## Batch 5: `7.1.0-dev.20261113.1` → `7.1.0-dev.20261117.1`
+
+### 125. `318d1c6e14` — Preserve formatter alignment across tabs and enum decorators
+
+Upstream `318d1c6e14ba2337a5caf83752a9060f3af84d1a` (#65463) fixes two formatter bugs. A tab in leading whitespace now
+advances the column to the next tab stop (`findFirstNonWhitespaceCharacterAndColumn` in `format/indent.go` added
+`column % TabSize` instead of subtracting it), so formatting a document no longer misaligns the continuation lines of a
+multi-line comment indented with a space and a tab. And `getFirstNonDecoratorTokenOfNode` (`format/span.go`) returns
+the `enum` keyword for an enum declaration instead of the declaration's own kind, which never matched a token, so
+formatting a decorated enum no longer indents its `enum` line under the decorator. Upstream adds the Go fourslash tests
+`TestFormattingDecoratedEnum` and `TestFormattingMultilineCommentWithMixedIndentation`.
+
+tsrs follows in `find_first_non_whitespace_character_and_column` (`crates/tsrs_ls/src/format/indent.rs`) and
+`get_first_non_decorator_token_of_node` (`crates/tsrs_ls/src/format/span.rs`), the same one-line changes. No deviation
+from Go. The Go fourslash tests run from `ts-ref`, so nothing is copied. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: through `tools/go-fourslash/run.mjs` (Go tests extracted at
+this commit), the two new tests pass and both fail at the parent commit; the 254 groups matching `Format|Indent` give
+247 passed, none failed and 7 skipped (upstream's own "Known failing" skips). The `tsrs_ls` format integration tests
+(21 passed), warnings-denied Clippy on `tsrs_ls` and rustfmt pass. The formatter has no compiler fixtures, so the gate
+should show no pass-list change in either history or the scenario replay, and with `--fourslash` gain the two new tests
+and lose nothing. Gate: `g125-318d1c6e1`; results in the batch 5 gate table at the end of this file.

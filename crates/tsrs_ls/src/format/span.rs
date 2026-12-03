@@ -1991,7 +1991,7 @@ fn get_first_non_decorator_token_of_node(node: P<Node>) -> Kind {
         Kind::ClassDeclaration => return Kind::ClassKeyword,
         Kind::InterfaceDeclaration => return Kind::InterfaceKeyword,
         Kind::FunctionDeclaration => return Kind::FunctionKeyword,
-        Kind::EnumDeclaration => return Kind::EnumDeclaration,
+        Kind::EnumDeclaration => return Kind::EnumKeyword,
         Kind::GetAccessor => return Kind::GetKeyword,
         Kind::SetAccessor => return Kind::SetKeyword,
         Kind::MethodDeclaration | Kind::PropertyDeclaration | Kind::Parameter => {

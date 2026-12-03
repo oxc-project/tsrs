@@ -720,7 +720,7 @@ pub(crate) fn find_first_non_whitespace_character_and_column(
 
         if ch == '\t' as u32 {
             if options.tab_size > 0 {
-                column += options.tab_size + (column % options.tab_size);
+                column += options.tab_size - (column % options.tab_size);
             }
         } else {
             column += 1;

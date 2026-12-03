@@ -393,23 +393,33 @@ impl Checker {
         includes: TypeFlags,
         reduce_void_undefined: bool,
     ) {
+        // tsrs: Go's per-constituent tests of `includes`, made once: the constituent kinds a broader type absorbs.
+        let mut absorbed = TypeFlags::empty();
+        if includes.intersects(TypeFlags::String) {
+            absorbed |=
+                TypeFlags::StringLiteral | TypeFlags::TemplateLiteral | TypeFlags::StringMapping;
+        }
+        if includes.intersects(TypeFlags::Number) {
+            absorbed |= TypeFlags::NumberLiteral;
+        }
+        if includes.intersects(TypeFlags::BigInt) {
+            absorbed |= TypeFlags::BigIntLiteral;
+        }
+        if includes.intersects(TypeFlags::ESSymbol) {
+            absorbed |= TypeFlags::UniqueESSymbol;
+        }
+        if reduce_void_undefined && includes.intersects(TypeFlags::Void) {
+            absorbed |= TypeFlags::Undefined;
+        }
+        // Without those and without literals there is no fresh literal either.
+        if absorbed.is_empty() && !includes.intersects(TypeFlags::Freshable) {
+            return;
+        }
         let mut i = types.len();
         while i > 0 {
             i -= 1;
             let t = types[i];
-            let flags = t.flags();
-            let remove = flags.intersects(
-                TypeFlags::StringLiteral | TypeFlags::TemplateLiteral | TypeFlags::StringMapping,
-            ) && includes.intersects(TypeFlags::String)
-                || flags.intersects(TypeFlags::NumberLiteral)
-                    && includes.intersects(TypeFlags::Number)
-                || flags.intersects(TypeFlags::BigIntLiteral)
-                    && includes.intersects(TypeFlags::BigInt)
-                || flags.intersects(TypeFlags::UniqueESSymbol)
-                    && includes.intersects(TypeFlags::ESSymbol)
-                || reduce_void_undefined
-                    && flags.intersects(TypeFlags::Undefined)
-                    && includes.intersects(TypeFlags::Void)
+            let remove = t.flags().intersects(absorbed)
                 || is_fresh_literal_type(t)
                     && contains_regular_literal_type(
                         self,

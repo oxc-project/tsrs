@@ -451,3 +451,23 @@ matching format, JSX, TSX or indent give 248 pass and 8 skip; the 81 `tsrs_ls` i
 warnings-denied Clippy on `tsrs_ls` pass. The gate should show no conformance pass-list change, unchanged workspace
 tests, and the Fourslash pass list gaining exactly the five new tests and losing nothing. Gate: `c16-1b3e3f465`;
 results in the batch 1 gate table at the end of this file.
+
+### 17. `df33c6a9de` — Qualify merged namespace references in import-equals emit
+
+Upstream `df33c6a9de84fcbf53541b43f945e943006d83d9` (#64976) fixes the JavaScript emitted for an `import X = M.C`
+alias inside a namespace when `M` is declared in another block of the same merged namespace: the reference was emitted
+as written (`var A = M.C;`), which fails at run time because `M` is only a local of the other block's function, and is
+now qualified with the container (`var A = N.M.C;`, `N.D = N.M.C;`, and `Inner.M.C` for a dotted `namespace
+Outer.Inner`). The fix is in `visitImportEqualsDeclaration`: after building the expression from the entity name, it
+visits it, through `visitExpressionIdentifier` for a bare identifier and the transformer's visitor for a qualified name
+(whose leftmost identifier then goes through `visitIdentifier`). tsrs follows it line for line in
+`visit_import_equals_declaration` (crates/tsrs_transformers tstransforms/runtimesyntax.rs). No deviation from Go. The
+published pin is unchanged.
+
+Upstream adds one conformance fixture, `importAliasMergedNamespace`, with `.js`, `.symbols` and `.types` baselines.
+Locally it passes errors, `.types`, `.symbols` and `.js` in Go history and fast mode; without the change its `.js`
+baseline fails. The 213 compiler and conformance fixtures that contain an entity-name `import X = A.B` pass every
+baseline they have in both modes, and warnings-denied Clippy on `tsrs_transformers`, its tests and the source lint
+pass. The gate should show each history's error, `.types`, `.symbols` and `.js` pass lists gain
+`importAliasMergedNamespace` and lose nothing, with no other stage changing. Gate: `c17-df33c6a9d`; results in the
+batch 1 gate table at the end of this file.

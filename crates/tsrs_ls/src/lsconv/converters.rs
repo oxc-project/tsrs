@@ -27,7 +27,7 @@ pub struct Converters {
 // converters.go:30
 #[derive(Clone, Debug)]
 pub struct MappedSpan<T> {
-    pub(crate) script: T,
+    pub script: T,
     mapped_span: spanmap::MappedSpan,
 }
 
@@ -42,7 +42,7 @@ impl<T> Deref for MappedSpan<T> {
 // converters.go:35
 #[derive(Clone, Debug)]
 pub struct MappedPosition<T> {
-    pub(crate) script: T,
+    pub script: T,
     mapped_position: spanmap::MappedPosition,
 }
 
@@ -314,7 +314,7 @@ impl Converters {
         clippy::wrong_self_convention,
         reason = "The method name and mutable receiver match the upstream Go operation."
     )]
-    pub(crate) fn from_lsp_range_intersecting_for_source_file(
+    pub fn from_lsp_range_intersecting_for_source_file(
         &self,
         file: P<SourceFile>,
         text_range: lsproto::Range,
@@ -424,7 +424,7 @@ impl Converters {
         clippy::wrong_self_convention,
         reason = "The method name and mutable receiver match the upstream Go operation."
     )]
-    pub(crate) fn from_lsp_position_for_source_file(
+    pub fn from_lsp_position_for_source_file(
         &self,
         file: P<SourceFile>,
         position: lsproto::Position,
@@ -704,7 +704,7 @@ impl Converters {
             return text_len;
         }
 
-        let start = line_map.line_starts[line];
+        let start = line_map.line_starts[line].min(text_len);
 
         // Determine the end of this line (start of next line, or end of text).
         let line_end = if line + 1 < line_map.line_starts.len() {
@@ -712,6 +712,7 @@ impl Converters {
         } else {
             text_len
         };
+        let line_end = line_end.min(text_len);
 
         if line_map.ascii_only || self.position_encoding == lsproto::PositionEncodingKind::UTF8 {
             // Go keeps a UTF-8 character offset that lands inside a multi-byte character and slices strings there;

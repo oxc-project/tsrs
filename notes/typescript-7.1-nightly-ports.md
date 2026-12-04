@@ -6112,3 +6112,27 @@ Instantiations counts are identical to entry 174's with `--singleThreaded` and w
 `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain both new
 fixtures in every pass list they have in both histories and lose nothing. Gate: `g175-a2fcfdeb2`, or the next gated
 entry's; results in the batch 6 gate table at the end of this file.
+
+### 176. `665c1eb058` — Prevent LSP position-conversion panic after content mapper failure
+
+Upstream `665c1eb058988c477cbadceee262539051251c33` (#65554) stops the language server from crashing when it converts
+an editor position in a file whose content mapper failed. Such a file is an empty placeholder with no span map, but
+its line map still describes the original text, so a line past the first started beyond the empty text and the
+UTF-16 scan read out of range. `lineAndCharacterToPosition` (`ls/lsconv/converters.go`) now clamps the line's start
+and end to the text's length. Upstream adds `TestConvertersFailedContentMapperPosition`, which converts a hover
+position and an inlay-hint range in such a file and expects offset 0. No fixture or baseline changes.
+
+tsrs follows in `line_and_character_to_position` (`crates/tsrs_ls/src/lsconv/converters.rs`), where the same request
+panicked slicing the text. Go's ASCII branch keeps `max(start, …)`, which tsrs dropped earlier; with both ends clamped
+the line end is never before its start, so it still makes no difference. The Go test is mirrored in
+`tests/integration/lsconv/converters_test.rs`, and so is the older `TestConvertersSourceFileProjectionExpansion`,
+which that file had left out because content mappers were out of scope when it was written; they are now ported. For
+the two tests `from_lsp_position_for_source_file`, `from_lsp_range_intersecting_for_source_file` and the `script`
+fields of `MappedPosition` and `MappedSpan` become public, as they are exported in Go. No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the two mirrored tests and the other 82 `tsrs_ls` integration
+tests pass, and the new test panics without the change; warnings-denied Clippy on `tsrs_ls` and the source lint pass.
+Only a file whose text is shorter than its line map (a failed mapper's placeholder) reaches the new clamps, so no
+fixture or Fourslash result should change; the gate should show two more workspace tests. Gate: `g176-665c1eb05`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

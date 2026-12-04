@@ -439,7 +439,7 @@ impl CommonJSModuleTransformer {
         let n = node.as_catch_clause();
         self.factory().update_catch_clause(
             node,
-            n.variable_declaration,
+            self.visitor().visit_node(n.variable_declaration),
             self.top_level_nested_visitor().visit_node(Some(n.block)).unwrap(),
         )
     }

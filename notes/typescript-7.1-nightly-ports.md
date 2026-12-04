@@ -7927,3 +7927,23 @@ and in fast mode, and both fail their `.types` baselines in both modes without t
 have in both modes, and the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The
 gate should gain both fixtures in both histories and lose nothing. Gate: `g220-eebb8dc40`, or the next gated entry's;
 results in the batch 7 gate table at the end of this file.
+
+### 221. `c696807428` — Rewrite references in CommonJS catch bindings
+
+Upstream `c69680742875d8d33c0de4551c183b3b6fe3a238` (#65702) fixes CommonJS output for a `catch` clause whose binding
+is a destructuring pattern whose default or computed key names an import or an exported variable, as in
+`catch ({ a = x }: any)` in a module: the name stayed bare, so it threw a `ReferenceError` at run time. The module transformer's `visitTopLevelNestedCatchClause`
+(`transformers/moduletransforms/commonjsmodule.go`) now visits the catch variable declaration with the main visitor,
+which rewrites the reference to `a_1.x`, `exports.z` or `a_1.default`, instead of keeping it unchanged. Upstream adds the
+fixture `commonjsCatchBinding` (JavaScript baseline only).
+
+tsrs follows in `visit_top_level_nested_catch_clause` (`crates/tsrs_transformers/src/moduletransforms/commonjsmodule_3.rs`).
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes all its baselines in Go history and in
+fast mode; before the change its JavaScript baseline failed. On 3,714 variants matching CommonJS, catch, module,
+export, import, destructuring, binding and try fixtures, run before and after the change in both modes with all
+baselines, the only difference is that JavaScript baseline moving from fail to pass; the one crash in both runs,
+`enumMemberListModuleBlock`, is entry 199's new upstream fixture, which another branch ports. The `tsrs_transformers`
+tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g221-c69680742`, or the next gated
+entry's; results in the batch 7 gate table at the end of this file.

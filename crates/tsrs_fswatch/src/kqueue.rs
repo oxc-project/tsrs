@@ -23,9 +23,8 @@
 //
 // Representation: Go's `*dirEntry` values are shared between a subscription's entries map and `fdToEntry`. Here
 // every subscription's entries map lives in `kqState.entry_maps` (keyed by a map id; all subscriptions created by
-// one `subscribe` share the map, as in Go), and `fd_to_entry` maps an fd to (map id, path). `compareDir` holds
-// `mu` for its whole run (Go releases it around directory reads and re-acquires it in `watchPath`); only the
-// event-loop thread mutates entry maps after `subscribe`, so this changes blocking, not results.
+// one `subscribe` share the map, as in Go), `entries_by_watch` maps a watch to its map id, and `fd_to_entry` maps
+// an fd to (map id, path). An entry is identified by its (map id, path), where Go compares `*dirEntry` pointers.
 
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -148,14 +147,26 @@ pub struct DirEntry {
     pub path: String,
     pub watch_path: String,
     pub is_dir: bool,
-    pub state: Option<i32>, // stores the open fd
+    pub state: Option<i32>, // owns the current open fd, or None after it is closed
+    pub identity: KqueueIdentity,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct KqueueIdentity {
+    pub device: u64,
+    pub inode: u64,
+}
+
+// The native device number type differs across kqueue platforms; callers convert it with `as u64`, as Go's
+// generic conversion does.
+pub fn new_kqueue_identity(device: u64, inode: u64) -> KqueueIdentity {
+    KqueueIdentity { device, inode }
 }
 
 pub type EntriesID = u64;
 
 #[derive(Clone)]
 pub struct KqueueSubscription {
-    pub id: u64,
     pub dir_watch: Arc<DirWatch>,
     pub path: String,
     pub entries: EntriesID,
@@ -165,6 +176,7 @@ pub struct KqueueSubscription {
 pub struct KqState {
     pub subs_by_path: FxHashMap<String, Vec<KqueueSubscription>>, // multimap<path, sub>
     pub fd_to_entry: FxHashMap<i32, (EntriesID, String)>,
+    pub entries_by_watch: FxHashMap<DwKey, EntriesID>,
     pub entry_maps: FxHashMap<EntriesID, FxHashMap<String, DirEntry>>,
 }
 
@@ -172,7 +184,7 @@ pub struct KqueueBackend {
     base: WatcherBase,
 
     pub mu: Mutex<KqState>, // local lock for kqueue-specific maps
-    kq: AtomicI32,
+    pub kq: AtomicI32,
     // pipeFDs[0] is read in the start thread only. pipeFDs[1] is written
     // by shutdown (any thread) to wake the loop, so it lives in
     // pipeWriteFD with a sentinel of -1 once closed.
@@ -183,13 +195,13 @@ pub struct KqueueBackend {
     next_id: AtomicU64,
 }
 
-// kqueue.go:129 (init)
+// kqueue.go:144 (init)
 pub(crate) fn init(mut w: PlatformWatcher) -> PlatformWatcher {
     w.factory = Some(|| Arc::new(new_kqueue_backend()) as Arc<dyn WatcherImpl>);
     w
 }
 
-// kqueue.go:133
+// kqueue.go:148
 pub fn new_kqueue_backend() -> KqueueBackend {
     KqueueBackend {
         base: WatcherBase::default(),
@@ -316,7 +328,7 @@ impl KqueueBackend {
         Ok(())
     }
 
-    // kqueue.go:219
+    // kqueue.go:255
     fn close_fds(&self) {
         let r = self.pipe_read_fd.swap(-1, Ordering::SeqCst);
         if r >= 0 {
@@ -332,24 +344,22 @@ impl KqueueBackend {
         }
     }
 
-    // kqueue.go:234
+    // kqueue.go:270
     pub fn close_subscriptions(&self) {
         let mut st = self.mu.lock().unwrap();
-        // tsrs-only: subscriptions outlive descriptor replacement. Close the current owned descriptors, not
-        // Go's cached subscription fd, which may already have been reused by an unrelated Rust File/ReadDir.
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "closes each owned fd once, then clears the maps; the order is irrelevant"
-        )]
-        for &fd in st.fd_to_entry.keys() {
-            close_fd(fd);
+        let mut entry_maps = std::mem::take(&mut st.entry_maps);
+        let watched: Vec<EntriesID> = st.entries_by_watch.values().copied().collect();
+        for map_id in watched {
+            if let Some(entries) = entry_maps.get_mut(&map_id) {
+                st.cleanup_entries_locked(entries);
+            }
         }
         st.subs_by_path = FxHashMap::default();
         st.fd_to_entry = FxHashMap::default();
-        st.entry_maps = FxHashMap::default();
+        st.entries_by_watch = FxHashMap::default();
     }
 
-    // kqueue.go:266
+    // kqueue.go:290
     fn handle_file_event(
         &self,
         fflags: u32,
@@ -358,59 +368,33 @@ impl KqueueBackend {
         touched: &mut Vec<Arc<DirWatch>>,
     ) {
         let mut st = self.mu.lock().unwrap();
-        let subs = st.find_subscriptions_locked(entry_path);
         let Some(entry) = st.entry_maps.get(&map_id).and_then(|m| m.get(entry_path)).cloned()
         else {
             return;
         };
+        if entry.state.is_none() {
+            return;
+        }
+        let subs = st.find_subscriptions_locked(entry_path);
 
         if fflags & (libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE) != 0 {
             // Close the stale fd; the watched inode is gone.
-            if let Some(old_fd) = entry.state {
-                close_fd(old_fd);
-                st.fd_to_entry.remove(&old_fd);
-                st.set_entry_state(map_id, entry_path, None);
-            }
+            st.close_entry_locked(map_id, entry_path);
 
             let mut recreated = false;
             if fflags & libc::NOTE_DELETE != 0
                 && fflags & (libc::NOTE_RENAME | libc::NOTE_REVOKE) == 0
                 && !entry.is_dir
             {
-                recreated = self.try_rewatch_locked(&mut st, map_id, &entry);
-            }
-
-            for sub in &subs {
-                touch(touched, &sub.dir_watch);
-                if recreated {
-                    sub.dir_watch.events.update(&sub.path);
-                } else {
-                    sub.dir_watch.events.remove(&sub.path);
-                    // If we lost a directory, walk the entries map and
-                    // close every fd we had open for descendants. Some
-                    // kernels (OpenBSD in particular) deliver only the
-                    // parent's NOTE_DELETE/NOTE_RENAME and never fire
-                    // NOTE_DELETE on the children; without this cleanup,
-                    // modifying a file inside the moved tree later
-                    // surfaces an event against the descendant's stale
-                    // (pre-rename) path. We also emit a delete for each
-                    // descendant we close, so callers don't miss those
-                    // removals if the kernel didn't fire per-child events.
-                    if entry.is_dir {
-                        st.close_descendant_fds_locked(&sub.dir_watch, sub.entries, &sub.path);
-                    }
-                    if let Some(m) = st.entry_maps.get_mut(&sub.entries) {
-                        remove_entry_and_descendants(m, &sub.path);
-                    }
-                    // Root-of-watch deletion: no more events can fire
-                    // for this dirWatch. Tell the caller.
-                    if sub.path == sub.dir_watch.dir {
-                        sub.dir_watch.events.set_error(err_watched_directory_removed());
-                    }
-                }
+                recreated = self.try_rewatch_locked(&mut st, map_id, entry_path);
             }
             if !recreated {
-                st.subs_by_path.remove(entry_path);
+                st.remove_path_locked(map_id, &entry, touched);
+                return;
+            }
+            for sub in &subs {
+                touch(touched, &sub.dir_watch);
+                sub.dir_watch.events.update(&sub.path);
             }
             return;
         }
@@ -438,11 +422,15 @@ impl KqueueBackend {
         }
     }
 
-    // kqueue.go:357
+    // kqueue.go:367
     // tryRewatchLocked checks whether a deleted path was immediately recreated
     // with the same type. If so, it opens a new fd, registers a kqueue watch,
     // and returns true. The caller should emit update instead of delete.
-    fn try_rewatch_locked(&self, st: &mut KqState, map_id: EntriesID, entry: &DirEntry) -> bool {
+    fn try_rewatch_locked(&self, st: &mut KqState, map_id: EntriesID, path: &str) -> bool {
+        let KqState { entry_maps, fd_to_entry, .. } = st;
+        let Some(entry) = entry_maps.get_mut(&map_id).and_then(|m| m.get_mut(path)) else {
+            return false;
+        };
         let Ok(md) = std::fs::symlink_metadata(&entry.watch_path) else {
             return false;
         };
@@ -454,28 +442,42 @@ impl KqueueBackend {
             return false;
         }
 
-        let Ok(fd) = open_for_events(&entry.watch_path) else {
-            return false;
-        };
+        self.open_entry_locked(fd_to_entry, map_id, entry).is_ok()
+    }
 
+    // kqueue.go:383
+    fn open_entry_locked(
+        &self,
+        fd_to_entry: &mut FxHashMap<i32, (EntriesID, String)>,
+        map_id: EntriesID,
+        entry: &mut DirEntry,
+    ) -> Result<(), Error> {
+        let fd = open_for_events(&entry.watch_path)?;
+        let identity = match fstat(fd) {
+            Ok(identity) => identity,
+            Err(err) => {
+                close_fd(fd);
+                return Err(err);
+            }
+        };
         let ev = new_kevent(
             fd,
             libc::EVFILT_VNODE,
             libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
             VNODE_FFLAGS,
         );
-        if kevent_register(self.kq.load(Ordering::SeqCst), &ev).is_err() {
+        if let Err(err) = kevent_register(self.kq.load(Ordering::SeqCst), &ev) {
             close_fd(fd);
-            return false;
+            return Err(err);
         }
-
-        st.set_entry_state(map_id, &entry.path, Some(fd));
-        st.fd_to_entry.insert(fd, (map_id, entry.path.clone()));
-        true
+        entry.state = Some(fd);
+        entry.identity = identity;
+        fd_to_entry.insert(fd, (map_id, entry.path.clone()));
+        Ok(())
     }
 
-    // kqueue.go:479
-    // watchPath corresponds to `kqueueBackend::watchDir`.
+    // kqueue.go:492
+    // watchPathLocked registers an entry while b.mu is held.
     fn watch_path_locked(
         &self,
         st: &mut KqState,
@@ -483,44 +485,28 @@ impl KqueueBackend {
         path: &str,
         map_id: EntriesID,
     ) -> bool {
-        let Some(entry) = st.entry_maps.get(&map_id).and_then(|m| m.get(path)).cloned() else {
+        let KqState { entry_maps, fd_to_entry, subs_by_path, .. } = st;
+        let Some(entry) = entry_maps.get_mut(&map_id).and_then(|m| m.get_mut(path)) else {
             return false;
         };
-
-        if entry.state.is_none() {
-            let fd = match open_for_events(&entry.watch_path) {
-                Ok(fd) => fd,
-                Err(err) => {
-                    if is_out_of_descriptors(&err) {
-                        w.events.set_error(err_out_of_descriptors(&entry.watch_path, &err));
-                    }
-                    return false;
-                }
-            };
-            let ev = new_kevent(
-                fd,
-                libc::EVFILT_VNODE,
-                libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
-                VNODE_FFLAGS,
-            );
-            if kevent_register(self.kq.load(Ordering::SeqCst), &ev).is_err() {
-                close_fd(fd);
-                return false;
-            }
-            st.set_entry_state(map_id, path, Some(fd));
-            st.fd_to_entry.insert(fd, (map_id, path.to_string()));
-        }
         let sub = KqueueSubscription {
-            id: self.next_id(),
             dir_watch: Arc::clone(w),
             path: path.to_string(),
             entries: map_id,
         };
-        st.subs_by_path.entry(path.to_string()).or_default().push(sub);
+        if entry.state.is_none()
+            && let Err(err) = self.open_entry_locked(fd_to_entry, map_id, entry)
+        {
+            if is_out_of_descriptors(&err) {
+                w.events.set_error(err_out_of_descriptors(&entry.watch_path, &err));
+            }
+            return false;
+        }
+        subs_by_path.entry(path.to_string()).or_default().push(sub);
         true
     }
 
-    // kqueue.go:509
+    // kqueue.go:510
     // compareDir mirrors `kqueueBackend::compareDir`. Triggered when a watched
     // directory has NOTE_WRITE: list the dir, diff against the tree, emit
     // create/remove events.
@@ -594,25 +580,20 @@ impl KqueueBackend {
                         // doesn't fire NOTE_DELETE on the replaced file's fd,
                         // leaving a stale entry whose fd points to the old
                         // (now unlinked) inode.
-                        if let (Some(fd_st), Ok(path_st)) =
-                            (fstat(fd), std::fs::symlink_metadata(&full_watch_path))
-                        {
+                        // Event descriptors follow symlinks. Use the link's
+                        // own identity only when its target cannot be resolved.
+                        let path_st = std::fs::metadata(&full_watch_path)
+                            .or_else(|_| std::fs::symlink_metadata(&full_watch_path));
+                        if let (Ok(fd_st), Ok(path_st)) = (fstat(fd), path_st) {
                             use std::os::unix::fs::MetadataExt;
-                            if fd_st.0 != path_st.dev() || fd_st.1 != path_st.ino() {
+                            if fd_st != new_kqueue_identity(path_st.dev(), path_st.ino()) {
                                 // Inode changed: path was replaced.
-                                st.close_entry_locked(map_id, &full_path);
-                                st.remove_subs_for_entries_locked(&full_path, sub.id);
-                                if existing.is_dir {
-                                    st.remove_entry_and_descendants_locked(
-                                        map_id, &full_path, false, sub.id,
-                                    );
-                                }
-                                if let Some(e) = st
-                                    .entry_maps
-                                    .get_mut(&map_id)
-                                    .and_then(|m| m.get_mut(&full_path))
-                                {
-                                    e.is_dir = *ent_is_dir;
+                                st.remove_path_locked(map_id, &existing, touched);
+                                if let Some(m) = st.entry_maps.get_mut(&map_id) {
+                                    let mut existing = existing.clone();
+                                    existing.state = None;
+                                    existing.is_dir = *ent_is_dir;
+                                    m.insert(full_path.clone(), existing);
                                 }
                                 existing_state = None;
                             }
@@ -626,7 +607,7 @@ impl KqueueBackend {
                     if !self.watch_path_locked(&mut st, &sub.dir_watch, &full_path, map_id) {
                         continue;
                     }
-                    sub.dir_watch.events.update(&full_path);
+                    sub.dir_watch.events.create(&full_path);
                     touch(touched, &sub.dir_watch);
                     if *ent_is_dir && sub.dir_watch.recursive {
                         self.walk_new_subtree_locked(&mut st, sub, map_id, &full_watch_path);
@@ -638,6 +619,7 @@ impl KqueueBackend {
                     watch_path: full_watch_path.clone(),
                     is_dir: *ent_is_dir,
                     state: None,
+                    identity: KqueueIdentity::default(),
                 };
                 st.entry_maps.entry(map_id).or_default().insert(full_path.clone(), e);
                 if !self.watch_path_locked(&mut st, &sub.dir_watch, &full_path, map_id) {
@@ -674,24 +656,8 @@ impl KqueueBackend {
                 }));
             }
             for p in to_remove {
-                sub.dir_watch.events.remove(&p);
-                touch(touched, &sub.dir_watch);
-                let descendants: Vec<(String, Option<i32>)> =
-                    st.entry_maps.get(&map_id).map_or_default(|m| {
-                        m.iter()
-                            .filter(|(d, _)| *d == &p || is_descendant(d, &p))
-                            .map(|(d, e)| (d.clone(), e.state))
-                            .collect()
-                    });
-                for (descendant, fd) in descendants {
-                    if let Some(fd) = fd {
-                        close_fd(fd);
-                        st.fd_to_entry.remove(&fd);
-                    }
-                    st.subs_by_path.remove(&descendant);
-                }
-                if let Some(m) = st.entry_maps.get_mut(&map_id) {
-                    remove_entry_and_descendants(m, &p);
+                if let Some(removed) = st.entry_maps.get(&map_id).and_then(|m| m.get(&p)).cloned() {
+                    st.remove_path_locked(map_id, &removed, touched);
                 }
             }
         }
@@ -721,6 +687,7 @@ impl KqueueBackend {
                 watch_path: p,
                 is_dir: p_is_dir,
                 state: None,
+                identity: KqueueIdentity::default(),
             };
             st.entry_maps.entry(map_id).or_default().insert(display_path.clone(), e);
             sub.dir_watch.events.create(&display_path);
@@ -735,21 +702,15 @@ fn touch(touched: &mut Vec<Arc<DirWatch>>, w: &Arc<DirWatch>) {
     }
 }
 
-fn is_descendant(descendant: &str, path: &str) -> bool {
-    descendant.len() > path.len()
-        && descendant.as_bytes()[path.len()] == b'/'
-        && descendant.starts_with(path)
-}
-
-// (dev, ino) of an open fd (Go `unix.Fstat`).
-fn fstat(fd: i32) -> Option<(u64, u64)> {
+// Identity of an open fd (Go `unix.Fstat` + `newKqueueIdentity`).
+fn fstat(fd: i32) -> Result<KqueueIdentity, Error> {
     // SAFETY: zeroed `stat` is a valid out-parameter; `fd` is an fd this backend owns.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: `st` is a live, writable `stat` out-parameter for the call; `fd` is an fd this backend owns.
     if unsafe { libc::fstat(fd, &raw mut st) } != 0 {
-        return None;
+        return Err(Error::from_io(std::io::Error::last_os_error()));
     }
-    Some((st.st_dev as u64, st.st_ino as u64))
+    Ok(new_kqueue_identity(st.st_dev as u64, st.st_ino as u64))
 }
 
 impl KqState {
@@ -759,38 +720,68 @@ impl KqState {
         }
     }
 
-    // kqueue.go:337
-    // closeDescendantFDsLocked closes every fd attached to an entry whose
-    // path lives strictly under root, removing the kevent registration and
-    // the corresponding b.subsByPath / b.fdToEntry bookkeeping, and emits a
-    // delete event for each.
-    fn close_descendant_fds_locked(&mut self, w: &Arc<DirWatch>, map_id: EntriesID, root: &str) {
+    // kqueue.go:325
+    // An ancestor's removal may be the only event the kernel reports. Clean
+    // the affected trees, including entries without descriptors, but preserve
+    // watches already attached to a replacement inode at the same path.
+    fn remove_path_locked(
+        &mut self,
+        removed_map: EntriesID,
+        removed: &DirEntry,
+        touched: &mut Vec<Arc<DirWatch>>,
+    ) {
+        let root = removed.path.as_str();
         let prefix = format!("{root}/");
-        let Some(m) = self.entry_maps.get_mut(&map_id) else {
-            return;
-        };
-        let mut closed = Vec::new();
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "each matching entry is closed and removed once; event entries are per path; Go ranges the map too"
-        )]
-        for (path, e) in m.iter_mut() {
-            if !path.starts_with(&prefix) {
+        let watches: Vec<(DwKey, EntriesID)> =
+            self.entries_by_watch.iter().map(|(w, map_id)| (w.clone(), *map_id)).collect();
+        for (key, map_id) in watches {
+            let w = &key.0;
+            let Some(entries) = self.entry_maps.get(&map_id) else {
+                continue;
+            };
+            let mut affected = false;
+            if let Some(entry) = entries.get(root) {
+                affected = map_id == removed_map
+                    || entry.state.is_none()
+                    || entry.identity == removed.identity;
+            } else if w.dir.starts_with(&prefix) {
+                // A nested watch has no entry for the removed ancestor.
+                // Its root fd still identifies whether it follows the
+                // current path or belongs to the tree that moved away.
+                affected = entries.get(&w.dir).is_none_or(|entry| {
+                    use std::os::unix::fs::MetadataExt;
+                    !std::fs::metadata(&entry.watch_path)
+                        .is_ok_and(|st| entry.identity == new_kqueue_identity(st.dev(), st.ino()))
+                });
+            }
+            if !affected {
                 continue;
             }
-            if let Some(fd) = e.state.take() {
-                close_fd(fd);
-                closed.push(fd);
+            let paths: Vec<String> = entries
+                .keys()
+                .filter(|path| *path == root || path.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for path in paths {
+                self.close_entry_locked(map_id, &path);
+                self.remove_subs_for_entry_locked(&path, map_id);
+                if let Some(entries) = self.entry_maps.get_mut(&map_id) {
+                    entries.remove(&path);
+                }
+                w.events.remove(&path);
+                touch(touched, w);
+                if path == w.dir {
+                    w.events.set_error(err_watched_directory_removed());
+                    self.entries_by_watch.remove(&key);
+                }
             }
-            w.events.remove(path);
-            self.subs_by_path.remove(path);
-        }
-        for fd in closed {
-            self.fd_to_entry.remove(&fd);
+            if !self.entries_by_watch.contains_key(&key) {
+                self.entry_maps.remove(&map_id);
+            }
         }
     }
 
-    // kqueue.go:408
+    // kqueue.go:407
     pub fn close_entry_locked(&mut self, map_id: EntriesID, path: &str) {
         let Some(e) = self.entry_maps.get_mut(&map_id).and_then(|m| m.get_mut(path)) else {
             return;
@@ -801,50 +792,25 @@ impl KqState {
         }
     }
 
-    // kqueue.go:416
-    // Go compares `&sub.entries == entriesPtr`: the address of each subscription's own field, so only the
-    // subscription the caller passes matches. That subscription is never listed under a different path, so this
-    // removes nothing; it only drops an empty list (kept as Go).
-    fn remove_subs_for_entries_locked(&mut self, path: &str, sub_id: u64) {
+    // kqueue.go:415
+    // Go keeps the subscriptions whose entries map holds a different entry at path; a map holds the entry
+    // (map id, path) only when it is that entry's own map.
+    fn remove_subs_for_entry_locked(&mut self, path: &str, map_id: EntriesID) {
         let Some(list) = self.subs_by_path.get_mut(path) else {
-            self.subs_by_path.remove(path);
             return;
         };
-        list.retain(|s| s.id != sub_id);
+        list.retain(|s| s.entries != map_id);
         if list.is_empty() {
             self.subs_by_path.remove(path);
         }
     }
 
-    // kqueue.go:432
-    fn remove_entry_and_descendants_locked(
-        &mut self,
-        map_id: EntriesID,
-        path: &str,
-        include_root: bool,
-        sub_id: u64,
-    ) {
-        let paths: Vec<String> = self.entry_maps.get(&map_id).map_or_default(|m| {
-            m.keys()
-                .filter(|d| if *d == path { include_root } else { is_descendant(d, path) })
-                .cloned()
-                .collect()
-        });
-        for descendant in paths {
-            self.close_entry_locked(map_id, &descendant);
-            self.remove_subs_for_entries_locked(&descendant, sub_id);
-            if let Some(m) = self.entry_maps.get_mut(&map_id) {
-                m.remove(&descendant);
-            }
-        }
-    }
-
-    // kqueue.go:449
+    // kqueue.go:431
     fn find_subscriptions_locked(&self, path: &str) -> Vec<KqueueSubscription> {
         self.subs_by_path.get(path).cloned().unwrap_or_default()
     }
 
-    // kqueue.go:468
+    // kqueue.go:483
     // cleanupEntriesLocked closes fds for all entries that have been opened.
     // Called on subscribe failure to avoid fd leaks. Must be called under b.mu.
     fn cleanup_entries_locked(&mut self, entries: &mut FxHashMap<String, DirEntry>) {
@@ -861,7 +827,7 @@ impl KqState {
     }
 }
 
-// kqueue.go:732
+// kqueue.go:672
 // readEntries lists directory entries (excluding "." and "..") at path. (Go `os.ReadDir` sorts by name.)
 fn read_entries(path: &str) -> Result<Vec<(String, bool)>, Error> {
     let mut out = Vec::new();
@@ -875,20 +841,12 @@ fn read_entries(path: &str) -> Result<Vec<(String, bool)>, Error> {
     Ok(out)
 }
 
-// kqueue.go:774
-// removeEntryAndDescendants removes path and all paths prefixed with
-// path + separator from the entries map.
-fn remove_entry_and_descendants(entries: &mut FxHashMap<String, DirEntry>, path: &str) {
-    entries.remove(path);
-    entries.retain(|k, _| !is_descendant(k, path));
-}
-
 impl WatcherImpl for KqueueBackend {
     fn base(&self) -> &WatcherBase {
         &self.base
     }
 
-    // kqueue.go:146
+    // kqueue.go:163
     fn start(self: Arc<Self>) -> Result<(), Error> {
         raise_open_file_limit();
         let result = self.run_loop();
@@ -899,7 +857,7 @@ impl WatcherImpl for KqueueBackend {
         result
     }
 
-    // kqueue.go:256
+    // kqueue.go:281
     fn shutdown(&self) {
         let fd = self.pipe_write_fd.load(Ordering::SeqCst);
         if fd < 0 {
@@ -911,7 +869,7 @@ impl WatcherImpl for KqueueBackend {
         let _ended = self.ended_cv.wait_while(ended, |e| !*e).unwrap();
     }
 
-    // kqueue.go:455
+    // kqueue.go:440
     // subscribe mirrors `kqueueBackend::subscribe`. Called under watcherBase.mu
     // via watchAdd.
     fn subscribe(&self, w: &Arc<DirWatch>) -> Result<(), Error> {
@@ -922,7 +880,13 @@ impl WatcherImpl for KqueueBackend {
             let path = w.display_path(watch_path);
             entries.insert(
                 path.clone(),
-                DirEntry { path, watch_path: watch_path.to_string(), is_dir, state: None },
+                DirEntry {
+                    path,
+                    watch_path: watch_path.to_string(),
+                    is_dir,
+                    state: None,
+                    identity: KqueueIdentity::default(),
+                },
             );
             Ok(())
         })?;
@@ -930,55 +894,31 @@ impl WatcherImpl for KqueueBackend {
         // Open fds, register kevents, and publish subscriptions under b.mu.
         let mut st = self.mu.lock().unwrap();
         let map_id = self.next_id();
-        let kq = self.kq.load(Ordering::SeqCst);
 
         let paths: Vec<String> = entries.keys().cloned().collect();
         for path in paths {
-            let watch_path = entries[&path].watch_path.clone();
-            let fd = match open_for_events(&watch_path) {
-                Ok(fd) => fd,
-                Err(err) => {
-                    if path == w.dir {
-                        st.cleanup_entries_locked(&mut entries);
-                        return Err(Error::wrap(
-                            format!("error watching {}: {}", w.dir, err),
-                            &err,
-                        ));
-                    }
-                    if is_out_of_descriptors(&err) {
-                        st.cleanup_entries_locked(&mut entries);
-                        return Err(err_out_of_descriptors(&watch_path, &err));
-                    }
-                    entries.remove(&path);
-                    continue;
-                }
-            };
-            let ev = new_kevent(
-                fd,
-                libc::EVFILT_VNODE,
-                libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
-                VNODE_FFLAGS,
-            );
-            if let Err(err) = kevent_register(kq, &ev) {
-                close_fd(fd);
+            let entry = entries.get_mut(&path).unwrap();
+            if let Err(err) = self.open_entry_locked(&mut st.fd_to_entry, map_id, entry) {
                 if path == w.dir {
                     st.cleanup_entries_locked(&mut entries);
                     return Err(Error::wrap(format!("error watching {}: {}", w.dir, err), &err));
                 }
+                if is_out_of_descriptors(&err) {
+                    let watch_path = entries[&path].watch_path.clone();
+                    st.cleanup_entries_locked(&mut entries);
+                    return Err(err_out_of_descriptors(&watch_path, &err));
+                }
                 entries.remove(&path);
-                continue;
             }
-            entries.get_mut(&path).unwrap().state = Some(fd);
-            st.fd_to_entry.insert(fd, (map_id, path));
         }
 
+        st.entries_by_watch.insert(DwKey(Arc::clone(w)), map_id);
         #[expect(
             clippy::iter_over_hash_type,
-            reason = "one subscription per distinct path; subscription ids are only compared for equality; Go ranges the map too"
+            reason = "one subscription per distinct path; Go ranges the map too"
         )]
         for path in entries.keys() {
             let sub = KqueueSubscription {
-                id: self.next_id(),
                 dir_watch: Arc::clone(w),
                 path: path.clone(),
                 entries: map_id,
@@ -989,47 +929,18 @@ impl WatcherImpl for KqueueBackend {
         Ok(())
     }
 
-    // kqueue.go:737
+    // kqueue.go:678
     // closeWatch mirrors `kqueueBackend::closeWatch`.
     fn close_watch(&self, w: &Arc<DirWatch>) -> Result<(), Error> {
         let mut st = self.mu.lock().unwrap();
-        let key = DwKey(Arc::clone(w));
-        let mut maps_of_watch = rustc_hash::FxHashSet::default();
-        let paths: Vec<String> = st.subs_by_path.keys().cloned().collect();
-        for path in paths {
-            let list = &st.subs_by_path[&path];
-            let removed_any = list.iter().any(|s| DwKey(Arc::clone(&s.dir_watch)) == key);
-            if !removed_any {
-                continue;
+        if let Some(map_id) = st.entries_by_watch.remove(&DwKey(Arc::clone(w))) {
+            let paths: Vec<String> =
+                st.entry_maps.get(&map_id).map_or_default(|m| m.keys().cloned().collect());
+            for path in paths {
+                st.close_entry_locked(map_id, &path);
+                st.remove_subs_for_entry_locked(&path, map_id);
             }
-            maps_of_watch.extend(
-                list.iter().filter(|s| DwKey(Arc::clone(&s.dir_watch)) == key).map(|s| s.entries),
-            );
-            let kept: Vec<KqueueSubscription> =
-                list.iter().filter(|s| DwKey(Arc::clone(&s.dir_watch)) != key).cloned().collect();
-            if kept.is_empty() {
-                st.subs_by_path.remove(&path);
-            } else {
-                st.subs_by_path.insert(path, kept);
-            }
-        }
-        // tsrs-only: each subscribe owns an independent entries map, including overlapping watches. Close its
-        // current descriptors when its last subscription leaves; cached subscription fds can be stale after rewatch.
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "closes each unreferenced entry map's owned descriptors; the removals are independent"
-        )]
-        for map_id in maps_of_watch {
-            let still_used =
-                st.subs_by_path.values().any(|l| l.iter().any(|s| s.entries == map_id));
-            if !still_used && let Some(entries) = st.entry_maps.remove(&map_id) {
-                for entry in entries.into_values() {
-                    if let Some(fd) = entry.state {
-                        close_fd(fd);
-                        st.fd_to_entry.remove(&fd);
-                    }
-                }
-            }
+            st.entry_maps.remove(&map_id);
         }
         Ok(())
     }

@@ -5433,3 +5433,46 @@ base types and heritage clauses pass every baseline they have in both modes. The
 up to date, locale check) pass. The gate should gain `interfaceExtendsConstrainedTypeParameter` in the errors and JS
 pass lists of both histories and lose nothing. Gate: `g152-87c44d6c7`, or the next gated entry's; results in the
 batch 6 gate table at the end of this file.
+
+### 153. `c73262b743` — Fix kqueue descriptor ownership across watch replacement
+
+Upstream `c73262b74386c46defe294bce1c98d1c4d0c2ba9` (#65495) stops the kqueue file watcher (the BSD default, and the
+macOS fallback when FSEvents is unavailable) from closing descriptors it no longer owns and from missing removals. Each
+subscription cached the descriptor it started with, and closing a watch or shutting the backend down closed that
+cached number, which after an atomic replacement and rewatch could belong to the new watch or to an unrelated file;
+a removed directory only cleaned the subscriptions at its own path, dropping every watch's subscription there, so a
+watch nested below a renamed ancestor kept watching the moved tree and an overlapping watch already on a replacement
+inode lost its own. Now `entriesByWatch` records each watch's entries, and `closeWatch` and `closeSubscriptions`
+close exactly the descriptors those entries hold; every open goes through the new `openEntryLocked`, which also
+records the descriptor's device and inode (`kqueueIdentity`); and the new `removePathLocked` handles every removal (a
+delete, rename or revoke event, or a path `compareDir` finds replaced or gone): in each watch with an entry at the
+path, it removes that entry and its descendants when it is the removed entry, has no descriptor or has the same
+identity, and it ends a nested watch whose root no longer resolves to the inode it watches; a watch whose root goes
+gets `ErrWatchTerminated`. `compareDir` holds the lock for its whole run, checks a replaced path with `stat` (falling
+back to `lstat` for a dangling link) and reports a path it rewatches after a replacement as created rather than
+updated. Upstream adds six tests in the new `kqueue_test.go` (darwin and BSD only). No fixture or baseline changes.
+
+tsrs follows in `crates/tsrs_fswatch/src/kqueue.rs`: `KqueueIdentity`, `entries_by_watch` (a watch's entries map id,
+since tsrs keeps the maps in `entry_maps` and identifies an entry by map id and path where Go compares pointers),
+`open_entry_locked`, `remove_path_locked`, `remove_subs_for_entry_locked`, and Go's new `close_watch`,
+`close_subscriptions`, `handle_file_event`, `subscribe` and `compare_dir`. Two tsrs-only fixes for the same
+descriptor bug (shutdown closed every descriptor in `fd_to_entry`; a watch's map closed once its last subscription
+left) give way to Go's, the subscription id that stood in for Go's `&sub.entries` comparison goes, and the header no
+longer says `compare_dir` holds the lock longer than Go. tsrs keeps its out-of-descriptors error, now on any failure
+of `open_entry_locked`. Where Go would dereference a nested watch's missing root entry (it cannot happen: a watch
+loses its root entry only as it leaves `entriesByWatch`), tsrs counts the watch as affected instead of panicking. The
+six Go tests are mirrored in `tests/integration/kqueue_test.rs` (built only on macOS, like the module); the three
+that control descriptor numbers, which Go keeps out of its parallel tests, run alone in a child process
+(`isolated::in_child`), as the tsrs-only descriptor test there does, which keeps its checks and now registers its
+entries in `entries_by_watch`. They need a watcher with its own backend (Go's `newTestKqueueWatcher`), so
+`PlatformWatcher`'s `factory`, `DwKey`'s field and the backend's `kq` become public, and `PlatformWatcher::leak`
+gives such a watcher the process lifetime that its watches' `&'static` reference needs (recorded in
+`tools/lint/unsafe_sites.tsv`). Entry 180 later fixes one of these tests on macOS upstream. The published pin is
+unchanged.
+
+Validation, on the Linux dev box with `ts-ref` at this commit: the `tsrs_fswatch` tests pass (42; inotify, since the
+kqueue module and its tests are not built on Linux); warnings-denied Clippy with `--all-targets` passes on
+`tsrs_fswatch` for Linux and, with the `aarch64-apple-darwin` standard library added, for macOS, so the kqueue
+backend and the mirrored tests compile and lint clean; the source lint and rustfmt pass. The mirrored tests were not
+run (no macOS machine). No fixture, scenario or Fourslash test changes, so the gate should show no pass-list change.
+Gate: `g153-c73262b74`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

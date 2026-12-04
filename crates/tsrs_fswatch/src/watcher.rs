@@ -477,7 +477,7 @@ impl Watcher for FallbackWatcher {
 
 // Pointer-identity key for `*dirWatch` map keys.
 #[derive(Clone)]
-pub struct DwKey(pub(crate) Arc<DirWatch>);
+pub struct DwKey(pub Arc<DirWatch>);
 
 impl PartialEq for DwKey {
     fn eq(&self, other: &Self) -> bool {
@@ -499,9 +499,13 @@ pub type WatcherFactory = fn() -> Arc<dyn WatcherImpl>;
 pub struct PlatformWatcher {
     pub(crate) name: &'static str,
     mu: Mutex<WatcherState>,
-    pub(crate) factory: Option<WatcherFactory>, // nil if not available on this platform
+    pub factory: Option<WatcherFactory>, // nil if not available on this platform
     pub(crate) sequence: Option<fn() -> u64>,
 }
+
+// Watchers built outside the package-level statics, such as the ones Go's tests build with their own backend
+// factory. Their watches keep a `&'static` reference, so `PlatformWatcher::leak` gives them the process lifetime.
+static LEAKED_WATCHERS: Mutex<Vec<&'static PlatformWatcher>> = Mutex::new(Vec::new());
 
 #[derive(Default)]
 struct WatcherState {
@@ -520,6 +524,12 @@ impl PlatformWatcher {
             factory: None,
             sequence: None,
         }
+    }
+
+    pub fn leak(self) -> &'static PlatformWatcher {
+        let w: &'static PlatformWatcher = Box::leak(Box::new(self));
+        LEAKED_WATCHERS.lock().unwrap().push(w);
+        w
     }
 
     // watcher.go:340
@@ -877,7 +887,7 @@ impl Watcher for PlatformWatcher {
 }
 
 impl PlatformWatcher {
-    // Every `watcher` is one of the package-level statics.
+    // Every `watcher` is one of the package-level statics or a leaked one.
     fn as_static(&self) -> &'static PlatformWatcher {
         if let Some(result) = ([
             &*INOTIFY_WATCHER,
@@ -892,7 +902,12 @@ impl PlatformWatcher {
         {
             return result;
         }
-        unreachable!("fswatch: watcher is not a package-level instance")
+        if let Some(result) =
+            LEAKED_WATCHERS.lock().unwrap().iter().copied().find(|w| std::ptr::eq(*w, self))
+        {
+            return result;
+        }
+        unreachable!("fswatch: watcher is neither a package-level instance nor leaked")
     }
 }
 

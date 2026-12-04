@@ -43,7 +43,7 @@ impl TestT {
         TestT { attempt, cleanups: Vec::new() }
     }
 
-    fn cleanup(&mut self, f: impl FnOnce() + 'static) {
+    pub(crate) fn cleanup(&mut self, f: impl FnOnce() + 'static) {
         self.cleanups.push(Box::new(f));
     }
 
@@ -106,7 +106,7 @@ fn is_slow(w: &dyn Watcher) -> bool {
 }
 
 // watcher_test.go:50
-fn watcher_event_timeout(t: &TestT, w: &dyn Watcher) -> Duration {
+pub fn watcher_event_timeout(t: &TestT, w: &dyn Watcher) -> Duration {
     let base = if is_slow(w) { Duration::from_secs(2) } else { Duration::from_secs(1) };
     base * retry_timeout_scale(t.attempt)
 }

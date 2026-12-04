@@ -52,6 +52,7 @@ const TEST_FILES = [
     "test/sync/ast.bench.ts",
     "test/sync/astnav.test.ts",
     "test/sync/shutdown.test.ts",
+    "test/sync/timing.test.ts",
     "test/sync/transport.test.ts",
     "test/async/api.testUtils.ts",
     "test/async/api.test.ts",

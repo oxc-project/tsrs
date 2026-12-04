@@ -6994,3 +6994,204 @@ signature and of unresolved signatures), plus bad handles; every answer is the s
 Nothing the language service runs changes, so the gate's Fourslash run should match the previous one; no compiler
 fixture or baseline changes, so no conformance pass-list change; with `--node-api`, the 16 new tests passing on both
 binaries. Gate: `g196-f5a247c0c`; results in the batch 6 gate table at the end of this file.
+
+### Pin move — `typescript@7.1.0-dev.20261120.1`
+
+The batch ends on the published nightly `typescript@7.1.0-dev.20261120.1`, whose `gitHead` is
+`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e` (entry 196), and moves the published pin to it, as batch 5's pin move did.
+Cargo's `[workspace.metadata.typescript]` (version, commit and nightly), the root and `npm/` TypeScript dev
+dependencies, `bench/projects.json`'s `tsgo` and `reference` (no recipe changed) and the two files
+`tools/gen-release-version.mjs` writes from Cargo (the release stamp in `crates/tsrs_execute/src/release_generated.rs`
+and the `.tsbuildinfo` build identity in `crates/tsrs_incremental/src/release_generated.rs`) now name it;
+`tools/gen-check.sh` (9 generators) changes nothing else. The lockfile resolves the nightly with its seven native
+packages; their integrities match the npm registry's, and a frozen install succeeds. No workspace manifest changes. The
+SDK copy was last synced by entry 196 itself, at the pin, so `npm/tsrs/UPSTREAM.json` already names it. The sync
+script's test list is curated, but each new upstream SDK test that runs the client against an `--api` server joined it
+in the port that brought it (batch 1's two transport tests, source 109's `timingDump.test.ts`). What stays out is the
+benchmarks other than `ast.bench.ts` and the WebAssembly test, for the reasons the script and batch 1's notes give,
+and `version.test.ts`, which checks the package's version module against the compiler's `--version`. Entry 183's
+`test/sync/timing.test.ts` is such a test (a nested request from a file system callback during `createSnapshot`), so
+this commit adds it to the list: `sync-upstream.mjs --source-commit` at the pin copies it with the usual package-name
+edit and records it in `UPSTREAM.json`, and `sync-upstream.mjs --check` matches its 214 files. It passes on both
+servers in the SDK run below. `tools/port/generated.mjs --write` changes only the API inventory header; at the pin
+the tool writes the option declarations and tsconfig fixtures that are committed, and its inventory check passes:
+`proto.go` has 205 methods, and the 15 this batch adds (entries 193 and 196) are already classified (`Tested`, checker
+lane). The root package version stays `7.1.0-beta.tsrs9`. Documents that name the current pin follow it
+(COMPATIBILITY, DEFAULTS, EMIT, LSP, NODE_API, NODE_API_VALIDATION and the codec and transport Node test oracles); the
+README files that name it (npm, codec and checker lane) are updated in a separate commit. COMPATIBILITY's Node API
+row, NODE_API and NODE_API_VALIDATION now cite the SDK run below (1,137 tests, 198 of 205 methods), NODE_API's coverage
+matrix calls its 205 methods the pinned protocol, and NODE_API_VALIDATION's inventory reads 205 constants.
+COMPATIBILITY's content-mapper counts stay: all 61 content-mapper Fourslash groups pass at the pin, and no
+content-mapper fixture changes in this batch.
+
+Version string: Go's source default is still `7.1.0-dev` at the pin (`tsc/internal/core/version.go` does not change in
+this batch), so `crates/tsrs_core/src/version.rs` keeps it. The handcrafted module resolver oracle
+(`tools/oracle/module/main.go`) was built at the pin and rerun on its 18 scenarios: its output equals the committed
+`crates/tsrs_module/testdata/oracle/expected.jsonl` byte for byte, and the 53 `tsrs_module` tests pass. Entry 184's
+Windows path change is in `nativepath/realpath_windows.go`, which a Linux oracle build does not compile. The LSP
+protocol and its JSON-RPC errors change in this batch (entries 157 and 178), so the protocol codec oracle
+(`tools/oracle/lsproto`) was rebuilt at the pin. It compiles unchanged, and its type registry regenerates unchanged
+(569 types). At the pin Go gives the committed answers for all 6,872 `oracle.txt` inputs, apart from json/v2's
+per-process choice between "cannot unmarshal" and "unable to unmarshal" (3,131 lines), which the test already ignores;
+`filename.txt` is unchanged; and a fresh recording at the pin (6,829 lines, not committed, since a new recording
+reshuffles its random cases) passes the three `tsrs_lsproto` oracle tests. Entry 189's content mapper types come from
+`tools/gen-contentmapper`, one of gen-check's generators, which is up to date at the pin. The test runner oracle
+(`tools/oracle/testrunner/main.go`) does not build at the pin (`tsoptions.CommandLineOption` no longer has its
+`Affects*` fields, and `tspath.GetNormalizedAbsolutePath` takes a rooted directory path); it fails the same way at
+batch 5's pin, so it was already broken before this batch, and it is left as it is. Entry 174 changes a standard
+library file (`lib.esnext.temporal.d.ts`); tsrs's libraries hash the same as the new nightly's.
+`build-published.mjs` builds a `noembed` CLI that reports `Version 7.1.0-dev.20261120.1 (tsrs 7.1.0-beta.tsrs9,
+microsoft/TypeScript@f5a247c0ca4e)`, and `version-check.mjs` passes against the published compiler (tsbuildinfo
+`version`, `typesVersions` selection, version and source stamps, library hash).
+
+Benchmark oracle snapshots: `tsrs_determinism snapshot` rewrote all 22 from the published nightly's Go compiler
+(`@typescript/typescript-linux-arm64@7.1.0-dev.20261120.1`, on a Linux arm64 machine with all 22 catalog projects
+already prepared), in CI's work directory (`/home/runner/work/_temp/determinism-work`) for the reasons batch 1's pin
+move gives. The prepared catalog was linked there file by file (no file in it changed during the runs), and the 32
+absolute symlinks xstate's install makes were pointed at the copy. All 22 cases passed. Every snapshot changes
+`typescript_commit` and the reference provenance (version, native version, binary hash), and 19 change nothing else.
+Three lose diagnostics, each to one of this batch's two upstream reverts; every other diagnostic and their order stay
+the same. mikro-orm loses its nine TS5088 errors ("references a type with a cyclic structure which cannot be trivially
+serialized") and keeps its two TS2883 errors and exit status 2: entry 177 reverts the change that reported them.
+next-packages-next loses two TS7031 errors (`Binding element 'scroll' implicitly has an 'any' type.` in
+`packages/next/src/shared/lib/router/adapters.tsx`) and keeps its TS2578 and exit status 2, and supabase-studio loses
+all nine of its TS7031 errors (`Binding element 'className' implicitly has an 'any' type.`), so its exit status goes
+from 2 to 0: entry 166 reverts "Align object binding defaults with arrays". Go's `tsc` built at each side of the two
+reverts confirms it: built at entry 165's commit it reports the TS7031 errors on both projects, and built at entry
+166's it does not; built at entry 176's commit it reports the nine TS5088 errors on mikro-orm, and built at entry 177's
+(and at the pin) it does not. On the same machine a `ci`-profile build of this commit passes `tsrs_determinism check`
+against the new snapshots in all 528 cases (all 22 projects, every assignment, checker count and repetition), so tsrs
+matches Go on all three projects after the reverts.
+
+Node API: the published oracle was installed with `tools/lib/typescript-reference.mjs --install-oracle`, the step
+`setup.sh --published-reference` runs once ts-ref is ready (as at the earlier pins, setup.sh itself does not handle this
+linked-worktree checkout); the upstream client's dependencies were already installed from upstream's lockfile, which
+this batch does not change. On Linux the upstream and parity suites, 1,104 tests in 22 files (1,044 at batch 5's pin;
+this batch's entries add 60), give 1,101 passes and 3 todos on both the published Go compiler and the nightly-stamped
+tsrs, with no failures and no skips. The soft mismatches are those of batch 5's pin: on tsrs, the unported profiling
+requests and the two oversized-payload transport cases, and on both servers the buildinfo `version` batch 1's pin
+move explains (the golden keeps the source-built server's `7.1.0-dev`). No golden changed or was re-recorded.
+`method-coverage.mjs --require-pass` against the published Go compiler and the nightly-stamped tsrs (given by its
+resolved path, as before) passes 1,137 of 1,137 SDK tests on both (1,072 at batch 5's pin; this batch's SDK tests and
+the newly copied timing test add 65), with responses for 198 of 205 methods on both: all 15 new methods get successful
+responses, the same 7 methods as before get none, and every method's response counts are the same on both servers.
+`npm/sdk/METHODS.md` is regenerated (its header, the counts and the 15 new rows change).
+
+Known Node API differences, unchanged: a fresh recording of the checker lane's Go probe at the pin (`regen.sh` with a
+clean TypeScript checkout at `f5a247c0c`, kept out of the tree) was put in place of the committed goldens, with the
+override files emptied, and the `tsrs_api` tests run against it. The probe and flags tests pass, and the shape test
+differs in exactly the same 15 of 84 responses as before (14 wrong-kind requests answered with `panic: Invalid type
+cast`, and `getSymbolAtPosition` without `file` with `panic: path must not be empty`), which keep tsrs's earlier
+answers as `docs/NODE_API.md` lists. So the committed goldens, including their override files, still match Go at the
+pin everywhere else.
+
+Fourslash: `tools/go-fourslash/run.mjs` extracts its Go tests at the Cargo pin, so this commit is where tsrs's
+Fourslash runs pick up the batch's new Go tests. The full suite at the pin, run once against the `dev`-profile
+Fourslash server built from this commit, has 4,610 groups: 4,201 pass, 409 are skipped and none fail (4,199 passed and
+409 were skipped at batch 5's pin). Compared group by group with the pass list of batch 5's pin gate, nothing is lost,
+and the two new passes are the batch's two new Go tests, entry 172's
+`TestCompletionForStringLiteralUrlQueryOrFragmentNoCrash` and entry 179's
+`TestCodeFixMissingTypeAnnotationOnQualifiedObjectSpread` (entry 179 also edits `TestQuickInfoForGenericPrototypeMember`,
+which still passes). No Go fourslash test is renamed or deleted in this batch. The gates of those entries had already
+run them with the Go tests taken from ts-ref (`g196` gives the same 4,201 and 409 and the same pass list). All 61
+`ContentMapper` groups pass.
+
+Checked on a Linux arm64 machine (this commit, ts-ref at `f5a247c0c`): `tools/gen-check.sh` (9 generators),
+`generated.mjs --check` and `sync-upstream.mjs --check` report no stale output; the dev CLI, test runner, determinism
+task, Fourslash server and `noembed` nightly-stamped CLI build; `cargo check -p tsrs_wasm -p tsrs_lint --lib --target
+wasm32-wasip1` with the nightly version stamp passes; the `tsrs_core` (164), `tsrs_execute` (40), `tsrs_api_transport`
+(38, including the pinned Node client round trip), `tsrs_module` (53), `tsrs_tsoptions` (86), `tsrs_api` (183,
+including the method inventory and the pinned Go differential), `tsrs_incremental` (32) and `tsrs_lsproto` (42) tests
+pass, as do `tsrs_cli`'s two build-identity tests; and the nightly's JavaScript client decodes tsrs's codec encodings
+like the Go server's (19 encodings, 2,687 lines, no mismatch). Checked locally on macOS: the source lint, the script
+check, a frozen install and `git diff --check`. Not run: the packed-package consumer smoke test, for the reason batch
+1's pin move gives. Gate: `g197-prefinal` and `g197-fastbase`; results below.
+
+`g197-prefinal` gated this commit together with the README commit and the review fixes below, before they were
+squashed into their entries (the same tree), and passed every stage except the known items in the gate table:
+14,060 passes in Go history with no failure in any baseline, 14,042 with `--fast`, no pass lost apart from the 26
+fixtures entry 190 renamed, regressions, source lint, generated code (9 generators), Clippy, workspace 1,777, scenarios
+737 of 767 with none lost, Fourslash 4,201 with none lost and none failing, the SDK copy at `f5a247c0c`, and the Node
+API suites 1,101 of 1,104 on Go (built from ts-ref) and on tsrs. `g197-fastbase` then gated the branch with entry
+190's fast-mode baselines (`testdata/fast-baselines`) and passed every stage: 14,049 passes with `--fast` and no
+failure, Go history unchanged, 16 baselines gained and none lost.
+
+### Batch 6 gate table
+
+From this batch on, the full gate runs every few entries and on entries that touch type creation, caching or
+instantiation, instead of on every entry. To save time the batch was ported in up to three branches at once: the main
+one, a second one for entries that touch no Go file the main one touches (153, 157, 162, 172, 176, 178, 180, 184, 185,
+186, 187, 190, 191, 192), and a third for entry 189. The branches were then replayed onto one branch in upstream order
+(only this notes file and the SDK manifest needed merging), and later gates ran on the joined branch. Gate labels name
+the commits as they were gated. Porters built and tested on a Linux arm64 machine; the gates ran on a second one. Its
+first run, `b6-base-8c696b9a` (batch 5's last commit, the same tree as `main`), reproduced batch 5's results: 13,790
+passes in both histories, workspace 1,719, scenarios 737 of 767, Fourslash 4,199, and Node API 1,041 of 1,044 on Go and
+tsrs. Each gate builds the commit with the `ci` profile, runs the full conformance suite in Go history and fast mode with
+ts-ref at the gated entry's upstream commit, and compares all twelve pass lists with an earlier passing gate; then
+regressions, source lint, generated code, Clippy, workspace tests, Go's tsc/tsbuild/watch scenarios, and Fourslash and
+the Node API suites where flagged. The second branch's gates ran with ts-ref at batch 5's upstream commit, the upstream
+state its code matched; its entries' own new upstream tests were run by the porters and again by the joined gates.
+
+| Gate | Entries | Passes (Go / fast) | Pass lists | Other stages |
+| --- | --- | ---: | --- | --- |
+| `g161-aacfe8541` | 152, 154-161 (main) | 13,792 / 13,792 | +12 | workspace 1,720; Fourslash 4,199; Node API 1,043/1,046 |
+| `g165-0f7a53788` | 163-165 | 13,794 / 13,794 | +16 | workspace 1,721; Fourslash 4,199; Node API 1,043/1,046 |
+| `g166-e1ae04d26` | 166 | 13,794 / 13,794 | unchanged | |
+| `g167-e086ad3b8` | 167 | 13,798 / 13,798 | +16 | |
+| `g168-19b6a60f6` | 168 | 13,798 / 13,798 | unchanged | |
+| `g174-01f410827` | 169-171, 173, 174 | 13,802 / 13,802 | +32 | Fourslash 4,199, plus entry 172's new test failing (not on this branch yet); Node API 1,043/1,046 |
+| `g175-a2fcfdeb2` | 175 | 13,804 / 13,804 | +16 | |
+| `g177-f52bfa70b` | 177 | 13,804 / 13,804 | unchanged | |
+| `g179-f47609967` | 179 | 13,805 / 13,805 | +8 | Fourslash 4,200 (+1), plus entry 172's test as above; Node API 1,043/1,046 |
+| `g183-c30d3f9ff` | 181-183 | 13,805 / 13,805 | unchanged since `g179` | workspace 1,722; Node API 1,047/1,050 |
+| `g188-5440a4cc3` | 188 | 13,805 / 13,805 | unchanged | workspace 1,732; Node API 1,063/1,066; the 5 new fixtures of entries 186-187 crash here because those fixes were on the second branch |
+| `g162-3898ae100-r2` | 153, 157, 162 (second) | 13,790 / 13,790 | unchanged | workspace 1,734; Fourslash 4,199 |
+| `g184-f142b34d6-r2` | 172-184 (second) | 13,790 / 13,790 | unchanged | workspace 1,737; Fourslash 4,199 |
+| `g192-join` | 152-192, joined | 14,060 / 14,042 | 208 renamed, +2,182 | workspace 1,754; Fourslash 4,201; Node API 1,063/1,066 |
+| `g195-c8a00cbd2` | 193-195 | 14,060 / 14,042 | as `g192-join` | workspace 1,763; Node API 1,085/1,088 |
+| `g196-f5a247c0c` | 196 | 14,060 / 14,042 | as `g192-join` | workspace 1,771; Fourslash 4,201; Node API 1,101/1,104 |
+| `g197-prefinal` | pin, review fixes | 14,060 / 14,042 | as `g192-join`, +2 | workspace 1,777; Fourslash 4,201; Node API 1,101/1,104 |
+| `g197-fastbase` | 190's fast-mode baselines | 14,060 / 14,049 | +16 | workspace 1,777 |
+
+Node API counts are the same on Go (built from ts-ref) and tsrs at every gate that ran them (3 upstream `todo` tests).
+From `g192-join` on, the 208 entries missing from the earlier pass lists are the 26 fixtures that entry 190's upstream
+commit gave `@checkOrder` variants; every one of their variants passes in the same list. The fast history passes 18
+fewer than Go history up to `g197-prefinal`: 11 check-order variants that Go also skips when files are checked in
+parallel, and the 7 fast-mode failures entry 190 describes, which `g197-fastbase` compares with fast mode's recorded
+output, leaving the 11 skips. `g192-join` to `g196` also failed `checkOrderSpreadCycle(checkorder=isolated)`
+in `.types` and `.symbols`, which entry 190's review fix (declaration diagnostics in Go's file order) resolves.
+
+### Batch 6 catalog check
+
+Release builds on one AWS m8g.8xlarge, all 22 benchmark catalog projects (`-p <project> --noEmit --incremental false
+--pretty false`). The gated code (entry 196 with the review fixes; the pin commit changes only metadata) prints
+byte-identical diagnostics and exit codes to the published Go compiler `typescript@7.1.0-dev.20261120.1` on all 22
+projects, both in default mode and with `--fast`; the same held at entry 192, right after the branches were joined,
+and at entry 196 before the review fixes, with identical counts at all three. Compared with batch 5's last check, no
+project's Types or Instantiations gap to Go widens. Every Types gap narrows: webpack from -1.84% to -0.42%
+single-threaded and from -2.62% to -0.46% with four checkers, playwright, vscode and Compiler by 0.3 to 0.45 points,
+the others by up to 0.2. Instantiations gaps don't move. Symbols equal Go's on 21 projects; lobehub has 2 fewer
+single-threaded and 5 fewer with four checkers, as at batch 5.
+
+Three projects' output changes against `main`, each now matching Go: supabase-studio loses 9 TS7031 errors and exits
+0, and next-packages-next loses 2 (entry 166's revert); mikro-orm loses 9 TS5088 errors (entry 177's revert). Against
+`main`, entry 196 runs -0.20% instructions (geometric mean; mui-docs -0.80% to next-root +0.08%) and -0.06% peak RSS in
+default mode, and -0.20% instructions and -0.01% peak RSS with `--fast`; no project is slower by more than 0.09%. The
+review fixes change watch, the language server, API printing, content mappers and declaration diagnostics, none of
+which a `--noEmit` check reaches.
+
+### Batch 6 review
+
+An independent review compared each commit with its Go commit. It found both reverts (166, 177) and the checker
+ports (168, 175, 191, 192) faithful, and reported 1 high, 4 medium and 8 low findings. Fixed in their entries: `--watch`
+no longer drops an update whose file kept its modification time, and treats a new directory the way Go does (162);
+the content mapper's integer fields reject `1.0` and `1e0` like Go (189); the stale-completion fallback echoes the
+client's numbers exactly (178); the printer no longer copies synthetic comments to test for a newline (188); and the
+output map is pruned in place (162). Entry 190's notes also record that tsrs collected declaration diagnostics in
+program order where Go goes last file first, which `checkOrderSpreadCycle(checkorder=isolated)` exposed; that is fixed
+too. Left as a follow-up change: fast mode can move a file to another checker after type queries or emit ran on its
+own checker (the test runner keeps check-order tests on their checkers meanwhile), check-order fuzzing keeps every
+trial's program alive, `--checkers 1` skips three fixtures, and the noCheck diff can split an unanchored gap
+differently from Go. Not changed: Czech messages stay unused because tsrs ignores `--locale`, as documented before
+this batch (185); a decoded API node keeps one synthetic position, so -3 re-encodes as -1 (181); and kqueue's removal
+pass stays quadratic in the number of affected watches (153).

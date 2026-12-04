@@ -1,12 +1,12 @@
 {
   "format_version": 1,
-  "typescript_commit": "68672025cc6f01c845051d9f9b04200b0382942c",
+  "typescript_commit": "f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e",
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261117.1",
+    "version": "7.1.0-dev.20261120.1",
     "native_package": "@typescript/typescript-linux-arm64",
-    "native_version": "7.1.0-dev.20261117.1",
-    "binary_sha256": "74f4116e8a288febfba9f8df17c61f0aba1c771e75fc7f0d9f6321130a59573b"
+    "native_version": "7.1.0-dev.20261120.1",
+    "binary_sha256": "3d2f96c508ddbc64ff659f707a9c565ce2e6e5a8961669cfc135bd97b93d6712"
   },
   "input": {
     "overlay": null,
@@ -19,16 +19,6 @@
     },
     "suite": null
   },
-  "exit_code": 2,
-  "diagnostics": [
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(140,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(202,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(258,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(302,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(359,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(423,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(457,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(513,14): error TS7031: Binding element 'className' implicitly has an 'any' type.",
-    "apps/studio/components/interfaces/Integrations/Landing/Integrations.constants.tsx(569,14): error TS7031: Binding element 'className' implicitly has an 'any' type."
-  ]
+  "exit_code": 0,
+  "diagnostics": []
 }

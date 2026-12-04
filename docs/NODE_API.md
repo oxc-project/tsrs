@@ -7,7 +7,7 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`68672025cc6f` (`typescript@7.1.0-dev.20261117.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`f5a247c0ca4e` (`typescript@7.1.0-dev.20261120.1`; published 7.1.0-beta.tsrsN releases follow the beta's
 `3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
@@ -85,7 +85,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`68672025cc6f01c845051d9f9b04200b0382942c`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -96,8 +96,8 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,072/1,072 passing tests on both tsgo and tsrs at the pin,
-with successful responses for 183 of 190 methods. Methods absent from that suite need separate evidence;
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,137/1,137 passing tests on both tsgo and tsrs at the pin,
+with successful responses for 198 of 205 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
 
@@ -194,7 +194,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`68672025cc6f`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`f5a247c0ca4e`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and
@@ -247,9 +247,9 @@ Core provides (stable API for the checker lane):
 
 ## Coverage matrix
 
-The ported protocol has 205 `Method` constants (core 59, checker 146): the 190 of the pin, the nine node builder
+The pinned protocol has 205 `Method` constants (core 59, checker 146): the previous pin's 190, the nine node builder
 and formatting methods upstream `6d76d1307` (microsoft/TypeScript#65585) adds and the six checker queries upstream
-`f5a247c0c` (microsoft/TypeScript#65589) adds. The pin's 190 are the previous pin's 189
+`f5a247c0c` (microsoft/TypeScript#65589) adds. Those 190 are the 189 of the pin before them
 and `getProgramStatistics`, which upstream `ee71fb304` (microsoft/TypeScript#64988) adds. Those 189 are the 177 of the pin
 before, the 11 checker methods upstream `fdcfaff94` (microsoft/TypeScript#65037) adds and `parseConfigFileTextToJson`
 from upstream `e68e56403` (microsoft/TypeScript#65328). Kept in sync with `crates/tsrs_api/src/methods.rs`.

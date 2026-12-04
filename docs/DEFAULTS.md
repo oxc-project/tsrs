@@ -1,8 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`68672025cc6f`](https://github.com/microsoft/TypeScript/tree/68672025cc6f01c845051d9f9b04200b0382942c/tsc)
-(`typescript@7.1.0-dev.20261117.1`). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`f5a247c0ca4e`](https://github.com/microsoft/TypeScript/tree/f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e/tsc)
+(`typescript@7.1.0-dev.20261120.1`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -212,7 +212,7 @@ library files matched. Probes with source-built binaries on macOS covered help, 
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
 behavior, runtime scheduling and the remaining server/API details were checked in source. The current
-source pin is `68672025cc6f` (`7.1.0-dev.20261117.1`); its broader conformance evidence is in the
+source pin is `f5a247c0ca4e` (`7.1.0-dev.20261120.1`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
 [beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

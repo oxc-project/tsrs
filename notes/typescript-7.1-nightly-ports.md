@@ -7301,3 +7301,16 @@ variants matching `enum` (case-insensitive) pass every baseline they have in bot
 integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `enumMemberListModuleBlock`
 in the errors, types, symbols and JS pass lists of both histories and lose nothing. Gate: `g199-1d0c7e970`, or the
 next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 200. `eb745b1f69` — Fix flaky fanotify cross-watcher test
+
+Upstream `eb745b1f69cb2561bcba7784da5e4ef37c04a715` (#65609) makes one Go test less flaky:
+`TestFanotifyCrossWatcherSameFs` (`fswatch/fanotify_linux_test.go`) now waits until watcher A reports the update of
+the file it wrote (`expectContains`) instead of requiring exactly that one event within a fixed window. Only that test
+file changes; no compiler, watcher or `packages/typescript/` code does.
+
+tsrs has no fanotify backend (`crates/tsrs_fswatch` documents `fanotify_linux.go` as not ported; Linux always uses
+inotify, see entry 105), so the test has no tsrs home and nothing is ported: this is an evidence-only entry. The
+published pin is unchanged.
+
+Validation, on the dev box (Linux): the 42 `tsrs_fswatch` integration tests pass. The commit gets no gate of its own.

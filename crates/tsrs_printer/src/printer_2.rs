@@ -8,7 +8,7 @@ use crate::*;
 // Expressions
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_keyword_expression(&mut self, node: P<Node>) {
         self.emit_keyword_node(Some(node));
     }
@@ -21,7 +21,7 @@ impl Printer {
         let state = self.enter_node(node);
         let n = node.as_array_literal_expression();
         self.emit_list(
-            Printer::emit_array_literal_expression_element,
+            Self::emit_array_literal_expression_element,
             node,
             Some(n.elements()),
             ListFormat::ArrayLiteralExpressionElements
@@ -39,7 +39,7 @@ impl Printer {
         self.generate_all_member_names(Some(n.properties()));
         let allow_trailing_comma = self.should_allow_trailing_comma(node, Some(n.properties()));
         self.emit_list(
-            Printer::emit_object_literal_element,
+            Self::emit_object_literal_element,
             node,
             Some(n.properties()),
             ListFormat::ObjectLiteralExpressionProperties
@@ -186,7 +186,7 @@ impl Printer {
         self.emit_token_node(n.question_dot_token());
         self.emit_type_arguments(node, n.type_arguments());
         self.emit_list(
-            Printer::emit_argument,
+            Self::emit_argument,
             node,
             Some(n.arguments()),
             ListFormat::CallExpressionArguments,
@@ -208,7 +208,7 @@ impl Printer {
         }
         self.emit_type_arguments(node, n.type_arguments());
         self.emit_list(
-            Printer::emit_argument,
+            Self::emit_argument,
             node,
             n.arguments(),
             ListFormat::NewExpressionArguments,
@@ -583,7 +583,7 @@ impl Printer {
         let n = node.as_template_expression();
         self.emit_template_head(n.head());
         self.emit_list(
-            Printer::emit_template_span_node,
+            Self::emit_template_span_node,
             node,
             Some(n.template_spans()),
             ListFormat::TemplateExpressionSpans,
@@ -631,7 +631,7 @@ impl Printer {
 
         self.emit_type_parameters(node, n.type_parameters());
         self.emit_list(
-            Printer::emit_heritage_clause_node,
+            Self::emit_heritage_clause_node,
             node,
             n.heritage_clauses(),
             ListFormat::ClassHeritageClauses,
@@ -640,12 +640,7 @@ impl Printer {
         self.write_punctuation("{");
         self.push_name_generation_scope(Some(node));
         self.generate_all_member_names(Some(n.members()));
-        self.emit_list(
-            Printer::emit_class_element,
-            node,
-            Some(n.members()),
-            ListFormat::ClassMembers,
-        );
+        self.emit_list(Self::emit_class_element, node, Some(n.members()), ListFormat::ClassMembers);
         self.pop_name_generation_scope(Some(node));
         self.write_punctuation("}");
 
@@ -1055,7 +1050,7 @@ impl Printer {
 // Misc
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_template_span(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_template_span();
@@ -1079,7 +1074,7 @@ impl Printer {
 // Statements
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn is_empty_block(&self, block: P<Node>, statements: P<NodeList>) -> bool {
         statements.nodes().is_empty()
             && (self.current_source_file().is_none()
@@ -1103,7 +1098,7 @@ impl Printer {
         } else {
             ListFormat::MultiLineBlockStatements
         };
-        self.emit_list(Printer::emit_statement, node, Some(n.statements), format);
+        self.emit_list(Self::emit_statement, node, Some(n.statements), format);
 
         self.emit_token_ex(
             Kind::CloseBraceToken,
@@ -1194,7 +1189,7 @@ impl Printer {
         self.emit_token_node(call.question_dot_token());
         self.emit_type_arguments(call_node, call.type_arguments());
         self.emit_list(
-            Printer::emit_argument,
+            Self::emit_argument,
             call_node,
             Some(call.arguments()),
             ListFormat::CallExpressionArguments,
@@ -1457,7 +1452,7 @@ impl Printer {
 // Declarations
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_variable_declaration(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_variable_declaration();
@@ -1494,7 +1489,7 @@ impl Printer {
         }
         self.write_space();
         self.emit_list(
-            Printer::emit_variable_declaration_node,
+            Self::emit_variable_declaration_node,
             node,
             Some(node.as_variable_declaration_list().declarations()),
             ListFormat::VariableDeclarationList,
@@ -1537,7 +1532,7 @@ impl Printer {
         self.increase_indent_if(indented);
         self.emit_type_parameters(node, n.type_parameters());
         self.emit_list(
-            Printer::emit_heritage_clause_node,
+            Self::emit_heritage_clause_node,
             node,
             n.heritage_clauses(),
             ListFormat::ClassHeritageClauses,
@@ -1546,12 +1541,7 @@ impl Printer {
         self.write_punctuation("{");
         self.push_name_generation_scope(Some(node));
         self.generate_all_member_names(Some(n.members()));
-        self.emit_list(
-            Printer::emit_class_element,
-            node,
-            Some(n.members()),
-            ListFormat::ClassMembers,
-        );
+        self.emit_list(Self::emit_class_element, node, Some(n.members()), ListFormat::ClassMembers);
         self.pop_name_generation_scope(Some(node));
         self.write_punctuation("}");
         self.decrease_indent_if(indented);
@@ -1567,7 +1557,7 @@ impl Printer {
         self.emit_binding_identifier(n.name());
         self.emit_type_parameters(node, n.type_parameters());
         self.emit_list(
-            Printer::emit_heritage_clause_node,
+            Self::emit_heritage_clause_node,
             node,
             n.heritage_clauses(),
             ListFormat::HeritageClauses,
@@ -1577,7 +1567,7 @@ impl Printer {
         self.push_name_generation_scope(Some(node));
         self.generate_all_member_names(Some(n.members()));
         self.emit_list(
-            Printer::emit_type_element,
+            Self::emit_type_element,
             node,
             Some(n.members()),
             ListFormat::InterfaceMembers,
@@ -1613,7 +1603,7 @@ impl Printer {
         self.write_space();
         self.write_punctuation("{");
         self.emit_list(
-            Printer::emit_enum_member_node,
+            Self::emit_enum_member_node,
             node,
             Some(n.members()),
             ListFormat::EnumMembers,
@@ -1672,7 +1662,7 @@ impl Printer {
             } else {
                 ListFormat::MultiLineBlockStatements
             };
-        self.emit_list(Printer::emit_statement, node, Some(statements), format);
+        self.emit_list(Self::emit_statement, node, Some(statements), format);
         self.emit_token_ex(
             Kind::CloseBraceToken,
             statements.end(),
@@ -1692,7 +1682,7 @@ impl Printer {
         let clauses = node.as_case_block().clauses();
         self.emit_token(Kind::OpenBraceToken, node.pos(), WriteKind::Punctuation, node);
         self.emit_list(
-            Printer::emit_case_or_default_clause_node,
+            Self::emit_case_or_default_clause_node,
             node,
             Some(clauses),
             ListFormat::CaseBlockClauses,
@@ -1798,7 +1788,7 @@ impl Printer {
         let state = self.enter_node(node);
         self.write_punctuation("{");
         self.emit_list(
-            Printer::emit_import_specifier_node,
+            Self::emit_import_specifier_node,
             node,
             Some(node.as_named_imports().elements()),
             ListFormat::NamedImportsOrExportsElements,
@@ -1906,7 +1896,7 @@ impl Printer {
         self.emit_token(n.token, node.pos(), WriteKind::Keyword, node);
         self.write_space();
         self.emit_list(
-            Printer::emit_import_attribute_node,
+            Self::emit_import_attribute_node,
             node,
             Some(n.attributes()),
             ListFormat::ImportAttributes,
@@ -1960,7 +1950,7 @@ impl Printer {
         let state = self.enter_node(node);
         self.write_punctuation("{");
         self.emit_list(
-            Printer::emit_export_specifier_node,
+            Self::emit_export_specifier_node,
             node,
             Some(node.as_named_exports().elements()),
             ListFormat::NamedImportsOrExportsElements,
@@ -2082,7 +2072,7 @@ impl Printer {
 // Module references
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_external_module_reference(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         self.write_keyword("require");
@@ -2100,13 +2090,13 @@ impl Printer {
 // JSX
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_jsx_element(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_element();
         self.emit_jsx_opening_element(n.opening_element());
         self.emit_list(
-            Printer::emit_jsx_child,
+            Self::emit_jsx_child,
             node,
             Some(n.children()),
             ListFormat::JsxElementOrFragmentChildren,
@@ -2132,7 +2122,7 @@ impl Printer {
         let n = node.as_jsx_fragment();
         self.emit_jsx_opening_fragment(n.opening_fragment());
         self.emit_list(
-            Printer::emit_jsx_child,
+            Self::emit_jsx_child,
             node,
             Some(n.children()),
             ListFormat::JsxElementOrFragmentChildren,
@@ -2190,7 +2180,7 @@ impl Printer {
     pub(crate) fn emit_jsx_attributes(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         self.emit_list(
-            Printer::emit_jsx_attribute_like,
+            Self::emit_jsx_attribute_like,
             node,
             Some(node.as_jsx_attributes().properties()),
             ListFormat::JsxElementAttributes,
@@ -2317,7 +2307,7 @@ impl Printer {
 // Clauses
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_case_or_default_clause_statements(&mut self, node: P<Node>, colon_pos: TextPos) {
         let statements = node.statement_list().unwrap();
         let emit_as_single_statement = statements.nodes().len() == 1
@@ -2338,7 +2328,7 @@ impl Printer {
             self.emit_token(Kind::ColonToken, colon_pos, WriteKind::Punctuation, node);
         }
 
-        self.emit_list(Printer::emit_statement, node, Some(statements), format);
+        self.emit_list(Self::emit_statement, node, Some(statements), format);
     }
 
     pub(crate) fn emit_case_clause(&mut self, node: P<Node>) {
@@ -2373,7 +2363,7 @@ impl Printer {
         self.emit_token(n.token, node.pos(), WriteKind::Keyword, node);
         self.write_space();
         self.emit_list(
-            Printer::emit_heritage_clause_element,
+            Self::emit_heritage_clause_element,
             node,
             Some(n.types()),
             ListFormat::HeritageClauseTypes,
@@ -2421,7 +2411,7 @@ impl Printer {
 // Property assignments
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_property_assignment(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_property_assignment();
@@ -2471,7 +2461,7 @@ impl Printer {
 // Enum
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_enum_member(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_enum_member();
@@ -2489,7 +2479,7 @@ impl Printer {
 // JSDoc
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_jsdoc_node(_node: P<Node>) {
         // !!!
         panic!("not implemented");
@@ -2500,7 +2490,7 @@ impl Printer {
 // Top-level nodes
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_shebang_if_needed(&mut self, node: P<SourceFile>) {
         if node_is_synthesized(node.as_node()) {
             return;
@@ -2591,7 +2581,7 @@ impl Printer {
 
         // !!! Emit triple-slash directives
         self.emit_list_range(
-            Printer::emit_statement,
+            Self::emit_statement,
             Some(node),
             Some(file.statements),
             ListFormat::MultiLine,

@@ -9,10 +9,10 @@ use crate::*;
 // Lists
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_list(
         &mut self,
-        emit: fn(&mut Printer, P<Node>),
+        emit: fn(&mut Self, P<Node>),
         parent_node: P<Node>,
         children: Option<P<NodeList>>,
         format: ListFormat,
@@ -27,7 +27,7 @@ impl Printer {
 
     pub(crate) fn emit_list_range(
         &mut self,
-        emit: fn(&mut Printer, P<Node>),
+        emit: fn(&mut Self, P<Node>),
         parent_node: Option<P<Node>>,
         children: Option<P<NodeList>>,
         format: ListFormat,
@@ -218,7 +218,7 @@ impl Printer {
     // NOTE: You probably don't want to call this directly and should be using `emitList` instead.
     pub(crate) fn emit_list_items(
         &mut self,
-        emit: fn(&mut Printer, P<Node>),
+        emit: fn(&mut Self, P<Node>),
         parent_node: Option<P<Node>>,
         children: &[P<Node>],
         format: ListFormat,
@@ -399,110 +399,6 @@ impl Printer {
 // General
 //
 
-/// Adapter that lets the printer hold the caller's writer for the duration of `Printer::write`, like Go's
-/// `p.writer = writer` (a Rust field cannot hold the `&mut` borrow without a lifetime parameter).
-struct BorrowedWriter(*mut (dyn EmitTextWriter + 'static));
-
-impl BorrowedWriter {
-    fn w(&mut self) -> &mut (dyn EmitTextWriter + 'static) {
-        // SAFETY: `Printer::write` stores this adapter in `Printer::writer` only while it holds the `&mut` borrow the
-        // pointer came from, and removes it (restoring the previous writer) before returning; no other code can reach it.
-        unsafe { &mut *self.0 }
-    }
-
-    fn r(&self) -> &(dyn EmitTextWriter + 'static) {
-        // SAFETY: see `w`.
-        unsafe { &*self.0 }
-    }
-}
-
-impl EmitTextWriter for BorrowedWriter {
-    fn write(&mut self, s: &str) {
-        self.w().write(s);
-    }
-    fn write_trailing_semicolon(&mut self, text: &str) {
-        self.w().write_trailing_semicolon(text);
-    }
-    fn write_comment(&mut self, text: &str) {
-        self.w().write_comment(text);
-    }
-    fn write_keyword(&mut self, text: &str) {
-        self.w().write_keyword(text);
-    }
-    fn write_operator(&mut self, text: &str) {
-        self.w().write_operator(text);
-    }
-    fn write_punctuation(&mut self, text: &str) {
-        self.w().write_punctuation(text);
-    }
-    fn write_space(&mut self, text: &str) {
-        self.w().write_space(text);
-    }
-    fn write_string_literal(&mut self, text: &str) {
-        self.w().write_string_literal(text);
-    }
-    fn write_parameter(&mut self, text: &str) {
-        self.w().write_parameter(text);
-    }
-    fn write_property(&mut self, text: &str) {
-        self.w().write_property(text);
-    }
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
-        self.w().write_symbol(text, symbol);
-    }
-    fn write_line(&mut self) {
-        self.w().write_line();
-    }
-    fn write_line_force(&mut self, force: bool) {
-        self.w().write_line_force(force);
-    }
-    fn increase_indent(&mut self) {
-        self.w().increase_indent();
-    }
-    fn decrease_indent(&mut self) {
-        self.w().decrease_indent();
-    }
-    fn clear(&mut self) {
-        self.w().clear();
-    }
-    fn string(&self) -> String {
-        self.r().string()
-    }
-    fn take_string(&mut self) -> String {
-        self.w().take_string()
-    }
-    fn raw_write(&mut self, s: &str) {
-        self.w().raw_write(s);
-    }
-    fn write_literal(&mut self, s: &str) {
-        self.w().write_literal(s);
-    }
-    fn get_text_pos(&self) -> u32 {
-        self.r().get_text_pos()
-    }
-    fn get_line(&self) -> u32 {
-        self.r().get_line()
-    }
-    fn get_column(&self) -> UTF16Offset {
-        self.r().get_column()
-    }
-    fn get_indent(&self) -> u32 {
-        self.r().get_indent()
-    }
-    fn is_at_start_of_line(&self) -> bool {
-        self.r().is_at_start_of_line()
-    }
-    fn has_trailing_comment(&self) -> bool {
-        self.r().has_trailing_comment()
-    }
-    fn has_trailing_whitespace(&self) -> bool {
-        self.r().has_trailing_whitespace()
-    }
-    fn grow(&mut self, n: usize) {
-        self.w().grow(n);
-    }
-}
-
 impl Printer {
     pub fn emit(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>) -> String {
         // ensure a reusable writer
@@ -522,6 +418,25 @@ impl Printer {
         self.emit(source_file.as_node(), Some(source_file))
     }
 
+    pub fn write(
+        &mut self,
+        node: P<Node>,
+        source_file: Option<P<SourceFile>>,
+        writer: &mut dyn EmitTextWriter,
+        source_map_generator: Option<&mut SourceMapGenerator>,
+    ) {
+        let mut deferring_writer;
+        let output: &mut dyn EmitTextWriter = if self.options.omit_trailing_semicolon {
+            deferring_writer = TrailingSemicolonDeferringWriter::new(writer);
+            &mut deferring_writer
+        } else {
+            writer
+        };
+        PrintJob { printer: self, output, source_map_generator }.write_node(node, source_file);
+    }
+}
+
+impl PrintJob<'_> {
     fn set_source_file(&mut self, source_file: Option<P<SourceFile>>) {
         self.set_current_source_file(source_file);
         self.unique_helper_names = None;
@@ -542,37 +457,21 @@ impl Printer {
         // !!!
     }
 
-    pub fn write(
-        &mut self,
-        node: P<Node>,
-        source_file: Option<P<SourceFile>>,
-        writer: &mut (dyn EmitTextWriter + 'static),
-        source_map_generator: Option<&mut SourceMapGenerator>,
-    ) {
+    fn write_node(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>) {
         let saved_current_source_file = self.current_source_file();
-        let saved_writer = self.writer.take();
         let saved_unique_helper_names = self.unique_helper_names.take();
         let saved_source_maps_disabled = self.source_maps_disabled;
-        let saved_source_map_generator = self.source_map_generator;
         let saved_source_map_source = self.source_map_source;
         let saved_source_map_source_index = self.source_map_source_index;
         let saved_source_map_line_char_cache = self.source_map_line_char_cache.take();
 
-        self.source_maps_disabled = source_map_generator.is_none();
-        self.source_map_generator =
-            source_map_generator.map(std::ptr::from_mut::<SourceMapGenerator>);
+        self.source_maps_disabled = self.source_map_generator.is_none();
         self.source_map_source = None;
         self.source_map_source_index = tsrs_sourcemap::SourceIndex::Missing;
         self.source_map_line_char_cache = None;
         self.text_state.target.set(self.options.target);
 
         self.set_source_file(source_file);
-        let mut writer: Box<dyn EmitTextWriter> =
-            Box::new(BorrowedWriter(std::ptr::from_mut::<dyn EmitTextWriter + 'static>(writer)));
-        if self.options.omit_trailing_semicolon {
-            writer = get_trailing_semicolon_deferring_writer(writer);
-        }
-        self.writer = Some(writer);
         self.writer().clear();
         if let Some(source_file) = source_file
             && node == source_file.as_node()
@@ -694,10 +593,8 @@ impl Printer {
         }
 
         self.set_current_source_file(saved_current_source_file);
-        self.writer = saved_writer;
         self.unique_helper_names = saved_unique_helper_names;
         self.source_maps_disabled = saved_source_maps_disabled;
-        self.source_map_generator = saved_source_map_generator;
         self.source_map_source = saved_source_map_source;
         self.source_map_source_index = saved_source_map_source_index;
         self.source_map_line_char_cache = saved_source_map_line_char_cache;
@@ -708,7 +605,7 @@ impl Printer {
 // Comments
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_comments_before_node(&mut self, node: P<Node>) -> Option<CommentState> {
         if !self.should_emit_comments(node) {
             return None;
@@ -1034,7 +931,7 @@ fn format_synthesized_comment(comment: &SynthesizedComment) -> String {
     format!("//{}", comment.text)
 }
 
-impl Printer {
+impl PrintJob<'_> {
     fn write_synthesized_comment(&mut self, comment: &SynthesizedComment) {
         let text = format_synthesized_comment(comment);
         let mut line_map: Vec<u32> = Vec::new();
@@ -1354,7 +1251,7 @@ pub enum CommentSeparator {
     After,
 }
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_comments(
         &mut self,
         comments: &[CommentRange],
@@ -1409,12 +1306,10 @@ impl Printer {
 // Source Maps
 //
 
-impl Printer {
+impl PrintJob<'_> {
     // The generator borrowed by `write` (Go keeps the `*sourcemap.Generator` in a field for the duration of the call).
     fn source_map_generator(&mut self) -> &mut SourceMapGenerator {
-        // SAFETY: `source_map_generator` is only set by `write`, from a `&mut SourceMapGenerator` that outlives the
-        // call, and is restored before `write` returns; the printer is the only user of that borrow meanwhile.
-        unsafe { &mut *self.source_map_generator.unwrap() }
+        self.source_map_generator.as_deref_mut().unwrap()
     }
 
     // printer.go:5812
@@ -1648,7 +1543,7 @@ impl Printer {
 // Name Generation
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn should_reuse_temp_variable_scope(&self, node: Option<P<Node>>) -> bool {
         node.is_some_and(|node| {
             self.emit_context.emit_flags(node).intersects(EmitFlags::ReuseTempVariableScope)
@@ -1797,7 +1692,7 @@ impl Printer {
 // Scoped operations
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn enter_node(&mut self, node: P<Node>) -> PrinterState {
         let mut state = PrinterState::default();
 
@@ -1861,7 +1756,7 @@ bitflags::bitflags! {
     }
 }
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn enter_token(
         &mut self,
         token: Kind,

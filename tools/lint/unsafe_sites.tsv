@@ -455,9 +455,6 @@ crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled_or_undefined	leak	own
 crates/tsrs_ls/src/format/rulecontext.rs	option_equals	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_lsproto/src/lsp.rs	intern	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_printer/src/emitcontext.rs	EmitContext::new_node_visitor	block	logic	an EmitContext is only created by `new_emit_context_in` (`new_emit_context` /	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::r	block	logic	see `w`.	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::w	block	logic	`Printer::write` stores this adapter in `Printer::writer` only while it holds the `&mut` borrow the	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_printer/src/printer_3.rs	Printer::source_map_generator	block	logic	`source_map_generator` is only set by `write`, from a `&mut SourceMapGenerator` that outlives the	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_project/src/background/queue.rs	worker_pool	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_project/src/background/timer.rs	timer_thread	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::create_release	block	logic	checker `index` is marked held (`heldBy[index]`) until `release` runs, and held checkers are never	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type

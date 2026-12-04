@@ -970,8 +970,8 @@ impl DeclarationTransformer {
             if can_transform_cjs_require_to_import(input) {
                 return self.transform_cjs_require_variable_declaration(input);
             }
-            // bindings with dynamic property names can't be named imports, so declare those and any nested or rest
-            // bindings with their types; the remaining bindings are imported by transformVariableStatement
+            // Declare dynamic, nested and rest bindings with their types; the remaining bindings are
+            // imported by transformVariableStatement.
             return self.recreate_binding_elements(
                 &input
                     .name()
@@ -1030,9 +1030,7 @@ pub(crate) fn can_transform_cjs_require_to_import(decl: P<Node>) -> bool {
         return true;
     }
     for &elem in name.as_binding_pattern().elements.nodes() {
-        if let Some(property_name) = elem.property_name()
-            && ast::is_dynamic_name(property_name)
-        {
+        if !is_cjs_require_importable_binding(elem) {
             return false;
         }
     }

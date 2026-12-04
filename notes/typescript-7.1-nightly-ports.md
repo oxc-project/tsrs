@@ -8103,3 +8103,27 @@ including the four new ones, and a probe of origins, unique symbol names and the
 both servers. The checker change only reads existing type data. No compiler fixture or baseline changes, so the gate
 should show no conformance or Fourslash pass-list change. Gate: `g226-6cefc2e81`, or the next gated entry's; results
 in the batch 7 gate table at the end of this file.
+
+### 227. `bf17285655` — Preserve nested CommonJS bindings in declaration emit
+
+Upstream `bf1728565597ac399934bd0c8f205dd06c7ef6f2` (#65720) fixes declaration emit for a CommonJS JavaScript file that
+destructures `require` with nested or rest bindings but no dynamic key, such as
+`const { plain, object: { value }, array: [head] } = require("./data")`. `canTransformCjsRequireToImport`
+(`transformers/declarations/transform.go`) only refused bindings with dynamic property names, so the whole
+declaration became one named import, which can only carry identifier bindings: `value` and `head` were dropped and the
+declaration file exported names it never declared. It now refuses any binding that `isCjsRequireImportableBinding`
+rejects, so such a declaration takes the path entry 187 added: `import { plain } from "./data"` plus
+`declare const value: string, head: boolean;`. A comment in `transformVariableDeclaration` is reworded to match.
+Upstream adds the fixture `declarationEmitCommonjsRequireNestedBinding` (declaration-only emit; types, symbols and
+JavaScript baselines).
+
+tsrs follows in `can_transform_cjs_require_to_import` and the comment in `transform_variable_declaration`
+(`crates/tsrs_declarations/src/transform_1.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes all its baselines in Go history and in
+fast mode; before the change its JavaScript (declaration) baseline failed. On 2,355 variants matching CommonJS,
+`require`, declaration emit, JS declaration, binding, destructuring and export fixtures, run before and after the
+change in both modes with all baselines, the only difference is that baseline moving from fail to pass; the one
+failure in both runs is entry 212's new upstream fixture `enumComputedPropertyDeclarationEmit` (types), which another
+branch ports. Warnings-denied Clippy on `tsrs_declarations` (which has no integration tests) and `cargo fmt --check`
+pass. Gate: `g227-bf1728565`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

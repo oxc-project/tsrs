@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through ee71fb304a5b2c956bb1e1af8d94d9b24613abf4 (190 entries, same order).
+// tsc/internal/api/proto.go through 6d76d1307ce1ab76e25af5c2e6295cfb3f225148 (199 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 190] = [
+pub const METHODS: [MethodInfo; 199] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -236,6 +236,31 @@ pub const METHODS: [MethodInfo; 190] = [
         status: Status::Partial,
     },
     MethodInfo { name: "typeToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToEntityName", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToExpression", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
+        name: "symbolToParameterDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "symbolToTypeParameterDeclarations",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "typeParameterToDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "indexInfoToIndexSignatureDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo { name: "typePredicateToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "signatureToString", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "isContextSensitive", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getReturnTypeOfSignature", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getRestTypeOfSignature", owner: Owner::Checker, status: Status::Partial },
@@ -515,6 +540,15 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("typeToTypeNode", Some("TypeToTypeNodeParams")),
     ("signatureToSignatureDeclaration", Some("SignatureToSignatureDeclarationParams")),
     ("typeToString", Some("TypeToTypeNodeParams")),
+    ("symbolToString", Some("SymbolToStringParams")),
+    ("symbolToEntityName", Some("SymbolToNodeParams")),
+    ("symbolToExpression", Some("SymbolToNodeParams")),
+    ("symbolToParameterDeclaration", Some("SymbolToDeclarationParams")),
+    ("symbolToTypeParameterDeclarations", Some("SymbolToDeclarationParams")),
+    ("typeParameterToDeclaration", Some("TypeToTypeNodeParams")),
+    ("indexInfoToIndexSignatureDeclaration", Some("IndexInfoToIndexSignatureDeclarationParams")),
+    ("typePredicateToString", Some("TypePredicateToStringParams")),
+    ("signatureToString", Some("SignatureToStringParams")),
     ("isContextSensitive", Some("GetContextualTypeParams")),
     ("getReturnTypeOfSignature", Some("GetSignaturePropertyParams")),
     ("getRestTypeOfSignature", Some("CheckerSignatureParams")),

@@ -6855,3 +6855,53 @@ Types -19, Instantiations -104, Symbols -80 in both), so no gap widens; diagnost
 TS7031 on an object binding default, in both, is entry 166's). The 98 regression fixtures pass before and after,
 the `tsrs_checker` tests, warnings-denied Clippy on the crate and the source lint pass. Gate: `g192-58fb153db`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 193. `6d76d1307c` — Checker node builder APIs
+
+Upstream `6d76d1307ce1ab76e25af5c2e6295cfb3f225148` (#65585) gives JavaScript API clients nine more checker requests:
+`symbolToString`, `signatureToString` and `typePredicateToString` format a symbol, a signature or a type predicate as
+text, and `symbolToEntityName`, `symbolToExpression`, `symbolToParameterDeclaration`,
+`symbolToTypeParameterDeclarations`, `typeParameterToDeclaration` and `indexInfoToIndexSignatureDeclaration` return
+node builder output as encoded nodes (the five single-node requests join `isSourceFileResponseMethod`, so a batch
+sends them as base64; the type parameter list is an array of `{ data }` objects). Go adds the `proto.go` constants,
+unmarshalers and params structs, the `session.go` cases with `handleSignatureToString` and `handleSymbolToString`, a
+new `checker_serialization.go` with the other handlers and their client errors (a predicate kind out of range, an
+identifier predicate without a parameter name, a non-assertion predicate without a type, a declaration that is not
+an index signature with one parameter, a type that is not a type parameter), the exported checker entry points in
+`printer.go` (`TypePredicateToStringEx` and six node builder wrappers) and `NewTypePredicate` / `NewIndexInfo` in
+`types.go`; the SDK gains the methods (sync, async and generator forms), the `SymbolFormatFlags` enum and 18 sync and
+async API tests plus generator parity cases.
+
+tsrs follows it. `tsrs_checker` gets `type_predicate_to_string_ex_exported`, `symbol_to_entity_name`,
+`symbol_to_expression`, `symbol_to_parameter_declaration`, `symbol_to_type_parameter_declarations`,
+`type_parameter_to_declaration` and `index_info_to_index_signature_declaration` on `Checker` (`printer.rs`; the
+`NodeBuilder` method for type parameter lists becomes crate-visible) and the free functions `new_type_predicate` and
+`new_index_info` (`types.rs`). These are new entry points only: nothing in a compile calls them, so type creation,
+caching and order are unchanged. In `tsrs_api`, the `checker_serialization.go` handlers are in the new
+`checker/handlers_serialization.rs`, one function per Go handler in Go's order, and `signature_to_string` /
+`symbol_to_string` sit after `type_to_string` in `handlers_types.rs`, as in `session.go`; `dispatch.rs`, `batch.rs`'s
+source-file response list, `methods.rs` (199 methods, the nine checker-owned and `Partial`), `PARAMS_TYPES`,
+`paramfields.rs` (by hand, Go's field order and pointer fields) and the coverage table (the rows `Tested`) follow
+`proto.go` at this commit. As for entries 97 and 188, `tools/port/generated.mjs` refuses to run while ts-ref is ahead
+of the pin, so the inventory step was done by hand and the generated header keeps naming the Cargo pin. One
+representation difference: Go's `TypePredicate` keeps the client's `parameterIndex` as an int32, tsrs stores Go's -1
+as `None`, so a negative index becomes `None`; printing never reads it. The SDK copy is synced (212 files; new
+`enums/symbolFormatFlags.{js,d.ts}`, whose values match `tsrs_checker::SymbolFormatFlags`; no tsrs patch touched).
+Upstream's `generate-enums.ts` and `enum_values_generated.go` have no tsrs counterpart. `docs/NODE_API.md`'s matrix has
+the nine rows (199 methods, checker 140) and `docs/COMPATIBILITY.md`'s Node API row names the methods.
+`npm/sdk/METHODS.md` and the recorded-run counts are redone at the pin move. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: upstream adds no Go test. The new
+`crates/tsrs_api/tests/integration/checker_serialization_test.rs` runs upstream's nine sync API tests through a real
+MessagePack session (nodes decoded with `tsrs_api_codec` for their kind and printed with `printNode`, as the client
+does) plus Go's client errors, and passes with the other 166 `tsrs_api` integration tests; the `tsrs_checker` tests
+(25), warnings-denied Clippy on both crates, `tools/gen-check.sh` (9 generators up to date), the source lint and
+`sync-upstream.mjs --check` pass. Upstream's Node API suites at this commit (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,081 of 1,084 tests with 3 todo on both the source-built Go oracle and a dev build
+of tsrs, including the 18 new ones. A scratch probe through the pinned sync client sent 347 requests to both servers
+(the symbol requests over nine symbols with five node builder flag sets, with and without a location, signatures of four
+kinds under seven format flag sets, 17 built predicates, index infos with and without a declaration, and bad
+handles, kinds and declarations): every answer is the same, node encodings byte for byte, and Go panics on none of
+them. No compiler fixture or baseline changes, so the gate should show no conformance pass-list change, and with
+`--node-api` the 18 new tests passing on both binaries. Gate: `g193-6d76d1307`, or the next gated entry's; results in
+the batch 6 gate table at the end of this file.

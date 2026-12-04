@@ -373,6 +373,16 @@ impl Checker {
     }
 
     // printer.go:233
+    pub fn type_predicate_to_string_ex_exported(
+        &mut self,
+        type_predicate: P<TypePredicate>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: TypeFormatFlags,
+    ) -> String {
+        self.type_predicate_to_string_ex(type_predicate, enclosing_declaration, flags)
+    }
+
+    // printer.go:237
     fn type_predicate_to_string_ex(
         &mut self,
         type_predicate: P<TypePredicate>,
@@ -404,12 +414,12 @@ impl Checker {
         result
     }
 
-    // printer.go:249
+    // printer.go:253
     pub(crate) fn value_to_string(value: LiteralValue) -> String {
         crate::value_to_string(value)
     }
 
-    // printer.go:253
+    // printer.go:257
     pub(crate) fn format_union_types(
         &mut self,
         types: &[P<Type>],
@@ -460,12 +470,12 @@ impl Checker {
 
 // hoverOnlyNodeBuilderFlags affect only printed hover text. These entry points
 // return syntax trees, so they clear the flags.
-// printer.go:290
+// printer.go:294
 const HOVER_ONLY_NODE_BUILDER_FLAGS: Flags =
     Flags::WriteTypeArgumentsOfSignature.union(Flags::UseInstantiationExpressions);
 
 impl Checker {
-    // printer.go:292
+    // printer.go:296
     pub fn type_to_type_node(
         &mut self,
         t: P<Type>,
@@ -485,7 +495,7 @@ impl Checker {
         )
     }
 
-    // printer.go:298
+    // printer.go:302
     pub fn signature_to_signature_declaration(
         &mut self,
         signature: P<Signature>,
@@ -508,8 +518,132 @@ impl Checker {
         result
     }
 
+    // printer.go:309
+    pub fn symbol_to_entity_name(
+        &mut self,
+        symbol: P<Symbol>,
+        meaning: SymbolFlags,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_entity_name(
+            self,
+            symbol,
+            meaning,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:315
+    pub fn symbol_to_expression(
+        &mut self,
+        symbol: P<Symbol>,
+        meaning: SymbolFlags,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_expression(
+            self,
+            symbol,
+            meaning,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:321
+    pub fn symbol_to_parameter_declaration(
+        &mut self,
+        symbol: P<Symbol>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_parameter_declaration(
+            self,
+            symbol,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:327
+    pub fn symbol_to_type_parameter_declarations(
+        &mut self,
+        symbol: P<Symbol>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Vec<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_type_parameter_declarations(
+            self,
+            symbol,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:333
+    pub fn type_parameter_to_declaration(
+        &mut self,
+        parameter: P<Type>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.type_parameter_to_declaration(
+            self,
+            parameter,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:339
+    pub fn index_info_to_index_signature_declaration(
+        &mut self,
+        info: P<IndexInfo>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.index_info_to_index_signature_declaration(
+            self,
+            info,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
     // ExpandSymbolForHover produces declaration strings for a symbol with verbosity support for expandable hover.
-    // printer.go:300
+    // printer.go:346
     pub fn expand_symbol_for_hover(
         &mut self,
         symbol: P<Symbol>,
@@ -543,7 +677,7 @@ impl Checker {
     }
 
     // TypeParameterToStringEx renders a type parameter declaration (e.g. "T extends Foo") with optional verbosity support.
-    // printer.go:328
+    // printer.go:374
     pub fn type_parameter_to_string_ex(
         &mut self,
         t: P<Type>,
@@ -577,7 +711,7 @@ impl Checker {
         result
     }
 
-    // printer.go:348
+    // printer.go:394
     pub fn type_to_type_node_ex(
         &mut self,
         t: P<Type>,
@@ -590,7 +724,7 @@ impl Checker {
         node_builder.type_to_type_node(self, t, enclosing_declaration, flags, internal_flags, None)
     }
 
-    // printer.go:353
+    // printer.go:399
     pub fn type_predicate_to_type_predicate_node(
         &mut self,
         t: P<TypePredicate>,

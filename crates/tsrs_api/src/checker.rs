@@ -9,6 +9,7 @@
 
 pub mod dispatch;
 mod handlers_ls;
+mod handlers_serialization;
 mod handlers_symbols;
 mod handlers_types;
 pub mod host;

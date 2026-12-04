@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use tsrs_core::json::Value;
 
 use super::handlers_ls as ls;
+use super::handlers_serialization as ser;
 use super::handlers_symbols::{
     self as sym, AliasQuery, SymbolProperty, SymbolTableProperty, SymbolTypeQuery,
 };
@@ -42,6 +43,13 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
     match method {
         "typeToTypeNode" => return ty::type_to_type_node(h, p),
         "signatureToSignatureDeclaration" => return ty::signature_to_signature_declaration(h, p),
+        "symbolToEntityName" => return ser::symbol_to_entity_name(h, p),
+        "symbolToExpression" => return ser::symbol_to_expression(h, p),
+        "symbolToParameterDeclaration" => return ser::symbol_to_parameter_declaration(h, p),
+        "typeParameterToDeclaration" => return ser::type_parameter_to_declaration(h, p),
+        "indexInfoToIndexSignatureDeclaration" => {
+            return ser::index_info_to_index_signature_declaration(h, p);
+        }
         _ => {}
     }
     json(match method {
@@ -138,6 +146,10 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getShorthandAssignmentValueSymbol" => sym::get_shorthand_assignment_value_symbol(h, p),
         "getTypeOfSymbolAtLocation" => ty::get_type_of_symbol_at_location(h, p),
         "typeToString" => ty::type_to_string(h, p),
+        "symbolToString" => ty::symbol_to_string(h, p),
+        "symbolToTypeParameterDeclarations" => ser::symbol_to_type_parameter_declarations(h, p),
+        "typePredicateToString" => ser::type_predicate_to_string(h, p),
+        "signatureToString" => ty::signature_to_string(h, p),
         "isContextSensitive" => ty::is_context_sensitive(h, p),
         "getReturnTypeOfSignature" => {
             ty::signature_type_op(h, p, "objectId", SignatureTypeOp::ReturnType)
@@ -294,6 +306,15 @@ const CHECKER_METHODS: &[&str] = &[
     "typeToTypeNode",
     "signatureToSignatureDeclaration",
     "typeToString",
+    "symbolToString",
+    "symbolToEntityName",
+    "symbolToExpression",
+    "symbolToParameterDeclaration",
+    "symbolToTypeParameterDeclarations",
+    "typeParameterToDeclaration",
+    "indexInfoToIndexSignatureDeclaration",
+    "typePredicateToString",
+    "signatureToString",
     "isContextSensitive",
     "getReturnTypeOfSignature",
     "getRestTypeOfSignature",

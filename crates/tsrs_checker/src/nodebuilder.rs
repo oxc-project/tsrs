@@ -395,7 +395,7 @@ impl NodeBuilder {
 
     // SymbolToTypeParameterDeclarations implements NodeBuilderInterface.
     // nodebuilder.go:249
-    fn symbol_to_type_parameter_declarations(
+    pub(crate) fn symbol_to_type_parameter_declarations(
         &self,
         c: &mut Checker,
         symbol: P<Symbol>,

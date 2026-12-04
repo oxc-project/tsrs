@@ -1,9 +1,9 @@
 // Type-, signature- and display-centric handlers (Go tsc/internal/api/session.go).
 
-use tsrs_ast::Kind;
+use tsrs_ast::{Kind, SymbolFlags};
 use tsrs_checker::{
-    ContextFlags, Flags as NodeBuilderFlags, IndexKind, SignatureKind, Type, TypeDataTag,
-    TypeFlags, TypeFormatFlags,
+    ContextFlags, Flags as NodeBuilderFlags, IndexKind, SignatureKind, SymbolFormatFlags, Type,
+    TypeDataTag, TypeFlags, TypeFormatFlags,
 };
 use tsrs_core::P;
 use tsrs_core::json::Value;
@@ -794,6 +794,27 @@ pub fn type_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value
             | TypeFormatFlags::UseAliasDefinedOutsideCurrentScope
     };
     Ok(Value::String(s.c().type_to_string_ex_exported(t, enclosing, flags, None)))
+}
+
+/// Go `handleSignatureToString`.
+pub fn signature_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let signature = s.resolve_signature(p.u64("signature")?)?;
+    let location = enclosing(&s, p)?;
+    let flags = TypeFormatFlags::from_bits_retain(p.u32("flags")?);
+    Ok(Value::String(s.c().signature_to_string_ex(signature, location, flags, None)))
+}
+
+/// Go `handleSymbolToString`.
+pub fn symbol_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
+    let location = enclosing(&s, p)?;
+    let meaning = p.opt_u32("meaning")?.map_or(SymbolFlags::All, SymbolFlags::from_bits_retain);
+    let flags = p
+        .opt_u32("flags")?
+        .map_or(SymbolFormatFlags::AllowAnyNodeKind, SymbolFormatFlags::from_bits_retain);
+    Ok(Value::String(s.c().symbol_to_string_ex_exported(symbol, location, meaning, flags)))
 }
 
 pub fn type_to_type_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {

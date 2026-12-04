@@ -8,6 +8,7 @@ mod checker {
     mod lifetime_tests;
     mod session_tests;
 }
+mod checker_serialization_test;
 mod checker_test;
 mod common;
 mod config_memory_test;

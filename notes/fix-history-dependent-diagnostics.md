@@ -319,6 +319,13 @@ a call that spans one is not stored. The clause's own result (`C`'s second base)
 as described above. Go prints the TS2322 when it enters at `B` (single-threaded and at 1, 2, 3 and 5 checkers; the
 fixture's expected.txt) and the TS2339 when it enters at `A` (4 and 8; expected.fast.txt, what `--fast` prints).
 
+Go's per-type constraint caches carried the first pass's answer out the same way. A clause `Box<Dict[B[K]]>` asks
+whether the generic `B[K]` is a string, which caches `B[K]`'s constraint (entry 218 of
+notes/typescript-7.1-nightly-ports.md) and base constraint as read without `A`'s members, and a later
+`RequireString<B[K]>` or `x.length` on a `B[K]` reused them (testdata/regressions/base-type-cycle-reset-constraints;
+checked the other way round, base-type-cycle-reset-constraints-cycle-first prints nothing). The reset now also clears
+the constraints cached during the call (`base_types_constraint_log`).
+
 ### Results
 
 - drizzle-orm, the fixed binary: `--singleThreaded`, `--checkers` 1, 4, 8 and 16, 20 runs at 32, and

@@ -3823,6 +3823,7 @@ impl Checker {
                     self.structured_type_base_constraints.insert(t, constraint);
                 }
             }
+            self.log_window_constraint(WindowConstraint::Base(t));
         }
         constraint
     }

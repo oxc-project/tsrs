@@ -3059,6 +3059,7 @@ pub struct IndexedAccessType {
     pub(crate) object_type: Cell<Option<P<Type>>>,
     pub(crate) index_type: Cell<Option<P<Type>>>,
     pub(crate) access_flags: Cell<AccessFlags>, // Only includes AccessFlags.Persistent
+    pub(crate) resolved_constraint: OvCell<Option<P<Type>>>,
 }
 embeds!(IndexedAccessType, constrained_type, ConstrainedType);
 

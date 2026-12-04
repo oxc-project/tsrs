@@ -7859,3 +7859,40 @@ in both modes and takes as long at the previous commit), and the 25 `tsrs_checke
 warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `enumLiteralIntersections` in both histories and
 lose nothing. Gate: `g217-298282ded`, or the next gated entry's; results in the batch 7 gate table at the end of this
 file.
+
+### 218. `5a757e98d3` — Cache the constraint of generic indexed access types
+
+Upstream `5a757e98d3c7ca56ab2f520daf237d4892da0271` (#65664) caches the constraint of a generic indexed access type
+`T[K]` on the type (issue #65654): `getConstraintFromIndexedAccess` (`checker/checker.go`) now stores the result of
+the old computation, renamed `computeConstraintFromIndexedAccess`, in the new `IndexedAccessType.resolvedConstraint`
+(`types.go`), with `noConstraintType` standing for "none", so a relation that asks for it once per constituent of a
+large target union computes it once. Repeated requests no longer redo their instantiations, so the Instantiations
+and Types counts fall wherever a constraint was requested more than once. No diagnostic changes. Upstream adds the
+compiler fixture `indexedAccessConstraintRelatedToLargeUnion.ts` (no baselines; it checks that the program has no
+errors).
+
+This is the upstream speed-up that https://github.com/oxc-project/tsrs/pull/1229 deliberately did not port
+(`notes/typescript-post-beta-speedups.md`: it lowered Instantiations on 15 of the 22 catalog projects, which drive the
+TS2589 budget, so it had to land with a pin that has it). tsrs ports it in full: `get_constraint_from_indexed_access`
+and `compute_constraint_from_indexed_access` (`crates/tsrs_checker/src/checker_09.rs`) and the new
+`IndexedAccessType::resolved_constraint` (`types.rs`), an `OvCell` as for the other lazily filled type fields, so a
+fast-mode fork writing it on a type of the shared program uses its overlay. Under `--fast`, the computation still goes
+through tsrs's indexed-access memo (`get_indexed_access_type_by_union_memoized`, `checker_13.rs`) for a union index
+constraint, so the first request is answered as before; storing the constraint counts as filling a cache that only
+grows, like the base constraint caches, so it does not stop the memo from storing the call around it. The memo is
+emptied when members are reset (`get_base_types`, and under `--fast` `canonicalize_base_type_cycles`); the constraint
+cache, like Go's other per-type caches, is not, so a constraint first computed while a base-type cycle is resolved
+from the wrong member keeps that answer, the scope `notes/fix-history-dependent-diagnostics.md` already describes for
+the heritage clause's own result. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `indexedAccessConstraintRelatedToLargeUnion` passes in Go
+history and fast mode (its run takes 1.9 s in Go history with the cache and 4.6 s without it, on a debug build; fast
+mode takes 1.9 s either way). The 1,604 variants matching `indexed`, `keyof`, `mapped`, `constraint`, `generic`,
+`conditional` or `access` (case-insensitive) pass every baseline they have in both modes, except the `.js` baseline of
+`privateNameAccessorsCallExpression`, which is lane b's entry 198 (this branch has not ported it). For `--fast`: all
+94 regression cases (`tools/regressions.sh`, 98 checks with the `expected.fast.txt` ones, among them
+`base-type-cycle-reset-indexed-access`) pass, and 1,791 variants also matching `cycle` or `base` run with
+`TSRS_IA_MEMO=shadow` in fast mode without a panic. The 25 `tsrs_checker` integration tests and warnings-denied Clippy
+on `tsrs_checker` pass. The gate should gain `indexedAccessConstraintRelatedToLargeUnion` in both histories and lose
+nothing; the batch-end catalog check compares the moved Instantiations and Types counts with Go's. Gate:
+`g218-5a757e98d`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

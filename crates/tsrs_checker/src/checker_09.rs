@@ -206,8 +206,26 @@ impl Checker {
         None
     }
 
-    // checker.go:17551
+    // checker.go:17729
     fn get_constraint_from_indexed_access(&mut self, t: P<Type>) -> Option<P<Type>> {
+        let d = t.as_indexed_access_type();
+        if d.resolved_constraint.get().is_none() {
+            // The constraint is cached because it can be expensive to compute (e.g. when the index type is constrained
+            // to a large union) and type relations may request it many times, such as once per constituent of a target
+            // union.
+            let constraint = self.compute_constraint_from_indexed_access(t);
+            d.resolved_constraint.set(Some(constraint.unwrap_or(self.no_constraint_type)));
+            self.log_window_constraint(WindowConstraint::IndexedAccess(t));
+        }
+        let resolved = d.resolved_constraint.get().unwrap();
+        if resolved != self.no_constraint_type {
+            return Some(resolved);
+        }
+        None
+    }
+
+    // checker.go:17742
+    fn compute_constraint_from_indexed_access(&mut self, t: P<Type>) -> Option<P<Type>> {
         let d = t.as_indexed_access_type();
         let object_type = d.object_type.get().unwrap();
         let index_type = d.index_type.get().unwrap();
@@ -3820,6 +3838,7 @@ impl Checker {
     // resolution found is a class or has no symbol, nothing is reset (Go's result stands for all of its cycles).
     // `go_compatible_history()` keeps Go's result.
     fn canonicalize_base_type_cycles(&mut self, t: P<Type>) {
+        let constraints = std::mem::take(&mut self.base_types_constraint_log);
         if self.base_types_circular.is_empty() {
             self.base_types_resolved_log.clear();
             return;
@@ -3861,11 +3880,32 @@ impl Checker {
         self.members_reset_epoch += 1;
         self.augment_filter = None; // as in get_base_types
         // Accesses resolved during the first pass (a heritage clause's `B["a" | "b"]`) read the base types and members
-        // reset here.
+        // reset here, and so may the constraints cached then.
         self.forget_indexed_access_memo();
+        for constraint in constraints {
+            match constraint {
+                WindowConstraint::IndexedAccess(c) => {
+                    c.as_indexed_access_type().resolved_constraint.set(None);
+                }
+                WindowConstraint::Base(c) => match c.try_as_constrained_type() {
+                    Some(constrained) => constrained.resolved_base_constraint.set(None),
+                    None => {
+                        self.structured_type_base_constraints.remove(&c);
+                    }
+                },
+            }
+        }
         // Each pass resolves `first` for good, so a later reset (another cycle) covers fewer types and this ends.
         self.get_base_types(first);
         self.get_base_types(t);
+    }
+
+    // tsrs-only: notes a constraint cached while base types are being resolved, for `canonicalize_base_type_cycles`.
+    #[inline]
+    pub(crate) fn log_window_constraint(&mut self, constraint: WindowConstraint) {
+        if self.base_types_depth != 0 {
+            self.base_types_constraint_log.push(constraint);
+        }
     }
 
     // The declaration of `t`'s symbol that comes first in program order (`compareNodes`). The symbol's first

@@ -83,6 +83,15 @@ pub struct TypeResolution {
     pub(crate) serial: u32,
 }
 
+/// tsrs-only: a constraint cached while base types were being resolved (`Checker::base_types_constraint_log`).
+#[derive(Clone, Copy)]
+pub(crate) enum WindowConstraint {
+    /// `IndexedAccessType::resolved_constraint`
+    IndexedAccess(P<Type>),
+    /// The resolved base constraint (`resolved_base_constraint_of`).
+    Base(P<Type>),
+}
+
 // ContextualInfo
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1427,10 +1436,11 @@ pub struct Checker {
     pub(crate) typeof_type: P<Type>,
     pub(crate) type_resolutions: Vec<TypeResolution>,
     // Canonical base-type cycles (`canonicalize_base_type_cycles`): first resolutions of base types in progress, the
-    // types they resolved, and the ones found circular.
+    // types they resolved, the ones found circular, and the constraints cached meanwhile (a reset clears them).
     pub(crate) base_types_depth: u32,
     pub(crate) base_types_resolved_log: Vec<P<Type>>,
     pub(crate) base_types_circular: Vec<P<Type>>,
+    pub(crate) base_types_constraint_log: Vec<WindowConstraint>,
     pub(crate) resolution_start: usize,
     pub(crate) variance_stack: Vec<VarianceStackEntry>,
     pub(crate) call_resolution_stack: Vec<P<Node>>,
@@ -1908,6 +1918,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         base_types_depth: 0,
         base_types_resolved_log: Vec::new(),
         base_types_circular: Vec::new(),
+        base_types_constraint_log: Vec::new(),
         resolution_start: 0,
         variance_stack: Vec::new(),
         call_resolution_stack: Vec::new(),
@@ -2458,6 +2469,7 @@ impl Checker {
             base_types_depth: base.base_types_depth,
             base_types_resolved_log: Vec::new(),
             base_types_circular: Vec::new(),
+            base_types_constraint_log: Vec::new(),
             resolution_start: base.resolution_start,
             variance_stack: Vec::new(),
             call_resolution_stack: Vec::new(),

@@ -4527,3 +4527,23 @@ fixtures matching `isolatedDeclaration` give the same results in both modes (all
 tests of its own), warnings-denied Clippy on `tsrs_pseudochecker` and rustfmt pass. The fixture already passed in
 its old form, so the gate should show no pass-list change in either history. Gate:
 `g130-9dcc38222`; results in the batch 5 gate table at the end of this file.
+
+### 131. `2246758f36` — Fix a mistaken slice delete in `extractFromSymbol`
+
+Upstream `2246758f3625817f2a69baf1c15e71da1c72758c` (#65480) fixes the `export *` branch of the auto-import export
+extractor (`ls/autoimport/extract.go`, `extractFromSymbol`), which removes the module's own named exports from the
+checker's export list so that only the re-exported ones remain. Its condition also deleted when the named export was
+an ignored symbol (`shouldIgnoreSymbol`, a prototype property) even if it was not in the list, and `slices.Delete`
+with index -1 panics; it now deletes only what it found. Ignored symbols in the list are still removed as before, so
+the only change is that the panic is gone. Upstream adds no test.
+
+tsrs had copied the condition and the panic (an `expect` on the missing index) in `extract_from_symbol`
+(`crates/tsrs_ls/src/autoimport/extract.rs`); it now removes the export only when `position` finds it, as Go does. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ls` `autoimport` integration tests (10 passed),
+warnings-denied Clippy on `tsrs_ls` and rustfmt pass, and through `tools/go-fourslash/run.mjs` the 442 groups matching
+`AutoImport|ImportNameCodeFix|CompletionsImport|ImportFix` give 363 passed, none failed and 79 skipped. No upstream
+fixture, fourslash test or baseline changes, so the gate (with `--fourslash`) should show no pass-list change in either
+history, the scenario replay or fourslash. Gate: `g131-2246758f3`; results in the batch 5 gate table at the end of
+this file.

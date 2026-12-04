@@ -4468,3 +4468,21 @@ the first wrong answer), the `tsrs_project` session and content-mapper tests tha
 through the glob (81 passed), warnings-denied Clippy on `tsrs_core` and rustfmt pass. No upstream fixture or scenario
 baseline changes, so the gate should show no pass-list change in either history or the tsc/tsbuild/watch scenario
 replay. Gate: `g127-d55dd50a4`; results in the batch 5 gate table at the end of this file.
+
+### 128. `9a658196e4` — Remove a stray accessor call from object literal grammar checking
+
+Upstream `9a658196e45b45065ba423204f46c527eb94aade` (#65469) deletes a leftover `prop.ClassLikeData()` call from the
+shorthand property branch of `checkGrammarObjectLiteralExpression` (`checker/grammarchecks.go`). The call's result was
+discarded and the accessor returns nil for anything but a class, so nothing a user sees changes. Upstream adds the
+compiler fixture `objectShorthandGrammar.ts`, which covers the grammar errors of shorthand properties: `?` and `!`
+after the name, `=` outside a destructuring pattern, and a repeated name.
+
+tsrs deletes the same discarded `prop.class_like_data()` call in `check_grammar_object_literal_expression`
+(`crates/tsrs_checker/src/grammarchecks.rs`; it returned `None` there too). No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `objectShorthandGrammar` passes its errors, `.types`,
+`.symbols` and `.js` baselines in Go history and in fast mode (it has no source maps); it would pass at the parent too,
+since the removed call had no effect. The `tsrs_checker` integration tests (25 passed), warnings-denied Clippy on
+`tsrs_checker` and rustfmt pass. The gate should gain `objectShorthandGrammar` in every pass list of both histories and
+lose nothing. Gate: `g128-9a658196e`; results in the batch 5 gate table at the end of this file.

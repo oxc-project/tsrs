@@ -5707,3 +5707,21 @@ the `tsc`, `tsbuild` and watch tables replay with the same 737 passes and 30 fai
 `tscWatch`) before and after them. No fixture, baseline or Fourslash test changes, so the gate should show no
 pass-list change and 17 more workspace tests. Gate: `g162-3898ae100`, or the next gated entry's; results in the
 batch 6 gate table at the end of this file.
+
+### 163. `53e665f94d` — Match typed-path lint URL detection to runtime roots
+
+Upstream `53e665f94d5dad40ce64ab573fb6e28d6a305224` (#65490) fixes the `typedpaths` analyzer in its Go lint tooling
+(`tools/customlint/typedpaths.go`, added with #64159's strongly typed paths), which checks constant string arguments to
+the Go `tspath` typed-path constructors and conversions (`RootedPathFromNormalized`, `RootedPathFromAbsolute`, ...).
+`isLiteralURLPath` treated any constant whose second byte is `:` as a drive root, so `c:d://server/a?b` and
+`1:x://server/a#b` were not checked as URLs and their query or fragment went unreported; it now takes only an ASCII
+letter, a colon and then the end of the string or a separator as a volume root, as the runtime's root detection does,
+and `literalURLPathPart` reuses it. Its testdata gains three newly rejected and five accepted constants. The
+analyzer checks Go source only and has no tsrs counterpart, as for the analyzers of entries 35, 43 and 59: tsrs's
+`tools/lint/source.mjs` checks unsafe sites, atomic orderings, Send/Sync impls and unit tests, and tsrs did not port
+Go's typed-path newtypes (notes/typescript-623-ports.md entry 31: paths stay strings and the canonical `Path`), so
+there are no typed constructor calls with constant arguments to lint. The runtime root detection the analyzer now
+matches is unchanged. The upstream `tsc/` tree (`c2c96723d1e4`) and `packages/typescript/` tree (`beee38c7c7b4`) are
+identical before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an
+evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The
+published pin is unchanged.

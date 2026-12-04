@@ -4504,3 +4504,26 @@ baseline fails with TS2304 and TS18004 in place of the three TS2583 errors. The 
 passed), warnings-denied Clippy on `tsrs_checker` and rustfmt pass. Upstream changes no other baseline, so the gate
 should gain `missingSymbolLibraryDiagnostic` in every pass list of both histories and lose nothing. Gate:
 `g129-745e05507`; results in the batch 5 gate table at the end of this file.
+
+### 130. `9dcc382220` — Fix the TODO in the pseudochecker's `typeNodeCouldReferToUndefined`
+
+Upstream `9dcc3822204e382ee342d97fa77b4acbf10c21b8` (#65470) makes `typeNodeCouldReferToUndefined`
+(`pseudochecker/lookup.go`) require every member of an intersection type node to possibly refer to `undefined`, not
+just one (`core.Every` for `core.Some`), and drops the TODO that called the old rule a bug carried over from Strada.
+The function decides whether a parameter's annotation already covers `undefined`; so in declaration emit, a parameter
+with an initializer whose asserted type is an intersection such as `number & (T | undefined)` now gets
+`| undefined` added (`(number & (T | undefined)) | undefined`), as the checker would. Upstream extends the compiler
+fixture `isolatedDeclarationsAddUndefined.ts` with a `file3.ts` of such intersections (with `any`, `unknown`, `never`
+and alias members).
+
+tsrs follows in `type_node_could_refer_to_undefined` (`crates/tsrs_pseudochecker/src/lookup.rs`): the intersection
+arm uses `all` instead of `any`, and the TODO goes. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `isolatedDeclarationsAddUndefined` (and
+`isolatedDeclarationsAddUndefined2`) pass their errors, `.types`, `.symbols` and `.js` baselines in Go history and in
+fast mode; with `any` put back, its errors, `.types` and `.js` baselines fail (`file3.d.ts` is not emitted). The 29
+fixtures matching `isolatedDeclaration` give the same results in both modes (all pass errors and `.js`; 25 pass
+`.types` and `.symbols`, 4 skip them). The `tsrs_checker` integration tests (25 passed; `tsrs_pseudochecker` has no
+tests of its own), warnings-denied Clippy on `tsrs_pseudochecker` and rustfmt pass. The fixture already passed in
+its old form, so the gate should show no pass-list change in either history. Gate:
+`g130-9dcc38222`; results in the batch 5 gate table at the end of this file.

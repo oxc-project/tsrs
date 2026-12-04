@@ -5725,3 +5725,41 @@ matches is unchanged. The upstream `tsc/` tree (`c2c96723d1e4`) and `packages/ty
 identical before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an
 evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The
 published pin is unchanged.
+
+### 164. `1188c91a18` — Keep formatting fragments out of source-file statement lists
+
+Upstream `1188c91a186786ce9e55c9a6710783c2a4125d30` (#65491) stops putting a printed fragment (a class member, case
+clause, type literal or import specifier that a code fix, completion snippet or the API's `formatNodeForInsertion`
+inserts) into the statement list of the synthetic source file the formatter reads, which made that file an invalid
+AST. `CreateSyntheticSourceFile` (`printer/syntheticfile.go`) no longer takes the node and gives the file an empty
+statement list, so it only supplies the text and line map; `FormatNodeGivenIndentation` (`format/api.go`) formats the
+whole text with the node as the traversal root, so comments outside the node's range, such as a trailing comment
+after a removed semicolon, are formatted too; `assignPositionsToNodeWorker` (`printer/changetrackerwriter.go`) sets
+the parent of every child (its callback returned true, which stopped after the first), since the synthetic file no
+longer sets them; `childStartsOnTheSameLineWithElseInIfStatement` (`format/indent.go`) finds the `else` keyword from
+the `if` statement instead of the file root, which no longer contains the fragment; and the change tracker
+(`ls/change/trackerimpl.go`) formats the positioned node in a synthetic file made with the target file's parse
+options, as completions and the API already did. Upstream adds the Go test `TestFormatPrintedFragment` and the
+benchmark `BenchmarkFormatPrintedFragmentBranches`.
+
+tsrs follows in `create_synthetic_source_file` (`crates/tsrs_printer/src/syntheticfile.rs`),
+`assign_positions_to_node_worker` (`changetrackerwriter.rs`, dropping the comment that explained the old early stop),
+`format_node_given_indentation` (`crates/tsrs_ls/src/format/api.rs`),
+`child_starts_on_the_same_line_with_else_in_if_statement` (`format/indent.rs`, through
+`astnav::find_preceding_token_ex`), `get_formatted_text_of_node` and `get_nonformatted_text` (`change/trackerimpl.rs`),
+and the two other callers, `print_and_format_node_with_settings` (`completions_4.rs`) and the API's
+`handle_format_node_for_insertion` (`crates/tsrs_api/src/printing.rs`). Go's test is mirrored as
+`test_format_printed_fragment` in the `tsrs_ls` format API tests, with all eight cases; Go's benchmark is not ported,
+as tsrs has no home for Go's package benchmarks (as in entry 06). No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ls` (83, the new test included), `tsrs_printer`
+(18) and `tsrs_api` (157) integration tests and warnings-denied Clippy on the three crates pass, and the new test
+fails ("trailing line comment" keeps its semicolon) with the previous formatter range, `else` lookup and parent
+assignment. Through `tools/go-fourslash/run.mjs` the 1,063 groups matching formatting, code fixes, organize imports,
+import fixes, auto-imports and class member, object literal method and snippet completions give 937 passed, none
+failed and 126 skipped. Upstream's Node API `api` suites (sync and async, `run-upstream.mjs --suite upstream --filter
+api --source-commit`, no trace), which include `formatNodeForInsertion`, pass 801 of 801 on both the source-built Go
+oracle and a dev build of tsrs. The source lint passes. No compiler fixture, fourslash test or baseline changes, so
+the gate should show no pass-list change, with `--fourslash` and `--node-api` unchanged. Gate: `g164-1188c91a1`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

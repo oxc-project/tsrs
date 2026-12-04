@@ -1645,7 +1645,6 @@ impl SnippetPrinter {
         let node_with_pos = self.writer.base.assign_positions_to_node(node, &self.factory);
         let synthetic_file = printer::create_synthetic_source_file(
             &self.factory,
-            node_with_pos,
             &text,
             source_file.parse_options().clone(),
         );

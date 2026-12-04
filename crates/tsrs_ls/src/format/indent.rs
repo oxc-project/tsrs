@@ -740,9 +740,11 @@ pub(crate) fn child_starts_on_the_same_line_with_else_in_if_statement(
 ) -> bool {
     if parent.kind() == Kind::IfStatement && parent.as_if_statement().else_statement == Some(child)
     {
-        let else_keyword = astnav::find_preceding_token(
+        let else_keyword = astnav::find_preceding_token_ex(
             source_file,
             child.pos().expect_source("parsed nodes have source positions"),
+            Some(parent),
+            false, /*excludeJSDoc*/
         );
         assert!(else_keyword.is_some());
         let else_keyword_start_line = get_start_line_for_node(else_keyword.unwrap(), source_file);

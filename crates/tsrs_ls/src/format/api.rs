@@ -112,7 +112,9 @@ fn format_span(
     )
 }
 
-// api.go:81
+// FormatNodeGivenIndentation formats a printed fragment using node as its traversal
+// root and file as its text context, including comments outside the node's range.
+// api.go:83
 pub fn format_node_given_indentation(
     ctx: &FormatContext,
     node: P<Node>,
@@ -121,7 +123,10 @@ pub fn format_node_given_indentation(
     initial_indentation: i32,
     delta: i32,
 ) -> Vec<TextChange> {
-    let text_range = TextRange::from_text_pos(node.pos(), node.end());
+    let text_range = TextRange::new(
+        0,
+        u32::try_from(file.text().len()).expect("formatted text exceeds supported source length"),
+    );
     let mut worker = new_format_span_worker(
         ctx,
         text_range,

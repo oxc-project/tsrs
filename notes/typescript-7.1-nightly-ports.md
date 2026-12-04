@@ -8212,3 +8212,16 @@ warnings-denied Clippy on the two changed crates and `cargo fmt --check` pass. T
 baselines, so with `ts-ref` at batch 6's commit, as this branch's gates run, it fails for the four baselines that do
 not exist there yet (as in `g231-1d7796ad1`); the joined gates run it at this commit. Gate:
 `g231-1d7796ad1`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 232. `f4955a8b6e` — Update PGO file
+
+Upstream `f4955a8b6e1202e109ab781e2c7cb04708a7026f` (#65736) replaces `tsc/cmd/tsc/default.pgo`, the Go CPU profile
+that entry 27 recorded, with a newer one (1,188,716 to 1,390,737 bytes). Go's `-pgo=auto` applies it to every build
+of the `cmd/tsc` main package, so it changes only how upstream's compiler is optimized, not what it prints. As for
+entry 27, a Go profile cannot apply to Rust (tsrs release builds have their own PGO, notes/perf-pgo.md); the Go
+oracles that tsrs builds from `ts-ref` (`go build ./cmd/tsc` for the Node API stage, the API codec recordings and the
+conformance workflows) pick up the new profile, which changes their speed and executable hash but not their output.
+Only that file changes: the rest of the upstream `tsc/` tree and the `packages/typescript/` tree (`7615ea18b4ad`) are
+identical before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an
+evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The
+published pin is unchanged.

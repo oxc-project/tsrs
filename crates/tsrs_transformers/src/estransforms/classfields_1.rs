@@ -1775,17 +1775,22 @@ impl ClassFieldsTransformer {
     // classfields.go:1283
     fn visit_call_expression(&self, node: P<Node>) -> Option<P<Node>> {
         let call = node.as_call_expression();
-        if ast::is_property_access_expression(call.expression)
-            && ast::is_private_identifier(call.expression.as_property_access_expression().name())
+        let expression = ast::skip_outer_expressions(call.expression, OuterExpressionKinds::All);
+        if ast::is_property_access_expression(expression)
+            && ast::is_private_identifier(expression.as_property_access_expression().name())
             && self
-                .access_private_identifier(call.expression.as_property_access_expression().name())
+                .access_private_identifier(expression.as_property_access_expression().name())
                 .is_some()
         {
             // obj.#x()
 
             // Transform call expressions of private names to properly bind the `this` parameter.
-            let (this_arg, target) = self.create_call_binding(call.expression);
-            let visited_target = self.visitor().visit_node(Some(target)).unwrap();
+            let (this_arg, target) = self.create_call_binding(expression);
+            let visited_target = self.factory().restore_outer_expressions(
+                Some(call.expression),
+                self.visitor().visit_node(Some(target)).unwrap(),
+                OuterExpressionKinds::All,
+            );
             let visited_this_arg = self.visitor().visit_node(Some(this_arg)).unwrap();
             let visited_args = self.visitor().visit_nodes(Some(call.arguments)).unwrap();
             let mut all_args: Vec<P<Node>> = Vec::with_capacity(1 + visited_args.nodes().len());
@@ -1852,17 +1857,21 @@ impl ClassFieldsTransformer {
     // classfields.go:1338
     fn visit_tagged_template_expression(&self, node: P<Node>) -> Option<P<Node>> {
         let tt = node.as_tagged_template_expression();
-        if ast::is_property_access_expression(tt.tag)
-            && ast::is_private_identifier(tt.tag.as_property_access_expression().name())
-            && self
-                .access_private_identifier(tt.tag.as_property_access_expression().name())
-                .is_some()
+        let tag = ast::skip_outer_expressions(tt.tag, OuterExpressionKinds::All);
+        if ast::is_property_access_expression(tag)
+            && ast::is_private_identifier(tag.as_property_access_expression().name())
+            && self.access_private_identifier(tag.as_property_access_expression().name()).is_some()
         {
             // Bind the `this` correctly for tagged template literals when the tag is a private identifier property access.
-            let (this_arg, target) = self.create_call_binding(tt.tag);
+            let (this_arg, target) = self.create_call_binding(tag);
+            let visited_target = self.factory().restore_outer_expressions(
+                Some(tt.tag),
+                self.visitor().visit_node(Some(target)).unwrap(),
+                OuterExpressionKinds::All,
+            );
             let bind_expr = self.factory().new_call_expression(
                 self.factory().new_property_access_expression(
-                    self.visitor().visit_node(Some(target)).unwrap(),
+                    visited_target,
                     None,
                     self.factory().new_identifier("bind"),
                     NodeFlags::None,

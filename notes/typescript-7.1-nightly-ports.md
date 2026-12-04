@@ -7257,3 +7257,27 @@ applies. The upstream `tsc/` tree (`2044bb5c90ac`) and `packages/typescript/` tr
 before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry
 and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The published pin is
 unchanged.
+
+### 198. `d0f15bd676` — Preserve this binding in wrapped private member calls
+
+Upstream `d0f15bd67685e40f584a84311dabf649f664b864` (#65602) keeps `this` bound when a private member call or tagged
+template is wrapped in parentheses, a non-null assertion, a type assertion or `satisfies`, as in `(this.#method)()`
+or ``this.#method!`x` ``. When private names are downleveled, `visitCallExpression` and
+`visitTaggedTemplateExpression` (`transformers/estransforms/classfields.go`) only recognized a bare property access,
+so such a call lost its receiver and ran with `this` undefined. Both now look through the outer expressions
+(`SkipOuterExpressions` with `OEKAll`) to find the private property access, build the call binding from it, and put
+the parentheses back around the visited target with `RestoreOuterExpressions`, which emits
+`(__classPrivateFieldGet(this, ...)).call(this)`. Upstream extends four fixtures (`privateNameAccessorsCallExpression`,
+`privateNameFieldCallExpression`, `privateNameMethodCallExpression`, `privateNameStaticMethodCallExpression`) with
+the wrapped forms; their JavaScript, types and symbols baselines change.
+
+tsrs follows in `visit_call_expression` and `visit_tagged_template_expression`
+(`crates/tsrs_transformers/src/estransforms/classfields_1.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the four changed fixtures pass all their baselines in Go
+history and in fast mode (source-map baselines are skipped, as they have no source maps); before the change their
+JavaScript baselines failed. On 1,192 variants matching private name, class field, decorator, static block, optional
+chain, tagged template and `super` fixtures, run before and after the change in both modes with all baselines, the
+only difference is those four JavaScript baselines moving from fail to pass, with no failure in either run. The
+`tsrs_transformers` tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g198-d0f15bd67`,
+or the next gated entry's; results in the batch 7 gate table at the end of this file.

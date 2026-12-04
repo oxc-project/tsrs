@@ -64,6 +64,10 @@ const GO_SHAPES_LIB_TEXT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/checker/testdata/go_probe/go_shapes_ead7bcee_libs.jsonl"
 ));
+const GO_SHAPES_KIND_NUMBERS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_01f1a759_kinds.jsonl"
+));
 
 const ID_KEYS: &[&str] = &[
     "id",
@@ -893,6 +897,7 @@ fn session_responses_match_go_with_overrides() {
         GO_SHAPES_PROJECT_HANDLES,
         GO_SHAPES_MEMBER_LAYOUTS,
         GO_SHAPES_LIB_TEXT,
+        GO_SHAPES_KIND_NUMBERS,
     ]
     .into_iter()
     .flat_map(str::lines)

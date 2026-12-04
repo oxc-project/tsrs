@@ -7381,3 +7381,37 @@ directly in the runner's work trees it passes 34 of 34 on both servers, and the 
 (215 files) and the source lint pass. No compiler fixture or baseline changes, so the gate should show no conformance
 pass-list change. Gate: `g202-6417c48cd`, or the next gated entry's; results in the batch 7 gate table at the end of
 this file.
+
+### 203. `01f1a759d9` — Remove vestigial `immediate` keyword
+
+Upstream `01f1a759d92b19ea7024776da02358995d56a7ff` (#65612) drops `ImmediateKeyword` from the AST schema
+(`tools/scripts/tsc/ast.json`) and the scanner's keyword table, so `immediate` scans as a plain identifier and every
+syntax kind after `GetKeyword` (old 139 onwards) moves down by one. Nothing parsed it as a keyword (it sat among the
+contextual keywords, which completions never offer), so no compiler or language service output changes, but the kind
+numbers on the API wire do: Go's generated `kind_generated.go`, `ast_generated.go`, `decoder_generated.go` and
+`enum_values_generated.go` and the SDK's `enums/syntaxKind.{js,d.ts}` and `ast.generated.ts` follow.
+
+tsrs follows it. `tsrs_scanner`'s keyword table loses `"immediate"` (Go's perfect-hash multiplier stays valid, since
+removing an entry cannot add a collision, and Go keeps it too). The generators regenerate the rest from `ts-ref`:
+`tools/gen-ast/gen-flags.ts` rewrites `crates/tsrs_ast/src/kind.rs` (the variant, its name and the numbering from 139
+on) and `crates/tsrs_api_codec/gen/gen-codec.ts` drops the kind from the codec's token arm and its coverage table (380
+kinds); `gen-ast.ts` changes nothing else. The SDK copy is synced (no tsrs patch touched). As lesson (10) asks, tsrs's
+encodings now use upstream's numbering, and the goldens that hold kind numbers are re-recorded from Go at this commit
+(dev box): the `tsrs_api_codec` goldens (`oracle.mjs` with the SDK client built at this commit, and `goprobe.sh`) change
+every server and client encoding and Go re-encoding, while Go's `printNode` text and `get_index.txt` stay the same; the
+Node API parity goldens `ast.json`, `async-export-symbol.json` and `async-gaps.json` (`run-upstream.mjs --record` with
+the Go oracle, filtered to those three files) change only kind numbers, each down by one. Node handles carry their
+node's kind, so 9 of the 84 Go API session shape responses change: recorded with `regen.sh` from clean Go sources at
+this commit and at its parent, they differ only in those handles, and the 9 responses at this commit are the new
+override `go_shapes_01f1a759_kinds.jsonl`, read last in `session_tests.rs` (the 71 probe and 15 flags responses do not
+change). `crates/tsrs_api/src/checker/README.md` does not list the new override file. No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: before the re-recordings, the old goldens failed seven codec
+tests and the session shape test, and three parity tests on both the Go oracle and tsrs, identically; after them the
+`tsrs_ast`, `tsrs_scanner`, `tsrs_parser`, `tsrs_api_codec` (19, one ignored) and `tsrs_api` (183) tests pass, as do
+warnings-denied Clippy on the four touched crates, `tools/gen-check.sh` (9 generators up to date) and the one compiler
+fixture that uses `immediate` as a name (`underscoreTest1`). Upstream's Node API suites (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,101 of 1,104 tests with 3 todo on both the Go oracle built at this commit and a dev
+build of tsrs. No baseline changes upstream, so the gate should show no conformance or Fourslash pass-list change.
+Gate: `g203-01f1a759d`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

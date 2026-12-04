@@ -132,7 +132,6 @@ keywords! {
     "function" => FunctionKeyword,
     "get" => GetKeyword,
     "if" => IfKeyword,
-    "immediate" => ImmediateKeyword,
     "implements" => ImplementsKeyword,
     "import" => ImportKeyword,
     "in" => InKeyword,

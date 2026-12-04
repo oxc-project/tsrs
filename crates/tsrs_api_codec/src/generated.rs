@@ -1308,7 +1308,6 @@ impl Decoder<'_> {
             | Kind::ConstructorKeyword
             | Kind::DeclareKeyword
             | Kind::GetKeyword
-            | Kind::ImmediateKeyword
             | Kind::InferKeyword
             | Kind::IsKeyword
             | Kind::KeyOfKeyword

@@ -4655,3 +4655,17 @@ and rustfmt pass. Through `tools/go-fourslash/run.mjs`, the 1095 groups matching
 give 1012 passed, none failed and 83 skipped. No compiler fixture, scenario baseline or fourslash test changes, so the
 gate should show no pass-list change in either history, the scenario replay or fourslash. Gate: `g134-4f1391ecd`;
 results in the batch 5 gate table at the end of this file.
+
+### 135. `7d744e3caf` — Return freshly cached post-super flow results
+
+Upstream `7d744e3caf0685b4e9bbd118ecb23108114507e8` (#65471) adds the missing `return postSuper` in
+`isPostSuperFlowNodeWorker` after it computes and caches the answer for a shared flow node, so the loop no longer walks
+that node's antecedents a second time to reach the same answer. Only `tsc/internal/checker/flow.go` changes; no
+fixture, baseline or `packages/typescript/` file does.
+
+This is an evidence-only entry: tsrs already has the change. https://github.com/oxc-project/tsrs/pull/1229 (`847a219f`
+on `main`; `notes/typescript-post-beta-speedups.md` section 3) added the same line to `is_post_super_flow_node_worker`
+in `crates/tsrs_checker/src/flow.rs`. Comparing that function with Go's at this commit finds no difference: the
+shared-node branch reads `flow_node_post_super`, recurses with `noCacheCheck` set, stores the result and returns it.
+No Rust, test or generated code changes, so this commit gets no gate of its own; the next gate covers this commit's
+upstream tree. The published pin is unchanged.

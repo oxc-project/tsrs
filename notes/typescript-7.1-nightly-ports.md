@@ -7678,3 +7678,25 @@ change because tsrs does not write `--generateTrace` output (they are among the 
 scenario's new type order is not checked here. The gate should gain `distributiveConditionalCallback`,
 `conditionalTypes1` and `inferTypes1` in both histories and lose nothing. Gate: `g211-46074db1a`, or the next gated
 entry's; results in the batch 7 gate table at the end of this file.
+
+### 212. `31afaaef3f` — Use regular (non-widening) literal types for computed property names
+
+Upstream `31afaaef3f90e563e4f5466026682e942928e8c4` (#65659) makes `checkComputedPropertyName` (`checker/checker.go`)
+store the regular form of the name expression's literal type instead of the fresh one (issue #64437). The fresh
+literal type of a computed key like `[K1]` (with `const K1 = 'a'`) was carried into `keyof typeof Computed`, where it
+widened to `string` when returned from a function, so `{key: computedKey()}` no longer matched `{key: 'a' | 'b'}`;
+now computed keys behave like literal keys. In `enumComputedPropertyDeclarationEmit` the `keyof` of an object with
+the key `[NamespaceEnum.A]` now prints as `NamespaceEnum`, as it already did for other enum keys. Upstream adds the
+compiler fixture `computedMemberNamesNonWidening.ts`.
+
+tsrs follows in `check_computed_property_name` (`crates/tsrs_checker/src/checker_13.rs`). No new types are created:
+every fresh literal type already has its regular type. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `computedMemberNamesNonWidening` and
+`enumComputedPropertyDeclarationEmit` pass every baseline they have in Go history and in fast mode; without the change
+the first fails its errors and `.types` baselines and the second its `.types` baseline in both modes. The 1,889
+variants matching `computed`, `propertyname`, `literal`, `widen`, `enum`, `symbol` or `declarationEmit`
+(case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker` integration tests and
+warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `computedMemberNamesNonWidening` and
+`enumComputedPropertyDeclarationEmit`'s types baseline in both histories and lose nothing. Gate:
+`g212-31afaaef3`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

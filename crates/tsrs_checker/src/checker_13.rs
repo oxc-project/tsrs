@@ -2319,6 +2319,7 @@ impl Checker {
                 return links.resolved_type.get().unwrap();
             }
             let t = self.check_expression(node.expression().unwrap());
+            let t = self.get_regular_type_of_literal_type(t);
             links.resolved_type.set(Some(t));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).

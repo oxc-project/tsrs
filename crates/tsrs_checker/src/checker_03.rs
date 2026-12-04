@@ -1286,6 +1286,10 @@ impl Checker {
             // run subsequent checks only if first set succeeded
             if self.check_inherited_properties_are_identical(t, error_node) {
                 for &base_type in self.get_base_types(t) {
+                    let mut message = &diagnostics::INTERFACE_0_INCORRECTLY_EXTENDS_INTERFACE_1;
+                    if base_type.flags().intersects(TypeFlags::TypeParameter) {
+                        message = &diagnostics::INTERFACE_0_CANNOT_EXTEND_TYPE_PARAMETER_1;
+                    }
                     let base_with_this = self.get_type_with_this_argument(
                         base_type,
                         t.as_interface_type().this_type.get(),
@@ -1295,7 +1299,7 @@ impl Checker {
                         type_with_this,
                         base_with_this,
                         error_node,
-                        Some(&diagnostics::INTERFACE_0_INCORRECTLY_EXTENDS_INTERFACE_1),
+                        Some(message),
                     );
                 }
                 self.check_index_constraints(t, symbol /*isStaticIndex*/, false);

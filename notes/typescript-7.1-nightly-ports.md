@@ -5408,3 +5408,28 @@ diagnostic formatting stops at cancellation; the language server's signal test c
 and two LSP map keys that decode to the same URI are rejected with Go's duplicate-name error. Two lows stay: Go's
 `GODEBUG=urlstrictcolons=0` opt-out has no counterpart, since tsrs reads no `GODEBUG`; and two LSP URIs that differ only
 by an invalid UTF-8 byte name one file, because tsrs file names are UTF-8 strings (`docs/LSP.md`).
+
+## Batch 6: `7.1.0-dev.20261117.1` → `7.1.0-dev.20261120.1`
+
+### 152. `87c44d6c7d` — Clarify the error when an interface extends a constrained type parameter
+
+Upstream `87c44d6c7dd13f0a2888c159d45b5d3064917f0d` (#65506) adds TS2884 "Interface '{0}' cannot extend type parameter
+'{1}'." and reports it instead of TS2430 "Interface '{0}' incorrectly extends interface '{1}'." when the base type
+that an interface fails to be assignable to is a type parameter: `interface Constrained<T extends object> extends T
+{}` now gets TS2884 with the same elaboration as before. `checkInterfaceDeclaration` (`checker/checker.go`) picks the
+message per base type from its `TypeFlagsTypeParameter` flag. An unconstrained type parameter is still rejected
+earlier as a base type (TS2312), and other interfaces keep TS2430. Upstream adds the compiler fixture
+`interfaceExtendsConstrainedTypeParameter.ts`.
+
+tsrs follows in `check_interface_declaration` (`crates/tsrs_checker/src/checker_03.rs`), choosing the message the same
+way before the assignability check. The message is generated with `tools/gen-diagnostics/gen.mjs`, and
+`message_count_matches_go` moves to Go's 2247 at this commit. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `interfaceExtendsConstrainedTypeParameter` passes its errors
+and `.js` baselines in Go history and in fast mode (it has `@noEmit` and `@noTypesAndSymbols`), and fails its errors
+baseline with TS2430 when the old message is put back. The 94 fixtures matching interface `extends`/inheritance,
+base types and heritage clauses pass every baseline they have in both modes. The `tsrs_diagnostics` (7) and
+`tsrs_checker` (25) integration tests, warnings-denied Clippy on both crates and `tools/gen-check.sh` (8 generators
+up to date, locale check) pass. The gate should gain `interfaceExtendsConstrainedTypeParameter` in the errors and JS
+pass lists of both histories and lose nothing. Gate: `g152-87c44d6c7`, or the next gated entry's; results in the
+batch 6 gate table at the end of this file.

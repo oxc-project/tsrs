@@ -1599,6 +1599,7 @@ impl ClassFieldsTransformer {
                         assign_receiver,
                         expression,
                         Kind::EqualsToken,
+                        false,
                     );
                     self.emit_context().set_original(expression, node);
                     expression.set_loc(node.loc());
@@ -2099,6 +2100,7 @@ impl ClassFieldsTransformer {
                         left.expression().unwrap(),
                         b.right(),
                         b.operator_token.kind(),
+                        false,
                     );
                     self.emit_context().set_original(result, node);
                     result.set_loc(node.loc());
@@ -2243,8 +2245,29 @@ impl ClassFieldsTransformer {
         receiver: P<Node>,
         right: P<Node>,
         operator: Kind,
+        suppress_receiver_comments: bool,
     ) -> P<Node> {
         let mut receiver = self.visitor().visit_node(Some(receiver)).unwrap();
+        if ast::is_logical_or_coalescing_assignment_operator(operator) {
+            let (read_expression, initialize_expression) =
+                self.create_copiable_receiver_expr(receiver);
+            let initialize_expression = initialize_expression.unwrap_or(read_expression);
+            let setter_receiver = read_expression.clone_node(self.factory());
+            return self.factory().new_binary_expression(
+                None,
+                self.create_private_identifier_access_helper(info, initialize_expression),
+                None,
+                self.factory()
+                    .new_token(get_non_assignment_operator_for_compound_assignment(operator)),
+                self.create_private_identifier_assignment(
+                    info,
+                    setter_receiver,
+                    right,
+                    Kind::EqualsToken,
+                    true,
+                ),
+            );
+        }
         let mut right = self.visitor().visit_node(Some(right)).unwrap();
 
         if ast::is_compound_assignment(operator) {
@@ -2269,6 +2292,9 @@ impl ClassFieldsTransformer {
             receiver,
             tsrs_core::TextRange::from_text_pos(TextPos::Synthetic, receiver.end()),
         );
+        if suppress_receiver_comments {
+            self.emit_context().add_emit_flags(receiver, EmitFlags::NoComments);
+        }
 
         match info.kind {
             PrivateIdentifierKind::Accessor => self.factory().new_class_private_field_set_helper(

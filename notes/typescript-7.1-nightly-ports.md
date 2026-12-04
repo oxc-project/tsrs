@@ -5846,3 +5846,33 @@ integration tests (25), warnings-denied Clippy on `tsrs_checker` and the 98 regr
 (`tools/regressions.sh`) pass. Both fixtures passed their old baselines before and pass the new ones now, so the gate
 should show no pass-list change in either history. Gate: `g166-e1ae04d26`, or the next gated entry's; results in the
 batch 6 gate table at the end of this file.
+
+### 167. `e086ad3b82` — Preserve short-circuiting in downlevel private logical assignments
+
+Upstream `e086ad3b8205668290a81baed890c536047003db` (#65335) fixes the class fields transform's lowering of a logical
+or nullish assignment to a private name (`this.#a ||= rhs()`, `&&=`, `??=`) for targets without private names. It
+was lowered like other compound assignments, `__classPrivateFieldSet(this, _a, __classPrivateFieldGet(this, _a) ||
+rhs())`, which always calls the setter (and the getter-only accessor's missing setter). Now
+`createPrivateIdentifierAssignment` (`transformers/estransforms/classfields.go`) emits `__classPrivateFieldGet(this,
+_a) || __classPrivateFieldSet(this, _a, rhs())`: it copies the receiver once (a temporary for a non-simple receiver),
+reads through the initializing expression, and calls itself with a clone of the receiver and a plain `=` for the
+right operand, with a new `suppressReceiverComments` parameter that puts `EFNoComments` on that second receiver so a
+receiver comment is printed once. The other three callers pass false. Upstream adds the compiler fixture
+`privateAccessorLogicalAssignment` (fields, accessors, static members, computed receivers and comments, at ES2015,
+ES2020, ES2021 and ES2022) and updates the `nullishCoalescingAssignmentVsPrivateFieldsJsEmit1` emit baseline.
+
+tsrs follows in `create_private_identifier_assignment` (`crates/tsrs_transformers/src/estransforms/classfields_1.rs`)
+and its three callers (the prefix/postfix unary and binary expression visitors there and the destructuring target
+wrapper in `classfields_2.rs`), with the same evaluation order. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the four `privateAccessorLogicalAssignment` variants and
+`nullishCoalescingAssignmentVsPrivateFieldsJsEmit1` pass their errors and `.js` baselines (the fixture has
+`@noTypesAndSymbols`) in Go history and with `--fast`; with the previous transformer the ES2015, ES2020 and ES2021
+variants and the nullish fixture fail their `.js` baselines (the setter call wraps the logical expression). The 856
+fixture variants matching private, class field, logical assignment, nullish coalescing assignment, accessor,
+`useDefineForClassFields` and static class members (case-insensitive) give 726 passed in errors, 644 in `.types` and
+`.symbols`, 725 in `.js` and 2 in the source map baselines, with no failure, crash or timeout, the same in both modes.
+The `tsrs_transformers` integration tests (3), warnings-denied Clippy on `tsrs_transformers` and the 98 regression
+fixture checks pass. The gate should gain the four new `privateAccessorLogicalAssignment` variants in the errors and
+`.js` pass lists of both histories and lose nothing (the nullish fixture passed its old baseline and passes the new
+one). Gate: `g167-e086ad3b8`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

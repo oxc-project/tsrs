@@ -1896,8 +1896,13 @@ impl ClassFieldsTransformer {
             );
             self.pending_expressions.borrow_mut().push(assignment);
         }
-        let assign_expr =
-            self.create_private_identifier_assignment(info, receiver, parameter, Kind::EqualsToken);
+        let assign_expr = self.create_private_identifier_assignment(
+            info,
+            receiver,
+            parameter,
+            Kind::EqualsToken,
+            false,
+        );
         Some(self.factory().new_assignment_target_wrapper(parameter, assign_expr))
     }
 

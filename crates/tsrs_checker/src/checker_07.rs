@@ -2015,6 +2015,10 @@ impl Checker {
 
     // checker.go:14221
     pub(crate) fn add_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
+        assert!(
+            diagnostic.category() != diagnostics::Category::Message,
+            "Cannot report a Message-category diagnostic as an error."
+        );
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {

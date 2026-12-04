@@ -5988,3 +5988,25 @@ matching quick info, hover, recursive, circular, tuple, inlay hint and signature
 failed and 84 skipped. The `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The
 gate should gain `recursiveContainerDeclarationSerialization` in every pass list of both histories and lose nothing.
 Gate: `g170-838ee5de2`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 171. `f4164425c9` — Assert checker errors cannot use the Message diagnostic category
+
+Upstream `f4164425c93ad1a5c5c600c471d57e3ef6a84d32` (#65318) adds an assertion to the checker's `addDiagnostic`
+(`checker/checker.go`), which every checker error goes through: `debug.Assert(diagnostic.Category() !=
+diagnostics.CategoryMessage, "Cannot report a Message-category diagnostic as an error.")`, so a diagnostic built from a
+Message-category message (meant only as text inside other diagnostics) can no longer be reported as an error.
+Suggestion diagnostics go through `addSuggestionDiagnostic` and are not checked. No test, fixture or baseline changes.
+
+tsrs follows in `add_diagnostic` (`crates/tsrs_checker/src/checker_07.rs`) with `assert!` and Go's message, which is
+how the checker ports `debug.Assert` (`docs/PORTING.md`, "Control flow"); like Go's, it is checked in every build. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 5,982 fixture variants matching assignment,
+elaboration, overloads, JSX, implicit any, strict mode, diagnostics, errors, unused and deprecated code, suggestions,
+excess properties, missing members, unreachable code, overrides, abstract members, decorators, modules, imports and
+exports (case-insensitive) give 5,110 passed in errors and 871 skipped, with no failure or crash (so no checker error
+is built from a Message-category message there), the same in Go history and with `--fast`; the one timeout in both
+modes, `templateLiteralTypeExcessiveLength`, is the debug runner's speed. The 98 regression fixture checks
+(`tools/regressions.sh`), the `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass.
+No upstream fixture or baseline changes, so the gate should show no pass-list change and no new crash. Gate:
+`g171-f4164425c`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

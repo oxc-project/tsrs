@@ -429,7 +429,7 @@ fn perform_compilation(
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     let content_mapper_host =
-        tsc::new_content_mapper_host(sys, &config.compiler_options().unwrap());
+        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -521,7 +521,7 @@ fn perform_incremental_compilation(
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     let content_mapper_host =
-        tsc::new_content_mapper_host(sys, &config.compiler_options().unwrap());
+        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),

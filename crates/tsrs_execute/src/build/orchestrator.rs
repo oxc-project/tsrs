@@ -695,7 +695,7 @@ impl Orchestrator {
             return cancelled();
         }
         let content_mapper_host =
-            tsc::new_content_mapper_host(self.opts.sys, &self.opts.command.compiler_options);
+            tsc::new_content_mapper_host(ctx, self.opts.sys, &self.opts.command.compiler_options);
         self.content_mapper_host.lock().unwrap().clone_from(&content_mapper_host);
         // Go defers the host's Close unless this is a watch session under test. Outside tests a watch session runs its
         // cycles in `watch` below, so the host closes when the session ends; the harness runs the cycles after this

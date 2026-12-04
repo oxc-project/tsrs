@@ -266,7 +266,7 @@ pub(crate) fn run_watcher(
 impl Watcher {
     fn start(&mut self, ctx: &Context) {
         self.content_mapper_host =
-            tsc::new_content_mapper_host(self.sys, &self.config.compiler_options().unwrap());
+            tsc::new_content_mapper_host(ctx, self.sys, &self.config.compiler_options().unwrap());
         self.replace_content_mapper_project(self.config);
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();

@@ -86,9 +86,11 @@ fn new_content_mapper_logger(sys: &'static dyn System) -> Option<contentmapper::
 // --runExternalCode flag, spawning mapper processes through the system's Spawn. It returns
 // nil otherwise, in which case no content-mapped files can be loaded. The caller owns the host and must
 // Close it when the compilation session ends.
-// compile.go:89 (Go binds the host to the command's context, which closes it when the process ends; the callers
-// close it explicitly instead. The locale is the option's text: tsrs does not canonicalize BCP 47 tags.)
+// compile.go:89 (The host is bound to `ctx`: cancelling the command closes it, and with it any request waiting on a
+// mapper. The callers also close it when the compilation ends. The locale is the option's text: tsrs does not
+// canonicalize BCP 47 tags.)
 pub(crate) fn new_content_mapper_host(
+    ctx: &tsrs_core::context::Context,
     sys: &'static dyn System,
     options: &CompilerOptions,
 ) -> Option<Arc<dyn contentmapper::Host>> {
@@ -102,6 +104,7 @@ pub(crate) fn new_content_mapper_host(
         },
     ));
     Some(contentmapper::new_host_with_options(
+        ctx,
         spawner,
         diagnostic_locale,
         contentmapper::HostOptions { logger: new_content_mapper_logger(sys) },

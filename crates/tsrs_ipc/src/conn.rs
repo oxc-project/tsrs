@@ -1,5 +1,4 @@
-use std::time::Duration;
-
+use tsrs_core::context::Context;
 use tsrs_core::json::Value;
 
 use crate::Error;
@@ -24,8 +23,8 @@ pub trait Handler: Send + Sync {
 
 // conn.go:24
 // Conn represents a bidirectional connection for API communication.
-// Go's Call and Notify take a context; the port has none (the content mapper host closes its connections
-// explicitly), and `call_with_timeout` stands in for a call with a `context.WithTimeout` context.
+// Go's Run and Notify also take a context; the port's take none (Go's Run only checks it between messages, and the
+// content mapper host closes its connections explicitly; Go's Notify does not use it).
 pub trait Conn: Send + Sync {
     // conn.go:27
     // Run starts processing messages on the connection.
@@ -35,18 +34,14 @@ pub trait Conn: Send + Sync {
 
     // conn.go:30
     // Call sends a request to the client and waits for a response.
-    // The result is None when the response has no "result" member (Go: an empty json.Value).
-    fn call(&self, method: &str, params: Option<&Value>) -> Result<Option<Value>, Error>;
-
-    // Call with a `context.WithTimeout(ctx, timeout)` context (hostimpl.go:526, the initialize request): it stops
-    // waiting for the response after `timeout` with the error Go's Call returns then, ctx.Err(), which tests true
-    // for `is(ErrorTag::DeadlineExceeded)` and reads "context deadline exceeded". Writing the request is not timed,
-    // as in Go.
-    fn call_with_timeout(
+    // The result is None when the response has no "result" member (Go: an empty json.Value). When ctx is canceled or
+    // passes its deadline first, it stops waiting with ctx.Err(), which tests true for `is(ErrorTag::Canceled)` or
+    // `is(ErrorTag::DeadlineExceeded)`. Writing the request does not wait for ctx, as in Go.
+    fn call(
         &self,
+        ctx: &Context,
         method: &str,
         params: Option<&Value>,
-        timeout: Duration,
     ) -> Result<Option<Value>, Error>;
 
     // conn.go:33

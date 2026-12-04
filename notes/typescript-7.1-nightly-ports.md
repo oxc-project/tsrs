@@ -4994,3 +4994,39 @@ the pin commit swapped in the box's scratch checkout only): the 13 renamed tests
 244 groups matching `Rename|_js$` (every test using `VerifyRenameSucceeded` or `VerifyRenameFailed`, and the renamed
 ones) give 242 passed, none failed and 2 skipped (Go's own skips). So the fourslash pass count should gain the 13
 renamed tests when the pin moves.
+
+### 144. `6bdcb54d23` — Cancel mapper requests before waiting for host shutdown
+
+Upstream `6bdcb54d23f41bc7098c1f3488ac599c75b852ca` (#65492) makes the content mapper host's `Close`
+(`contentmapper/hostimpl.go`) cancel the host's context before it takes the lifecycle lock, instead of after. Every
+mapper request runs under that context and holds the lifecycle lock for reading, so a `Close` that came while a
+mapper was slow to answer an `initialize`, `openProject`, `transform` or `closeProject` request waited for the
+answer (up to the five-second initialize timeout, or forever for the others); now the pending request fails with
+`context.Canceled` and `Close` returns at once. Upstream adds `TestHostCloseCancelsPendingRequests`
+(`host_test.go`), which blocks each of the four requests in turn, and gives its `blockingMapper` the method to block.
+
+tsrs had no host context to cancel: its `AsyncConn::call` waited for the response or the end of the connection, and
+`call_with_timeout` stood in for the initialize request's `context.WithTimeout`. So the context is ported where Go
+uses it. `Conn::call` (`crates/tsrs_ipc/src/conn.rs`, `conn_async.rs`) takes a `Context`, as Go's `Call` does, and
+stops waiting with `ctx.Err()` (the new `ErrorTag::Canceled`, or `DeadlineExceeded`) when the context ends first: a
+`Context::after_func` callback unregisters the call's response channel on cancellation, and the context's deadline
+bounds the receive; `call_with_timeout` goes. `HostImpl` (`crates/tsrs_contentmapper/src/hostimpl.rs`) gets Go's
+`ctx` and `cancel` (a cancelable background context, since tsrs's host has no parent context, so Go's `stop` stays
+out), passes `ctx` to the dial, `openProjectLocked`, `closeProject` and `transformLocked` requests as Go does, derives
+the initialize request's timeout context from it, counts `context.Canceled` as a mapper that did not answer, as Go
+does, and `close` cancels it before taking the lifecycle lock. Go's `Run` and `Notify` still take no context in tsrs
+(Go's `Run` only checks it between messages and the host closes the stream itself; `Notify` ignores it). No other
+deviation from Go. The Go test is mirrored as `test_host_close_cancels_pending_requests` (`tsrs_contentmapper`
+`host_test.rs`); Go's `synctest.Wait` and non-blocking check become a three-second wait for `Close`, shorter than the
+initialize timeout so the initialize case also fails if `Close` waits. `test_host_set_locale_waits_for_transform`
+names its blocked method as Go's does. The `tsrs_ipc` tests that used `call_with_timeout` use a timeout context, and
+tsrs adds `a_canceled_call_stops_waiting_with_context_canceled`. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_contentmapper` (36 passed) and `tsrs_ipc` (34)
+tests pass; with the cancellation moved back after the lock, the new host test fails (Close blocked on the pending
+`initialize`, and, with a longer bound, on `openProject`). The content-mapper tests of `tsrs_execute` (5),
+`tsrs_project` (29) and `tsrs_lsp` (17), and the replay of the 11 `contentMapper*` tsc and tsbuild scenarios dumped
+from Go, pass. Warnings-denied Clippy on `tsrs_ipc`, `tsrs_contentmapper` and `tsrs_contentmappertest`, a check of
+the other `tsrs_ipc` users (`tsrs_execute`, `tsrs_lsp`, `tsrs_project`), the source lint and rustfmt pass. No
+compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change and two
+more workspace tests. Gate: `g144-6bdcb54d2`; results in the batch 5 gate table at the end of this file.

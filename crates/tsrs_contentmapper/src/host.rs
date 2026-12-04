@@ -560,7 +560,7 @@ impl Error {
     // Go `errors.Is(err, ErrProjectUnavailable)`.
 
     // Go `errors.Is(err, sentinel)` for the sentinels of package ipc (io.EOF, ipc.ErrConnClosed,
-    // context.DeadlineExceeded).
+    // context.Canceled, context.DeadlineExceeded).
     pub(crate) fn is(&self, tag: ipc::ErrorTag) -> bool {
         self.chain().any(|err| matches!(err, Error::Ipc(err) if err.is(tag)))
     }

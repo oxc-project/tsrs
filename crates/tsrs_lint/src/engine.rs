@@ -381,6 +381,7 @@ impl ContentMappers {
             return None;
         }
         let host = contentmapper::new_host_with_options(
+            &tsrs_core::context::Context::background(),
             Arc::new(contentmapper::ProcessSpawner),
             Locale(options.locale.clone()),
             contentmapper::HostOptions::default(),

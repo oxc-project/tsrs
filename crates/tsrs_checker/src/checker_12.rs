@@ -914,7 +914,9 @@ impl Checker {
                     {
                         let name = argument_expression.text();
                         let member = root_symbol.exports().and_then(|exports| exports.lookup(name));
-                        if let Some(member) = member {
+                        if let Some(member) = member
+                            && member.flags().intersects(SymbolFlags::EnumMember)
+                        {
                             if let Some(location) = location {
                                 return self.evaluate_enum_member(expr, member, location);
                             }

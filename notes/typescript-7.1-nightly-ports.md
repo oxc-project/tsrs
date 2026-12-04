@@ -7281,3 +7281,23 @@ chain, tagged template and `super` fixtures, run before and after the change in 
 only difference is those four JavaScript baselines moving from fail to pass, with no failure in either run. The
 `tsrs_transformers` tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g198-d0f15bd67`,
 or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 199. `1d0c7e9702` — Fix enum crash when namespace and enum share a name
+
+Upstream `1d0c7e9702df8e32b52aa1df135165f268cf4085` (#64743) fixes a crash on an enum member initializer that reads an
+element of its own merged enum, `namespace E { export class C {} } enum E { D = E["C"] }`: the export `C` is a class,
+not an enum member, and `evaluateEntity` (`checker/checker.go`) evaluated it as one, so reading the enum member value
+of a class declaration panicked. The element-access branch now evaluates the export only when it has
+`SymbolFlagsEnumMember`, so `E["C"]` is a computed, non-constant member and the check reports TS18033 ("Type 'typeof
+C' is not assignable to type 'number' as required for computed enum member values."). Upstream adds the compiler
+fixture `enumMemberListModuleBlock.ts`.
+
+tsrs follows in `evaluate_entity` (`crates/tsrs_checker/src/checker_12.rs`) with the same flag test. No deviation from
+Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `enumMemberListModuleBlock` passes its errors, `.types`,
+`.symbols` and `.js` baselines in Go history and in fast mode, and crashes in both without the change. The 323 test
+variants matching `enum` (case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker`
+integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `enumMemberListModuleBlock`
+in the errors, types, symbols and JS pass lists of both histories and lose nothing. Gate: `g199-1d0c7e970`, or the
+next gated entry's; results in the batch 7 gate table at the end of this file.

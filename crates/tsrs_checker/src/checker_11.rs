@@ -3490,9 +3490,10 @@ impl TupleNormalizer {
                             labeled_declaration: info.labeled_declaration,
                         },
                     );
-                } else if t.flags().intersects(TypeFlags::InstantiableNonPrimitive)
-                    || c.is_generic_mapped_type(t)
-                {
+                } else if some_contained_type(c, t, |c, t| {
+                    t.flags().intersects(TypeFlags::InstantiableNonPrimitive)
+                        || c.is_generic_mapped_type(t)
+                }) {
                     // Generic variadic elements stay as they are.
                     self.add(c, t, info);
                 } else if is_tuple_type(t) {

@@ -1691,6 +1691,18 @@ pub(crate) fn every_type(
     f(c, t)
 }
 
+// checker.go:27424
+pub(crate) fn some_contained_type(
+    c: &mut Checker,
+    t: P<Type>,
+    mut f: impl FnMut(&mut Checker, P<Type>) -> bool,
+) -> bool {
+    if t.flags().intersects(TypeFlags::UnionOrIntersection) {
+        return t.types().iter().any(|&t| f(c, t));
+    }
+    f(c, t)
+}
+
 // checker.go:27021
 pub(crate) fn every_contained_type(
     c: &mut Checker,

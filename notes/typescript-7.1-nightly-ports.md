@@ -6081,3 +6081,34 @@ both modes. `tools/gen-check.sh` reports the generated code up to date (8 genera
 pass. The gate should gain `temporalZonedDateTimeToLocaleStringTimeZone` in every pass list of both histories and
 lose nothing (`temporal` passed its old baselines and passes the new ones). Gate: `g174-01f410827`, or the next gated
 entry's; results in the batch 6 gate table at the end of this file.
+
+### 175. `a2fcfdeb25` — Fixed a crash related to variadic tuple elements with intersections containing `InstantiableNonPrimitive`
+
+Upstream `a2fcfdeb253830c8aee89d1d9e9a4c9979670f71` (#64239) fixes tuple normalization of a variadic element whose
+type is an intersection with a generic member, such as `[0, ...(T & readonly unknown[])]` or `[0, ...(T & { tag?: 1
+})]`. `TupleNormalizer.normalize` (`checker/checker.go`) kept a variadic element as it is only when the type itself was
+instantiable or a generic mapped type, so such an intersection fell through to the case for everything else, which
+makes it a rest element of its number index type, and `(T extends [...infer R] ? [...F<R>] : never) & boolean` (issue
+#63040) crashed the checker. It now keeps the element when any member of a union or intersection is instantiable or
+a generic mapped type, through the new helper `someContainedType` (the `some` counterpart of `everyContainedType`).
+Upstream adds the compiler fixtures `variadicTupleSpreadIntersection` and `recursiveConditionalCrash5` (TS2589
+instead of the crash).
+
+tsrs follows in `TupleNormalizer::normalize` (`crates/tsrs_checker/src/checker_11.rs`) and adds `some_contained_type`
+next to `every_contained_type` (`checker_13.rs`). The condition is tested at the same point and creates no type of its
+own (`is_generic_mapped_type` was already called there), so other tuples are normalized as before. No deviation from
+Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both new fixtures pass their errors, `.types` and `.symbols`
+baselines in Go history and with `--fast` (they have `@noEmit`); with the previous checker `recursiveConditionalCrash5`
+crashes and `variadicTupleSpreadIntersection` fails its `.types` baseline in both modes. The 1,768 fixture variants
+matching tuples, variadic and spread elements, rest, intersections, conditional, inferred, recursive, mapped and
+generic types, instantiation and crashes (case-insensitive) give 1,720 passed in errors, 1,688 in `.types` and
+`.symbols` and 1,718 in `.js`, with no failure or crash, the same in both modes, and their pass, fail, skip, crash and
+timeout lists differ from those of the runner built at entry 174 only by these two fixtures; the one timeout,
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1`, is the debug runner's speed (entry 168). On two real
+projects (vite's `packages/vite` and vitest's `packages/vitest`) the diagnostics and the Symbols, Types and
+Instantiations counts are identical to entry 174's with `--singleThreaded` and with the default four checkers. The
+`tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain both new
+fixtures in every pass list they have in both histories and lose nothing. Gate: `g175-a2fcfdeb2`, or the next gated
+entry's; results in the batch 6 gate table at the end of this file.

@@ -6484,3 +6484,41 @@ difference is the new fixture moving from crash to pass; the five failures in bo
 carry. The `tsrs_transformers` tests and warnings-denied Clippy on the crate pass. The gate should gain the new
 fixture's two variants in both histories. Gate: `g186-f8ee3a225`, or the next gated entry's; results in the batch 6
 gate table at the end of this file.
+
+### 187. `20448db177` — Fix CommonJS declaration emit crashes
+
+Upstream `20448db177e87e0747592de9fc4afa4ab5c3a6a2` (#65498) fixes three crashes of declaration emit for CommonJS
+JavaScript files, all in the printer, which got a property name it cannot print as a module export name
+(`transformers/declarations/transform.go`). A `require` destructuring such as `const {[key]: dynamic, ["text"]: text,
+nested: {value}, ...rest} = require("./a")` became one named import, so a dynamic key ended up as an import name.
+Now, when a binding has a dynamic property name (`canTransformCjsRequireToImport`), the declaration keeps its
+identifier bindings with static names as an import (`isCjsRequireImportableBinding`; `transformVariableStatement`
+adds that import, with `visitDeclarationSubtree`'s `@internal` and visibility checks), and declares the dynamic,
+nested and rest bindings as variables with their types (`transformVariableDeclaration`, through
+`recreateBindingElements`, split out of `recreateBindingPattern`), as in `declare const dynamic: any, value: number,
+rest: any;`. Numeric and literal computed keys (`0`, `[1]`, `` [`a b`] ``, `[-0]`) become an identifier or a string
+import name (`[-0]` names property `"0"`). And `getNameExpressionPreferringIdentifier` turns a template literal export
+name (``exports[`a b`] = value``) into a string literal. Upstream adds the fixtures
+`declarationEmitCommonjsRequireComputedKey`, `declarationEmitCommonjsRequireNumericKey` and
+`declarationEmitCommonjsTemplateExportName` (declaration-only emit; types, symbols and JavaScript baselines).
+
+tsrs follows in `crates/tsrs_declarations/src/transform_1.rs` (`transform_variable_declaration`, the new
+`can_transform_cjs_require_to_import` and `is_cjs_require_importable_binding`, `transform_cjs_require_variable_declaration`,
+`recreate_binding_pattern` and the new `recreate_binding_elements`), `transform_2.rs` (`transform_variable_statement`,
+whose fold over the declarations becomes Go's loop) and `transform_3.rs` (`get_name_expression_preferring_identifier`).
+The first helper and `transform_cjs_require_variable_declaration` become `pub(crate)`, since
+`transform_variable_statement` is in another file. Before the change tsrs crashed in the same three places as Go
+("unexpected ModuleExportName: ComputedPropertyName", `NumericLiteral`, `NoSubstitutionTemplateLiteral`). No deviation
+from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the three new fixtures pass all their baselines in Go history
+and in fast mode (source-map baselines are skipped, as they have no source maps). On 1,641 variants matching CommonJS,
+`require`, JS declaration, declaration emit, module export, template literal, computed property and destructuring
+fixtures, run before and after the change in both modes with all baselines, the only difference is the three new
+fixtures moving from crash to pass. The failures in both runs come from upstream changes this lane does not carry:
+`declarationEmitInferredTypeAlias4`, `declarationEmitStaticMethodNonIdentifierNames`,
+`declarationEmitUnserializableTypes` and `commonJSImportNestedClassTypeReference` (entry 177),
+`noCheckDeclarationEmitOversizedTuple` (entry 158), and the debug build's timeout on
+`templateLiteralTypeExcessiveLength`. Warnings-denied Clippy on `tsrs_declarations` (which has no integration tests)
+and the source lint pass. The gate should gain the three new fixtures in both histories. Gate: `g187-20448db17`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

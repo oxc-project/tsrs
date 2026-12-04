@@ -967,7 +967,23 @@ impl DeclarationTransformer {
         if self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some()
             && ast::is_variable_declaration_initialized_to_require(input)
         {
-            return self.transform_cjs_require_variable_declaration(input);
+            if can_transform_cjs_require_to_import(input) {
+                return self.transform_cjs_require_variable_declaration(input);
+            }
+            // bindings with dynamic property names can't be named imports, so declare those and any nested or rest
+            // bindings with their types; the remaining bindings are imported by transformVariableStatement
+            return self.recreate_binding_elements(
+                &input
+                    .name()
+                    .unwrap()
+                    .as_binding_pattern()
+                    .elements
+                    .nodes()
+                    .iter()
+                    .copied()
+                    .filter(|&elem| !is_cjs_require_importable_binding(elem))
+                    .collect::<Vec<_>>(),
+            );
         }
         if ast::is_binding_pattern(input.name().unwrap())
             && has_any_binding_initializers(input.name().unwrap())
@@ -1007,9 +1023,36 @@ fn has_any_binding_initializers(binding_pattern: P<Node>) -> bool {
     })
 }
 
+// transform.go:888
+pub(crate) fn can_transform_cjs_require_to_import(decl: P<Node>) -> bool {
+    let name = decl.name().unwrap();
+    if !ast::is_object_binding_pattern(name) {
+        return true;
+    }
+    for &elem in name.as_binding_pattern().elements.nodes() {
+        if let Some(property_name) = elem.property_name()
+            && ast::is_dynamic_name(property_name)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+// transform.go:901
+fn is_cjs_require_importable_binding(elem: P<Node>) -> bool {
+    let property_name = elem.property_name();
+    ast::is_identifier(elem.name().unwrap())
+        && elem.as_binding_element().dot_dot_dot_token().is_none()
+        && property_name.is_none_or(|property_name| !ast::is_dynamic_name(property_name))
+}
+
 impl DeclarationTransformer {
     // transform.go:875
-    fn transform_cjs_require_variable_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_cjs_require_variable_declaration(
+        &self,
+        input: P<Node>,
+    ) -> Option<P<Node>> {
         let specifier = self
             .rewrite_module_specifier(input, Some(input.initializer().unwrap().arguments()[0]))
             .unwrap();
@@ -1029,19 +1072,47 @@ impl DeclarationTransformer {
             // object binding pattern
 
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
+            let b = name.as_binding_pattern();
+            let imports_all_bindings = can_transform_cjs_require_to_import(input);
             let mut import_specifiers: Vec<P<Node>> = Vec::new();
-            import_specifiers.extend(name.as_binding_pattern().elements.nodes().iter().filter_map(
-                |&elem| {
-                    if !ast::is_identifier(elem.name().unwrap()) {
-                        return None; // nested destructuring, bail
+            for &elem in b.elements.nodes() {
+                if !ast::is_identifier(elem.name().unwrap()) {
+                    continue; // nested destructuring, bail
+                }
+                if !imports_all_bindings && !is_cjs_require_importable_binding(elem) {
+                    continue; // declared as a variable by transformVariableDeclaration
+                }
+                let mut property_name = elem.property_name();
+                if let Some(property_name_node) = property_name
+                    && !ast::is_identifier(property_name_node)
+                    && !ast::is_string_literal(property_name_node)
+                {
+                    // numeric and literal computed keys aren't valid import names, so normalize them to an identifier or string
+                    let mut text =
+                        ast::get_property_name_for_property_name_node(property_name_node);
+                    if ast::is_computed_property_name(property_name_node)
+                        && ast::is_signed_numeric_literal(property_name_node.expression().unwrap())
+                    {
+                        // the property key is the string form of the number, so `[-0]` names property "0"
+                        text = tsrs_core::jsnum::from_string(&text).string().into();
                     }
-                    Some(self.factory().new_import_specifier(
-                        false,
-                        elem.property_name(),
-                        elem.name().unwrap(),
-                    ))
-                },
-            ));
+                    if scanner::is_identifier_text(&text, tsrs_core::LanguageVariant::Standard) {
+                        property_name = Some(self.factory().new_identifier(alloc_str(&text)));
+                    } else {
+                        property_name = Some(
+                            self.factory().new_string_literal(alloc_str(&text), TokenFlags::None),
+                        );
+                    }
+                }
+                import_specifiers.push(self.factory().new_import_specifier(
+                    false,
+                    property_name,
+                    elem.name().unwrap(),
+                ));
+            }
+            if !imports_all_bindings && import_specifiers.is_empty() {
+                return None;
+            }
             Some(
                 self.factory().new_import_declaration(
                     None,
@@ -1063,22 +1134,22 @@ impl DeclarationTransformer {
 
     // transform.go:907
     fn recreate_binding_pattern(&self, input: P<Node>) -> Option<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
-        results = input.as_binding_pattern().elements.nodes().iter().fold(
-            results,
-            |mut results, &elem| {
-                let Some(result) = self.recreate_binding_element(elem) else {
-                    return results;
-                };
-                if result.kind() == Kind::SyntaxList {
-                    results.extend_from_slice(result.as_syntax_list().children);
-                } else {
-                    results.push(result);
-                }
+        self.recreate_binding_elements(input.as_binding_pattern().elements.nodes())
+    }
 
-                results
-            },
-        );
+    // transform.go:963
+    fn recreate_binding_elements(&self, elements: &[P<Node>]) -> Option<P<Node>> {
+        let mut results: Vec<P<Node>> = Vec::new();
+        for &elem in elements {
+            let Some(result) = self.recreate_binding_element(elem) else {
+                continue;
+            };
+            if result.kind() == Kind::SyntaxList {
+                results.extend_from_slice(result.as_syntax_list().children);
+            } else {
+                results.push(result);
+            }
+        }
         if results.is_empty() {
             return None;
         }

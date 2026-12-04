@@ -421,6 +421,10 @@ impl DeclarationTransformer {
                 return result;
             }
         }
+        if ast::is_no_substitution_template_literal(name_expr) {
+            // template literals aren't valid module export names
+            return self.factory().new_string_literal(name_expr.text(), TokenFlags::None);
+        }
         name_expr
     }
 }

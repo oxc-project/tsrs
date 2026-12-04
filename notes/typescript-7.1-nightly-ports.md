@@ -6398,3 +6398,38 @@ dev build of tsrs, including the new timing test, which issues a nested request 
 `sync-upstream.mjs --check` (205 files) pass. No compiler fixture or baseline changes, so the gate should show no
 conformance pass-list change, and with `--node-api` one more test file passing on both binaries. Gate:
 `g183-c30d3f9ff`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 184. `f142b34d65` — Fix Windows module resolution for reserved path segments
+
+Upstream `f142b34d65982d30c76e2810310b88479478659a` (#64658) lets Windows resolve real paths below a directory named
+like a DOS device, such as `node_modules\con\foo.d.ts`. Windows opens `con`, `nul`, `com1`, `lpt²`, `conout$` and the
+like as devices even inside a path, so `Realpath` (`nativepath/realpath_windows.go`) failed for such files and module
+resolution kept their unresolved names. Now, when opening the path fails and one of its elements starts with a
+reserved prefix and is not a local name for `filepath.IsLocal` (`hasReservedPathComponent`, `hasReservedNamePrefix`),
+`openMetadata` retries with the full path in the extended syntax (`\\?\`, or `\\?\UNC\` for a share), which Windows
+reads literally. Upstream adds `TestRealpathReservedDeviceName`, `TestHasReservedPathComponent` and
+`TestHasReservedPathComponentAllocs` (Windows only). No fixture or baseline changes.
+
+tsrs's Windows `native_realpath` (`crates/tsrs_vfs/src/osvfs/os.rs`) resolves with `fs::canonicalize`, which makes
+the same Windows calls as Go's `openMetadata` and `GetFinalPathNameByHandle` and fails the same way for short paths.
+It now retries the same way: `extended_path` builds the extended path from `std::path::absolute` (Go's
+`windows.FullPath`; both call `GetFullPathNameW`), and `has_reserved_path_component` and `has_reserved_name_prefix`
+follow Go. Go's standard library `filepath.IsLocal` has no Rust counterpart, so its Windows version (Go 1.27, the
+version `ts-ref` builds with) is ported next to them: `is_local` for the single path elements it is given here (for
+those, Go's path loop sees one element and its `Clean` changes nothing), `is_reserved_name`, `is_reserved_base_name`
+and `equal_fold`. For a reserved name with an extension Go asks `RtlIsDosDeviceName_U`, which Windows 11 answers
+differently from earlier versions; tsrs calls it too, from `windows-sys` (now a Windows dependency of `tsrs_vfs`, with
+the workspace's `Wdk_Storage_FileSystem` feature), and the call is recorded in `tools/lint/unsafe_sites.tsv`.
+`native_realpath` (Go's exported `Realpath`) and `has_reserved_path_component` become public for the tests. The first
+two Go tests are mirrored in `tests/integration/osvfs/realpath_windows_test.rs`, built only on Windows like Go's;
+`TestHasReservedPathComponentAllocs` is not ported (Rust has no `testing.AllocsPerRun`, and the Rust function only
+slices its argument). Other platforms are unchanged. No deviation from Go. The published pin is unchanged.
+
+Validation, on the Linux dev box with `ts-ref` at this commit: the `tsrs_vfs` tests (96) pass on Linux; for
+`x86_64-pc-windows-msvc`, warnings-denied Clippy with `--all-targets` passes on `tsrs_vfs`, so the new code and the
+mirrored tests compile and lint clean for Windows, and `cargo check` passes for `tsrs_core` and `tsrs_api_transport`
+with the added `windows-sys` feature (`tsrs_cli` cannot be cross-checked there, as at entry 137: mimalloc's C build
+needs a Windows C compiler). The Windows tests were not run (no Windows machine). Warnings-denied Clippy on
+`tsrs_vfs` for Linux, the source lint and rustfmt pass. No fixture, scenario or Fourslash test changes, so the gate
+should show no pass-list change. Gate: `g184-f142b34d6`, or the next gated entry's; results in the batch 6 gate table
+at the end of this file.

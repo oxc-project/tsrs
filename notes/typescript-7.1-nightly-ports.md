@@ -7790,3 +7790,41 @@ also reach compiler emit, so filtered conformance runs (`nullishCoalescing`, `de
 groups (`TestConvert`, `TestExtract`, `TestInline`, `TestCodeFixAddMissing`, `TestDestructur`, `TestNullish`) pass
 at the pin. Upstream changed no compiler baseline, so the gate should show no conformance or Fourslash pass-list
 change. Gate: `g215-b9f8778ca`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 216. `3713de033d` — Avoid rebuilding later LSP project references
+
+Upstream `3713de033d9edeee4890db036d0488945367bd98` (#64936) changes how the language server picks the default
+project of an open file in a solution whose references are searched breadth first
+(`findOrCreateDefaultConfiguredProjectWorker`, `project/projectcollectionbuilder.go`). Go visits a level's
+candidates in parallel and keeps the lowest-index match, so opening each file of a solution rebuilt every later
+reference at that level. Before a level runs, `pruneAfterCachedMatch` now drops every candidate after the first one
+whose already-built, clean project (same parsed config, no pending reload) contains the file directly, keeping the
+earlier candidates so they can still win. And `removeRedundantFindRequests` keeps a `Find` request for a project that
+already has a program even when the same level also asks to create it: both requests share one refresh of the project
+(a `sync.OnceValues` visit with load kind `Create`), so an already-loaded project can match at its earlier `Find`
+position, where before the later candidates' order decided. The visit is split into `configMayContainFile`,
+`fileInclusion` and `visit` closures to share them with the cached-match check, which logs nothing. Upstream also
+passes keys to `BreadthFirstSearchLevel.Range` (`core/bfs.go`) and lets `OrderedMap.Delete` drop the last key without
+a scan (`collections/ordered_map.go`), with new Go tests for both and six new session tests.
+
+tsrs follows in `crates/tsrs_project/src/projectcollectionbuilder.rs` (the worker, and the new
+`remove_redundant_find_requests` and `prune_after_cached_match`) and `crates/tsrs_core/src/bfs.rs` (`range` passes the
+key). The cached-match check reads the config registry builder's `configs`, now `pub(crate)`. Go's shared
+`sync.OnceValues` becomes a `OnceCell` stored with the node it visits. tsrs's breadth-first search runs a level's
+candidates in order and stops at the first match, so it already never built the later references Go built in
+parallel; the pruning and the kept `Find` requests still decide which project wins exactly as in Go. tsrs's
+`OrderedMap` is an `IndexMap`, whose `shift_remove` already removes the last entry without shifting, so the Go
+fast path has no counterpart; Go's new `TestOrderedMapDeleteSuffix` is ported (`ordered_map_test.rs`), its benchmark
+is not. Go's six new `TestProjectCollectionBuilder` cases are ported in `projectcollectionbuilder_test.rs` (whose Go
+line references move with the inserted tests); they read `Project::has_file` and `is_source_from_project_reference`,
+now `pub` like Go's exported methods, and the test helper's `logs`. Go's new
+`projectcollectionbuilder_internal_test.go` calls the two unexported helpers directly and has no integration home;
+the session tests cover both. No deviation from Go's behavior. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_project` (182) and `tsrs_core` (167) tests pass;
+run against the old worker, only the new mixed find/create case fails (it picked `c.json` instead of the
+already-loaded `b.json`), as tsrs's in-order search already passed the others. Warnings-denied Clippy on both crates
+and `cargo fmt --check` pass, and the Go Fourslash tests matching project, solution, reference, rename, find all
+references, declaration map, go to definition and implementation (921: 908 pass, 13 upstream skips) pass. The gate
+should run Fourslash. Gate: `g216-3713de033`, or the next gated entry's; results in the batch 7 gate table at the end
+of this file.

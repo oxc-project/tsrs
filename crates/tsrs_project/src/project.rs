@@ -527,7 +527,7 @@ impl Project {
     }
 
     // project.go:380
-    pub(crate) fn has_file(&self, file_name: &str) -> bool {
+    pub fn has_file(&self, file_name: &str) -> bool {
         self.contains_file(&self.to_path(file_name))
     }
 
@@ -537,7 +537,7 @@ impl Project {
     }
 
     // project.go:388
-    pub(crate) fn is_source_from_project_reference(&self, path: &Path) -> bool {
+    pub fn is_source_from_project_reference(&self, path: &Path) -> bool {
         self.program.is_some_and(|program| program.is_source_from_project_reference(path))
     }
 

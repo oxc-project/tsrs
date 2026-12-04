@@ -6136,3 +6136,48 @@ tests pass, and the new test panics without the change; warnings-denied Clippy o
 Only a file whose text is shorter than its line map (a failed mapper's placeholder) reaches the new clamps, so no
 fixture or Fourslash result should change; the gate should show two more workspace tests. Gate: `g176-665c1eb05`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 177. `f52bfa70bd` — Revert "Report cyclic structures and truncation during declaration emit"
+
+Upstream `f52bfa70bd6a9c2a299e83e59e5aaeadf116281c` (#65567) reverts `834e7862c` (#64461), so declaration emit of
+self-referential inferred types writes `/*elided*/ any` again instead of failing. In `checker/nodebuilderimpl.go` the
+helper `createCyclicStructurePlaceholder` is removed: the cycle guards for anonymous object types, instantiation
+expression types, reverse mapped types and `visitAndTransformType`'s visited-type check go back to
+`createElidedInformationPlaceholder` without an error, and only a union revisited in
+`typeToTypeNodeOrCircularityElision` still reports TS5088 (unless anonymous identifiers are allowed). Exceeding the
+symbol nesting limit in `visitAndTransformType` no longer sets `truncating`, so it no longer leads to TS7056 and the
+rest of the type is printed (the TS2322 message in `recursiveContainerDeclarationSerialization`). 33 baselines change:
+12 fixtures emit their `.d.ts` again instead of TS5088 or TS7056 (`declFileTypeofFunction`, `noImplicitThisBigThis`,
+`varianceAnnotations`, ...), 4 `.types` baselines print more of a deep type, and the incremental scenario
+`recursive-tagged-tuple-after-incremental-edits` records the full declaration signature again. Upstream also extends
+`declarationEmitUnserializableTypes` with seven cases from the issues and projects the reverted change broke.
+
+The reverted commit was ported as tsrs `892c21ce` (`notes/typescript-623-ports.md`, entry 4). tsrs reverts its checker
+part in `crates/tsrs_checker/src/nodebuilderimpl_2.rs`: `create_cyclic_structure_placeholder` is removed, its six
+callers write `create_elided_information_placeholder` again, `type_to_type_node_or_circularity_elision` reports the
+error inline as before, and `visit_and_transform_type` no longer sets `truncating` at depth > 10 (it still restores the
+reverse mapped origin's depth there, Go's deferred restore from a later commit). The port had no tsrs fixture or test;
+its line in `docs/COMPATIBILITY.md`'s declaration emit row is removed, and the row no longer says recursive array and
+tuple types report cyclic serialization errors. `892c21ce`'s file watcher repairs were tsrs-side fixes unrelated to
+the upstream commit and stay. The result matches Go's functions after the revert. No deviation from Go. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (before-state: the checker of entry 175, applied in the box's
+copy): the 17 variants of the 15 fixtures whose baselines change pass every baseline in Go history and with `--fast`;
+before, 13 fail their errors, 4 their `.types` and 12 their `.js` baselines in both modes. The 2,759 fixture variants
+matching declarations, recursive, cyclic, circular, truncated, deferred and reverse mapped types, class expressions,
+variance, `noImplicitThis`, `typeof` functions, CommonJS imports, inferred types and expandos (case-insensitive) give
+2,324 passed in errors, 1,954 in `.types` and `.symbols` and 2,300 in `.js`, with no failure, crash or timeout, the
+same in both modes, and differ from the before-state only by those fixtures. Go's `tsc/incremental` scenarios, dumped
+from `ts-ref` and replayed by the tsctests harness, pass 47 of 48 (before: 46; the new pass is
+`recursive-tagged-tuple-after-incremental-edits`, and `internal-symbolname-in-tsbuildInfo` fails in both). On the
+catalog project mikro-orm (`tests`, `--noEmit`), Go built from `ts-ref` and tsrs give the same two diagnostics and exit
+code 2 with `--singleThreaded` and with default checkers; the before-state adds nine TS5088 errors (the ones
+`tasks/determinism/snapshots/mikro-orm.json` records from the old pin), and Symbols match Go while Types and
+Instantiations are identical before and after. Through `tools/go-fourslash/run.mjs`, with the box copy's pin moved to
+this commit, the 843 groups matching quick info, hover, inlay hints, signature help, recursive, circular, cyclic,
+declaration, isolated declarations and type annotation tests give 739 passed, none failed and 104 skipped. The
+`tsrs_checker` integration tests (25), warnings-denied Clippy on `tsrs_checker`, rustfmt and `tools/lint/source.mjs`
+pass. Every changed fixture and the scenario passed their old baselines before and pass the new ones now, so the gate
+should show no pass-list change in either history or in tsctests. Gate: `g177-f52bfa70b`, or the next gated entry's;
+results in the batch 6 gate table at the end of this file.

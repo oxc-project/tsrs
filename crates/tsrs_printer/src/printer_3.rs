@@ -984,10 +984,7 @@ impl Printer {
         }
     }
 
-    fn emit_leading_synthetic_comments_of_node(&mut self, node: P<Node>, emit_flags: EmitFlags) {
-        if emit_flags.intersects(EmitFlags::NoLeadingComments) {
-            return;
-        }
+    fn emit_leading_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
         let synth = self.emit_context.get_synthetic_leading_comments(node);
         for c in &synth {
             self.emit_leading_synthesized_comment(c);
@@ -1006,10 +1003,7 @@ impl Printer {
         }
     }
 
-    fn emit_trailing_synthetic_comments_of_node(&mut self, node: P<Node>, emit_flags: EmitFlags) {
-        if emit_flags.intersects(EmitFlags::NoTrailingComments) {
-            return;
-        }
+    fn emit_trailing_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
         let synth = self.emit_context.get_synthetic_trailing_comments(node);
         for c in &synth {
             self.emit_trailing_synthesized_comment(c);

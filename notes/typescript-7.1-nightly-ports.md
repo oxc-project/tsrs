@@ -7440,3 +7440,27 @@ modes. The 1,777 variants matching `infer`, `contextual`, `generic`, `return`, `
 warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `contextualReturnTypeInferenceUnions` and the
 two changed `checkorder=typesfirst` variants in both histories and lose nothing. Gate: `g204-b96365b4e`, or the next
 gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 205. `6a35a39b31` — Fix synthesized comment emission with comment flags
+
+Upstream `6a35a39b31dd827ddea42db09dbedefbb45d81d4` (#64488) makes the comment emit flags (`NoLeadingComments`,
+`NoTrailingComments`, `NoComments`) suppress only a node's source comments: synthesized comments attached through the
+emit context are printed even when the flags are set. In `printer.go`, `emitLeadingSyntheticCommentsOfNode` and
+`emitTrailingSyntheticCommentsOfNode` no longer return early on the flags (their `emitFlags` parameter stays, unused),
+and `hasSyntheticLeadingCommentIntroducingNewLine` no longer ignores a `NoLeadingComments` node, so an operand whose
+synthesized comment starts a new line is still parenthesized after `return`. No compiler baseline changes upstream.
+Upstream adds two `printNode` tests each to the sync and async `test/{sync,async}/api.test.ts`.
+
+tsrs follows it in `crates/tsrs_printer`: `emit_leading_synthetic_comments_of_node` and
+`emit_trailing_synthetic_comments_of_node` (`printer_3.rs`) drop the flag checks and keep Go's parameter as
+`_emit_flags`, and `has_synthetic_leading_comment_introducing_new_line` (`printer_2.rs`) asks only whether a synthetic
+leading comment will emit a new line. The SDK copy is synced (no tsrs patch touched). No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the Node API suites (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,105 of 1,108 tests with 3 todo on both the Go oracle built at this commit and a dev
+build of tsrs, the four new tests included; tsrs built without the printer change fails both new sync tests. The 250
+compiler and conformance fixtures whose names contain `comment` pass every baseline they have, the `tsrs_printer`
+and `tsrs_api` tests pass, and warnings-denied Clippy on `tsrs_printer` passes. Upstream changes no baseline, so the gate
+should show no conformance pass-list change. Gate: `g205-6a35a39b3`, or the next gated entry's; results in the batch
+7 gate table at the end of this file.

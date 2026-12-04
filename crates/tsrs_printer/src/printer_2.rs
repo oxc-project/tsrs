@@ -766,11 +766,8 @@ impl Printer {
     }
 
     fn has_synthetic_leading_comment_introducing_new_line(&self, node: P<Node>) -> bool {
-        !self.emit_context.emit_flags(node).intersects(EmitFlags::NoLeadingComments)
-            && self.emit_context.any_synthetic_leading_comment(
-                node,
-                Self::synthetic_leading_comment_will_emit_new_line,
-            )
+        self.emit_context
+            .any_synthetic_leading_comment(node, Self::synthetic_leading_comment_will_emit_new_line)
     }
 
     fn will_emit_leading_new_line(&self, node: P<Node>) -> bool {

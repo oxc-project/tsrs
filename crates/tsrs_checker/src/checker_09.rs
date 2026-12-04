@@ -3397,7 +3397,7 @@ impl Checker {
             || target == self.number_type
                 && (source == self.numeric_string_type
                     || source.flags().intersects(TypeFlags::StringLiteral)
-                        && is_numeric_literal_name(get_string_literal_value(source)))
+                        && jsnum::is_numeric_literal_name(get_string_literal_value(source)))
     }
 
     // checker.go:19406

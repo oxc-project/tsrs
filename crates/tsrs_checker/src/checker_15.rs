@@ -1066,7 +1066,10 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
-        if is_tuple_type(t) && is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
+        if is_tuple_type(t)
+            && jsnum::is_numeric_literal_name(name)
+            && jsnum::from_string(name).0 >= 0.0
+        {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
                 t.target_tuple_type().fixed_length.get(),

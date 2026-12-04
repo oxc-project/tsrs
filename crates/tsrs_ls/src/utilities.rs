@@ -1,4 +1,5 @@
 use rustc_hash::FxHashSet;
+use std::fmt::Write as _;
 use std::rc::Rc;
 use tsrs_ast::{
     self as ast, CommentRange, FileReference, Kind, ModifierFlags, Node, NodeFlags, NodeList,
@@ -456,16 +457,43 @@ impl LanguageService {
 pub fn quote(file: P<SourceFile>, preferences: &UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
     let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let mut quoted = tsrs_core::json::marshal_indent(
-        &tsrs_core::json::Value::String(text.to_string()),
-        "", /*prefix*/
-        "", /*indent*/
-    )
-    .unwrap_or_default();
+    let mut quoted = format!(
+        "\"{}\"",
+        map_lone_surrogates(text, |s| {
+            let quoted = tsrs_core::json::marshal_indent(
+                &tsrs_core::json::Value::String(s.to_string()),
+                "", /*prefix*/
+                "", /*indent*/
+            )
+            .unwrap_or_default();
+            stringutil::strip_quotes(&quoted).to_string()
+        })
+    );
     if quote_preference == QuotePreference::Single {
         quoted = format!("'{}'", quote_replacer_replace(stringutil::strip_quotes(&quoted)));
     }
     quoted
+}
+
+// mapLoneSurrogates applies f to the text between the lone surrogates in s and
+// writes each lone surrogate as a \uXXXX escape, as JSON.stringify does, since
+// neither JSON nor LSP can carry one as raw text.
+// utilities.go:328
+pub fn map_lone_surrogates(s: &str, f: impl Fn(&str) -> String) -> String {
+    let mut b = String::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < s.len() {
+        let (ch, size) = stringutil::decode_js_string_rune_bytes(&s.as_bytes()[i..]);
+        if stringutil::is_surrogate(ch) {
+            b.push_str(&f(&s[start..i]));
+            let _ = write!(b, "\\u{ch:04x}");
+            start = i + size;
+        }
+        i += size;
+    }
+    b.push_str(&f(&s[start..]));
+    b
 }
 
 // utilities.go:319

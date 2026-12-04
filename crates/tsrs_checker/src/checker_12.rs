@@ -737,7 +737,7 @@ impl Checker {
             self.error(Some(name), &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME, &[]);
         } else {
             let text = ast::get_text_of_property_name(name);
-            if is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
+            if jsnum::is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
                 self.error(
                     Some(name),
                     &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME,

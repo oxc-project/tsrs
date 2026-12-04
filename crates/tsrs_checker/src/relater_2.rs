@@ -3534,7 +3534,7 @@ impl Relater {
         {
             let name = target_prop.name();
             if !target_prop.flags().intersects(SymbolFlags::Prototype)
-                && (!numeric_names_only || is_numeric_literal_name(name) || name == "length")
+                && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
                 && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
             {
                 let source_prop = match found.get(i) {

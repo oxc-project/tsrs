@@ -999,7 +999,7 @@ pub(crate) fn classify_property_name(
     if tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard) {
         return PropertyNameNodeKind::Identifier;
     }
-    if !string_named && is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
+    if !string_named && jsnum::is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
         PropertyNameNodeKind::NumericLiteral
     } else {
         PropertyNameNodeKind::StringLiteral
@@ -1157,7 +1157,7 @@ impl NodeBuilderImpl {
                 _ => String::new(),
             };
             if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
-                && (string_named || !is_numeric_literal_name(&name))
+                && (string_named || !jsnum::is_numeric_literal_name(&name))
             {
                 let node = self.f.new_string_literal(
                     self.f.alloc_text(&name),
@@ -1165,7 +1165,7 @@ impl NodeBuilderImpl {
                 );
                 return Some(node);
             }
-            if is_numeric_literal_name(&name) && name.as_bytes()[0] == b'-' {
+            if jsnum::is_numeric_literal_name(&name) && name.as_bytes()[0] == b'-' {
                 return Some(self.f.new_computed_property_name(
                     self.f.new_prefix_unary_expression(
                         Kind::MinusToken,

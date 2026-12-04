@@ -2981,7 +2981,7 @@ impl Checker {
                 return Some(prop_type);
             }
             if every_type(self, object_type, |_, t| is_tuple_type(t))
-                && is_numeric_literal_name(&prop_name)
+                && jsnum::is_numeric_literal_name(&prop_name)
             {
                 let index = jsnum::from_string(&prop_name);
                 if let Some(access_node) = access_node
@@ -3624,7 +3624,7 @@ fn index_type_less_than(c: &mut Checker, index_type: P<Type>, limit: usize) -> b
     every_type(c, index_type, |_, t| {
         if t.flags().intersects(TypeFlags::StringOrNumberLiteral) {
             let prop_name = get_property_name_from_type(t);
-            if is_numeric_literal_name(&prop_name) {
+            if jsnum::is_numeric_literal_name(&prop_name) {
                 let index = jsnum::from_string(&prop_name);
                 return index >= jsnum::Number(0.0) && index < jsnum::Number(limit as f64);
             }

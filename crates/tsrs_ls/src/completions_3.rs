@@ -10,7 +10,7 @@ use tsrs_ast::{
 use tsrs_checker::{self as checker, Checker, ContextFlags, Type, TypeFlags};
 use tsrs_core::context::Context;
 use tsrs_core::stringutil::{self, Comparison};
-use tsrs_core::{LanguageVariant, P};
+use tsrs_core::{LanguageVariant, P, jsnum};
 use tsrs_lsproto as lsproto;
 use tsrs_scanner as scanner;
 
@@ -337,20 +337,12 @@ pub(crate) fn quote_property_name(
     preferences: &UserPreferences,
     name: &str,
 ) -> String {
-    let r = name.chars().next().unwrap_or('\u{FFFD}');
-    if unicode_is_digit(r) {
+    if name.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && jsnum::is_numeric_literal_name(name)
+    {
         return name.to_string();
     }
     quote(file, preferences, name)
-}
-
-// Go `unicode.IsDigit` (category Nd). ASCII is exact; outside ASCII `char::is_numeric` (categories Nd, Nl, No)
-// stands in, since no Nd table is ported.
-fn unicode_is_digit(r: char) -> bool {
-    if r.is_ascii() {
-        return r.is_ascii_digit();
-    }
-    r.is_numeric()
 }
 
 // Checks whether type is `string & {}`, which is semantically equivalent to string but

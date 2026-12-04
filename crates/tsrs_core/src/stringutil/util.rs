@@ -266,7 +266,7 @@ pub fn is_low_surrogate(ch: Rune) -> bool {
     is_surrogate(ch) && ch >= SURROGATE_LOW_START
 }
 
-pub(super) fn is_surrogate(ch: Rune) -> bool {
+pub fn is_surrogate(ch: Rune) -> bool {
     (0xD800..0xE000).contains(&ch)
 }
 

@@ -794,7 +794,7 @@ impl Checker {
 
     // checker.go:20093
     fn is_symbol_with_numeric_name(&mut self, symbol: P<Symbol>) -> bool {
-        if is_numeric_literal_name(symbol.name()) {
+        if jsnum::is_numeric_literal_name(symbol.name()) {
             return true;
         }
         let first = symbol.declarations().first().copied();
@@ -820,7 +820,7 @@ impl Checker {
         match name.kind() {
             Kind::ComputedPropertyName => return self.is_numeric_computed_name(name),
             Kind::Identifier | Kind::NumericLiteral | Kind::StringLiteral => {
-                return is_numeric_literal_name(name.text());
+                return jsnum::is_numeric_literal_name(name.text());
             }
             _ => {}
         }

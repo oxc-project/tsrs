@@ -7314,3 +7314,40 @@ inotify, see entry 105), so the test has no tsrs home and nothing is ported: thi
 published pin is unchanged.
 
 Validation, on the dev box (Linux): the 42 `tsrs_fswatch` integration tests pass. The commit gets no gate of its own.
+
+### 201. `f4eb8d73f0` — Fix various LS text insertion and quoting bugs
+
+Upstream `f4eb8d73f005e77c6a8898ca051c86fb992b50ac` (#65608) fixes completion text that came out wrong or invalid
+inside string literals, JSX attributes and import names. String-literal completions from types and properties now
+escape the value for the literal's quote (taken from its `TokenFlagsSingleQuote` flag; the old code looked at the
+value's first character), and path completions escape a file name containing the quote. A string completion inside a
+JSX attribute string, which has no escape sequences, keeps the raw value, or is replaced by an expression container
+(`{"a\"b"}`) when the value holds the quote, a possible character reference or a lone surrogate; literal completions
+after `<Foo value=` insert a quoted value or `{1}`. `quote` writes each lone surrogate as a `\uXXXX` escape
+(`mapLoneSurrogates`), `quotePropertyName` leaves a name unquoted only when it is a canonical number (`1e3` and `0x1`
+get quoted), a non-identifier name in an import or export list is always quoted, module-name completions measure the
+replaced fragment in the literal's source text when escapes make it differ from the value
+(`getDirectoryFragmentRangeOfLiteral` with the new `scanner.GetStringLiteralSourceOffset`), string completions of
+import and export specifiers resolve the module specifier instead of the declaration, and triple-slash reference
+completions drop names containing the directive's quote. The checker's `isNumericLiteralName` moves unchanged to
+`jsnum.IsNumericLiteralName`, and the node builder uses it where it spelled out the same test. Upstream adds 12
+fourslash tests and un-skips `TestCompletionsJsxAttributeInitializer2`.
+
+tsrs follows in `crates/tsrs_ls/src/string_completions.rs` (`convert_string_literal_completions`,
+`convert_path_completions` with its new context token parameter, `jsx_attribute_string_can_contain`,
+`jsx_expression_container_text`, `jsx_attribute_initializer_text`, `string_completion_quote_char`,
+`get_directory_fragment_range_of_literal`, the specifier and triple-slash changes), `completions.rs` (the
+`is_initializer` flag for `<Foo x=f`), `completions_2.rs` (`create_completion_item_for_literal`, the escaping at the
+top of `create_completion_item`, `quote` for import and export names), `completions_3.rs` (`quote_property_name`;
+its non-ASCII digit stand-in goes away with Go's `unicode.IsDigit`), `utilities.rs` (`quote`, `map_lone_surrogates`),
+`tsrs_scanner`'s `get_string_literal_source_offset` (Go's -1 is `None`), and `tsrs_core`'s
+`jsnum::is_numeric_literal_name`, which every checker caller now uses; `stringutil::is_surrogate` becomes public as
+Go's `IsSurrogate` is. Lone surrogates are the WTF-8 sentinels tsrs already decodes with `decode_js_string_rune`, so
+byte lengths and offsets match Go's. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit and the Go fourslash tests taken from it: the 12 new tests and
+`TestCompletionsJsxAttributeInitializer2` pass, and all 13 fail without the change; the whole Go fourslash suite
+completes 4,622 groups with 4,214 passing, none failing and 408 skipped. The `tsrs_ls`, `tsrs_scanner` and
+`tsrs_core` tests and warnings-denied Clippy on those crates and `tsrs_checker` pass. The checker change is a rename,
+so conformance pass lists should not move; the next gate needs `--fourslash`. Gate: `g201-f4eb8d73f`, or the next
+gated entry's; results in the batch 7 gate table at the end of this file.

@@ -26,6 +26,7 @@ use crate::codeactions_missingmemberfixer::{new_missing_member_fixer, preserveOp
 use crate::completions::*;
 use crate::languageservice::LanguageService;
 use crate::lsutil::{self, JsxAttributeCompletionStyle, QuotePreference, UserPreferences};
+use crate::string_completions::{jsx_attribute_initializer_text, string_completion_quote_char};
 use crate::utilities::{
     TrackerValue, get_possible_generic_signatures, get_possible_type_arguments_info,
     new_case_clause_tracker, quote,
@@ -155,7 +156,12 @@ impl LanguageService {
         );
 
         sorted_entries.extend(literals.iter().map(|literal| {
-            let literal_entry = create_completion_item_for_literal(file, &preferences, literal);
+            let literal_entry = create_completion_item_for_literal(
+                file,
+                &preferences,
+                literal,
+                data.jsx_initializer.is_initializer,
+            );
             unique_names.insert(literal_entry.label.clone());
             CompletionItem::new(literal_entry)
         }));
@@ -494,14 +500,25 @@ fn create_completion_item_for_literal(
     file: P<SourceFile>,
     preferences: &UserPreferences,
     literal: &LiteralValue,
+    is_jsx_initializer: bool,
 ) -> lsproto::CompletionItem {
-    lsproto::CompletionItem {
+    let mut item = lsproto::CompletionItem {
         label: completion_name_for_literal(file, preferences, literal),
         kind: Some(lsproto::CompletionItemKind::CONSTANT),
         sort_text: Some(SORT_TEXT_LOCATION_PRIORITY.to_string()),
         commit_characters: Some(Vec::new()),
         ..Default::default()
+    };
+    if is_jsx_initializer {
+        let insert_text = match literal {
+            LiteralValue::String(value) => jsx_attribute_initializer_text(file, preferences, value),
+            _ => format!("{{{}}}", item.label),
+        };
+        if insert_text != item.label {
+            item.insert_text = Some(insert_text);
+        }
     }
+    item
 }
 
 impl LanguageService {
@@ -533,6 +550,13 @@ impl LanguageService {
         let mut source = get_source_from_origin(origin).to_string();
         let mut label_details: Option<lsproto::CompletionItemLabelDetails> = None;
         let preferences = self.user_preferences().clone();
+        if data.completion_kind == CompletionKind::String {
+            let escaped =
+                printer::escape_string(&name, string_completion_quote_char(context_token.unwrap()));
+            if escaped != name {
+                insert_text = escaped;
+            }
+        }
         let insert_question_dot = origin_is_nullable_member(origin);
         let use_braces = origin_is_symbol_member(origin) || needs_convert_property_access;
         if origin_is_this_type_node(origin) {
@@ -803,7 +827,7 @@ impl LanguageService {
             ast::find_ancestor(data.location, is_named_imports_or_exports);
         if let Some(parent_named_import_or_export) = parent_named_import_or_export {
             if !scanner::is_identifier_text(&name, LanguageVariant::Standard) {
-                insert_text = quote_property_name(file, &preferences, &name);
+                insert_text = quote(file, &preferences, &name);
 
                 if parent_named_import_or_export.kind() == Kind::NamedImports {
                     // Check if it is `import { ^here as name } from '...'``.

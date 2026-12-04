@@ -6929,3 +6929,23 @@ suites (`run-upstream.mjs --suite all --source-commit`, no trace) still pass 1,0
 and `sync-upstream.mjs --check` (213 files) passes. No compiler fixture or baseline changes, so the gate should show no
 conformance pass-list change, and with `--node-api` the SDK copy at this commit. Gate: `g194-89aecc903`, or the next
 gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 195. `c8a00cbd28` — Export existing JSDoc helpers
+
+Upstream `c8a00cbd28fa791dd0bc3d2dc96d837fb049a756` (#65588) exports three JSDoc helpers the JavaScript API's AST
+package already had: `isJSDocLinkLike` (`packages/typescript/src/ast/is.ts`, now a type guard for the three link
+kinds), and `getJSDocParameterTags` and `getJSDocTypeParameterTags` (`ast/jsdoc.ts`, now returning readonly arrays).
+Upstream adds four `test/sync/ast.test.ts` cases. No Go code changes.
+
+The SDK copy is synced with `sync-upstream.mjs` (213 files; no tsrs patch touched). These helpers walk trees the client
+has already decoded, and the files they change are hand-written (tsrs's AST and codec generators read only
+`tools/scripts/tsc/ast.json`, which this commit does not touch), so tsrs's server and generators need nothing. No Rust
+code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (`tsc/` is unchanged from entry 193, so the Go oracle built
+there is this commit's): upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`, no trace) pass
+1,085 of 1,088 tests with 3 todo on both the Go oracle and a dev build of tsrs, the four new JSDoc helper tests
+included. `tools/gen-check.sh` (9 generators up to date) and `sync-upstream.mjs --check` (213 files) pass. No compiler
+fixture or baseline changes, so the gate should show no conformance pass-list change, and with `--node-api` (entries
+193-195) the 22 new tests passing on both binaries. Gate: `g195-c8a00cbd2`; results in the batch 6 gate table at the
+end of this file.

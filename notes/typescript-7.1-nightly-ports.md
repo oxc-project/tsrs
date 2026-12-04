@@ -4922,3 +4922,27 @@ give 308 passed, none failed and 1 skipped. Warnings-denied Clippy on `tsrs_sour
 pass. No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change
 in either history or fourslash, and two more workspace tests. Gate: `g140-9f6c5a2aa`; results in the batch 5 gate
 table at the end of this file.
+
+### 141. `acd44c3886` — Restore the enclosing variance diagnostic context
+
+Upstream `acd44c388605de5ab0b9aa8138112a60c9f7c49d` (#65466) fixes the save and restore around the assignability check
+of a variance annotation in `checkTypeParameterDeferred`: it saved the type parameter being checked instead of the
+checker's current `varianceTypeParameter`, so after the check the field kept that type parameter instead of going back
+to the enclosing value (none at the top level). The field only names the two marker types of the check (`sub-T` and
+`super-T`) when a type is printed. No fixture, baseline or test changes upstream.
+
+tsrs follows in `check_type_parameter_deferred` (`crates/tsrs_checker/src/checker_02.rs`): it saves
+`self.variance_type_parameter` and restores it as it was. No deviation from Go. No tsrs test is added: no input was
+found whose output changes. Checks of deferred type parameters never nest (`checkDeferredNodes` only runs from
+`checkSourceFile`, which does not re-enter), and the marker types are only printed inside the check, which sets the
+field first; over the 40 fixture variants with variance annotations (the `variance` fixtures and the 14 others whose
+sources declare `in`/`out` type parameters), Go's `tsc` built at this commit and at its parent and tsrs before and after
+this change print identical diagnostics. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: entry 138's slice of 1034 fixture variants gives the same
+947 passed and 87 skipped, with no failure, crash or timeout in either mode. `--extendedDiagnostics` counts over the 40
+variance variants do not change, in Go or in tsrs's default mode or `--fast --singleThreaded`, and Symbols and
+Instantiations equal Go's in all 40 (`varianceAnnotations`: Symbols 49448, Instantiations 27583; Types 30084 in Go and
+29818 in tsrs, as before). Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass.
+The gate should show no pass-list change. Gate: `g141-acd44c388`; results in the batch 5 gate table at the end of
+this file.

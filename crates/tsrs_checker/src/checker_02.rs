@@ -723,10 +723,10 @@ impl Checker {
                             self.marker_sub_type_for_check,
                         ),
                     );
-                    let save_variance_type_parameter = type_parameter;
+                    let save_variance_type_parameter = self.variance_type_parameter;
                     self.variance_type_parameter = Some(type_parameter);
                     self.check_type_assignable_to(source, target, Some(node), Some(&diagnostics::TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1_AS_IMPLIED_BY_VARIANCE_ANNOTATION));
-                    self.variance_type_parameter = Some(save_variance_type_parameter);
+                    self.variance_type_parameter = save_variance_type_parameter;
                 }
             }
         }

@@ -7991,3 +7991,29 @@ type-check (`npm/build.mjs --sdk-only`). Upstream's Node API suites (`run-upstre
 no trace) pass 1,163 of 1,166 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs.
 No compiler fixture or baseline changes, so the gate should show no conformance or Fourslash pass-list change. Gate:
 `g223-ff58cae18`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 224. `cfca676d8a` — Fix enum exponentiation folding at the int64 boundary
+
+Upstream `cfca676d8ab7f58f610fd8364dd52a95f57ea147` (#65716) fixes constant folding of `**` when the base or exponent
+is 2^63, as in the enum member `A = (2 ** 63) ** 3`. `Number.Exponentiate` (`jsnum/jsnum.go`) takes its exact
+big-integer path for integers in int64 range, and its upper bounds compared with `math.MaxInt64`, which rounds to 2^63
+as a float64, so 2^63 passed and `int64(b)` overflowed (to MinInt64 on amd64, folding that member to a negative
+value). The bounds are now exclusive at 2^63 (`0x1p63`), so 2^63 takes the ordinary `math.Pow` path. Upstream adds
+seven cases to `TestExponentiate` and the fixture `enumExponentiationInt64Boundary` (declarations, types and symbols
+baselines).
+
+tsrs follows in `Number::exponentiate` (`crates/tsrs_core/src/jsnum/jsnum.rs`), writing `0x1p63` as a decimal literal
+and the exponent's range as `contains`, as Clippy asks. tsrs already gave Go's new results: Rust's float-to-integer
+cast saturates at `i64::MAX` instead of overflowing, and the exact power of 2^63 - 1 rounds to the same float64. With
+the new bounds both implementations now send these inputs through the same path. Go's seven new test cases are added
+to `test_exponentiate` (`crates/tsrs_core/tests/integration/jsnum/jsnum_test.rs`, as bit patterns). No deviation from
+Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes all its baselines in Go history and in
+fast mode, before and after the change; the new and old `jsnum` tests pass before and after too. On 953 variants
+matching enum, exponent, constant, numeric and literal fixtures, run before and after the change in both modes with all
+baselines, nothing changes; the failures in both runs are other branches' new upstream fixtures
+(`enumLiteralIntersections`, entry 217; `enumComputedPropertyDeclarationEmit`, entry 212; the crash of
+`enumMemberListModuleBlock`, entry 199). The `tsrs_core` tests, warnings-denied Clippy on the crate and `cargo fmt
+--check` pass. Gate: `g224-cfca676d8`, or the next gated entry's; results in the batch 7 gate table at the end of this
+file.

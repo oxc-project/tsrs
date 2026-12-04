@@ -68,7 +68,7 @@ Reproductions, fixes, tests and generators use a checkout of microsoft/TypeScrip
 ```sh
 commit=$(node npm/build.mjs --print-typescript-commit)
 git clone --filter=blob:none --sparse https://github.com/microsoft/TypeScript ts-ref
-git -C ts-ref sparse-checkout set tsc packages/typescript/src packages/typescript/enums \
+git -C ts-ref sparse-checkout set tsc packages/typescript/src packages/typescript/enums packages/typescript/schemas \
   packages/typescript/lib packages/typescript/vendor tools/scripts/tsc
 git -C ts-ref checkout --detach "$commit"
 ```

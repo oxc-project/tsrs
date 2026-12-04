@@ -1,14 +1,13 @@
 use tsrs_contentmapper::{
-    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, TransformParams,
-    TransformResult,
+    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, SpanMapSegment,
+    TransformParams, TransformResult,
 };
 use tsrs_core::json::Value;
 use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // duplicate.go:14
@@ -34,12 +33,12 @@ impl ipc::Handler for DuplicateHandler {
                     kind: Kind::VERBATIM,
                     features,
                 };
-                let result = |virtual_: String, mappings: Value| {
+                let result = |virtual_: String, mappings: Vec<SpanMapSegment>| {
                     TransformResult {
                         mapped_output: MappedOutput {
                             text: virtual_,
                             extension: ".ts".to_string(),
-                            mappings: Some(mappings),
+                            mappings,
                             ..Default::default()
                         },
                         ..Default::default()
@@ -50,10 +49,11 @@ impl ipc::Handler for DuplicateHandler {
                     let virtual_ = format!("// {content}\nconst {content} = 1;\n");
                     let first = "// ".len();
                     let second = first + length + "\nconst ".len();
-                    let mappings = marshal_span_map(&[
+                    let mappings = tsrs_spanmap::new(&[
                         segment(first, Feature::Hover),
                         segment(second, Feature::Hover),
-                    ])?;
+                    ])
+                    .tuples();
                     return Ok(result(virtual_, mappings));
                 }
                 if p.file_name.contains("hover-concat") {
@@ -62,10 +62,11 @@ impl ipc::Handler for DuplicateHandler {
                     );
                     let first = index(&virtual_, content);
                     let second = last_index(&virtual_, content);
-                    let mappings = marshal_span_map(&[
+                    let mappings = tsrs_spanmap::new(&[
                         segment(first, Feature::Hover),
                         segment(second, Feature::Hover),
-                    ])?;
+                    ])
+                    .tuples();
                     return Ok(result(virtual_, mappings));
                 }
                 if p.file_name.contains("signature-fallback") {
@@ -74,10 +75,11 @@ impl ipc::Handler for DuplicateHandler {
                     );
                     let first = "// ".len();
                     let second = last_index(&virtual_, content);
-                    let mappings = marshal_span_map(&[
+                    let mappings = tsrs_spanmap::new(&[
                         segment(first, Feature::SignatureHelp),
                         segment(second, Feature::SignatureHelp),
-                    ])?;
+                    ])
+                    .tuples();
                     return Ok(result(virtual_, mappings));
                 }
                 if p.file_name.contains("rename-conflict") {
@@ -89,11 +91,12 @@ impl ipc::Handler for DuplicateHandler {
                         index(&virtual_[(first + length) as usize..], content) + first + length;
                     let third =
                         index(&virtual_[(second + length) as usize..], content) + second + length;
-                    let mappings = marshal_span_map(&[
+                    let mappings = tsrs_spanmap::new(&[
                         segment(first, Feature::Rename),
                         segment(second, Feature::Rename),
                         segment(third, Feature::Rename),
-                    ])?;
+                    ])
+                    .tuples();
                     return Ok(result(virtual_, mappings));
                 }
                 let virtual_ = format!("export const {content} = 1;\n{content};\n");
@@ -108,10 +111,11 @@ impl ipc::Handler for DuplicateHandler {
                     semantic_features = Feature::None;
                     navigation_features = Feature::None;
                 }
-                let mappings = marshal_span_map(&[
+                let mappings = tsrs_spanmap::new(&[
                     segment(first, semantic_features),
                     segment(second, navigation_features),
-                ])?;
+                ])
+                .tuples();
                 Ok(result(virtual_, mappings))
             }
             _ => Err(unexpected_method(method)),

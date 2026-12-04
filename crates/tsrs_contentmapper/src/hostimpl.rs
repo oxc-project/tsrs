@@ -1,6 +1,5 @@
-use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::fmt;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{
@@ -14,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast as ast;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::context::{AfterFuncStop, CancelFunc, Context};
-use tsrs_core::json::{self, JsonMap, Value};
+use tsrs_core::json::{self, Decoded, JsonMap, Value};
 use tsrs_core::stringutil::equal_fold;
 use tsrs_core::{CompilerOptions, Locale, P, TextRange, alloc_str, goslices, tspath};
 use tsrs_diagnostics::Category;
@@ -31,6 +30,12 @@ use crate::host::{
     OptionDiagnostic, Project, ProjectError, ProjectErrorKind, ProjectSpec, Request, Timings,
     TransformErrorKind, TransformResultFiles, new_transform_error, quote,
 };
+use crate::protocol_generated::{
+    CloseProjectParams, DiagnosticDirectivePolicy, DiagnosticDirectives, InitializeParams,
+    InitializeResult, METHOD_CLOSE_PROJECT, METHOD_INITIALIZE, METHOD_OPEN_PROJECT,
+    METHOD_TRANSFORM, MappedOutput, OpenProjectParams, OpenProjectResult, PositionEncoding,
+    TransformParams, TransformResult,
+};
 
 // hostimpl.go:30
 const INITIALIZE_TIMEOUT_SECONDS: i32 = 5;
@@ -38,14 +43,8 @@ const INITIALIZE_TIMEOUT_SECONDS: i32 = 5;
 // hostimpl.go:32
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(INITIALIZE_TIMEOUT_SECONDS as u64);
 
-// Content mapper protocol method names.
-// hostimpl.go:35
-pub const METHOD_INITIALIZE: &str = "initialize";
-pub const METHOD_OPEN_PROJECT: &str = "openProject";
-pub const METHOD_CLOSE_PROJECT: &str = "closeProject";
-pub const METHOD_TRANSFORM: &str = "transform";
-
-// Go `json.Marshal` and `json.Unmarshal` (encoding/json/v2) of the protocol types below, following their struct tags:
+// Go `json.Marshal` and `json.Unmarshal` (encoding/json/v2) of the protocol types (protocol_generated.rs, from the
+// content mapper schema by tools/gen-contentmapper/gen.mjs), following their struct tags:
 // members in struct order, an `omitempty` member left out when it would be null, "", {} or [], and a nil slice
 // written as []; when decoding, member names match exactly, unknown members are ignored, a JSON null leaves the zero
 // value, and a value of the wrong kind is an error naming the Go type and the JSON pointer. A Go `json.Value` member
@@ -66,713 +65,46 @@ pub fn unmarshal<T: ProtocolJson>(raw: Option<Value>) -> Result<T, String> {
     }
 }
 
-// InitializeParams is the parameter object for the initialize request.
-// hostimpl.go:43
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct InitializeParams {
-    // Locale is the BCP 47 locale to use for mapper-authored diagnostic messages, when configured.
-    pub locale: String,
-    // PositionEncodings lists the coordinate spaces the host accepts.
-    pub position_encodings: Vec<PositionEncoding>,
+thread_local! {
+    // The number literals of the result `unmarshal_decoded` is decoding on this thread (`Decoded::lexemes`).
+    static LEXEMES: RefCell<FxHashMap<String, String>> = RefCell::default();
 }
 
-impl ProtocolJson for InitializeParams {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        if !self.locale.is_empty() {
-            o.insert("locale".to_string(), Value::String(self.locale.clone()));
+// `unmarshal` of a result as `Conn::call` gives it: Go decodes the raw json.Value, so its integers are read from the
+// number literals the result keeps (`unmarshal_int`).
+pub fn unmarshal_decoded<T: ProtocolJson>(raw: Option<Decoded>) -> Result<T, String> {
+    let Some(Decoded { value, lexemes }) = raw else {
+        return unmarshal(None);
+    };
+    if lexemes.is_empty() {
+        return T::unmarshal_json(value, "");
+    }
+    let _restore = RestoreLexemes(LEXEMES.replace(lexemes));
+    T::unmarshal_json(value, "")
+}
+
+// Restores the literals of an enclosing decode when `unmarshal_decoded` returns, also when decoding panics.
+struct RestoreLexemes(FxHashMap<String, String>);
+
+impl Drop for RestoreLexemes {
+    fn drop(&mut self) {
+        LEXEMES.set(std::mem::take(&mut self.0));
+    }
+}
+
+// The literal of the number at `pointer` in the result `unmarshal_decoded` is decoding, when it kept one.
+pub(crate) fn number_literal(pointer: &str) -> Option<String> {
+    LEXEMES.with_borrow(|lexemes| {
+        if lexemes.is_empty() {
+            return None;
         }
-        let encodings = self
-            .position_encodings
-            .iter()
-            .map(|encoding| Value::String(encoding.0.to_string()))
-            .collect();
-        o.insert("positionEncodings".to_string(), Value::Array(encodings));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = InitializeParams::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.InitializeParams", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "locale" => v.locale = unmarshal_string(member, pointer)?,
-                "positionEncodings" => {
-                    v.position_encodings = unmarshal_slice(
-                        member,
-                        "[]contentmapper.PositionEncoding",
-                        pointer,
-                        |element, pointer| {
-                            Ok(PositionEncoding(Cow::Owned(unmarshal_string(element, pointer)?)))
-                        },
-                    )?;
-                }
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// InitializeResult is the mapper's response to the initialize request.
-// hostimpl.go:51
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct InitializeResult {
-    // PositionEncoding selects the coordinate space for all mappings and diagnostics.
-    pub position_encoding: PositionEncoding,
-    // DiagnosticSource is the prefix used for every mapper-authored diagnostic code.
-    pub diagnostic_source: String,
-}
-
-impl ProtocolJson for InitializeResult {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert(
-            "positionEncoding".to_string(),
-            Value::String(self.position_encoding.0.to_string()),
-        );
-        o.insert("diagnosticSource".to_string(), Value::String(self.diagnostic_source.clone()));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = InitializeResult::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.InitializeResult", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "positionEncoding" => {
-                    v.position_encoding =
-                        PositionEncoding(Cow::Owned(unmarshal_string(member, pointer)?));
-                }
-                "diagnosticSource" => v.diagnostic_source = unmarshal_string(member, pointer)?,
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// OpenProjectParams is the parameter object for the openProject request.
-// hostimpl.go:59
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct OpenProjectParams {
-    // ConfigFileName is the absolute project configuration file name, or empty when there is none.
-    pub config_file_name: String,
-    // ProjectHandle is an opaque, process-local handle assigned by the host.
-    pub project_handle: String,
-    // Options is the mapper entry's options from the project's contentMappers configuration.
-    pub options: Option<Value>,
-    // CompilerOptions contains the project's effective compiler options.
-    pub compiler_options: Option<Value>,
-}
-
-impl ProtocolJson for OpenProjectParams {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("configFileName".to_string(), Value::String(self.config_file_name.clone()));
-        o.insert("projectHandle".to_string(), Value::String(self.project_handle.clone()));
-        if let Some(options) = self.options.as_ref().filter(|options| !is_empty_json(options)) {
-            o.insert("options".to_string(), options.clone());
-        }
-        o.insert("compilerOptions".to_string(), raw_json(self.compiler_options.as_ref()));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = OpenProjectParams::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.OpenProjectParams", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "configFileName" => v.config_file_name = unmarshal_string(member, pointer)?,
-                "projectHandle" => v.project_handle = unmarshal_string(member, pointer)?,
-                "options" => v.options = Some(member),
-                "compilerOptions" => v.compiler_options = Some(member),
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// OpenProjectResult is the mapper's response to an openProject request. ConfigIdentity and WatchedFiles
-// may only be returned by mappers that declare dynamicConfig.
-// hostimpl.go:72
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct OpenProjectResult {
-    // ConfigIdentity is a stable fingerprint of all dynamic configuration that can affect transforms.
-    pub config_identity: String,
-    // WatchedFiles are absolute files whose changes may alter ConfigIdentity or transform output.
-    pub watched_files: Vec<String>,
-    // OptionDiagnostics report invalid mapper options. Paths are relative to the mapper entry's options object.
-    pub option_diagnostics: Vec<OptionDiagnosticResult>,
-}
-
-impl ProtocolJson for OpenProjectResult {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("configIdentity".to_string(), Value::String(self.config_identity.clone()));
-        if !self.watched_files.is_empty() {
-            let files = self.watched_files.iter().map(|file| Value::String(file.clone())).collect();
-            o.insert("watchedFiles".to_string(), Value::Array(files));
-        }
-        if !self.option_diagnostics.is_empty() {
-            let diagnostics =
-                self.option_diagnostics.iter().map(ProtocolJson::marshal_json).collect();
-            o.insert("optionDiagnostics".to_string(), Value::Array(diagnostics));
-        }
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = OpenProjectResult::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.OpenProjectResult", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "configIdentity" => v.config_identity = unmarshal_string(member, pointer)?,
-                "watchedFiles" => {
-                    v.watched_files =
-                        unmarshal_slice(member, "[]string", pointer, unmarshal_string)?;
-                }
-                "optionDiagnostics" => {
-                    v.option_diagnostics = unmarshal_slice(
-                        member,
-                        "[]contentmapper.OptionDiagnosticResult",
-                        pointer,
-                        OptionDiagnosticResult::unmarshal_json,
-                    )?;
-                }
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// hostimpl.go:81
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct OptionDiagnosticResult {
-    pub path: Vec<Value>,
-    pub message_text: String,
-    pub code: i32,
-}
-
-impl ProtocolJson for OptionDiagnosticResult {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("path".to_string(), Value::Array(self.path.clone()));
-        o.insert("messageText".to_string(), Value::String(self.message_text.clone()));
-        o.insert("code".to_string(), Value::Number(f64::from(self.code)));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = OptionDiagnosticResult::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.OptionDiagnosticResult", pointer)?
-                .into_iter()
-                .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "path" => {
-                    v.path = unmarshal_slice(member, "[]jsontext.Value", pointer, |element, _| {
-                        Ok(element)
-                    })?;
-                }
-                "messageText" => v.message_text = unmarshal_string(member, pointer)?,
-                "code" => v.code = unmarshal_int32(&member, "int32", pointer)?,
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// CloseProjectParams is the parameter object for the closeProject request.
-// hostimpl.go:88
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct CloseProjectParams {
-    pub project_handle: String,
-}
-
-impl ProtocolJson for CloseProjectParams {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("projectHandle".to_string(), Value::String(self.project_handle.clone()));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = CloseProjectParams::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.CloseProjectParams", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            if name == "projectHandle" {
-                v.project_handle = unmarshal_string(member, &member_pointer(pointer, &name))?;
-            }
-        }
-        Ok(v)
-    }
-}
-
-// PositionEncoding is the coordinate space a mapper uses for mappings and diagnostics.
-// hostimpl.go:93 (Go `type PositionEncoding string`: a decoded value can be any string, which handshake rejects.)
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
-pub struct PositionEncoding(pub Cow<'static, str>);
-
-impl PositionEncoding {
-    // hostimpl.go:96
-    pub const UTF8: PositionEncoding = PositionEncoding(Cow::Borrowed("utf-8"));
-    pub const UTF16: PositionEncoding = PositionEncoding(Cow::Borrowed("utf-16"));
-}
-
-impl fmt::Display for PositionEncoding {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-// TransformParams is the parameter object for the transform request.
-// hostimpl.go:101
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct TransformParams {
-    // FileName is the absolute name of the content-mapped source file being transformed.
-    pub file_name: String,
-    // Content is the content-mapped source file's text.
-    pub content: String,
-    // ProjectHandle identifies the mapper project configuration opened for this transform.
-    pub project_handle: String,
-}
-
-impl ProtocolJson for TransformParams {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("fileName".to_string(), Value::String(self.file_name.clone()));
-        o.insert("content".to_string(), Value::String(self.content.clone()));
-        o.insert("projectHandle".to_string(), Value::String(self.project_handle.clone()));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = TransformParams::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.TransformParams", pointer)?.into_iter().flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "fileName" => v.file_name = unmarshal_string(member, pointer)?,
-                "content" => v.content = unmarshal_string(member, pointer)?,
-                "projectHandle" => v.project_handle = unmarshal_string(member, pointer)?,
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// MappedOutput is virtual source text and its mapping to an original input.
-// hostimpl.go:111
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct MappedOutput {
-    // Text is the virtual JavaScript or TypeScript source text.
-    pub text: String,
-    // Extension determines the virtual source file's syntax.
-    pub extension: String,
-    // Mappings is the span map's tuple-array JSON (see spanmap.Marshal), expressed in the selected
-    // position encoding. Absent or empty means the output is fully synthesized.
-    pub mappings: Option<Value>,
-    // DiagnosticDirectives describe framework directives that suppress TypeScript diagnostics in
-    // virtual ranges and optionally report an error when no diagnostic is produced.
-    pub diagnostic_directives: Option<DiagnosticDirectives>,
-}
-
-impl MappedOutput {
-    // The members of a MappedOutput, which TransformResult and SupplementalOutput embed (Go inlines an embedded
-    // struct's fields into the parent object).
-    fn marshal_members(&self, o: &mut JsonMap) {
-        o.insert("text".to_string(), Value::String(self.text.clone()));
-        o.insert("extension".to_string(), Value::String(self.extension.clone()));
-        if let Some(mappings) = self.mappings.as_ref().filter(|mappings| !is_empty_json(mappings)) {
-            o.insert("mappings".to_string(), mappings.clone());
-        }
-        if let Some(diagnostic_directives) = &self.diagnostic_directives {
-            o.insert("diagnosticDirectives".to_string(), diagnostic_directives.marshal_json());
-        }
-    }
-
-    // Decodes `member` if it is one of MappedOutput's; gives it back otherwise.
-    fn unmarshal_member(
-        &mut self,
-        name: &str,
-        member: Value,
-        pointer: &str,
-    ) -> Result<Option<Value>, String> {
-        match name {
-            "text" => self.text = unmarshal_string(member, pointer)?,
-            "extension" => self.extension = unmarshal_string(member, pointer)?,
-            "mappings" => self.mappings = Some(member),
-            "diagnosticDirectives" => {
-                self.diagnostic_directives = match member {
-                    Value::Null => None,
-                    member => Some(DiagnosticDirectives::unmarshal_json(member, pointer)?),
-                };
-            }
-            _ => return Ok(Some(member)),
-        }
-        Ok(None)
-    }
-}
-
-impl ProtocolJson for MappedOutput {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        self.marshal_members(&mut o);
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = MappedOutput::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.MappedOutput", pointer)?.into_iter().flatten()
-        {
-            let member_pointer = member_pointer(pointer, &name);
-            v.unmarshal_member(&name, member, &member_pointer)?;
-        }
-        Ok(v)
-    }
-}
-
-// DiagnosticDirectivePolicy is the numeric policy stored in a mapped diagnostic directive tuple.
-// hostimpl.go:125 (Go `type DiagnosticDirectivePolicy uint8`: a decoded tuple can carry any uint8, which
-// normalizeDiagnosticDirectives rejects. Named values are associated constants, like `tsrs_spanmap::Kind`.)
-#[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct DiagnosticDirectivePolicy(pub u8);
-
-impl DiagnosticDirectivePolicy {
-    // hostimpl.go:128
-    pub const IGNORE: DiagnosticDirectivePolicy = DiagnosticDirectivePolicy(0);
-    pub const EXPECT: DiagnosticDirectivePolicy = DiagnosticDirectivePolicy(1);
-}
-
-impl fmt::Display for DiagnosticDirectivePolicy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-// hostimpl.go:132
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
-pub struct UnusedExpectDirectiveDiagnostic {
-    pub code: i32,
-    pub message_text: String,
-}
-
-impl ProtocolJson for UnusedExpectDirectiveDiagnostic {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("code".to_string(), Value::Number(f64::from(self.code)));
-        o.insert("messageText".to_string(), Value::String(self.message_text.clone()));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = UnusedExpectDirectiveDiagnostic::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.UnusedExpectDirectiveDiagnostic", pointer)?
-                .into_iter()
-                .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "code" => v.code = unmarshal_int32(&member, "int32", pointer)?,
-                "messageText" => v.message_text = unmarshal_string(member, pointer)?,
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// DiagnosticDirectives shares unused-expect diagnostics across compact directive tuples.
-// hostimpl.go:138
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
-pub struct DiagnosticDirectives {
-    pub unused_expect_directive_diagnostics: Vec<UnusedExpectDirectiveDiagnostic>,
-    pub directives: Vec<MappedDiagnosticDirective>,
-}
-
-impl ProtocolJson for DiagnosticDirectives {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        let unused = self
-            .unused_expect_directive_diagnostics
-            .iter()
-            .map(ProtocolJson::marshal_json)
-            .collect();
-        o.insert("unusedExpectDirectiveDiagnostics".to_string(), Value::Array(unused));
-        let directives = self.directives.iter().map(ProtocolJson::marshal_json).collect();
-        o.insert("directives".to_string(), Value::Array(directives));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = DiagnosticDirectives::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.DiagnosticDirectives", pointer)?
-                .into_iter()
-                .flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "unusedExpectDirectiveDiagnostics" => {
-                    v.unused_expect_directive_diagnostics = unmarshal_slice(
-                        member,
-                        "[]contentmapper.UnusedExpectDirectiveDiagnostic",
-                        pointer,
-                        UnusedExpectDirectiveDiagnostic::unmarshal_json,
-                    )?;
-                }
-                "directives" => {
-                    v.directives = unmarshal_slice(
-                        member,
-                        "[]contentmapper.MappedDiagnosticDirective",
-                        pointer,
-                        MappedDiagnosticDirective::unmarshal_json,
-                    )?;
-                }
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// MappedDiagnosticDirective is encoded as
-// [originalStart, originalLength, virtualStart, virtualEnd, policy, unusedExpectDirectiveIndex?].
-// An omitted index selects the only unused-expect diagnostic and is invalid when there is not exactly one.
-// hostimpl.go:146 (Go `int` positions are i64.)
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct MappedDiagnosticDirective {
-    pub original_start: i64,
-    pub original_length: i64,
-    pub virtual_start: i64,
-    pub virtual_end: i64,
-    pub policy: DiagnosticDirectivePolicy,
-    pub unused_expect_directive_index: Option<i64>,
-}
-
-impl ProtocolJson for MappedDiagnosticDirective {
-    // hostimpl.go:160 MarshalJSONTo
-    fn marshal_json(&self) -> Value {
-        let mut tuple = vec![
-            int_json(self.original_start),
-            int_json(self.original_length),
-            int_json(self.virtual_start),
-            int_json(self.virtual_end),
-            Value::Number(f64::from(self.policy.0)),
-        ];
-        if let Some(index) = self.unused_expect_directive_index {
-            tuple.push(int_json(index));
-        }
-        Value::Array(tuple)
-    }
-
-    // hostimpl.go:168 UnmarshalJSONFrom (json/v2 prefixes the method's error with the value it was decoding.)
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let semantic_error = |err: String| {
-            format!(
-                "{}: {err}",
-                type_error(json_kind(&value), "contentmapper.MappedDiagnosticDirective", pointer)
-            )
-        };
-        let tuple: &[Value] = match &value {
-            Value::Array(tuple) => tuple,
-            Value::Null => &[],
-            value => {
-                return Err(semantic_error(type_error(json_kind(value), "[]jsontext.Value", "")));
-            }
-        };
-        if tuple.len() != 5 && tuple.len() != 6 {
-            return Err(semantic_error(format!(
-                "diagnostic directive tuple must contain 5 or 6 elements, got {}",
-                tuple.len()
-            )));
-        }
-        let element = |i: usize| {
-            unmarshal_int(&tuple[i], "int", i64::MIN, i64::MAX, "").map_err(|err| {
-                semantic_error(format!("invalid diagnostic directive tuple element {i}: {err}"))
-            })
-        };
-        let mut d = MappedDiagnosticDirective {
-            original_start: element(0)?,
-            original_length: element(1)?,
-            virtual_start: element(2)?,
-            virtual_end: element(3)?,
-            ..Default::default()
-        };
-        d.policy = DiagnosticDirectivePolicy(
-            unmarshal_int(
-                &tuple[4],
-                "contentmapper.DiagnosticDirectivePolicy",
-                0,
-                i64::from(u8::MAX),
-                "",
-            )
-            .map_err(|err| {
-                semantic_error(format!("invalid diagnostic directive tuple element 4: {err}"))
-            })? as u8,
-        );
-        if tuple.len() == 6 {
-            d.unused_expect_directive_index = Some(element(5)?);
-        }
-        Ok(d)
-    }
-}
-
-// hostimpl.go:193
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct SupplementalOutput {
-    pub mapped_output: MappedOutput,
-}
-
-impl ProtocolJson for SupplementalOutput {
-    fn marshal_json(&self) -> Value {
-        self.mapped_output.marshal_json()
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = SupplementalOutput::default();
-        for (name, member) in unmarshal_struct(value, "contentmapper.SupplementalOutput", pointer)?
-            .into_iter()
-            .flatten()
-        {
-            let member_pointer = member_pointer(pointer, &name);
-            v.mapped_output.unmarshal_member(&name, member, &member_pointer)?;
-        }
-        Ok(v)
-    }
-}
-
-// TransformResult is the canonical output for one input file.
-// hostimpl.go:198
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct TransformResult {
-    pub mapped_output: MappedOutput,
-    // Diagnostics are mapper-authored errors expressed in original-source coordinates.
-    pub diagnostics: Vec<Diagnostic>,
-    // Supplemental contains additional unnamed compiler inputs associated with this source file.
-    pub supplemental: Vec<SupplementalOutput>,
-}
-
-impl ProtocolJson for TransformResult {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        self.mapped_output.marshal_members(&mut o);
-        if !self.diagnostics.is_empty() {
-            o.insert(
-                "diagnostics".to_string(),
-                Value::Array(self.diagnostics.iter().map(ProtocolJson::marshal_json).collect()),
-            );
-        }
-        if !self.supplemental.is_empty() {
-            o.insert(
-                "supplemental".to_string(),
-                Value::Array(self.supplemental.iter().map(ProtocolJson::marshal_json).collect()),
-            );
-        }
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = TransformResult::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.TransformResult", pointer)?.into_iter().flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            let Some(member) = v.mapped_output.unmarshal_member(&name, member, pointer)? else {
-                continue;
-            };
-            match name.as_str() {
-                "diagnostics" => {
-                    v.diagnostics = unmarshal_slice(
-                        member,
-                        "[]contentmapper.Diagnostic",
-                        pointer,
-                        Diagnostic::unmarshal_json,
-                    )?;
-                }
-                "supplemental" => {
-                    v.supplemental = unmarshal_slice(
-                        member,
-                        "[]contentmapper.SupplementalOutput",
-                        pointer,
-                        SupplementalOutput::unmarshal_json,
-                    )?;
-                }
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
-}
-
-// Diagnostic is an error reported by a mapper in original-source coordinates.
-// hostimpl.go:207
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Diagnostic {
-    // MessageText is the diagnostic message.
-    pub message_text: String,
-    // Start and Length locate the diagnostic in the original content using the selected position encoding.
-    pub start: i64,
-    pub length: i64,
-    pub code: i32,
-}
-
-impl ProtocolJson for Diagnostic {
-    fn marshal_json(&self) -> Value {
-        let mut o = JsonMap::new();
-        o.insert("messageText".to_string(), Value::String(self.message_text.clone()));
-        o.insert("start".to_string(), int_json(self.start));
-        o.insert("length".to_string(), int_json(self.length));
-        o.insert("code".to_string(), Value::Number(f64::from(self.code)));
-        Value::Object(o)
-    }
-
-    fn unmarshal_json(value: Value, pointer: &str) -> Result<Self, String> {
-        let mut v = Diagnostic::default();
-        for (name, member) in
-            unmarshal_struct(value, "contentmapper.Diagnostic", pointer)?.into_iter().flatten()
-        {
-            let pointer = &member_pointer(pointer, &name);
-            match name.as_str() {
-                "messageText" => v.message_text = unmarshal_string(member, pointer)?,
-                "start" => v.start = unmarshal_int(&member, "int", i64::MIN, i64::MAX, pointer)?,
-                "length" => v.length = unmarshal_int(&member, "int", i64::MIN, i64::MAX, pointer)?,
-                "code" => v.code = unmarshal_int32(&member, "int32", pointer)?,
-                _ => {}
-            }
-        }
-        Ok(v)
-    }
+        lexemes.get(pointer).cloned()
+    })
 }
 
 // dialFunc establishes a running connection to a mapper. In production it spawns the mapper's process;
 // tests substitute an in-memory connection. It returns the connection and a closer that tears it down.
-// hostimpl.go:218
+// hostimpl.go:36
 type DialFunc = dyn Fn(
         &Context,
         &Mapper,
@@ -782,7 +114,7 @@ type DialFunc = dyn Fn(
     + Sync;
 
 // host manages one child process per mapper identity. It is the production implementation of Host.
-// hostimpl.go:221 (Go's stop is not ported: the host is made without a parent context. The owner closes the host, and
+// hostimpl.go:39 (Go's stop is not ported: the host is made without a parent context. The owner closes the host, and
 // dropping the last reference closes it too, where Go closes it when its parent context ends.)
 pub struct HostImpl {
     // The host's own Arc, which project leases and Acquire's release function hold, as Go's do a *host.
@@ -812,7 +144,7 @@ struct HostLocked {
     next_project_id: u64,
 }
 
-// hostimpl.go:238
+// hostimpl.go:56
 struct ProjectEntry {
     mapper: &'static Mapper,
     spec: ProjectSpec,
@@ -823,7 +155,7 @@ struct ProjectEntry {
     option_diagnostics: Vec<OptionDiagnostic>,
 }
 
-// hostimpl.go:248
+// hostimpl.go:66
 #[derive(Default)]
 struct MapperConn {
     conn: Option<Arc<dyn Conn>>,
@@ -837,7 +169,7 @@ struct MapperConn {
     refs: usize,
 }
 
-// hostimpl.go:260
+// hostimpl.go:78
 #[derive(Default)]
 struct OperationTimingState {
     count: AtomicU64,
@@ -846,7 +178,7 @@ struct OperationTimingState {
 }
 
 impl OperationTimingState {
-    // hostimpl.go:265
+    // hostimpl.go:83
     fn record(&self, start: Instant) {
         self.count.fetch_add(1, Ordering::SeqCst);
         self.duration.fetch_add(
@@ -855,7 +187,7 @@ impl OperationTimingState {
         );
     }
 
-    // hostimpl.go:270
+    // hostimpl.go:88
     fn snapshot(&self) -> OperationTiming {
         OperationTiming {
             count: self.count.load(Ordering::SeqCst),
@@ -864,7 +196,7 @@ impl OperationTimingState {
     }
 }
 
-// hostimpl.go:274
+// hostimpl.go:92
 struct TimingCollector {
     mu: Mutex<TimingCollectorLocked>,
 }
@@ -877,7 +209,7 @@ struct TimingCollectorLocked {
     request_wait_elapsed: Duration,
 }
 
-// hostimpl.go:282 (The owner is a weak reference: the owner's map holds the mapper collectors.)
+// hostimpl.go:100 (The owner is a weak reference: the owner's map holds the mapper collectors.)
 #[derive(Default)]
 struct MapperTimingCollector {
     spawn: OperationTimingState,
@@ -900,7 +232,7 @@ impl TimingCollector {
         })
     }
 
-    // hostimpl.go:291
+    // hostimpl.go:109
     fn mapper(self: &Arc<Self>, identity: &str) -> Arc<MapperTimingCollector> {
         let mut t = lock(&self.mu);
         if let Some(timing) = t.mappers.get(identity) {
@@ -912,7 +244,7 @@ impl TimingCollector {
         timing
     }
 
-    // hostimpl.go:302
+    // hostimpl.go:120
     fn snapshot(&self) -> Timings {
         let (request_wait, mappers) = {
             let t = lock(&self.mu);
@@ -943,7 +275,7 @@ impl TimingCollector {
 }
 
 impl MapperTimingCollector {
-    // hostimpl.go:324
+    // hostimpl.go:142
     fn start_request(&self) -> Instant {
         if let Some(owner) = self.owner.upgrade() {
             let mut t = lock(&owner.mu);
@@ -955,7 +287,7 @@ impl MapperTimingCollector {
         Instant::now()
     }
 
-    // hostimpl.go:334
+    // hostimpl.go:152
     fn finish_request(&self, operation: &OperationTimingState, start: Instant) {
         operation.record(start);
         if let Some(owner) = self.owner.upgrade() {
@@ -972,7 +304,7 @@ impl MapperTimingCollector {
 // Spawner starts a child process, returning its stdio as an io.ReadWriteCloser (Read is the
 // process's stdout, Write is its stdin) whose Close tears the process down. This seam keeps os/exec out
 // of this package: production hosts spawn a real process, tests supply an in-process pipe.
-// hostimpl.go:349 (The stream is tsrs_ipc's ReadWriteCloser. Go passes io.Discard as stderr when the host does not
+// hostimpl.go:167 (The stream is tsrs_ipc's ReadWriteCloser. Go passes io.Discard as stderr when the host does not
 // log; that is None here, so that a spawner can connect the child's stderr to the null device instead of copying it.
 // The error is the text Go's err.Error() gives.)
 pub trait Spawner: Send + Sync {
@@ -984,11 +316,11 @@ pub trait Spawner: Send + Sync {
     ) -> Result<ReadWriteCloser, String>;
 }
 
-// hostimpl.go:353 processExitState is tsrs_ipc's `Closer::exit_code`, which every stream's closer answers (None for
+// hostimpl.go:171 processExitState is tsrs_ipc's `Closer::exit_code`, which every stream's closer answers (None for
 // a stream that is not a process).
 
 // SpawnerFunc adapts a spawn function to the Spawner interface.
-// hostimpl.go:358
+// hostimpl.go:176
 pub struct SpawnerFunc<F>(pub F);
 
 impl<F> Spawner for SpawnerFunc<F>
@@ -997,7 +329,7 @@ where
         + Send
         + Sync,
 {
-    // hostimpl.go:360
+    // hostimpl.go:178
     fn spawn(
         &self,
         command: &[String],
@@ -1009,17 +341,17 @@ where
 }
 
 // Logger receives content mapper protocol and process output as complete log lines.
-// hostimpl.go:365
+// hostimpl.go:183
 pub type Logger = Arc<dyn Fn(&str) + Send + Sync>;
 
 // HostOptions configures optional content mapper process logging.
-// hostimpl.go:368
+// hostimpl.go:186
 #[derive(Clone, Default)]
 pub struct HostOptions {
     pub logger: Option<Logger>,
 }
 
-// hostimpl.go:372
+// hostimpl.go:190
 struct LoggingProtocol {
     protocol: Box<dyn Protocol>,
     mapper_name: String,
@@ -1027,7 +359,7 @@ struct LoggingProtocol {
 }
 
 impl LoggingProtocol {
-    // hostimpl.go:378 (Go marshals the message here; the callers pass the result of marshaling it.)
+    // hostimpl.go:196 (Go marshals the message here; the callers pass the result of marshaling it.)
     fn log(&self, direction: &str, message: Result<String, ipc::Error>) {
         match message {
             Err(err) => (self.logger)(&format!(
@@ -1043,7 +375,7 @@ impl LoggingProtocol {
 }
 
 impl Protocol for LoggingProtocol {
-    // hostimpl.go:387
+    // hostimpl.go:205
     fn read_message(&self) -> Result<Message, ipc::Error> {
         let message = self.protocol.read_message();
         if let Ok(message) = &message {
@@ -1052,7 +384,7 @@ impl Protocol for LoggingProtocol {
         message
     }
 
-    // hostimpl.go:395
+    // hostimpl.go:213
     fn write_request(
         &self,
         id: &ID,
@@ -1063,27 +395,27 @@ impl Protocol for LoggingProtocol {
         self.protocol.write_request(id, method, params)
     }
 
-    // hostimpl.go:401
+    // hostimpl.go:219
     fn write_notification(&self, method: &str, params: Option<&Value>) -> Result<(), ipc::Error> {
         self.log("send", jsonrpc::marshal_request_message(None, method, params));
         self.protocol.write_notification(method, params)
     }
 
-    // hostimpl.go:407 (Go logs a nil result as an absent member, which the port's Value::Null cannot tell apart
+    // hostimpl.go:225 (Go logs a nil result as an absent member, which the port's Value::Null cannot tell apart
     // from an explicit null; the host only writes responses to the connection's own timing requests.)
     fn write_response(&self, id: &ID, result: &Value) -> Result<(), ipc::Error> {
         self.log("send", jsonrpc::marshal_response_message(Some(id), Some(result), None));
         self.protocol.write_response(id, result)
     }
 
-    // hostimpl.go:413
+    // hostimpl.go:231
     fn write_error(&self, id: &ID, response_error: &ResponseError) -> Result<(), ipc::Error> {
         self.log("send", jsonrpc::marshal_response_message(Some(id), None, Some(response_error)));
         self.protocol.write_error(id, response_error)
     }
 }
 
-// hostimpl.go:419 (Go's string of pending bytes is bytes here; a line is logged lossily if it is not UTF-8.)
+// hostimpl.go:237 (Go's string of pending bytes is bytes here; a line is logged lossily if it is not UTF-8.)
 struct StderrLogger {
     mapper_name: String,
     logger: Logger,
@@ -1091,7 +423,7 @@ struct StderrLogger {
 }
 
 impl StderrLogger {
-    // hostimpl.go:426
+    // hostimpl.go:244
     #[expect(
         clippy::unnecessary_wraps,
         reason = "The logger adapter shares the fallible Write interface used by the content mapper host."
@@ -1107,7 +439,7 @@ impl StderrLogger {
         Ok(data.len())
     }
 
-    // hostimpl.go:441
+    // hostimpl.go:259
     fn flush(&self) {
         let mut pending = lock(&self.mu);
         if !pending.is_empty() {
@@ -1117,7 +449,7 @@ impl StderrLogger {
         }
     }
 
-    // hostimpl.go:450
+    // hostimpl.go:268
     fn log(&self, message: &str) {
         (self.logger)(&format!("[content mapper: {}] stderr: {message}", self.mapper_name));
     }
@@ -1137,7 +469,7 @@ impl Write for StderrLoggerWriter {
     }
 }
 
-// hostimpl.go:454 (Go embeds the io.ReadWriteCloser; only Close is wrapped, and the reader and writer pass through.
+// hostimpl.go:272 (Go embeds the io.ReadWriteCloser; only Close is wrapped, and the reader and writer pass through.
 // No exit_code: the embedded io.ReadWriteCloser's method set has no ExitCode, so Go's process-exit probe sees none
 // through a logged process.)
 struct LoggedProcess {
@@ -1146,7 +478,7 @@ struct LoggedProcess {
 }
 
 impl Closer for LoggedProcess {
-    // hostimpl.go:459
+    // hostimpl.go:277
     fn close(&self) -> io::Result<()> {
         let err = self.closer.close();
         self.stderr.flush();
@@ -1154,14 +486,14 @@ impl Closer for LoggedProcess {
     }
 }
 
-// hostimpl.go:465 (Go's sync.Once and the error it records.)
+// hostimpl.go:283 (Go's sync.Once and the error it records.)
 struct CloseOnceReadWriteCloser {
     closer: Arc<dyn Closer>,
     once: OnceLock<Option<(io::ErrorKind, String)>>,
 }
 
 impl Closer for CloseOnceReadWriteCloser {
-    // hostimpl.go:471
+    // hostimpl.go:289
     fn close(&self) -> io::Result<()> {
         let err = self
             .once
@@ -1172,7 +504,7 @@ impl Closer for CloseOnceReadWriteCloser {
         }
     }
 
-    // hostimpl.go:476
+    // hostimpl.go:294
     fn exit_code(&self) -> Option<i32> {
         self.closer.exit_code()
     }
@@ -1182,7 +514,7 @@ impl Closer for CloseOnceReadWriteCloser {
 // JSON-RPC connection. The host's lifetime is bound to ctx: cancelling it (e.g. the CLI's signal context
 // on SIGINT, or a build/watch session ending) tears every mapper process down, so owners of a session
 // context need not close the host explicitly. Close does the same synchronously.
-// hostimpl.go:487 (The host is also closed when it is dropped.)
+// hostimpl.go:305 (The host is also closed when it is dropped.)
 pub fn new_host(
     ctx: &Context,
     spawner: Arc<dyn Spawner>,
@@ -1192,7 +524,7 @@ pub fn new_host(
 }
 
 // NewHostWithOptions creates a Host with optional protocol and process logging.
-// hostimpl.go:492
+// hostimpl.go:310
 pub fn new_host_with_options(
     ctx: &Context,
     spawner: Arc<dyn Spawner>,
@@ -1328,7 +660,7 @@ pub fn new_host_with_options(
 // The name of the thread that runs a mapper connection's read loop (Go's goroutine).
 const CONN_THREAD: &str = "contentmapper-conn";
 
-// hostimpl.go:555
+// hostimpl.go:373
 fn new_with_dial(
     ctx: &Context,
     diagnostic_locale: Locale,
@@ -1361,12 +693,12 @@ fn new_with_dial(
 }
 
 impl Host for HostImpl {
-    // hostimpl.go:562
+    // hostimpl.go:380
     fn timings(&self) -> Timings {
         self.timing.snapshot()
     }
 
-    // hostimpl.go:566
+    // hostimpl.go:384
     fn set_locale(&self, diagnostic_locale: Locale) {
         let mut current = write(&self.lifecycle_mu);
         if current.string() == diagnostic_locale.string() {
@@ -1396,7 +728,7 @@ impl Host for HostImpl {
         }
     }
 
-    // hostimpl.go:595
+    // hostimpl.go:413
     fn project(&self, spec: ProjectSpec) -> Option<Arc<dyn Project>> {
         let _lifecycle = read(&self.lifecycle_mu);
 
@@ -1441,7 +773,7 @@ impl Host for HostImpl {
         Some(lease)
     }
 
-    // hostimpl.go:736
+    // hostimpl.go:554
     fn acquire(&self, mappers: &[&Mapper]) -> Box<dyn Fn() + Send + Sync> {
         let mut seen = FxHashSet::default();
         let mut identities = Vec::with_capacity(mappers.len());
@@ -1465,7 +797,7 @@ impl Host for HostImpl {
     }
 
     // Transform sends the file's content to the mapper's process and decodes the transformed result.
-    // hostimpl.go:761 (Go allocates a fresh CompilerOptions, whose address keys the short-lived project; this one is
+    // hostimpl.go:579 (Go allocates a fresh CompilerOptions, whose address keys the short-lived project; this one is
     // an arena object, so it stays allocated.)
     fn transform(
         &self,
@@ -1487,7 +819,7 @@ impl Host for HostImpl {
 
     // Close shuts down every mapper process. It is safe to call more than once and is invoked automatically
     // when the context passed to New is cancelled.
-    // hostimpl.go:798
+    // hostimpl.go:616
     fn close(&self) -> Result<(), Error> {
         self.cancel.call();
         let _lifecycle = write(&self.lifecycle_mu);
@@ -1526,7 +858,7 @@ impl Drop for HostImpl {
     }
 }
 
-// hostimpl.go:627 (Go formats the pointers with %p.)
+// hostimpl.go:445 (Go formats the pointers with %p.)
 fn project_spec_key(spec: &ProjectSpec) -> String {
     use std::fmt::Write as _;
     let mut key = String::new();
@@ -1544,7 +876,7 @@ fn project_spec_key(spec: &ProjectSpec) -> String {
     key
 }
 
-// hostimpl.go:636 (`hex.EncodeToString(hash.Bytes())` of an xxh3.Uint128 is the u128's 32 hex digits.)
+// hostimpl.go:454 (`hex.EncodeToString(hash.Bytes())` of an xxh3.Uint128 is the u128's 32 hex digits.)
 fn combined_identity(
     mapper: &Mapper,
     config_identity: &str,
@@ -1573,7 +905,7 @@ fn mapper_key(mapper: &Mapper) -> usize {
 }
 
 impl HostImpl {
-    // hostimpl.go:650 (Go reaches h.conns through the receiver; the caller passes it, as it also holds a mutable
+    // hostimpl.go:468 (Go reaches h.conns through the receiver; the caller passes it, as it also holds a mutable
     // reference into h.projects. The lifecycle lock's locale goes to the dial.)
     fn open_project_locked(
         &self,
@@ -1607,7 +939,9 @@ impl HostImpl {
         let raw = conn.call(ctx, METHOD_OPEN_PROJECT, Some(&params.marshal_json()));
         mapper_timing.finish_request(&mapper_timing.open_project, start);
         let raw = raw?;
-        let Ok(result) = unmarshal::<OpenProjectResult>(raw) else {
+        // Go decodes each option path segment from its raw json.Value afterwards.
+        let lexemes = raw.as_ref().map_or_default(|raw| raw.lexemes.clone());
+        let Ok(result) = unmarshal_decoded::<OpenProjectResult>(raw) else {
             return Err(ProjectError { kind: ProjectErrorKind::MalformedResponse }.into());
         };
         let dynamic_config = entry.mapper.manifest.dynamic_config;
@@ -1626,40 +960,52 @@ impl HostImpl {
         }
         entry.watched_files = result.watched_files;
         entry.option_diagnostics = Vec::with_capacity(result.option_diagnostics.len());
-        for diagnostic in result.option_diagnostics {
+        for (i, diagnostic) in result.option_diagnostics.into_iter().enumerate() {
             let mut path = Vec::with_capacity(diagnostic.path.len());
-            path = diagnostic.path.iter().try_fold(path, |mut path, raw_segment| {
-                // Go switches on the raw segment's json.Kind: '"' a property, '0' an index, anything else malformed.
-                match raw_segment {
-                    Value::String(property) => path.push(OptionPathSegment {
-                        property: property.clone(),
-                        ..Default::default()
-                    }),
-                    Value::Number(_) | Value::Integer(_) => {
-                        let index = match unmarshal_int(raw_segment, "int", i64::MIN, i64::MAX, "")
-                        {
-                            Ok(index) if index >= 0 => index,
-                            _ => {
-                                return Err(ProjectError {
-                                    kind: ProjectErrorKind::MalformedResponse,
-                                }
-                                .into());
-                            }
-                        };
-                        path.push(OptionPathSegment {
-                            index: index as usize,
-                            is_index: true,
+            path = diagnostic.path.iter().enumerate().try_fold(
+                path,
+                |mut path, (j, raw_segment)| {
+                    let literal = (!lexemes.is_empty())
+                        .then(|| lexemes.get(&format!("/optionDiagnostics/{i}/path/{j}")))
+                        .flatten();
+                    // Go switches on the raw segment's json.Kind: '"' a property, '0' an index, anything else malformed.
+                    match raw_segment {
+                        Value::String(property) => path.push(OptionPathSegment {
+                            property: property.clone(),
                             ..Default::default()
-                        });
+                        }),
+                        Value::Number(_) | Value::Integer(_) => {
+                            let index = match unmarshal_int_literal(
+                                raw_segment,
+                                literal.map(String::as_str),
+                                "int",
+                                i64::MIN,
+                                i64::MAX,
+                                "",
+                            ) {
+                                Ok(index) if index >= 0 => index,
+                                _ => {
+                                    return Err(ProjectError {
+                                        kind: ProjectErrorKind::MalformedResponse,
+                                    }
+                                    .into());
+                                }
+                            };
+                            path.push(OptionPathSegment {
+                                index: index as usize,
+                                is_index: true,
+                                ..Default::default()
+                            });
+                        }
+                        _ => {
+                            return Err(
+                                ProjectError { kind: ProjectErrorKind::MalformedResponse }.into()
+                            );
+                        }
                     }
-                    _ => {
-                        return Err(
-                            ProjectError { kind: ProjectErrorKind::MalformedResponse }.into()
-                        );
-                    }
-                }
-                Ok::<_, Error>(path)
-            })?;
+                    Ok::<_, Error>(path)
+                },
+            )?;
             entry.option_diagnostics.push(OptionDiagnostic {
                 mapper: entry.mapper,
                 path,
@@ -1672,7 +1018,7 @@ impl HostImpl {
         Ok(())
     }
 
-    // hostimpl.go:728
+    // hostimpl.go:546
     fn close_project(
         &self,
         mapper: &Mapper,
@@ -1687,7 +1033,7 @@ impl HostImpl {
         result.map(|_| ())
     }
 
-    // hostimpl.go:770 (Called with the lifecycle lock held for reading; its locale goes to connFor's dial.)
+    // hostimpl.go:588 (Called with the lifecycle lock held for reading; its locale goes to connFor's dial.)
     fn transform_locked(
         &self,
         diagnostic_locale: &Locale,
@@ -1734,7 +1080,7 @@ impl HostImpl {
 
     // connFor returns the connection for a mapper's identity, spawning its process on first use. Mappers
     // sharing an identity share a single process.
-    // hostimpl.go:825
+    // hostimpl.go:643
     fn conn_for(
         &self,
         diagnostic_locale: &Locale,
@@ -1744,7 +1090,7 @@ impl HostImpl {
         self.conn_for_locked(&mut state.conns, diagnostic_locale, mapper)
     }
 
-    // hostimpl.go:831
+    // hostimpl.go:649
     fn conn_for_locked(
         &self,
         conns: &mut Option<OrderedMap<String, MapperConn>>,
@@ -1780,7 +1126,7 @@ impl HostImpl {
         }
     }
 
-    // hostimpl.go:1067
+    // hostimpl.go:885
     fn release(&self, identities: &[String]) {
         let mut closers: Vec<Arc<dyn Closer>> = Vec::new();
         {
@@ -1809,7 +1155,7 @@ impl HostImpl {
     }
 }
 
-// hostimpl.go:853 (refs is guarded by host.mu, as in Go; it is an atomic only so that the lease can be shared.)
+// hostimpl.go:671 (refs is guarded by host.mu, as in Go; it is an atomic only so that the lease can be shared.)
 struct ProjectLease {
     host: Arc<HostImpl>,
     key: String,
@@ -1820,14 +1166,14 @@ struct ProjectLease {
     once: Once,
 }
 
-// hostimpl.go:862 (Go embeds the *projectLease; every method but Close delegates to it.)
+// hostimpl.go:680 (Go embeds the *projectLease; every method but Close delegates to it.)
 struct RetainedProject {
     lease: Arc<ProjectLease>,
     once: Once,
 }
 
 impl ProjectLease {
-    // hostimpl.go:867
+    // hostimpl.go:685
     fn retain_locked(self: &Arc<Self>) -> Arc<dyn Project> {
         self.refs.fetch_add(1, Ordering::SeqCst);
         Arc::new(RetainedProject { lease: Arc::clone(self), once: Once::new() })
@@ -1838,7 +1184,7 @@ impl ProjectLease {
         self.entries.get(&mapper_key(mapper)).map_or("", String::as_str)
     }
 
-    // hostimpl.go:1029
+    // hostimpl.go:847
     fn release(&self) -> Result<(), Error> {
         let mut result: Option<ipc::Error> = None;
         {
@@ -1891,7 +1237,7 @@ impl ProjectLease {
 }
 
 impl Project for ProjectLease {
-    // hostimpl.go:877
+    // hostimpl.go:695
     fn refresh(&self) -> Result<(), Error> {
         let _lifecycle = read(&self.host.lifecycle_mu);
         let mut state = lock(&self.host.mu);
@@ -1921,7 +1267,7 @@ impl Project for ProjectLease {
         result.map_or(Ok(()), |err| Err(Error::Ipc(err)))
     }
 
-    // hostimpl.go:899
+    // hostimpl.go:717
     fn identities(&self) -> Result<Vec<String>, Error> {
         let diagnostic_locale = read(&self.host.lifecycle_mu);
         let mut state = lock(&self.host.mu);
@@ -1949,7 +1295,7 @@ impl Project for ProjectLease {
         Ok(identities)
     }
 
-    // hostimpl.go:927
+    // hostimpl.go:745
     fn identity(&self, mapper: &Mapper) -> Result<String, Error> {
         let diagnostic_locale = read(&self.host.lifecycle_mu);
         let mut state = lock(&self.host.mu);
@@ -1975,7 +1321,7 @@ impl Project for ProjectLease {
         Ok(format!("{}:{hash:032x}", mapper.identity()))
     }
 
-    // hostimpl.go:953
+    // hostimpl.go:771
     fn watched_files(&self) -> Result<Vec<String>, Error> {
         let diagnostic_locale = read(&self.host.lifecycle_mu);
         let mut state = lock(&self.host.mu);
@@ -1998,7 +1344,7 @@ impl Project for ProjectLease {
         Ok(files)
     }
 
-    // hostimpl.go:978
+    // hostimpl.go:796
     fn diagnostics(&self) -> Vec<OptionDiagnostic> {
         let _lifecycle = read(&self.host.lifecycle_mu);
         let state = lock(&self.host.mu);
@@ -2021,7 +1367,7 @@ impl Project for ProjectLease {
         diagnostics
     }
 
-    // hostimpl.go:1000
+    // hostimpl.go:818
     fn transform(
         &self,
         mapper: &Mapper,
@@ -2051,7 +1397,7 @@ impl Project for ProjectLease {
         self.host.transform_locked(&diagnostic_locale, mapper, request, &handle)
     }
 
-    // hostimpl.go:1021
+    // hostimpl.go:839
     fn close(&self) -> Result<(), Error> {
         let mut result = Ok(());
         self.once.call_once(|| result = self.release());
@@ -2088,7 +1434,7 @@ impl Project for RetainedProject {
         self.lease.transform(mapper, request)
     }
 
-    // hostimpl.go:872
+    // hostimpl.go:690
     fn close(&self) -> Result<(), Error> {
         let mut result = Ok(());
         self.once.call_once(|| result = self.lease.release());
@@ -2104,7 +1450,7 @@ fn join(result: Option<ipc::Error>, err: ipc::Error) -> ipc::Error {
     }
 }
 
-// hostimpl.go:1091
+// hostimpl.go:909
 fn handshake(
     ctx: &Context,
     conn: &dyn Conn,
@@ -2115,7 +1461,7 @@ fn handshake(
         position_encodings: vec![PositionEncoding::UTF8, PositionEncoding::UTF16],
     };
     let raw = conn.call(ctx, METHOD_INITIALIZE, Some(&params.marshal_json()))?;
-    let res = match unmarshal::<InitializeResult>(raw) {
+    let res = match unmarshal_decoded::<InitializeResult>(raw) {
         Ok(res) => res,
         Err(err) => {
             return Err(InitializeError {
@@ -2162,14 +1508,14 @@ fn handshake(
     Ok((res.position_encoding, res.diagnostic_source))
 }
 
-// hostimpl.go:1121
+// hostimpl.go:939
 fn decode_transform_result(
-    raw: Option<Value>,
+    raw: Option<Decoded>,
     original_text: &str,
     position_encoding: &PositionEncoding,
     diagnostic_source: &str,
 ) -> Result<TransformResultFiles, Error> {
-    let res: TransformResult = unmarshal(raw).map_err(Error::Other)?;
+    let res: TransformResult = unmarshal_decoded(raw).map_err(Error::Other)?;
     let TransformResult { mapped_output, diagnostics, supplemental } = res;
     let (mapped, original_positions) =
         decode_mapped_output(mapped_output, original_text, position_encoding, diagnostic_source)?;
@@ -2226,7 +1572,7 @@ fn decode_transform_result(
     Ok(result)
 }
 
-// hostimpl.go:1170
+// hostimpl.go:988
 fn decode_mapped_output<'a>(
     output: MappedOutput,
     original_text: &'a str,
@@ -2243,14 +1589,11 @@ fn decode_mapped_output<'a>(
     // A successful transform always carries a span map. Absent or empty mappings describe fully
     // synthesized output (no segment corresponds to the original), so decode to an empty map rather than
     // nil, which would mean "not content-mapped".
-    let mappings = match &output.mappings {
-        Some(raw) => {
-            // Go hands spanmap.Unmarshal the member's raw bytes.
-            let raw = json::marshal(raw).map_err(Error::Other)?;
-            let mappings = tsrs_spanmap::unmarshal(raw.as_bytes()).map_err(Error::Other)?;
-            normalize_mappings(&mappings, &virtual_positions, &original_positions)?
-        }
-        None => tsrs_spanmap::new(&[]),
+    let mappings = if output.mappings.is_empty() {
+        tsrs_spanmap::new(&[])
+    } else {
+        let mappings = tsrs_spanmap::from_tuples(&output.mappings).map_err(Error::Other)?;
+        normalize_mappings(&mappings, &virtual_positions, &original_positions)?
     };
     let diagnostic_directives = normalize_diagnostic_directives(
         output.diagnostic_directives.as_ref(),
@@ -2267,7 +1610,7 @@ fn decode_mapped_output<'a>(
     Ok((result, original_positions))
 }
 
-// hostimpl.go:1208 (The directives' strings are arena text, like the rest of the source file that will hold them.)
+// hostimpl.go:1026 (The directives' strings are arena text, like the rest of the source file that will hold them.)
 fn normalize_diagnostic_directives(
     diagnostic_directives: Option<&DiagnosticDirectives>,
     virtual_positions: &PositionNormalizer<'_>,
@@ -2376,7 +1719,7 @@ fn normalize_diagnostic_directives(
     Ok(result)
 }
 
-// hostimpl.go:1291
+// hostimpl.go:1109
 fn normalize_mappings(
     mappings: &SpanMap,
     virtual_positions: &PositionNormalizer<'_>,
@@ -2404,7 +1747,7 @@ fn normalize_mappings(
     Ok(tsrs_spanmap::new(&segments))
 }
 
-// hostimpl.go:1316
+// hostimpl.go:1134
 struct PositionNormalizer<'a> {
     text: &'a str,
     encoding: PositionEncoding,
@@ -2412,7 +1755,7 @@ struct PositionNormalizer<'a> {
     length: i64,
 }
 
-// hostimpl.go:1323
+// hostimpl.go:1141
 fn new_position_normalizer<'a>(
     text: &'a str,
     encoding: &PositionEncoding,
@@ -2435,12 +1778,12 @@ fn new_position_normalizer<'a>(
 }
 
 impl PositionNormalizer<'_> {
-    // hostimpl.go:1337
+    // hostimpl.go:1155
     fn normalize_text_pos(&self, position: u32) -> Result<u32, String> {
         self.normalize(i64::from(position))
     }
 
-    // hostimpl.go:1342 (Go returns an int; a position that passes the length check fits a TextPos.)
+    // hostimpl.go:1160 (Go returns an int; a position that passes the length check fits a TextPos.)
     fn normalize(&self, position: i64) -> Result<u32, String> {
         if position < 0 {
             return Err(format!("position {position} is negative"));
@@ -2471,16 +1814,16 @@ impl PositionNormalizer<'_> {
 
 // rejectHandler rejects any request initiated by the mapper. The content mapper protocol is currently
 // parent-driven only; a request from the child is a protocol violation.
-// hostimpl.go:1364
+// hostimpl.go:1182
 struct RejectHandler;
 
 impl Handler for RejectHandler {
-    // hostimpl.go:1366
+    // hostimpl.go:1184
     fn handle_request(&self, method: &str, _params: Option<&Value>) -> Result<Value, ipc::Error> {
         Err(ipc::Error::new(format!("content mapper sent an unexpected request: {method}")))
     }
 
-    // hostimpl.go:1370
+    // hostimpl.go:1188
     fn handle_notification(
         &self,
         _method: &str,
@@ -2507,12 +1850,12 @@ fn write<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 // --- json/v2 decoding and encoding helpers for ProtocolJson ---
 
 // A Go json.Value member's value: JSON null for an empty (None) value, as jsontext.Value.MarshalJSON writes it.
-fn raw_json(value: Option<&Value>) -> Value {
+pub(crate) fn raw_json(value: Option<&Value>) -> Value {
     value.cloned().unwrap_or(Value::Null)
 }
 
 // Whether json/v2's `omitempty` leaves out a member with this value: null, "", {} or [].
-fn is_empty_json(value: &Value) -> bool {
+pub(crate) fn is_empty_json(value: &Value) -> bool {
     match value {
         Value::Null => true,
         Value::String(s) => s.is_empty(),
@@ -2523,15 +1866,15 @@ fn is_empty_json(value: &Value) -> bool {
 }
 
 // A Go int, exactly: f64 cannot hold every i64.
-fn int_json(n: i64) -> Value {
+pub(crate) fn int_json(n: i64) -> Value {
     if n.unsigned_abs() <= 1 << 53 { Value::Number(n as f64) } else { Value::Integer(n) }
 }
 
-fn member_pointer(pointer: &str, name: &str) -> String {
+pub(crate) fn member_pointer(pointer: &str, name: &str) -> String {
     format!("{pointer}/{name}")
 }
 
-fn json_kind(value: &Value) -> &'static str {
+pub(crate) fn json_kind(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
@@ -2543,15 +1886,28 @@ fn json_kind(value: &Value) -> &'static str {
 }
 
 // json/v2's SemanticError text: `json: cannot unmarshal JSON <kind> into Go <type>[ within "<pointer>"]`.
-fn type_error(kind: &str, go_type: &str, pointer: &str) -> String {
+pub(crate) fn type_error(kind: &str, go_type: &str, pointer: &str) -> String {
     if pointer.is_empty() {
         return format!("json: cannot unmarshal JSON {kind} into Go {go_type}");
     }
     format!("json: cannot unmarshal JSON {kind} into Go {go_type} within {}", quote(pointer))
 }
 
+// json/v2's SemanticError text for an error a type's own UnmarshalJSONFrom returned, which names no JSON kind:
+// `json: cannot unmarshal into Go <type>[ within "<pointer>"]`.
+pub(crate) fn unmarshaler_error(go_type: &str, pointer: &str) -> String {
+    if pointer.is_empty() {
+        return format!("json: cannot unmarshal into Go {go_type}");
+    }
+    format!("json: cannot unmarshal into Go {go_type} within {}", quote(pointer))
+}
+
 // The members of an object to decode into a Go struct; None for null (the zero value).
-fn unmarshal_struct(value: Value, go_type: &str, pointer: &str) -> Result<Option<JsonMap>, String> {
+pub(crate) fn unmarshal_struct(
+    value: Value,
+    go_type: &str,
+    pointer: &str,
+) -> Result<Option<JsonMap>, String> {
     match value {
         Value::Object(members) => Ok(Some(members)),
         Value::Null => Ok(None),
@@ -2560,7 +1916,7 @@ fn unmarshal_struct(value: Value, go_type: &str, pointer: &str) -> Result<Option
 }
 
 // A Go slice decoded element by element; empty for null (Go's nil slice).
-fn unmarshal_slice<T>(
+pub(crate) fn unmarshal_slice<T>(
     value: Value,
     go_type: &str,
     pointer: &str,
@@ -2578,7 +1934,7 @@ fn unmarshal_slice<T>(
 }
 
 // A Go string; "" for null.
-fn unmarshal_string(value: Value, pointer: &str) -> Result<String, String> {
+pub(crate) fn unmarshal_string(value: Value, pointer: &str) -> Result<String, String> {
     match value {
         Value::String(s) => Ok(s),
         Value::Null => Ok(String::new()),
@@ -2586,39 +1942,61 @@ fn unmarshal_string(value: Value, pointer: &str) -> Result<String, String> {
     }
 }
 
-// A Go integer of the given range; 0 for null. Go also rejects an integral number written with a fraction or an
-// exponent (1.0, 1e3), which the parsed value cannot tell apart from an integer literal.
-fn unmarshal_int(
+// A Go integer of the given range; 0 for null. The number at `pointer` is read from its literal (`number_literal`).
+pub(crate) fn unmarshal_int(
     value: &Value,
     go_type: &str,
     min: i64,
     max: i64,
     pointer: &str,
 ) -> Result<i64, String> {
-    let n = match *value {
-        Value::Null => return Ok(0),
-        Value::Integer(n) => Some(n),
-        Value::Number(n) if n.fract() == 0.0 && n >= min as f64 && n <= max as f64 => {
-            Some(n as i64)
-        }
-        Value::Number(_) => None,
-        _ => return Err(type_error(json_kind(value), go_type, pointer)),
-    };
-    match n {
-        Some(n) if n >= min && n <= max => Ok(n),
-        _ => {
-            let text = json::marshal(value).unwrap_or_default();
-            let reason = if matches!(value, Value::Number(n) if n.fract() != 0.0) {
-                "invalid syntax"
-            } else {
-                "value out of range"
-            };
-            Err(format!("{}: {reason}", type_error(&format!("number {text}"), go_type, pointer)))
-        }
-    }
+    unmarshal_int_literal(value, number_literal(pointer).as_deref(), go_type, min, max, pointer)
 }
 
-fn unmarshal_int32(value: &Value, go_type: &str, pointer: &str) -> Result<i32, String> {
+// A Go integer of the given range (signed when `min` is negative), as json/v2 decodes it from the number's literal:
+// plain integer syntax only (`1.0` and `1e0` are invalid syntax, and so is a sign for an unsigned type), exactly
+// within the range. `literal` is the number's text when the decoded result kept it; every other number is written as
+// its value.
+pub(crate) fn unmarshal_int_literal(
+    value: &Value,
+    literal: Option<&str>,
+    go_type: &str,
+    min: i64,
+    max: i64,
+    pointer: &str,
+) -> Result<i64, String> {
+    let text = match (value, literal) {
+        (Value::Null, _) => return Ok(0),
+        (Value::Number(_), Some(literal)) => literal.to_string(),
+        (Value::Number(_) | Value::Integer(_), _) => json::marshal(value).unwrap_or_default(),
+        _ => return Err(type_error(json_kind(value), go_type, pointer)),
+    };
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(digits) if min < 0 => (true, digits),
+        _ => (false, text.as_str()),
+    };
+    // jsonwire.ParseUint: digits without a leading zero; an overflow of uint64 is out of range, not invalid.
+    let n = if digits.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || digits.len() > 1 && digits.starts_with('0')
+    {
+        Err("invalid syntax")
+    } else {
+        digits.parse::<u64>().map_err(|_| "value out of range")
+    };
+    let n = n.and_then(|n| {
+        let n = if negative { -i128::from(n) } else { i128::from(n) };
+        if n < i128::from(min) || n > i128::from(max) {
+            return Err("value out of range");
+        }
+        Ok(n as i64)
+    });
+    n.map_err(|reason| {
+        format!("{}: {reason}", type_error(&format!("number {text}"), go_type, pointer))
+    })
+}
+
+pub(crate) fn unmarshal_int32(value: &Value, go_type: &str, pointer: &str) -> Result<i32, String> {
     unmarshal_int(value, go_type, i64::from(i32::MIN), i64::from(i32::MAX), pointer)
         .map(|n| n as i32)
 }

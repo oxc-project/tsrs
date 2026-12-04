@@ -16,139 +16,38 @@ use tsrs_core::goslices;
 use tsrs_core::json::{self, Value};
 use tsrs_core::{P, TextRange, new_text_range};
 
-// Kind describes how positions inside a segment relate the virtual span to the original span.
-// spanmap.go:22 (Go `type Kind int32`: a decoded span map can carry any int32, which Validate reports. Named
-// values are associated constants, as for `tsrs_core::ModuleKind`.)
-#[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct Kind(pub i32);
+use crate::{Feature, Fidelity, Kind, MappedPosition, MappedSpan, Segment, SegmentTuple};
 
-impl Kind {
-    // KindVerbatim segments are length-preserving: the virtual and original spans have the same
-    // length and interior positions map 1:1 (OriginalPos = pos - VirtualStart + OriginalStart). A virtual span
-    // fully within a verbatim segment maps to an exact original span.
-    pub const VERBATIM: Kind = Kind(0);
-    // KindAtom segments map a virtual span to an original span as a whole; interior positions are not
-    // interpolatable (the lengths may differ), so positions within clamp to the segment's endpoints.
-    // Used for renamed identifiers or short expressions.
-    pub const ATOM: Kind = Kind(1);
-    // KindAlias has atom geometry, but additionally asserts that the virtual and original texts are
-    // names for the same logical entity. Diagnostic presentation may substitute the original name.
-    pub const ALIAS: Kind = Kind(2);
-}
-
-bitflags::bitflags! {
-    // Feature selects which language-service operations may use a segment. Diagnostics are intentionally not
-    // represented: diagnostics on virtual text may not opt out of reporting. Text edits additionally require exact
-    // verbatim geometry regardless of feature participation.
-    // spanmap.go:41
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-    pub struct Feature: u32 {
-        const Hover = 1 << 0;
-        const SignatureHelp = 1 << 1;
-        const Completion = 1 << 2;
-        const Definition = 1 << 3;
-        const TypeDefinition = 1 << 4;
-        const Implementation = 1 << 5;
-        const References = 1 << 6;
-        const DocumentHighlights = 1 << 7;
-        const Rename = 1 << 8;
-        const CallHierarchy = 1 << 9;
-        const CodeActions = 1 << 10;
-        const Formatting = 1 << 11;
-        const InlayHints = 1 << 12;
-        const SemanticTokens = 1 << 13;
-        const FoldingRanges = 1 << 14;
-        const SelectionRanges = 1 << 15;
-        const LinkedEditing = 1 << 16;
-        const AutoInsert = 1 << 17;
-        const DocumentSymbols = 1 << 18;
-        const CodeLens = 1 << 19;
-        const All = (1 << 20) - 1;
-    }
-}
-
-impl Feature {
-    #[expect(non_upper_case_globals, reason = "Keep the upstream bitflags constant name.")]
-    pub const None: Feature = Feature::empty();
-}
-
-// spanmap.go:68
+// spanmap.go:19
 const FEATURE_MASK: Feature = Feature::All;
-
-// Fidelity describes how faithfully a mapped span reflects the original.
-// spanmap.go:71
-#[repr(u32)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub enum Fidelity {
-    // FidelityExact means the span fell entirely within a single verbatim segment and maps precisely.
-    #[default]
-    Exact,
-    // FidelityAtom means the span fell within a single atom segment and maps to that atom's span.
-    Atom,
-    // FidelityApproximate means the span crossed segment boundaries; its endpoints were mapped and clamped.
-    Approximate,
-    // FidelityNone means the span had no original counterpart (it was entirely synthesized).
-    None,
-}
 
 impl Fidelity {
     // IsExact reports whether the mapping was fully faithful — the input fell within a single verbatim span —
     // so the result maps 1:1 and can host a text edit written back to the original.
-    // spanmap.go:86
+    // spanmap.go:23
     pub fn is_exact(self) -> bool {
         self == Fidelity::Exact
     }
 
     // IsSingleSegment reports whether the input fell within one segment, verbatim or atom, so the result is a
     // concrete location rather than a best-effort approximation across boundaries or a synthesized gap.
-    // spanmap.go:92
+    // spanmap.go:29
     pub fn is_single_segment(self) -> bool {
         self == Fidelity::Exact || self == Fidelity::Atom
     }
 
     // IsNone reports whether the input had no original counterpart, meaning the mapped result is a synthesized
     // gap that does not correspond to any location in the original text.
-    // spanmap.go:98
+    // spanmap.go:35
     pub fn is_none(self) -> bool {
         self == Fidelity::None
     }
 }
 
-// Segment maps the half-open virtual range [VirtualStart, VirtualEnd) to the half-open original range
-// [OriginalStart, OriginalEnd). Features controls language-service participation; diagnostics and exact edit mapping
-// deliberately bypass it.
-// spanmap.go:105
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Segment {
-    pub virtual_start: u32,
-    pub virtual_end: u32,
-    pub original_start: u32,
-    pub original_end: u32,
-    pub kind: Kind,
-    pub features: Feature,
-}
-
-// MappedPosition is one virtual projection of an original position and its mapping fidelity.
-// spanmap.go:115
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MappedPosition {
-    pub position: u32,
-    pub fidelity: Fidelity,
-}
-
-// MappedSpan is one virtual projection of an original range and its mapping fidelity.
-// spanmap.go:121
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MappedSpan {
-    pub span: TextRange,
-    pub fidelity: Fidelity,
-}
-
 // SpanMap is a sparse, ordered set of segments over a content mapper's virtual text. Segments do not
 // need to cover the whole text: any virtual position not inside a segment is synthesized (it has no
 // original counterpart). An empty SpanMap therefore describes fully synthesized virtual text.
-// spanmap.go:129
+// spanmap.go:42
 #[derive(Debug)]
 pub struct SpanMap {
     segments: Vec<Segment>,
@@ -160,7 +59,7 @@ pub struct SpanMap {
 // Validation failures. A content mapper is required to provide a valid span map; these describe the
 // ways a map can be malformed, so the compiler can attribute the failure to the mapper precisely and
 // point the mapper's author at the offending location.
-// spanmap.go:140
+// spanmap.go:53
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum MappingErrorKind {
     // MappingErrorKindOverlap means the segments overlap, run backwards, or extend past the end of the
@@ -179,7 +78,7 @@ pub enum MappingErrorKind {
 // MappingError describes a single span map validation failure, including the offsets involved so the mapper's
 // author can locate it. VirtualPos is an offset into the virtual text; OriginalPos is an offset into the
 // original content. Either may be unused (zero) depending on Kind.
-// spanmap.go:159
+// spanmap.go:72
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct MappingError {
     pub kind: MappingErrorKind,
@@ -189,7 +88,7 @@ pub struct MappingError {
 
 impl MappingError {
     // Error describes the invalid mapping and the coordinate at which it was detected.
-    // spanmap.go:166 (Go's default case, "content mapper produced an invalid position mapping", is for a kind
+    // spanmap.go:79 (Go's default case, "content mapper produced an invalid position mapping", is for a kind
     // outside the named constants, which the Rust enum cannot hold.)
     pub fn error(&self) -> String {
         match self.kind {
@@ -239,7 +138,7 @@ impl SpanMap {
     // original span must lie within the original text, and every verbatim segment's text must match the
     // original exactly. Gaps are allowed (they map as synthesized) and an empty map is valid. It returns the
     // first violation found, or nil if the map is valid.
-    // spanmap.go:188
+    // spanmap.go:101
     pub fn validate(&self, virtual_: &str, original: &str) -> Option<MappingError> {
         let virtual_len = virtual_.len() as u32;
         let orig_len = original.len() as u32;
@@ -295,7 +194,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:188 with a nil receiver.
+// spanmap.go:101 with a nil receiver.
 pub fn validate(m: Option<&SpanMap>, virtual_: &str, original: &str) -> Option<MappingError> {
     let m = m?;
     m.validate(virtual_, original)
@@ -303,7 +202,7 @@ pub fn validate(m: Option<&SpanMap>, virtual_: &str, original: &str) -> Option<M
 
 // New builds a SpanMap from segments, sorted by virtual start. Segments describe only the parts of the
 // virtual text that correspond to the original; anything not covered maps as synthesized.
-// spanmap.go:222 (Go's pdqsort, so segments with equal virtual starts keep Go's order.)
+// spanmap.go:135 (Go's pdqsort, so segments with equal virtual starts keep Go's order.)
 pub fn new(segments: &[Segment]) -> P<SpanMap> {
     let mut sorted = segments.to_vec();
     goslices::sort_func(&mut sorted, |a, b| a.virtual_start.cmp(&b.virtual_start));
@@ -312,19 +211,19 @@ pub fn new(segments: &[Segment]) -> P<SpanMap> {
 
 impl SpanMap {
     // Segments returns the map's segments ordered by virtual start.
-    // spanmap.go:231
+    // spanmap.go:144
     pub fn segments(&self) -> Vec<Segment> {
         self.segments.clone()
     }
 }
 
-// spanmap.go:231 with a nil receiver.
+// spanmap.go:144 with a nil receiver.
 
 impl SpanMap {
     // VirtualToOriginalSpan maps a virtual range to an original range, along with the fidelity of the result. A virtual
     // range that lies entirely in a gap between segments (or in an empty map) is synthesized: it maps to the
     // insertion point in the original with FidelityNone.
-    // spanmap.go:241
+    // spanmap.go:154
     pub fn virtual_to_original_span(&self, r: TextRange) -> (TextRange, Fidelity) {
         let (virtual_start, range_end) = source_range(r);
         let virtual_end = range_end.max(virtual_start);
@@ -366,7 +265,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:241 with a nil receiver: a nil SpanMap maps identically.
+// spanmap.go:154 with a nil receiver: a nil SpanMap maps identically.
 pub fn virtual_to_original_span(m: Option<&SpanMap>, r: TextRange) -> (TextRange, Fidelity) {
     let Some(m) = m else {
         return (r, Fidelity::Exact);
@@ -378,7 +277,7 @@ impl SpanMap {
     // VirtualToOriginalSpanForFeature maps r only when every virtual position in the non-empty range is
     // covered by contiguous segments participating in feature. A zero-length range requires its containing
     // segment to participate. Diagnostics and edit write-back intentionally use VirtualToOriginalSpan instead.
-    // spanmap.go:279
+    // spanmap.go:192
     pub fn virtual_to_original_span_for_feature(
         &self,
         r: TextRange,
@@ -392,10 +291,10 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:279 with a nil receiver.
+// spanmap.go:192 with a nil receiver.
 
 impl SpanMap {
-    // spanmap.go:287
+    // spanmap.go:200
     fn virtual_span_supports_feature(&self, r: TextRange, feature: Feature) -> bool {
         let (start, range_end) = source_range(r);
         let end = range_end.max(start);
@@ -430,7 +329,7 @@ impl SpanMap {
     // VirtualToOriginalPosition maps a single virtual position to the corresponding original position, along with the
     // fidelity of the result. It is the single-position analog of VirtualToOriginalSpan: a position in a gap (or in an empty
     // map) is synthesized and maps to the insertion point with FidelityNone.
-    // spanmap.go:313
+    // spanmap.go:226
     pub fn virtual_to_original_position(&self, pos: u32) -> (u32, Fidelity) {
         let (idx, in_) = self.segment_index_at(pos);
         if !in_ {
@@ -451,7 +350,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:313 with a nil receiver: a nil SpanMap maps identically.
+// spanmap.go:226 with a nil receiver: a nil SpanMap maps identically.
 pub fn virtual_to_original_position(m: Option<&SpanMap>, pos: u32) -> (u32, Fidelity) {
     let Some(m) = m else {
         return (pos, Fidelity::Exact);
@@ -462,7 +361,7 @@ pub fn virtual_to_original_position(m: Option<&SpanMap>, pos: u32) -> (u32, Fide
 impl SpanMap {
     // VirtualToOriginalPositionExact maps a position only when it is unambiguously in verbatim content.
     // A boundary touching an atom is rejected because the same virtual position can describe either side.
-    // spanmap.go:330 (not a comma-ok result: the mapped position is returned with false too, as in Go.)
+    // spanmap.go:243 (not a comma-ok result: the mapped position is returned with false too, as in Go.)
     pub fn virtual_to_original_position_exact(&self, pos: u32) -> (u32, bool) {
         let (mapped, fidelity) = self.virtual_to_original_position(pos);
         if fidelity != Fidelity::Exact {
@@ -488,12 +387,12 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:330 with a nil receiver.
+// spanmap.go:243 with a nil receiver.
 
 impl SpanMap {
     // VirtualToOriginalPositionForFeature maps pos only when its virtual segment participates in feature.
     // Diagnostics and edit write-back intentionally use VirtualToOriginalPosition instead.
-    // spanmap.go:350
+    // spanmap.go:263
     pub fn virtual_to_original_position_for_feature(
         &self,
         pos: u32,
@@ -513,12 +412,12 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:350 with a nil receiver.
+// spanmap.go:263 with a nil receiver.
 
 impl SpanMap {
     // AliasForVirtualSpan returns the alias segment exactly covering r. Partial overlap does not qualify:
     // diagnostic text may be substituted only when the diagnostic identifies the complete virtual alias.
-    // spanmap.go:364
+    // spanmap.go:277
     pub fn alias_for_virtual_span(&self, r: TextRange) -> Option<Segment> {
         let (start, end) = source_range(r);
         let (index, inside) = self.segment_index_at(start);
@@ -533,7 +432,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:364 with a nil receiver.
+// spanmap.go:277 with a nil receiver.
 pub fn alias_for_virtual_span(m: Option<&SpanMap>, r: TextRange) -> Option<Segment> {
     let m = m?;
     m.alias_for_virtual_span(r)
@@ -542,7 +441,7 @@ pub fn alias_for_virtual_span(m: Option<&SpanMap>, r: TextRange) -> Option<Segme
 impl SpanMap {
     // segmentIndexAt returns the index of the segment containing pos and true, or, when pos lies in a gap,
     // the index of the segment immediately before pos (`None` if none) and false.
-    // spanmap.go:378
+    // spanmap.go:291
     fn segment_index_at(&self, pos: u32) -> (Option<usize>, bool) {
         let idx = self.segments.partition_point(|s| s.virtual_start < pos);
         if self.segments.get(idx).is_some_and(|s| s.virtual_start == pos) {
@@ -560,14 +459,14 @@ impl SpanMap {
 
     // insertionPoint returns the original offset where synthesized content following segment prev sits: the
     // original end of that segment, or 0 before the first segment.
-    // spanmap.go:394
+    // spanmap.go:307
     fn insertion_point(&self, prev: Option<usize>) -> u32 {
         prev.map_or(0, |prev| self.segments[prev].original_end)
     }
 
     // mapLow maps a virtual lower range boundary to original coordinates. A boundary in a synthesized
     // gap uses that gap's insertion point; an atom uses its original start.
-    // spanmap.go:403
+    // spanmap.go:316
     fn map_low(&self, pos: u32, idx: Option<usize>, in_: bool) -> u32 {
         if !in_ {
             return self.insertion_point(idx);
@@ -585,7 +484,7 @@ impl SpanMap {
 
     // mapHigh maps a virtual upper range boundary to original coordinates. A boundary in a synthesized
     // gap uses that gap's insertion point; an atom uses its original end.
-    // spanmap.go:416
+    // spanmap.go:329
     fn map_high(&self, pos: u32, idx: Option<usize>, in_: bool) -> u32 {
         if !in_ {
             return self.insertion_point(idx);
@@ -605,7 +504,7 @@ impl SpanMap {
     // participates in feature. Segment ends are inclusive for point mapping, so a position shared by adjacent
     // original spans returns projections from both sides. Results are ordered by virtual position. It returns
     // no results for an uncovered position or when all touching segments reject feature.
-    // spanmap.go:431
+    // spanmap.go:344
     pub fn original_to_virtual_positions(&self, pos: u32, feature: Feature) -> Vec<MappedPosition> {
         let groups = self.orig_index().segment_groups_at_original_position(pos);
         if groups.is_empty() {
@@ -640,7 +539,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:431 with a nil receiver: a nil SpanMap maps identically.
+// spanmap.go:344 with a nil receiver: a nil SpanMap maps identically.
 
 impl SpanMap {
     // OriginalToVirtualSpans returns every feature-compatible virtual projection of an original range.
@@ -662,7 +561,7 @@ impl SpanMap {
     // and [11,13). We do not return [1,13), because it contains both smaller candidates and would include code
     // that may be unrelated to the original range. These cross-group results have approximate fidelity.
     // If either boundary is uncovered or disabled for feature, there are no results.
-    // spanmap.go:482
+    // spanmap.go:395
     pub fn original_to_virtual_spans(&self, r: TextRange, feature: Feature) -> Vec<MappedSpan> {
         let (start, range_end) = source_range(r);
         let end = range_end.max(start);
@@ -726,7 +625,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:482 with a nil receiver: a nil SpanMap maps identically.
+// spanmap.go:395 with a nil receiver: a nil SpanMap maps identically.
 pub fn original_to_virtual_spans(
     m: Option<&SpanMap>,
     r: TextRange,
@@ -741,7 +640,7 @@ pub fn original_to_virtual_spans(
 impl SpanMap {
     // OriginalToVirtualIntersectingSpans maps every feature-enabled segment intersection with r.
     // Unlike OriginalToVirtualSpans, uncovered range endpoints do not suppress covered interior segments.
-    // spanmap.go:539
+    // spanmap.go:452
     pub fn original_to_virtual_intersecting_spans(
         &self,
         r: TextRange,
@@ -780,7 +679,7 @@ impl SpanMap {
     }
 }
 
-// spanmap.go:539 with a nil receiver: a nil SpanMap maps identically.
+// spanmap.go:452 with a nil receiver: a nil SpanMap maps identically.
 
 // originalStartProjections maps the inclusive start of an original range through every matching segment.
 // Verbatim segments preserve the offset within the segment; atoms map to their virtual start.
@@ -793,7 +692,7 @@ impl SpanMap {
 //  virtual:    [---------)   [---------)
 //                 ^             ^
 //               result        result
-// spanmap.go:585
+// spanmap.go:498
 fn original_start_projections(segments: &[Segment], start: u32, feature: Feature) -> Vec<u32> {
     let mut results = Vec::with_capacity(segments.len());
     results.extend(segments.iter().filter_map(|&segment| {
@@ -826,7 +725,7 @@ fn original_start_projections(segments: &[Segment], start: u32, feature: Feature
 //  virtual:    [---------)   [---------)
 //                        ^             ^
 //                      result        result
-// spanmap.go:613
+// spanmap.go:526
 fn original_end_projections(segments: &[Segment], end: u32, feature: Feature) -> Vec<u32> {
     let mut results = Vec::with_capacity(segments.len());
     results.extend(segments.iter().filter_map(|&segment| {
@@ -847,7 +746,7 @@ fn original_end_projections(segments: &[Segment], end: u32, feature: Feature) ->
 }
 
 // originalToVirtualSpansInSegments maps a range fully contained by each segment.
-// spanmap.go:629
+// spanmap.go:542
 fn original_to_virtual_spans_in_segments(
     segments: &[Segment],
     start: u32,
@@ -885,7 +784,7 @@ fn original_to_virtual_spans_in_segments(
 }
 
 // sameOriginalRange reports whether two segments belong to the same duplicate group.
-// spanmap.go:647
+// spanmap.go:560
 fn same_original_range(left: Segment, right: Segment) -> bool {
     left.original_start == right.original_start && left.original_end == right.original_end
 }
@@ -893,7 +792,7 @@ fn same_original_range(left: Segment, right: Segment) -> bool {
 // originalIndex stores segments in original-text order and a complete binary tree whose leaves correspond
 // to those segments. Each internal node stores the maximum OriginalEnd below it, allowing point lookups to
 // discard a whole subtree when none of its segments can reach the queried position.
-// spanmap.go:654
+// spanmap.go:567
 #[derive(Debug)]
 pub struct OriginalIndex {
     segments: Vec<Segment>,
@@ -905,7 +804,7 @@ impl SpanMap {
     // origIndex builds the immutable original-text interval index on first use. Sorting dominates the O(n) tree
     // construction, so the first lookup remains O(n log n); later point lookups visit only tree branches that can
     // contain a match.
-    // spanmap.go:663
+    // spanmap.go:576
     fn orig_index(&self) -> &OriginalIndex {
         self.original_index.get_or_init(|| {
             let mut segments = self.segments.clone();
@@ -934,7 +833,7 @@ impl SpanMap {
 impl OriginalIndex {
     // segmentsAtOriginalPosition returns every mapping segment containing the original-text position pos.
     // Segment ends are exclusive; a segment start, including a zero-length segment, is considered contained.
-    // spanmap.go:693
+    // spanmap.go:606
     fn segments_at_original_position(&self, pos: u32) -> (Vec<Segment>, bool) {
         // Query intervals that contain pos strictly before their exclusive end. Segments starting exactly at pos
         // are appended separately so zero-length segments are included without preventing maxEnd <= pos pruning.
@@ -947,7 +846,7 @@ impl OriginalIndex {
     }
 
     // segmentsEndingAfterPosition returns segments among [0, limit) whose OriginalEnd is greater than pos.
-    // spanmap.go:704
+    // spanmap.go:617
     fn segments_ending_after_position(&self, limit: usize, pos: u32) -> Vec<Segment> {
         let mut results = Vec::new();
         self.collect_segments_ending_at_or_after(
@@ -964,7 +863,7 @@ impl OriginalIndex {
 
     // collectSegmentsEndingAtOrAfter walks the flat max-end tree left-to-right, preserving original-text order.
     // Nodes beyond limit or whose maximum end cannot reach pos are discarded without visiting their leaves.
-    // spanmap.go:712
+    // spanmap.go:625
     fn collect_segments_ending_at_or_after(
         &self,
         node: usize,
@@ -1005,7 +904,7 @@ impl OriginalIndex {
     }
 }
 
-// spanmap.go:725 (Go keeps a subslice of the collected segments; this owns a copy.)
+// spanmap.go:638 (Go keeps a subslice of the collected segments; this owns a copy.)
 struct SegmentGroupAtOriginalPosition {
     segments: Vec<Segment>,
     at_end: bool,
@@ -1023,7 +922,7 @@ impl OriginalIndex {
     //  virtual:   [ A1 ) [ A2 )    [ B1 ) [ B2 )
     //               left group       right group
     //               atEnd: true      atEnd: false
-    // spanmap.go:741
+    // spanmap.go:654
     fn segment_groups_at_original_position(&self, pos: u32) -> Vec<SegmentGroupAtOriginalPosition> {
         let limit = self.segments.partition_point(|s| s.original_start <= pos);
         let mut segments = Vec::new();
@@ -1049,13 +948,13 @@ impl OriginalIndex {
 }
 
 // supportsFeature reports whether segment participates in feature.
-// spanmap.go:764
+// spanmap.go:677
 fn supports_feature(segment: Segment, feature: Feature) -> bool {
     segment.features.intersects(feature)
 }
 
 // clamp confines v to the inclusive interval [lo, hi].
-// spanmap.go:769 (not `Ord::clamp`, which panics when lo > hi.)
+// spanmap.go:682 (not `Ord::clamp`, which panics when lo > hi.)
 fn clamp(v: u32, lo: u32, hi: u32) -> u32 {
     lo.max(v.min(hi))
 }
@@ -1070,9 +969,16 @@ fn source_range(range: TextRange) -> (u32, u32) {
 // Unmarshal decodes a SpanMap from the JSON tuple form produced by an out-of-process content mapper.
 // Five-element tuples omit features and are normalized to FeatureAll; six-element tuples preserve the
 // explicit feature mask, including FeatureNone.
-// spanmap.go:776
+// spanmap.go:689
 pub fn unmarshal(data: &[u8]) -> Result<P<SpanMap>, String> {
     let tuples = unmarshal_int32_tuples(data)?;
+    from_tuples(&tuples)
+}
+
+// FromTuples decodes span map tuples, defaulting omitted features to FeatureAll.
+// spanmap.go:698 (Positions are source offsets here: a negative start or length is an error, where Go makes a
+// negative core.TextPos.)
+pub fn from_tuples(tuples: &[SegmentTuple]) -> Result<P<SpanMap>, String> {
     let mut segments = Vec::with_capacity(tuples.len());
     segments = tuples.iter().enumerate().try_fold(segments, |mut segments, (i, t)| {
         if t.len() != 5 && t.len() != 6 {
@@ -1103,9 +1009,9 @@ pub fn unmarshal(data: &[u8]) -> Result<P<SpanMap>, String> {
     Ok(new(&segments))
 }
 
-// Go `json.Unmarshal(data, &tuples)` with `tuples [][]int32` (encoding/json/v2): null decodes to an empty slice, a
-// null element of an inner slice to 0, and a number must be an integer literal in int32 range.
-fn unmarshal_int32_tuples(data: &[u8]) -> Result<Vec<Vec<i32>>, String> {
+// Go `json.Unmarshal(data, &tuples)` with `tuples []SegmentTuple` (`[][]int32`, encoding/json/v2): null decodes to an
+// empty slice, a null element of an inner slice to 0, and a number must be an integer literal in int32 range.
+fn unmarshal_int32_tuples(data: &[u8]) -> Result<Vec<SegmentTuple>, String> {
     let text = tsrs_core::utf8::compat::from_utf8(data)
         .map_err(|err| format!("jsontext: invalid UTF-8: {err}"))?;
     // `json::unmarshal` keeps numbers as f64, so `1.0` and `1e2` would pass as integers. Go rejects a fraction or
@@ -1151,22 +1057,35 @@ fn json_kind(value: &Value) -> &'static str {
 impl SpanMap {
     // Marshal encodes a SpanMap into the JSON tuple form. FeatureAll uses the backward-compatible five-element
     // tuple; every other feature mask is emitted as a sixth element.
-    // spanmap.go:803
+    // spanmap.go:721
     pub fn marshal(&self) -> Result<Vec<u8>, String> {
+        let tuples = self
+            .tuples()
+            .iter()
+            .map(|tuple| {
+                Value::Array(tuple.iter().map(|&value| Value::Number(f64::from(value))).collect())
+            })
+            .collect();
+        json::marshal(&Value::Array(tuples)).map(String::into_bytes)
+    }
+
+    // Tuples encodes segments as wire tuples, omitting the feature mask only for FeatureAll.
+    // spanmap.go:726
+    pub fn tuples(&self) -> Vec<SegmentTuple> {
         let mut tuples = Vec::with_capacity(self.segments.len());
         tuples.extend(self.segments.iter().map(|s| {
             let mut tuple = vec![
-                Value::Number(s.virtual_start as f64),
-                Value::Number(s.virtual_end.wrapping_sub(s.virtual_start) as f64),
-                Value::Number(s.original_start as f64),
-                Value::Number(s.original_end.wrapping_sub(s.original_start) as f64),
-                Value::Number(s.kind.0 as f64),
+                s.virtual_start as i32,
+                s.virtual_end.wrapping_sub(s.virtual_start) as i32,
+                s.original_start as i32,
+                s.original_end.wrapping_sub(s.original_start) as i32,
+                s.kind.0,
             ];
             if s.features != Feature::All {
-                tuple.push(Value::Number(s.features.bits() as f64));
+                tuple.push(s.features.bits() as i32);
             }
-            Value::Array(tuple)
+            tuple
         }));
-        json::marshal(&Value::Array(tuples)).map(String::into_bytes)
+        tuples
     }
 }

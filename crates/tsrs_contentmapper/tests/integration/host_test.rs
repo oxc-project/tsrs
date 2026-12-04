@@ -11,7 +11,7 @@ use tsrs_core::context::Context;
 use tsrs_core::json::{self, Value};
 use tsrs_core::{CompilerOptions, JsxEmit, Locale, P, ScriptTarget, Tristate, tspath};
 use tsrs_ipc::{self as ipc, Closer, Conn, Handler, Protocol, ReadWriteCloser};
-use tsrs_spanmap::{Fidelity, Kind, Segment};
+use tsrs_spanmap::{Feature, Fidelity, Kind, Segment};
 use tsrs_tsoptions::gojson::compiler_options_to_go_json;
 use tsrs_tsoptions::{Definition, Manifest, Mapper};
 
@@ -21,9 +21,9 @@ use tsrs_contentmapper::{
     InitializeResult, METHOD_CLOSE_PROJECT, METHOD_INITIALIZE, METHOD_OPEN_PROJECT,
     METHOD_TRANSFORM, MappedDiagnosticDirective, MappedOutput, OpenProjectParams,
     OpenProjectResult, OptionDiagnosticResult, PositionEncoding, ProjectErrorKind, ProjectSpec,
-    ProtocolJson, Request, Spawner, SpawnerFunc, SupplementalOutput, TransformParams,
-    TransformResult, TransformResultFiles, UnusedExpectDirectiveDiagnostic, new_host,
-    new_host_with_options, unmarshal,
+    ProtocolJson, Request, SpanMapSegment, Spawner, SpawnerFunc, SupplementalOutput,
+    TransformErrorKind, TransformParams, TransformResult, TransformResultFiles,
+    UnusedExpectDirectiveDiagnostic, new_host, new_host_with_options, unmarshal,
 };
 
 // The tests build their mappers as Go does, with `&contentmapper.Mapper{...}`; the host keys them by address and holds
@@ -78,12 +78,6 @@ fn unexpected_method(method: &str) -> ipc::Error {
     ipc::Error::new(format!("unexpected method {method}"))
 }
 
-// Go `spanmap.New(segments).Marshal()` as the json.Value a transform result carries.
-fn marshal_span_map(segments: &[Segment]) -> Value {
-    let data = tsrs_spanmap::new(segments).marshal().unwrap();
-    json::unmarshal(std::str::from_utf8(&data).unwrap()).unwrap()
-}
-
 // A mapper of these tests. fakeSpawner wraps one that does not handle openProject and closeProject itself in
 // noOpProjectMapper; Go asks with a type assertion for the `handlesProjects` marker method.
 trait TestMapper: Handler {
@@ -96,7 +90,46 @@ trait TestMapper: Handler {
 // host_test.go:28
 struct FakeMapper;
 
+// Go `json.Unmarshal(data, &v)` of a protocol value.
+fn unmarshal_json<T: ProtocolJson>(data: &str) -> Result<T, String> {
+    unmarshal(Some(json::unmarshal(data)?))
+}
+
 // host_test.go:30
+#[test]
+fn test_mapped_output_mappings_json() {
+    let output = MappedOutput {
+        text: "abcde".to_string(),
+        extension: ".ts".to_string(),
+        mappings: vec![
+            vec![0, 3, 10, 3, Kind::VERBATIM.0],
+            vec![3, 2, 20, 2, Kind::ALIAS.0, Feature::None.bits() as i32],
+        ],
+        ..Default::default()
+    };
+    let data = json::marshal(&output.marshal_json()).unwrap();
+    assert_eq!(
+        data,
+        r#"{"text":"abcde","extension":".ts","mappings":[[0,3,10,3,0],[3,2,20,2,2,0]]}"#
+    );
+    let decoded: MappedOutput = unmarshal_json(&data).unwrap();
+    assert_eq!(decoded, output);
+
+    for data in [
+        r#"{"text":"","extension":".ts"}"#,
+        r#"{"text":"","extension":".ts","mappings":null}"#,
+        r#"{"text":"","extension":".ts","mappings":[]}"#,
+    ] {
+        let decoded: MappedOutput = unmarshal_json(data).unwrap();
+        assert_eq!(decoded.mappings.len(), 0, "{data}");
+    }
+    for data in [r#"{"mappings":[[0,1,0,1,"verbatim"]]}"#, r#"{"mappings":[[0,2147483648,0,1,0]]}"#]
+    {
+        assert!(unmarshal_json::<MappedOutput>(data).is_err(), "{data}");
+    }
+}
+
+// host_test.go:66
 struct ResponseMapper {
     response: Box<dyn Fn(TransformParams) -> Value + Send + Sync>,
 }
@@ -110,7 +143,7 @@ fn response_mapper(
 impl TestMapper for ResponseMapper {}
 
 impl Handler for ResponseMapper {
-    // host_test.go:34
+    // host_test.go:70
     fn handle_request(&self, method: &str, params_: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => Ok(InitializeResult {
@@ -126,7 +159,7 @@ impl Handler for ResponseMapper {
         }
     }
 
-    // host_test.go:49
+    // host_test.go:85
     fn handle_notification(
         &self,
         _method: &str,
@@ -139,7 +172,7 @@ impl Handler for ResponseMapper {
 impl TestMapper for FakeMapper {}
 
 impl Handler for FakeMapper {
-    // host_test.go:53
+    // host_test.go:89
     fn handle_request(&self, method: &str, params_: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => Ok(InitializeResult {
@@ -151,17 +184,18 @@ impl Handler for FakeMapper {
                 let p: TransformParams = params(params_)?;
                 let content_len =
                     u32::try_from(p.content.len()).expect("test content fits in a source position");
-                let mappings = marshal_span_map(&[Segment {
+                let mappings = tsrs_spanmap::new(&[Segment {
                     virtual_end: content_len,
                     original_end: content_len,
                     kind: Kind::VERBATIM,
                     ..Default::default()
-                }]);
+                }])
+                .tuples();
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: p.content.clone(),
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     diagnostics: vec![Diagnostic {
@@ -178,7 +212,7 @@ impl Handler for FakeMapper {
         }
     }
 
-    // host_test.go:186
+    // host_test.go:216
     fn handle_notification(
         &self,
         _method: &str,
@@ -188,13 +222,13 @@ impl Handler for FakeMapper {
     }
 }
 
-// host_test.go:84
+// host_test.go:130
 struct UnicodeMapper {
     encoding: PositionEncoding,
     source: Option<String>,
 }
 
-// host_test.go:89
+// host_test.go:122
 fn protocol_diagnostic_directives(
     directives: Vec<MappedDiagnosticDirective>,
     unused: Vec<UnusedExpectDirectiveDiagnostic>,
@@ -205,7 +239,7 @@ fn protocol_diagnostic_directives(
 impl TestMapper for UnicodeMapper {}
 
 impl Handler for UnicodeMapper {
-    // host_test.go:96
+    // host_test.go:129
     fn handle_request(&self, method: &str, params_: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => {
@@ -245,24 +279,21 @@ impl Handler for UnicodeMapper {
                         }
                         .marshal_json());
                     };
-                let tuple = |values: [i64; 5]| {
-                    Value::Array(values.iter().map(|&v| Value::Number(v as f64)).collect())
-                };
-                let mappings = Value::Array(vec![
-                    tuple([0, emoji_length, 0, emoji_length, i64::from(Kind::VERBATIM.0)]),
-                    tuple([
-                        emoji_length,
-                        text_length - emoji_length,
-                        emoji_length,
-                        text_length - emoji_length,
-                        i64::from(Kind::VERBATIM.0),
-                    ]),
-                ]);
+                let mappings: Vec<SpanMapSegment> = vec![
+                    vec![0, emoji_length as i32, 0, emoji_length as i32, Kind::VERBATIM.0],
+                    vec![
+                        emoji_length as i32,
+                        (text_length - emoji_length) as i32,
+                        emoji_length as i32,
+                        (text_length - emoji_length) as i32,
+                        Kind::VERBATIM.0,
+                    ],
+                ];
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: p.content,
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         diagnostic_directives: Some(protocol_diagnostic_directives(
                             vec![MappedDiagnosticDirective {
                                 original_start: emoji_length,
@@ -289,7 +320,7 @@ impl Handler for UnicodeMapper {
         }
     }
 
-    // host_test.go:156
+    // host_test.go:186
     fn handle_notification(
         &self,
         _method: &str,
@@ -299,7 +330,7 @@ impl Handler for UnicodeMapper {
     }
 }
 
-// host_test.go:160
+// host_test.go:190
 struct InvalidDiagnosticMapper {
     encoding: PositionEncoding,
 }
@@ -307,7 +338,7 @@ struct InvalidDiagnosticMapper {
 impl TestMapper for InvalidDiagnosticMapper {}
 
 impl Handler for InvalidDiagnosticMapper {
-    // host_test.go:164
+    // host_test.go:194
     fn handle_request(&self, method: &str, _params: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => Ok(InitializeResult {
@@ -330,7 +361,7 @@ impl Handler for InvalidDiagnosticMapper {
         }
     }
 
-    // host_test.go:182
+    // host_test.go:212
     fn handle_notification(
         &self,
         _method: &str,
@@ -342,7 +373,7 @@ impl Handler for InvalidDiagnosticMapper {
 
 // fakeSpawner serves each spawn request with an in-process mapper over a net.Pipe, counting spawns so
 // tests can assert process consolidation. When handler is nil it serves a fakeMapper.
-// host_test.go:190
+// host_test.go:220
 #[derive(Default)]
 struct FakeSpawner {
     spawns: AtomicUsize,
@@ -354,11 +385,11 @@ fn fake_spawner(handler: Option<Arc<dyn TestMapper>>) -> Arc<FakeSpawner> {
     Arc::new(FakeSpawner { handler, ..Default::default() })
 }
 
-// host_test.go:196 (Go embeds the handler it wraps.)
+// host_test.go:226 (Go embeds the handler it wraps.)
 struct NoOpProjectMapper(Arc<dyn TestMapper>);
 
 impl Handler for NoOpProjectMapper {
-    // host_test.go:200
+    // host_test.go:230
     fn handle_request(&self, method: &str, params: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_OPEN_PROJECT => Ok(OpenProjectResult::default().marshal_json()),
@@ -373,7 +404,7 @@ impl Handler for NoOpProjectMapper {
 }
 
 impl Spawner for FakeSpawner {
-    // host_test.go:211
+    // host_test.go:241
     fn spawn(
         &self,
         _command: &[String],
@@ -400,7 +431,7 @@ impl Spawner for FakeSpawner {
     }
 }
 
-// host_test.go:225
+// host_test.go:255
 struct CountingReadWriteCloser {
     closer: Arc<dyn Closer>,
     closes: Arc<AtomicUsize>,
@@ -408,7 +439,7 @@ struct CountingReadWriteCloser {
 }
 
 impl Closer for CountingReadWriteCloser {
-    // host_test.go:231
+    // host_test.go:261
     fn close(&self) -> io::Result<()> {
         self.once.call_once(|| {
             self.closes.fetch_add(1, SeqCst);
@@ -417,7 +448,7 @@ impl Closer for CountingReadWriteCloser {
     }
 }
 
-// host_test.go:236
+// host_test.go:279
 #[test]
 fn test_runner_transform() {
     let r = new_host(&Context::background(), fake_spawner(None), Locale::DEFAULT);
@@ -433,7 +464,7 @@ fn test_runner_transform() {
     r.close().unwrap();
 }
 
-// host_test.go:252
+// host_test.go:295
 #[test]
 fn test_host_logging() {
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -475,7 +506,7 @@ fn test_host_logging() {
     host.close().unwrap();
 }
 
-// host_test.go:282 (Go's io.Discard is None.)
+// host_test.go:325 (Go's io.Discard is None.)
 #[test]
 fn test_host_discards_stderr_without_logging() {
     let spawner = Arc::new(SpawnerFunc(
@@ -490,9 +521,9 @@ fn test_host_discards_stderr_without_logging() {
     host.close().unwrap();
 }
 
-// host_test.go:298 TestMapperDiagnosticName is ported with Mapper, in tsrs_tsoptions/src/contentmappers_test.rs.
+// host_test.go:341 TestMapperDiagnosticName is ported with Mapper, in tsrs_tsoptions/src/contentmappers_test.rs.
 
-// host_test.go:313
+// host_test.go:356
 #[test]
 fn test_runner_transform_response_validation() {
     let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
@@ -509,7 +540,158 @@ fn test_runner_transform_response_validation() {
     host.close().unwrap();
 }
 
-// host_test.go:425
+// A mapper that answers every request with the raw JSON `result` gives for its method, as a Go mapper returning a
+// json.Value does: the number literals reach the host as written.
+fn raw_result_spawner(result: impl Fn(&str) -> String + Send + Sync + 'static) -> Arc<dyn Spawner> {
+    let result = Arc::new(result);
+    Arc::new(SpawnerFunc(move |_: &[String], _: &str, _: Option<Box<dyn Write + Send>>| {
+        let (client, server) = ipc::pipe().map_err(|err| err.to_string())?;
+        let result = Arc::clone(&result);
+        thread::spawn(move || {
+            let mut reader = ipc::jsonrpc::new_reader(server.reader);
+            let mut writer = ipc::jsonrpc::new_writer(server.writer);
+            while let Ok(data) = reader.read() {
+                let message = ipc::jsonrpc::Message::unmarshal(&data).unwrap();
+                let Some(id) = message.id else { continue };
+                let response = format!(
+                    r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+                    json::marshal_string(&id.string()),
+                    result(&message.method)
+                );
+                if writer.write(response.as_bytes()).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(client)
+    }))
+}
+
+// Go decodes the transform response's integers from their literals, as encoding/json/v2 does for a Go integer: only
+// plain integer syntax within the type's range (`1.0` and `1e0` are invalid syntax even though they are integral),
+// exactly (no rounding through a float), and no sign for an unsigned type. A rejected response fails the transform
+// as a response error, which the compiler reports as an invalid transform response. The error texts are Go's for
+// the same responses at the pinned commit.
+#[test]
+fn test_runner_transform_reads_integers_from_their_literals() {
+    let directives = |directives: &str| {
+        format!(
+            r#""mappings":[[0,1,0,1,0]],"diagnosticDirectives":{{"unusedExpectDirectiveDiagnostics":[],"directives":[{directives}]}}"#
+        )
+    };
+    let tuple_error = |err: &str| {
+        format!(
+            r#"json: cannot unmarshal into Go contentmapper.MappedDiagnosticDirective within "/diagnosticDirectives/directives/0": {err}"#
+        )
+    };
+    let tests: Vec<(String, Result<Vec<i32>, String>)> = vec![
+        (r#""mappings":[[0,1,0,1,0]]"#.to_string(), Ok(vec![0, 1, 0, 1, 0])),
+        (r#""mappings":[[0,-0,0,1,0]]"#.to_string(), Ok(vec![0, 0, 0, 1, 0])),
+        (r#""mappings":[[0,1,0,1,0]],"unknown":1.5"#.to_string(), Ok(vec![0, 1, 0, 1, 0])),
+        (
+            r#""mappings":[[0,1.0,0,1,0]]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1.0 into Go int32 within "/mappings/0/1": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1e0,0,1,0]]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1e0 into Go int32 within "/mappings/0/1": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1E0,0,1,0]]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1E0 into Go int32 within "/mappings/0/1": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1e10,0,1,0]]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1e10 into Go int32 within "/mappings/0/1": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,12345678901234567890,0,1,0]]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 12345678901234567890 into Go int32 within "/mappings/0/1": value out of range"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1,0,1,0]],"diagnostics":[{"start":0.0,"length":1,"code":1,"messageText":"m"}]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 0.0 into Go int within "/diagnostics/0/start": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1,0,1,0]],"diagnostics":[{"start":0,"length":1,"code":1e0,"messageText":"m"}]"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1e0 into Go int32 within "/diagnostics/0/code": invalid syntax"#.to_string()),
+        ),
+        (
+            r#""mappings":[[0,1,0,1,0]],"diagnostics":[{"start":9007199254740993,"length":1,"code":1,"messageText":"m"}]"#.to_string(),
+            Err("invalid content mapper diagnostic start: position 9007199254740993 exceeds utf-8 length 1".to_string()),
+        ),
+        (
+            r#""mappings":[[0,1,0,1,0]],"diagnosticDirectives":{"unusedExpectDirectiveDiagnostics":[{"code":1.0,"messageText":"m"}],"directives":[]}"#.to_string(),
+            Err(r#"json: cannot unmarshal JSON number 1.0 into Go int32 within "/diagnosticDirectives/unusedExpectDirectiveDiagnostics/0/code": invalid syntax"#.to_string()),
+        ),
+        (
+            directives("[0,1,0,1.0,0]"),
+            Err(tuple_error("invalid diagnostic directive tuple element 3: json: cannot unmarshal JSON number 1.0 into Go int: invalid syntax")),
+        ),
+        (
+            directives("[0,1,0,1,-1]"),
+            Err(tuple_error("invalid diagnostic directive tuple element 4: json: cannot unmarshal JSON number -1 into Go contentmapper.DiagnosticDirectivePolicy: invalid syntax")),
+        ),
+        (
+            directives("[0,1,0,1,-0]"),
+            Err(tuple_error("invalid diagnostic directive tuple element 4: json: cannot unmarshal JSON number -0 into Go contentmapper.DiagnosticDirectivePolicy: invalid syntax")),
+        ),
+        (
+            directives("[0,1,0,1,256]"),
+            Err(tuple_error("invalid diagnostic directive tuple element 4: json: cannot unmarshal JSON number 256 into Go contentmapper.DiagnosticDirectivePolicy: value out of range")),
+        ),
+        (
+            directives(r#"[0,1,0,"a",0]"#),
+            Err(tuple_error("invalid diagnostic directive tuple element 3: json: cannot unmarshal JSON string into Go int")),
+        ),
+        (
+            directives("[0,0,0,0]"),
+            Err(tuple_error("diagnostic directive tuple must contain 5 or 6 elements, got 4")),
+        ),
+        (
+            directives(r#""x""#),
+            Err(r#"json: cannot unmarshal JSON string into Go []jsontext.Value within "/diagnosticDirectives/directives/0""#.to_string()),
+        ),
+    ];
+    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    for (body, want) in tests {
+        let response = format!(r#"{{"text":"x","extension":".ts",{body}}}"#);
+        let host = new_host(
+            &Context::background(),
+            raw_result_spawner(move |method| match method {
+                METHOD_INITIALIZE => {
+                    r#"{"positionEncoding":"utf-8","diagnosticSource":"mapper"}"#.to_string()
+                }
+                METHOD_OPEN_PROJECT => "{}".to_string(),
+                METHOD_TRANSFORM => response.clone(),
+                _ => "null".to_string(),
+            }),
+            Locale::DEFAULT,
+        );
+        let result = host.transform(mapper, request("/a.vue", "x"));
+        match want {
+            Ok(tuple) => {
+                let result = result.unwrap_or_else(|err| panic!("{body}: {err}"));
+                assert_eq!(result.mappings.unwrap().tuples(), [tuple], "{body}");
+            }
+            Err(want) => {
+                let err = result.err().unwrap_or_else(|| panic!("{body}: accepted"));
+                assert!(
+                    matches!(&err, Error::Transform(err) if err.kind == TransformErrorKind::Response),
+                    "{body}: {err:?}"
+                );
+                assert_eq!(
+                    err.to_string(),
+                    format!("content mapper transform failed: {want}"),
+                    "{body}"
+                );
+            }
+        }
+        host.close().unwrap();
+    }
+}
+
+// host_test.go:455
 struct CloseSignalReadWriteCloser {
     closer: Arc<dyn Closer>,
     closed: Mutex<Sender<()>>,
@@ -517,7 +699,7 @@ struct CloseSignalReadWriteCloser {
 }
 
 impl Closer for CloseSignalReadWriteCloser {
-    // host_test.go:430
+    // host_test.go:460
     fn close(&self) -> io::Result<()> {
         let err = self.closer.close();
         self.once.call_once(|| {
@@ -541,7 +723,7 @@ impl Write for SharedWriter {
     }
 }
 
-// host_test.go:329
+// host_test.go:372
 #[test]
 fn test_host_closes_process_when_read_loop_fails() {
     let (closed_tx, closed) = mpsc::channel();
@@ -586,7 +768,7 @@ fn test_host_closes_process_when_read_loop_fails() {
     host.close().unwrap();
 }
 
-// host_test.go:410
+// host_test.go:440
 #[derive(Default)]
 struct ExitOnCloseReadWriteCloser {
     closer: Option<Arc<dyn Closer>>,
@@ -594,19 +776,19 @@ struct ExitOnCloseReadWriteCloser {
 }
 
 impl Closer for ExitOnCloseReadWriteCloser {
-    // host_test.go:415
+    // host_test.go:445
     fn close(&self) -> io::Result<()> {
         self.exited.store(true, SeqCst);
         self.closer.as_ref().map_or(Ok(()), |closer| closer.close())
     }
 
-    // host_test.go:420
+    // host_test.go:450
     fn exit_code(&self) -> Option<i32> {
         self.exited.load(SeqCst).then_some(1)
     }
 }
 
-// host_test.go:364 (The mapper waits for the end of the test, Go's `<-t.Context().Done()`, which here is the drop of
+// host_test.go:402 (The mapper waits for the end of the test, Go's `<-t.Context().Done()`, which here is the drop of
 // `test_done`. The test takes the initialize timeout, five seconds, where Go's runs on synctest's fake clock.)
 #[test]
 fn test_host_reports_initialization_timeout_before_closing_process() {
@@ -638,7 +820,7 @@ fn test_host_reports_initialization_timeout_before_closing_process() {
     drop(test_done);
 }
 
-// host_test.go:401
+// host_test.go:431
 struct ExitedReadWriteCloser {
     closer: Arc<dyn Closer>,
     exit_code: i32,
@@ -649,13 +831,13 @@ impl Closer for ExitedReadWriteCloser {
         self.closer.close()
     }
 
-    // host_test.go:406
+    // host_test.go:436
     fn exit_code(&self) -> Option<i32> {
         Some(self.exit_code)
     }
 }
 
-// host_test.go:384
+// host_test.go:424
 #[test]
 fn test_host_reports_process_exit_before_initialization() {
     let spawner =
@@ -676,7 +858,7 @@ fn test_host_reports_process_exit_before_initialization() {
     host.close().unwrap();
 }
 
-// host_test.go:436
+// host_test.go:476
 #[test]
 fn test_runner_transform_diagnostic_directives() {
     let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
@@ -844,7 +1026,7 @@ fn test_runner_transform_diagnostic_directives() {
     }
 }
 
-// host_test.go:579
+// host_test.go:619
 #[test]
 fn test_mapped_diagnostic_directive_json() {
     let directive = |policy: DiagnosticDirectivePolicy| MappedDiagnosticDirective {
@@ -897,7 +1079,7 @@ fn test_mapped_diagnostic_directive_json() {
     assert_eq!(decoded, diagnostic_directives);
 }
 
-// host_test.go:646
+// host_test.go:686
 #[test]
 fn test_runner_transform_supplemental_outputs() {
     let host = new_host(
@@ -955,7 +1137,7 @@ fn test_runner_transform_supplemental_outputs() {
     host.close().unwrap();
 }
 
-// host_test.go:677
+// host_test.go:717
 #[test]
 fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
     let host = new_host(
@@ -996,7 +1178,48 @@ fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
     host.close().unwrap();
 }
 
-// host_test.go:703
+// host_test.go:743
+#[test]
+fn test_runner_transform_span_map_tuples() {
+    for supplemental in [false, true] {
+        let output = MappedOutput {
+            text: "abcde".to_string(),
+            extension: ".ts".to_string(),
+            mappings: vec![vec![0, 1, 0, 1]],
+            ..Default::default()
+        };
+        let host = new_host(
+            &Context::background(),
+            fake_spawner(Some(Arc::new(response_mapper(move |_| {
+                let canonical = MappedOutput {
+                    text: "abcde".to_string(),
+                    extension: ".ts".to_string(),
+                    ..Default::default()
+                };
+                if supplemental {
+                    return TransformResult {
+                        mapped_output: canonical,
+                        supplemental: vec![SupplementalOutput { mapped_output: output.clone() }],
+                        ..Default::default()
+                    }
+                    .marshal_json();
+                }
+                TransformResult { mapped_output: output.clone(), ..Default::default() }
+                    .marshal_json()
+            })))),
+            Locale::DEFAULT,
+        );
+        let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let err = host.transform(mapper, request("/a.vue", "abcde")).unwrap_err();
+        assert!(
+            err.to_string().contains("span map segment 0: expected 5 or 6 values, got 4"),
+            "supplemental={supplemental}: {err}"
+        );
+        host.close().unwrap();
+    }
+}
+
+// host_test.go:772
 #[test]
 fn test_runner_rejects_invalid_virtual_extension() {
     for supplemental in [false, true] {
@@ -1040,7 +1263,7 @@ fn test_runner_rejects_invalid_virtual_extension() {
     }
 }
 
-// host_test.go:730
+// host_test.go:799
 #[test]
 fn test_runner_position_encodings() {
     for encoding in [PositionEncoding::UTF8, PositionEncoding::UTF16] {
@@ -1077,7 +1300,7 @@ fn test_runner_position_encodings() {
     }
 }
 
-// host_test.go:765
+// host_test.go:834
 #[test]
 fn test_runner_rejects_unsupported_position_encoding() {
     let encoding = PositionEncoding(std::borrow::Cow::Borrowed("utf-32"));
@@ -1092,7 +1315,7 @@ fn test_runner_rejects_unsupported_position_encoding() {
     r.close().unwrap();
 }
 
-// host_test.go:774
+// host_test.go:843
 #[test]
 fn test_runner_rejects_invalid_diagnostic_source() {
     for source in ["", " ", "ts", "TS", "d.ts", "json", "typescript", "TypeScript", "tsc", "TSC"] {
@@ -1114,7 +1337,7 @@ fn test_runner_rejects_invalid_diagnostic_source() {
     }
 }
 
-// host_test.go:793
+// host_test.go:862
 #[test]
 fn test_runner_rejects_positions_inside_unicode_characters() {
     for (encoding, content) in [(PositionEncoding::UTF8, "é"), (PositionEncoding::UTF16, "😀")] {
@@ -1130,7 +1353,7 @@ fn test_runner_rejects_positions_inside_unicode_characters() {
     }
 }
 
-// host_test.go:813
+// host_test.go:882
 #[test]
 fn test_runner_consolidates_by_identity() {
     let spawner = fake_spawner(None);
@@ -1157,7 +1380,7 @@ fn test_runner_consolidates_by_identity() {
     r.close().unwrap();
 }
 
-// host_test.go:833
+// host_test.go:902
 #[test]
 fn test_runner_lease_lifecycle() {
     let spawner = fake_spawner(None);
@@ -1193,7 +1416,7 @@ fn test_runner_lease_lifecycle() {
 }
 
 // recordingMapper captures project configuration and lifecycle requests for host protocol tests.
-// host_test.go:868 (The fields Go guards with mu; the configuration fields are set before the mapper is used.)
+// host_test.go:927 (The fields Go guards with mu; the configuration fields are set before the mapper is used.)
 #[derive(Default)]
 struct RecordingMapper {
     mu: Mutex<RecordingMapperState>,
@@ -1214,7 +1437,7 @@ struct RecordingMapperState {
     transform_params: String,
 }
 
-// host_test.go:894
+// host_test.go:953
 struct BlockingMapper {
     recording_mapper: RecordingMapper,
     method: &'static str,
@@ -1224,7 +1447,7 @@ struct BlockingMapper {
     proceed: Mutex<Receiver<()>>,
 }
 
-// host_test.go:890 handlesProjects
+// host_test.go:949 handlesProjects
 impl TestMapper for RecordingMapper {
     fn handles_projects(&self) -> bool {
         true
@@ -1238,7 +1461,7 @@ impl TestMapper for BlockingMapper {
 }
 
 impl Handler for BlockingMapper {
-    // host_test.go:903
+    // host_test.go:962
     fn handle_request(&self, method: &str, params: Option<&Value>) -> Result<Value, ipc::Error> {
         if method == self.method {
             drop(lock(&self.started).take());
@@ -1258,7 +1481,7 @@ fn raw_text(raw: Option<&Value>) -> String {
 }
 
 impl Handler for RecordingMapper {
-    // host_test.go:900
+    // host_test.go:959
     fn handle_request(&self, method: &str, params_: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => {
@@ -1336,7 +1559,7 @@ impl Handler for RecordingMapper {
         }
     }
 
-    // host_test.go:1211
+    // host_test.go:1270
     fn handle_notification(
         &self,
         _method: &str,
@@ -1362,7 +1585,7 @@ fn project_mapper(
     leak(mapper)
 }
 
-// host_test.go:971
+// host_test.go:1041
 #[test]
 fn test_project_lifecycle() {
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
@@ -1461,7 +1684,7 @@ fn test_project_lifecycle() {
     host.close().unwrap();
 }
 
-// host_test.go:1074
+// host_test.go:1146
 #[test]
 fn test_project_methods_after_host_close() {
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
@@ -1495,7 +1718,7 @@ fn test_project_methods_after_host_close() {
     let _ = project.close();
 }
 
-// host_test.go:1125 (Go's synctest.Wait, then a check that Close has returned, becomes a bounded wait for Close to
+// host_test.go:1184 (Go's synctest.Wait, then a check that Close has returned, becomes a bounded wait for Close to
 // return. The bound is below the five-second initialize timeout, so a Close that waits for the initialize request
 // to time out fails too.)
 #[test]
@@ -1547,7 +1770,7 @@ fn test_host_close_cancels_pending_requests() {
     }
 }
 
-// Go binds the host to the context it is made with (hostimpl.go:558 `context.AfterFunc(ctx, func() { _ = h.Close() })`):
+// Go binds the host to the context it is made with (hostimpl.go:376 `context.AfterFunc(ctx, func() { _ = h.Close() })`):
 // cancelling it, as the command line's first SIGINT does, releases a request waiting on a mapper that never answers and
 // closes the mapper process, without an explicit Close.
 #[test]
@@ -1632,7 +1855,7 @@ fn dynamic_package_mapper() -> &'static Mapper {
     leak(mapper)
 }
 
-// host_test.go:1112
+// host_test.go:1233
 #[test]
 fn test_project_rejects_relative_watched_files() {
     let mapper_process = RecordingMapper {
@@ -1646,7 +1869,7 @@ fn test_project_rejects_relative_watched_files() {
     );
 }
 
-// host_test.go:1135
+// host_test.go:1256
 #[test]
 fn test_dynamic_project_requires_config_identity() {
     let mapper_process = RecordingMapper {
@@ -1660,7 +1883,7 @@ fn test_dynamic_project_requires_config_identity() {
     );
 }
 
-// host_test.go:1159
+// host_test.go:1280
 #[test]
 fn test_static_mapper_rejects_dynamic_project_response_fields() {
     let tests = [
@@ -1684,7 +1907,7 @@ fn test_static_mapper_rejects_dynamic_project_response_fields() {
     }
 }
 
-// host_test.go:1191
+// host_test.go:1312
 #[test]
 fn test_project_rejects_invalid_option_diagnostic_path() {
     let mapper_process = RecordingMapper {
@@ -1718,7 +1941,7 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
     host.close().unwrap();
 }
 
-// host_test.go:1215 (Go `locale.Parse("cs-CZ")`: tsrs ports English only and keeps a locale's tag.)
+// host_test.go:1336 (Go `locale.Parse("cs-CZ")`: tsrs ports English only and keeps a locale's tag.)
 #[test]
 fn test_runner_forwards_project_options() {
     let mapper = Arc::new(RecordingMapper::default());
@@ -1758,7 +1981,7 @@ fn test_runner_forwards_project_options() {
     r.close().unwrap();
 }
 
-// host_test.go:1247
+// host_test.go:1368
 #[test]
 fn test_host_set_locale_restarts_mapper() {
     let mapper = Arc::new(RecordingMapper::default());
@@ -1782,7 +2005,7 @@ fn test_host_set_locale_restarts_mapper() {
     r.close().unwrap();
 }
 
-// host_test.go:1275
+// host_test.go:1396
 #[test]
 fn test_host_set_locale_waits_for_transform() {
     let (started_tx, started) = mpsc::channel::<()>();

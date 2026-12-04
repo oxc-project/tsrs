@@ -1,14 +1,13 @@
 use tsrs_contentmapper::{
-    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, TransformParams,
-    TransformResult,
+    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, SpanMapSegment,
+    TransformParams, TransformResult,
 };
 use tsrs_core::json::Value;
 use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // hoisting.go:15
@@ -28,7 +27,7 @@ impl ipc::Handler for HoistingHandler {
                     mapped_output: MappedOutput {
                         text,
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     ..Default::default()
@@ -64,7 +63,7 @@ impl ipc::Handler for HoistingHandler {
 // splice point (importsStart) lies on the boundary of two verbatim segments and projects to two distinct
 // exact virtual positions.
 // hoisting.go:51
-fn transform_hoisting(content: &str) -> Result<(String, Value), ipc::Error> {
+fn transform_hoisting(content: &str) -> Result<(String, Vec<SpanMapSegment>), ipc::Error> {
     let mut virtual_ = String::new();
     let mut segments = Vec::new();
 
@@ -91,11 +90,10 @@ fn transform_hoisting(content: &str) -> Result<(String, Value), ipc::Error> {
     write_mapped(&mut virtual_, imports_end, script_end);
     virtual_.push_str("\n;\nreturn { props: {} as Record<string, never> }}\n");
 
-    let mappings = marshal_span_map(&segments)?;
-    Ok((virtual_, mappings))
+    Ok((virtual_, tsrs_spanmap::new(&segments).tuples()))
 }
 
-// hoisting.go:88
+// hoisting.go:84
 fn script_range(content: &str) -> Result<(usize, usize), ipc::Error> {
     let Some(script_open) = content.find("<script") else {
         return Err(ipc::Error::new("contentmappertest: missing <script> tag"));
@@ -112,7 +110,7 @@ fn script_range(content: &str) -> Result<(usize, usize), ipc::Error> {
 
 // leadingImportRange returns the range covering the run of import declarations at the top of the script
 // body, skipping the whitespace that precedes them.
-// hoisting.go:107
+// hoisting.go:103
 fn leading_import_range(content: &str, script_start: usize, script_end: usize) -> (usize, usize) {
     let bytes = content.as_bytes();
     let mut start = script_start;
@@ -130,7 +128,7 @@ fn leading_import_range(content: &str, script_start: usize, script_end: usize) -
     (start, end)
 }
 
-// hoisting.go:130
+// hoisting.go:126
 fn is_space_byte(ch: u8) -> bool {
     ch == b' ' || ch == b'\t' || ch == b'\r' || ch == b'\n'
 }

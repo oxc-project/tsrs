@@ -294,6 +294,29 @@ fn message_unmarshal_and_remarshal() {
     assert_eq!(m.result, Some(Value::Null));
 }
 
+// Go keeps a response's result as its raw json.Value, which typed decoding reads integers from: the literals of the
+// result's numbers that the parsed value cannot tell from plain integers are kept, by JSON pointer within the result.
+#[test]
+fn message_unmarshal_keeps_result_number_literals() {
+    let m = Message::unmarshal(
+        br#"{"id":"x","result":{"mappings":[[0,1.0,0,1e0,0]],"n":9007199254740993},"resultx":2.5}"#,
+    )
+    .unwrap();
+    let mut lexemes: Vec<(&str, &str)> = m
+        .result_lexemes
+        .iter()
+        .map(|(pointer, lexeme)| (pointer.as_str(), lexeme.as_str()))
+        .collect();
+    lexemes.sort_unstable();
+    assert_eq!(
+        lexemes,
+        [("/mappings/0/1", "1.0"), ("/mappings/0/3", "1e0"), ("/n", "9007199254740993")]
+    );
+    let m = Message::unmarshal(br#"{"id":"x","result":2.0}"#).unwrap();
+    assert_eq!(m.result_lexemes.get(""), Some(&"2.0".to_string()));
+    assert!(Message::unmarshal(br#"{"id":"x","result":[1,2]}"#).unwrap().result_lexemes.is_empty());
+}
+
 // json/v2's error texts for a message whose members have the wrong JSON kind or do not fit their Go type.
 #[test]
 fn message_unmarshal_errors() {

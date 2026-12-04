@@ -6591,3 +6591,62 @@ trace) pass 1,063 of 1,066 tests with 3 todo on both the source-built Go oracle 
 `sync-upstream.mjs --check` (208 files), the source lint and rustfmt pass. The gate should show no conformance or
 Fourslash pass-list change, and with `--node-api` 16 more tests passing on both binaries. Gate: `g188-5440a4cc3`, or the
 next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 189. `95a2462ee9` — Generate content mapper types from json schema
+
+Upstream `95a2462ee946a28d7c8ec858aa01be85819519d9` (#65565) describes the content mapper protocol in a JSON schema,
+`packages/typescript/schemas/contentmapper.schema.json` (exported by the package), and generates from it, with
+`tools/scripts/tsc/generate-contentmapper.ts`, the Go protocol types (`contentmapper/protocol_generated.go`, replacing
+the hand-written ones in `hostimpl.go`), the span map value types (`spanmap/types_generated.go`: `Kind`, `Fidelity`,
+`Feature`, `SegmentTuple`, `Segment`, `MappedPosition`, `MappedSpan`) and the SDK's `spanMapTypes.generated.ts`; the
+SDK's span map enums are now generated from the schema too. The wire format is unchanged, but `MappedOutput.Mappings`
+becomes typed span map tuples (`[]SpanMapSegment`, an alias of `spanmap.SegmentTuple`, `[]int32`) instead of raw JSON,
+decoded with the transform response instead of by `spanmap.Unmarshal` afterwards, and `spanmap` gains `FromTuples`
+and `SpanMap.Tuples`, under `Unmarshal` and `Marshal`. Go's test mappers return `Tuples()`, and upstream
+adds `TestMappedOutputMappingsJSON`, `TestRunnerTransformSpanMapTuples`, `TestSegmentTuples` and
+`TestInvalidSegmentTupleLengths`.
+
+tsrs gets a matching generator, as for the LSP protocol and the API codec: `tools/gen-contentmapper/gen.mjs` ports
+upstream's schema checks, Go names, types and comments, and writes `crates/tsrs_contentmapper/src/protocol_generated.rs`
+and `crates/tsrs_spanmap/src/types_generated.rs`, giving each protocol type tsrs's hand-rolled json/v2 codec
+(`ProtocolJson`; its helpers stay in `hostimpl.rs`). `tools/gen-check.sh` runs it, and `vp run gen:contentmapper` names
+it. The hand-written types leave `hostimpl.rs` and `spanmap.rs`; `decode_mapped_output` decodes the tuples with the new
+`tsrs_spanmap::from_tuples`, and `spanmap.rs` gains `from_tuples` and `SpanMap::tuples` with `unmarshal` and `marshal`
+on top; the `tsrs_contentmappertest` mappers return `tuples()` (`identity_mapped_output` and `transform` keep Go's
+always-nil error result); the four new Go tests are mirrored in the `tsrs_contentmapper` and `tsrs_spanmap`
+integration tests. Kept tsrs representations, not new deviations: span map positions are `u32` source offsets, so a
+negative tuple value stays an error in `from_tuples` where Go makes a negative position, and `Kind` is a newtype,
+`Fidelity` an enum and `Feature` bitflags, as before. Go decodes the mapper's raw response, and encoding/json/v2 takes a
+Go integer only from plain integer syntax and exactly: `1.0` or `1e0` for a tuple's int32 is invalid syntax, and the
+transform fails as an invalid response, where the parsed f64 would pass them. So `Conn::call` (`tsrs_ipc`) now gives the
+result with the literal of each number that is not a plain integer of at most 15 digits (`tsrs_core::json::Decoded`,
+kept by `jsonrpc::Message::unmarshal`), `unmarshal_decoded` makes them available while the response decodes, and
+`unmarshal_int` reads every generated integer field from its literal with json/v2's rules (`invalid syntax`, `value out
+of range`, no sign for the unsigned policy); the generated directive tuple decoder does the same for its elements and
+now gives Go's error texts, and the option path indexes of `openProject` are read the same way. The span map's
+standalone `unmarshal` keeps its own check. The TypeScript output arrives with the SDK copy, synced at this
+commit; `npm/tsrs/package.json` exports the schema as upstream's package does, and `CONTRIBUTING.md`'s sparse `ts-ref`
+checkout includes `packages/typescript/schemas`. The touched files' Go line references are renumbered. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_spanmap` (33) and `tsrs_contentmapper` (40)
+integration tests pass, including the four new ones; so do the out-of-process mapper test of `tsrs_contentmappertest`,
+the content mapper tests of `tsrs_compiler` (25), `tsrs_project` (27) and `tsrs_execute` (2), Go's content mapper
+`tsc` and `tsbuild` scenarios (dumped at this commit and replayed by the `tsctests` harness: 9 and 2 of 9 and 2), and
+the 61 `ContentMapper` Go fourslash tests. Warnings-denied Clippy on `tsrs_spanmap`, `tsrs_contentmapper`,
+`tsrs_contentmappertest` and `tsrs_ipc`, a warnings-denied `cargo check --all-targets` of every crate that uses them,
+`tools/gen-check.sh` (9 generators up to date), `tools/lint/source.mjs`, `tools/check-scripts.mjs` and
+`sync-upstream.mjs --check` (210 files) pass. None of these checks reach the fixtures and API tests of entries 184-188,
+which this branch lacks; the Node API suites, which include entry 188's tests at this `ts-ref`, were not run here. The
+literal-based integer decoding was added after review and checked with `ts-ref` at `f5a247c0c`: the new
+`test_runner_transform_reads_integers_from_their_literals` sends 19 raw transform responses through a mapper connection
+(`1.0`, `1e0`, `1E0`, `1e10` and an out-of-range tuple value, fraction and exponent diagnostic starts and codes, a
+diagnostic start of 2^53+1, which is read exactly and named so in the error, directive tuples with `1.0`, `-1`, `-0`,
+`256`, a string and too few elements, and `1`, `-0` and an unknown `1.5` that pass) and expects Go's results and error
+texts, probed from Go's host at that commit; it fails before the change (`1.0` is accepted). The `tsrs_contentmapper`
+(41), `tsrs_ipc` (35, with a new test of the kept result literals), `tsrs_spanmap` (33), `tsrs_contentmappertest`,
+`tsrs_project` (176) and the content mapper tests of `tsrs_compiler` (25) and `tsrs_execute` (6) pass, as do the 61
+`ContentMapper` Go fourslash tests, warnings-denied Clippy on the touched crates, a warnings-denied `cargo check
+--all-targets` of their dependents, `tools/gen-check.sh` (9 generators up to date) and the source lint. No
+compiler fixture or baseline changes, so the gate should show no conformance pass-list change. Gate:
+`g189-95a2462ee`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

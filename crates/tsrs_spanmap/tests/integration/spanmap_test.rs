@@ -578,6 +578,38 @@ fn test_marshal_round_trip() {
 
 // spanmap_test.go:594
 #[test]
+fn test_segment_tuples() {
+    let tuples: Vec<SegmentTuple> = vec![
+        vec![0, 3, 10, 3, Kind::VERBATIM.0],
+        vec![3, 2, 20, 4, Kind::ALIAS.0, Feature::None.bits() as i32],
+        vec![5, 2, 30, 2, Kind::ATOM.0, (Feature::Hover | Feature::Rename).bits() as i32],
+    ];
+    let m = from_tuples(&tuples).unwrap();
+    assert_eq!(m.segments()[0].features, Feature::All);
+    assert_eq!(m.segments()[1].features, Feature::None);
+    assert_eq!(m.segments()[1].virtual_end, 5);
+    assert_eq!(m.segments()[1].original_end, 24);
+    assert_eq!(m.tuples(), tuples);
+    let encoded = m.marshal().unwrap();
+    let decoded = unmarshal(&encoded).unwrap();
+    assert_eq!(decoded.tuples(), tuples);
+}
+
+// spanmap_test.go:616 (Go's nil and empty tuples, and nil and empty tuple lists, are both empty here.)
+#[test]
+fn test_invalid_segment_tuple_lengths() {
+    for tuple in [vec![], vec![0, 1, 0, 1], vec![0, 1, 0, 1, 0, 0, 0]] {
+        let err = from_tuples(&[vec![0, 1, 0, 1, 0], tuple]).unwrap_err();
+        assert!(err.contains("span map segment 1: expected 5 or 6 values"), "{err}");
+    }
+    let m = from_tuples(&[]).unwrap();
+    assert_eq!(m.segments().len(), 0);
+    let encoded = m.marshal().unwrap();
+    assert_eq!(std::str::from_utf8(&encoded).unwrap(), "[]");
+}
+
+// spanmap_test.go:634
+#[test]
 fn test_validate() {
     struct Case {
         name: &'static str,
@@ -661,7 +693,7 @@ fn test_validate() {
     }
 }
 
-// spanmap_test.go:661
+// spanmap_test.go:701
 #[test]
 fn test_validate_original_overlap_and_features() {
     struct Case {
@@ -734,7 +766,7 @@ fn test_validate_original_overlap_and_features() {
     }
 }
 
-// spanmap_test.go:740
+// spanmap_test.go:780
 #[test]
 fn test_validate_nil_is_valid() {
     assert!(validate(None, "abc", "abc").is_none());

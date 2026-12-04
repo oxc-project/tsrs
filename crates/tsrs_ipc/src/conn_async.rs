@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use rustc_hash::FxHashMap;
 use tsrs_core::context::{Context, ContextError};
-use tsrs_core::json::{JsonMap, Value};
+use tsrs_core::json::{Decoded, JsonMap, Value};
 
 use crate::jsonrpc::{self, CODE_INTERNAL_ERROR, ID, ResponseError};
 use crate::{
@@ -156,7 +156,7 @@ impl Conn for AsyncConn {
         ctx: &Context,
         method: &str,
         params: Option<&Value>,
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<Decoded>, Error> {
         // Create unique request ID
         let id =
             jsonrpc::new_id_string(&format!("api{}", self.seq.fetch_add(1, Ordering::SeqCst) + 1));
@@ -322,7 +322,7 @@ impl AsyncConn {
         method: &str,
         params: Option<&Value>,
         responses: &Receiver<Message>,
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<Decoded>, Error> {
         // Send the request
         {
             let _write = lock(&self.write_mu);
@@ -357,7 +357,7 @@ impl AsyncConn {
         if let Some(err) = resp.error {
             return Err(Error::new(format!("ipc: remote error [{}]: {}", err.code, err.message)));
         }
-        Ok(resp.result)
+        Ok(resp.result.map(|value| Decoded { value, lexemes: resp.result_lexemes }))
     }
 }
 

@@ -1,5 +1,5 @@
 use tsrs_core::context::Context;
-use tsrs_core::json::Value;
+use tsrs_core::json::{Decoded, Value};
 
 use crate::Error;
 
@@ -34,7 +34,8 @@ pub trait Conn: Send + Sync {
 
     // conn.go:30
     // Call sends a request to the client and waits for a response.
-    // The result is None when the response has no "result" member (Go: an empty json.Value). When ctx is canceled or
+    // The result is None when the response has no "result" member (Go: an empty json.Value); it keeps the number
+    // literals that Go's raw json.Value keeps and typed decoding checks (`Decoded::lexemes`). When ctx is canceled or
     // passes its deadline first, it stops waiting with ctx.Err(), which tests true for `is(ErrorTag::Canceled)` or
     // `is(ErrorTag::DeadlineExceeded)`. Writing the request does not wait for ctx, as in Go.
     fn call(
@@ -42,7 +43,7 @@ pub trait Conn: Send + Sync {
         ctx: &Context,
         method: &str,
         params: Option<&Value>,
-    ) -> Result<Option<Value>, Error>;
+    ) -> Result<Option<Decoded>, Error>;
 
     // conn.go:33
     // Notify sends a notification to the client (no response expected).

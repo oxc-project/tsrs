@@ -5030,3 +5030,24 @@ from Go, pass. Warnings-denied Clippy on `tsrs_ipc`, `tsrs_contentmapper` and `t
 the other `tsrs_ipc` users (`tsrs_execute`, `tsrs_lsp`, `tsrs_project`), the source lint and rustfmt pass. No
 compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change and two
 more workspace tests. Gate: `g144-6bdcb54d2`; results in the batch 5 gate table at the end of this file.
+
+### 145. `5e32f32495` — Remove the compiler options dependency from the printer
+
+Upstream `5e32f3249529c40a56011c583b416ad838ffb682` (#65523) drops `GetProjectReferenceFromSource` from the printer's
+`EmitHost` interface (`printer/emithost.go`), which nothing in the printer or the transformers called, so package
+`printer` no longer imports `tsoptions`. The compiler's `emitHost` keeps the method, which the declaration emit host
+(through the module specifier host) and `sourceFileMayBeEmitted` still need. Nothing users see changes; no test,
+fixture or baseline changes.
+
+tsrs follows: `get_project_reference_from_source` leaves the `EmitHost` trait in
+`crates/tsrs_transformers/src/emithost.rs` (tsrs's home of Go's printer `EmitHost`) and its implementation for the
+compiler's host in `crates/tsrs_compiler/src/emithost.rs`, which was only there for that trait. The compiler host's
+`ModuleSpecifierGenerationHost` implementation keeps the method, and `source_file_may_be_emitted` reads it from the
+program, as before. `tsrs_transformers` keeps its `tsrs_tsoptions` dependency, which its module transforms still use.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_transformers` (3) and `tsrs_compiler` (60)
+integration tests, warnings-denied Clippy on both crates, the source lint and rustfmt pass, and the 342 compiler and
+conformance fixtures matching `declarationEmit|projectReference|outDir|composite` have no failure, crash or timeout
+in any baseline. With no behavior change, the gate should show no pass-list change. Gate: `g145-5e32f3249`; results in
+the batch 5 gate table at the end of this file.

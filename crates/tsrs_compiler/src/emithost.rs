@@ -254,15 +254,6 @@ impl tsrs_transformers::EmitHost for EmitHost {
         self.emit_resolver
     }
 
-    // emitHost.go:83
-    fn get_project_reference_from_source(
-        &self,
-        path: &Path,
-    ) -> Option<P<tsrs_tsoptions::SourceOutputAndProjectReference>> {
-        let _outer = tsrs_core::arena::escape_scratch();
-        self.program.get_project_reference_from_source(path)
-    }
-
     // emitHost.go:138
     fn is_source_file_from_external_library(&self, file: P<SourceFile>) -> bool {
         let _outer = tsrs_core::arena::escape_scratch();

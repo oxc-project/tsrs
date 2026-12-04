@@ -7464,3 +7464,25 @@ compiler and conformance fixtures whose names contain `comment` pass every basel
 and `tsrs_api` tests pass, and warnings-denied Clippy on `tsrs_printer` passes. Upstream changes no baseline, so the gate
 should show no conformance pass-list change. Gate: `g205-6a35a39b3`, or the next gated entry's; results in the batch
 7 gate table at the end of this file.
+
+### 206. `131c3d30c8` — Update localization files
+
+Upstream `131c3d30c822ae044cfb5cc2dfe4cdb15fc5d6a4` (#65599) is an automated translation handback: each of the 13
+locales' `<locale>.generated.json` gets its first translation of TS2884 "Interface '{0}' cannot extend type parameter
+'{1}'" (added by entry 152), and the runtime `<locale>.json.gz` archives are regenerated with it, so Go's `--locale`
+prints that message translated instead of in English. No compiler input, fixture or baseline changes.
+
+tsrs keeps these files only as validated data (the compiler ignores `--locale`, and no Rust code reads them), and has
+no generator for them. As in entries 41, 74, 89, 147 and 185 it copies the 26 changed files from upstream byte for
+byte, and every file in `crates/tsrs_diagnostics/loc/` again matches upstream's `tsc/internal/diagnostics/loc/` blob
+at this commit (`git hash-object`; upstream's `README.md` there is not copied, as before). The `--locale` row of
+`docs/COMPATIBILITY.md` now names this commit as the source of the catalogs and archives;
+`tools/gen-diagnostics/README.md` still names an older commit (README edits wait for a maintainer). No Rust code
+changes. The translation stays unused, as the earlier handbacks' did: with `--locale de-DE`, Go prints TS2884 in
+German and tsrs in English (the documented `--locale` difference). The published pin is unchanged.
+
+Validation, with `ts-ref` at this commit: the locale check (`tools/gen-diagnostics/check_localizations.mjs`) validates
+the 13 pairs against the 2,247 Rust diagnostics, the two importer unit tests pass, and on the dev box the 7
+`tsrs_diagnostics` tests pass. Upstream changes no compiler input, fixture or baseline, so the gate should show
+identical pass lists and a clean generated-code stage. Gate: `g206-131c3d30c`, or the next gated entry's; results in
+the batch 7 gate table at the end of this file.

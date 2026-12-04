@@ -171,7 +171,7 @@ impl BenchmarkSystem {
     }
 
     pub fn compile(&'static self, args: Vec<String>) -> Compilation {
-        let result = execute::command_line(self, args);
+        let result = execute::command_line(&tsrs_core::context::Context::background(), self, args);
         assert!(result.watcher.is_none(), "watch mode is not a benchmark compilation");
         Compilation {
             status: result.status,

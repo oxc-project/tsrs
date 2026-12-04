@@ -15,6 +15,7 @@ use tsrs_fswatch::{
 };
 
 use crate::tsc::SyncWriter;
+use tsrs_compiler::Context;
 
 /// Go `WatchBackend`: fswatch, or the test harness's mock.
 pub trait WatchBackend: Send + Sync {
@@ -87,7 +88,6 @@ pub struct WatchManager {
     // Go's `doCycleCh` (buffered, capacity 1): a pending signal coalesces with later ones.
     do_cycle: Mutex<bool>,
     do_cycle_cv: Condvar,
-    stopped: Mutex<bool>,
 
     /// Go `DebugLog` (`TS_WATCH_DEBUG`); set once, possibly after the manager is shared.
     debug_log: std::sync::OnceLock<SyncWriter>,
@@ -110,7 +110,6 @@ impl WatchManager {
             changed: Mutex::new(ChangedState::default()),
             do_cycle: Mutex::new(false),
             do_cycle_cv: Condvar::new(),
-            stopped: Mutex::new(false),
             debug_log: std::sync::OnceLock::new(),
             warn_writer,
             dir_exists,
@@ -416,27 +415,51 @@ impl WatchManager {
         state.watched_dirs.keys().any(|dir| tspath::contains_path(dir, path, opts))
     }
 
-    /// Go `RunLoop`: runs `do_cycle` whenever events were signaled, until `stop` (Go: the context is cancelled).
-    pub(crate) fn run_loop(&self, mut do_cycle: impl FnMut()) {
+    /// Go `RunLoop`: runs `do_cycle` whenever events were signaled, until the context is cancelled.
+    pub(crate) fn run_loop(self: &Arc<Self>, ctx: &Context, mut do_cycle: impl FnMut(&Context)) {
+        // Go selects on ctx.Done(): the cancellation wakes the wait below (it holds the lock while it checks ctx), and
+        // a deadline ends the wait (expiry alone runs no `after_func`).
+        let wm = Arc::clone(self);
+        let wake = ctx.after_func(move || {
+            let _pending = wm.do_cycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            wm.do_cycle_cv.notify_all();
+        });
         loop {
             {
                 let mut pending =
                     self.do_cycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 while !*pending {
-                    if *self.stopped.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    if ctx.is_canceled() {
                         drop(pending);
+                        wake.stop();
                         self.close_all_watches();
                         return;
                     }
-                    // No timeout: an idle watch must not wake up (Go selects on its channels too); `stop` notifies.
-                    pending = self
-                        .do_cycle_cv
-                        .wait(pending)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // No timeout otherwise: an idle watch must not wake up (Go selects on its channels too).
+                    pending = match ctx.deadline() {
+                        Some(deadline) => {
+                            self.do_cycle_cv
+                                .wait_timeout(
+                                    pending,
+                                    deadline.saturating_duration_since(std::time::Instant::now()),
+                                )
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .0
+                        }
+                        None => self
+                            .do_cycle_cv
+                            .wait(pending)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    };
                 }
                 *pending = false;
             }
-            do_cycle();
+            do_cycle(ctx);
+            if ctx.is_canceled() {
+                wake.stop();
+                self.close_all_watches();
+                return;
+            }
         }
     }
 }

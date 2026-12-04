@@ -1,21 +1,38 @@
 // Port of the ipc.Handler / ipc.Conn interfaces (tsc/internal/ipc/conn.go) as the contract between
 // this transport crate and the API session (owned by the integration lead).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::message::{ApiError, Response, TransportError};
+
+type AfterCancel = Box<dyn FnOnce() + Send>;
+
+/// A token's `after_cancel` callbacks, with the id of each (for `AfterCancelStop`).
+#[derive(Default)]
+struct AfterList {
+    next_id: u64,
+    funcs: Vec<(u64, AfterCancel)>,
+}
 
 /// Cancellation shared by every request on one connection.
 ///
 /// It is set when the connection's Run loop exits (EOF, protocol error, or a fatal write error), mirroring
 /// the cancelled handler context in ipc.AsyncConn.Run. Long-running handlers should poll it between units of
 /// work.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct CancellationToken {
     cancelled: Arc<AtomicBool>,
     /// Go's parent context: cancelling it cancels this token, but not the other way round.
     parent: Option<Arc<CancellationToken>>,
+    /// `after_cancel` callbacks, run by `cancel` (the flag is set under this lock).
+    after: Arc<Mutex<AfterList>>,
+}
+
+impl std::fmt::Debug for CancellationToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CancellationToken").field("cancelled", &self.is_cancelled()).finish()
+    }
 }
 
 impl CancellationToken {
@@ -23,19 +40,73 @@ impl CancellationToken {
         Self::default()
     }
 
-    /// context.WithCancel(parent).
+    /// context.WithCancel(parent): cancelling the parent cancels the child too (running the child's callbacks).
     #[must_use]
     pub(crate) fn child(self) -> Self {
-        CancellationToken { cancelled: Arc::default(), parent: Some(Arc::new(self)) }
+        let child = CancellationToken { parent: Some(Arc::new(self)), ..Self::default() };
+        // Weak references, so that the parent's callback list does not keep the child alive.
+        let (cancelled, after) = (Arc::downgrade(&child.cancelled), Arc::downgrade(&child.after));
+        let _ = child.parent.as_ref().unwrap().after_cancel(move || {
+            if let (Some(cancelled), Some(after)) = (cancelled.upgrade(), after.upgrade()) {
+                cancel_token(&cancelled, &after);
+            }
+        });
+        child
     }
 
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        cancel_token(&self.cancelled, &self.after);
+    }
+
+    /// Go `context.AfterFunc(ctx, f)` for this token: `f` runs once the token is cancelled, directly or through its
+    /// parent (at once if it already was), on the cancelling thread, so it must not block. The returned handle's
+    /// `stop` unregisters it, as Go's stop function does.
+    pub fn after_cancel(&self, f: impl FnOnce() + Send + 'static) -> AfterCancelStop {
+        let mut after = self.after.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.cancelled.load(Ordering::SeqCst) {
+            drop(after);
+            f();
+            return AfterCancelStop { after: Weak::new(), id: 0 };
+        }
+        after.next_id += 1;
+        let id = after.next_id;
+        after.funcs.push((id, Box::new(f)));
+        AfterCancelStop { after: Arc::downgrade(&self.after), id }
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
             || self.parent.as_ref().is_some_and(|p| p.is_cancelled())
+    }
+}
+
+fn cancel_token(cancelled: &AtomicBool, after: &Mutex<AfterList>) {
+    let funcs = {
+        let mut after = after.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cancelled.store(true, Ordering::SeqCst);
+        std::mem::take(&mut after.funcs)
+    };
+    for (_, f) in funcs {
+        f();
+    }
+}
+
+/// Go's stop function for a `CancellationToken::after_cancel` callback.
+pub struct AfterCancelStop {
+    after: Weak<Mutex<AfterList>>,
+    id: u64,
+}
+
+impl AfterCancelStop {
+    /// Unregisters the callback; reports whether it had not run yet.
+    pub fn stop(&self) -> bool {
+        let Some(after) = self.after.upgrade() else {
+            return false;
+        };
+        let mut after = after.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = after.funcs.len();
+        after.funcs.retain(|(id, _)| *id != self.id);
+        after.funcs.len() != before
     }
 }
 

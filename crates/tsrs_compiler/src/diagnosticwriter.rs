@@ -6,6 +6,7 @@
 use std::io::Write;
 
 use tsrs_ast::{Diagnostic, SourceFile, SourceFileLike, new_compiler_diagnostic};
+use tsrs_core::context::Context;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, TextRange};
 use tsrs_diagnostics::{self as diagnostics, Category};
@@ -644,7 +645,9 @@ const PARALLEL_FORMAT_CHUNK: usize = 2048;
 /// `single_threaded` keeps the loop. The CLI reports after the parallel check, so formatting thousands of diagnostics
 /// (line maps, relative file names, messages) one at a time on the main thread was the serial tail of the run.
 /// `format` only reads the diagnostics and their files (a line map is built once, under its file's region lock).
+/// Once `ctx` is cancelled no diagnostic is formatted or written (Go checks it before reporting each one).
 pub fn format_diagnostics_in_order(
+    ctx: &Context,
     diagnostics: &[P<Diagnostic>],
     single_threaded: bool,
     format: &(dyn Fn(&mut Vec<u8>, P<Diagnostic>) + Sync),
@@ -655,6 +658,9 @@ pub fn format_diagnostics_in_order(
     if single_threaded || diagnostics.len() < PARALLEL_FORMAT_MIN {
         let mut out = Vec::new();
         for &diagnostic in diagnostics {
+            if ctx.is_canceled() {
+                return;
+            }
             out.clear();
             format(&mut out, diagnostic);
             write(&out);
@@ -663,18 +669,24 @@ pub fn format_diagnostics_in_order(
     }
     let pool = crate::program::worker_pool();
     for chunk in diagnostics.chunks(PARALLEL_FORMAT_CHUNK) {
-        let formatted: Vec<Vec<u8>> = pool.install(|| {
+        let formatted: Vec<Option<Vec<u8>>> = pool.install(|| {
             chunk
                 .par_iter()
                 .map(|&diagnostic| {
+                    if ctx.is_canceled() {
+                        return None;
+                    }
                     let mut out = Vec::new();
                     format(&mut out, diagnostic);
-                    out
+                    Some(out)
                 })
                 .collect()
         });
         for out in &formatted {
-            write(out);
+            match out {
+                Some(out) if !ctx.is_canceled() => write(out),
+                _ => return,
+            }
         }
     }
 }

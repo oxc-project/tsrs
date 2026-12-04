@@ -388,14 +388,17 @@ impl ToProgramSnapshot {
                     (0..files.len()).filter(|&i| !keeps_references(files[i])).collect();
                 let looked_up_files: Vec<P<SourceFile>> =
                     looked_up.iter().map(|&i| files[i]).collect();
-                let batched =
-                    self.program.for_each_checker_group(&looked_up_files, |checker, j, file| {
+                let batched = self.program.for_each_checker_group(
+                    &tsrs_compiler::Context::default(),
+                    &looked_up_files,
+                    |checker, j, file| {
                         let _ = checker_references[looked_up[j]].set(checker_references_of(
                             file,
                             checker,
                             &ambient_module_files_by_checker,
                         ));
-                    });
+                    },
+                );
                 let checker_references: Vec<Option<CheckerReferences>> = checker_references
                     .into_iter()
                     .map(|r| if batched { r.into_inner() } else { None })

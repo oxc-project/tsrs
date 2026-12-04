@@ -1092,6 +1092,7 @@ dependencies = [
  "tsrs_lint",
  "tsrs_lsp",
  "tsrs_vfs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1123,6 +1124,7 @@ dependencies = [
 name = "tsrs_contentmapper"
 version = "7.1.0-beta.tsrs9"
 dependencies = [
+ "libc",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",

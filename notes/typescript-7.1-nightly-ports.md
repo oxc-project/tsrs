@@ -4624,12 +4624,7 @@ key call `unmarshal_uri`. That needs Go's `url.Parse` and `URL.String` in full, 
 `should_escape`, the IP-literal check and the strict colon rule for http and https hosts), holding decoded parts as
 bytes as Go's strings do; `parse_file_url` now uses it. Map-key decoding becomes fallible (`JsonKey::from_key` returns
 a `Result`, `crates/tsrs_lsproto/src/json.rs`), so a bad key is reported at its JSON pointer as json/v2 does, and a
-non-string URI now reports "into Go string", as Go's inner decode does. Two keys that decode to one URI (`/a.ts` and
-`file:///a.ts` in a `WorkspaceEdit`'s `changes`) are rejected, as json/v2 checks the decoded key against the map:
-`jsontext: duplicate object member name "file:///a.ts" within "/changes"` (`JsonError::duplicate_name`), where tsrs
-first kept the last key's edits; three such cases with Go's answers are added to the oracle's edge cases, and
-`normalized_uri_map_keys_that_collide_are_duplicate_names` checks two. The strict colon rule follows Go's default:
-tsrs reads no `GODEBUG`, so Go's `urlstrictcolons=0` opt-out has no counterpart. One approximation: Go's `netip.ParseAddr` is
+non-string URI now reports "into Go string", as Go's inner decode does. One approximation: Go's `netip.ParseAddr` is
 done with Rust's address parsers, which accept the same forms; only their error text differs, and `unmarshalURI`
 replaces it with "invalid URI". tsrs's own `DocumentUri::check` stays for URIs the server builds from file names;
 decoded URIs now always pass it. The Go tests are mirrored as `test_unmarshal_uri` and
@@ -4642,8 +4637,7 @@ server cannot use and now sends three that do not decode (`file:////server/share
 re-recorded from Go at this commit for its existing inputs: 838 results with URI fields change. Only Go's check step
 was rerun (`tools/oracle/lsproto/run.sh` would also reshuffle the generated inputs), keeping the "unable to" wording
 Go picked when the file was made; `filename.txt` does not change. `docs/LSP.md` names `parse_file_url` for the lossy
-path decoding and notes that `/%FF.ts` and `/%EF%BF%BD.ts` (now also as schemeless URIs) name one file. The published
-pin is unchanged.
+path decoding. The published pin is unchanged.
 
 Validation, on the dev box with `ts-ref` at this commit: a Go probe of 97 URIs (the test cases plus odd schemes,
 escapes, user info, IP literals, ports, queries and fragments) gives the same decoded value or the same error text from
@@ -4720,3 +4714,114 @@ Go tests; this commit changes none), the 286 groups matching
 No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change in
 either history, the scenario replay or fourslash; a pass-list loss would be a crash from a tsrs visitor that drops a
 required child where Go's does not. Gate: `g136-c04e14002`; results in the batch 5 gate table at the end of this file.
+
+### 137. `0064858000` — Handle tsc watch and profiling signals
+
+Upstream `006485800f981fd70cfbf56ab92a1e56782b8f7c` (#64085) makes every `tsc` command (compile, watch, build, build
+watch, the language server and the API server) stop cleanly on SIGINT or SIGTERM. `runWithSignals`
+(`cmd/tsc/main.go`) runs the command under a context that the first signal cancels, waits for the command to return
+and then ends the process with that signal (`osutil.ExitWithSignal`: `signal.Reset`, re-raise, and exit status 128
+plus the signal if that does not end it; status 1 off Unix); a second signal ends it at once. Before, a signal only
+cancelled a context (`signal.NotifyContext`) that little of the work checked, and the process exited with the
+command's own status. The cancellation now reaches the work: `NewProgram` and `UpdateProgram` take a context and
+return its error, and file loading, parsing, project reference parsing and type reference resolution stop; a checker
+group binds its files before it creates checkers and stops between files; emit stops writing files; the `tsc` emit
+and report steps return the new `ExitStatusCancelled` and print no more diagnostics, file lists or statistics; the
+build orchestrator stops computing up-to-date status, building, updating timestamps, cleaning and generating its
+graph, and wakes tasks that wait on a cancelled upstream project; the watch loops end; the API server's reads and
+accept loop end; and the project system builds programs under `context.WithoutCancel`, so every parse-cache entry it
+acquired gets an owner. The pprof session stops once, so a cancelled run still writes its profiles. Upstream adds
+`TestCommandLineTermination` and `TestTerminationCleanup` (`cmd/tsc/sys_unix_test.go`) and 15 more cancellation
+tests. No fixture or baseline changes.
+
+tsrs follows. `crates/tsrs_cli/src/signals.rs` ports `runWithSignals` and `ExitWithSignal`: `notify_interrupts` blocks
+SIGINT and SIGTERM in every thread and takes them on one thread with `sigwait` (Go's `signal.Notify`; a signal ignored
+at startup is caught too, and SIGINT gets that disposition back before it is re-raised, as `signal.Reset` does), and
+`run_with_signals` runs the command on its large-stack thread under a cancellable `Context`, cancels it on the first
+signal, ends the process at once on a second, and re-raises the signal (unblocked in the raising thread) after the
+command returns. `main.rs` runs the command line, `--lsp` and `--api` under it; the servers' own `notify_context` goes.
+Before, tsrs caught the signals only in the two servers (the language server exited with status 1, the API server after
+its next message) and a command took the default action at once. The context is threaded as in Go through `new_program`
+and `update_program` (which return `ContextError`), `fileloader.rs`, `filesparser.rs` (also the prefetch jobs and
+speculative parses), `projectreferenceparser.rs`, `checkerpool.rs` (`for_each_checker_group_do` binds through
+`bind_source_files_ctx` before creating checkers, and also stops after a split check's owner and after each callback, so
+no cancelled checker is asked for more), the `Program` diagnostics getters, `explain_files`, and emit (`Program::emit`,
+`emit_each_file` and the transforms return `None` when cancelled, and the emitter's `write_text` refuses once the
+context is cancelled, Go's wrapped `WriteFile`); `tsrs_execute` gets `ExitStatus::Cancelled` (6) and Go's checks in
+`tsc/emit.rs`, `execute.rs`, `watcher.rs`, `watchmanager` (`run_loop` returns when the context is cancelled, woken by an
+`after_func`), `build/buildtask.rs` and `build/orchestrator.rs` (a cancelled up-to-date status is dropped; waiting tasks
+are woken by an `after_func`; a cancelled graph generation clears the task graph and closes its content mappers). The
+API transport's `CancellationToken` gets `after_cancel` callbacks: the server wakes its accept loop and closes the
+stream on cancellation, and reads go through a reader thread (Go's `cancellableProtocol`) so a blocked read returns
+"context canceled". The project system builds programs under `Context::background()` (Go's `context.WithoutCancel`; tsrs
+program creation reads nothing else from the context) and gives the module resolver the snapshot's context. Callers in
+`tsrs_api`, `tsrs_incremental`, `tsrs_lint`, `tsrs_testrunner`, `tsrs_bench` and `tsrs_wasm` pass a background context
+(`transpile` reports a cancelled emit as an error, after freeing its program). `docs/COMPATIBILITY.md` and
+`docs/DEFAULTS.md` describe the new behavior. Deviations: tsrs has no pprof, so the profile change is not ported; and
+API requests other than build, clean, emit and transpile (diagnostics, checker queries) still run under a background
+context, where Go passes the request's. The Go tests are mirrored where tsrs has a home: `TestCommandLineTermination`
+and `TestTerminationCleanup` as `command_line_termination` and `termination_cleanup` in a new `tsrs_cli`
+`sys_unix_test.rs`, which replaces `server_signals.rs` (whose server cases it covers). As in Go, the active-compilation
+and cleanup cases run in a helper process, the test binary run again with only `signals_helper` selected; it starts with
+both signals blocked, so every thread of the test harness has them blocked as `notify_interrupts` needs, and its file
+system blocks the read of `index.ts` until the context is cancelled. The other cases run the `tsrs` binary. Every child
+starts with both signals at their default action (SIGINT ignored where a case asks for it), so the tests do not depend
+on a SIGINT the test process inherited as ignored, as from a shell that runs it in the background. The program,
+checker-group, diagnostics and emit tests are mirrored in `tsrs_compiler` `program_test.rs`, the build, status, clean
+and build-watch tests in a new `tsrs_execute` `tsctests/cancellation_test.rs`, and
+`TestWatchCycleStopsWithCancelledContext` in `watch_test.rs`; tsrs adds `update_program_with_cancelled_context`. Not
+mirrored: `TestCancellableProtocol` and `TestTupleServerCancellation` (the reader wrapper is private to the transport,
+and tsrs has no tuple transport), `TestTimestampUpdatesStopOnCancellation` (it drives a private build task),
+`TestEmitStopsOnCancellation` (tsrs's `EmitInput` is crate-private and takes no substitute `ProgramLike`; the
+command-line tests check that a cancelled run prints no statistics and writes no output) and `TestProfileSessionStop`.
+The published pin is unchanged.
+
+After an independent review of this port, these follow-ups bring it closer to Go. The content mapper host takes the
+context it is made with, as Go's `NewHostWithOptions(ctx, ...)` does: its requests run under a child of that context,
+and cancelling it closes the host (Go's `context.AfterFunc`), so a mapper that never answers no longer keeps a cancelled
+command waiting; the command line, build and watch hosts get the command's context and the project session its
+background context (`hostimpl.rs`, `tsc/compile.rs`). The API's build, clean, emit, `emitToString` and transpile
+requests run under the request's context, which the end of the connection or the server's shutdown cancels (`adapter.rs`
+bridges the transport's token to a `Context`; a connection's token now runs its callbacks when the server's is
+cancelled, and `after_cancel` returns a stop handle). A split declaration-file check stops after the owner's piece once
+the context is cancelled, finishing the pieces nobody started empty, instead of checking another piece with the checker
+that saw the cancellation (`splitcheck.rs` `run_owner`). Child processes (mappers, `npm`, `ps`) start with SIGINT and
+SIGTERM unblocked again, as Go's runtime restores the startup signal mask in a child (`tsrs_core::sigmask`). On Windows
+a console control handler takes Ctrl+C and Ctrl+Break as SIGINT and closing the console, logging off and shutting down
+as SIGTERM, as Go's runtime does, so the command is cancelled and the process exits with status 1 after its cleanup; and
+a `--pipe` API server waiting for its first client is woken on shutdown by a connection of its own, as on Unix. The
+stdio API transport's writer fails once the server is cancelled, as Go's closed stdout does. Root-file lookups stop
+before the next root and the import prefetch before the next module name (a cancelled prefetch gives no result, and the
+sequential load, which stops too, takes over). `--listFiles`, `--listEmittedFiles` and `--explainFiles` write a line at
+a time and check the context before each line, and diagnostic formatting stops at the next diagnostic. A program
+cancelled after loading is freed with its processed files and project reference mapper instead of leaked (the check now
+comes before the checker pool is made, which nobody would use). An idle watch also wakes at its context's deadline. New
+tests: `test_host_context_cancel_cancels_pending_requests` and `test_spawned_process_gets_the_startup_signal_mask`
+(`tsrs_contentmapper`), `cancelled_request_writes_no_emit_output` and `cancelled_request_builds_and_cleans_nothing`
+(`tsrs_api`), `a_cancelled_split_check_stops_the_owner` (`tsrs_compiler`, in a child process with `TSRS_FAST=1` and
+`TSRS_SPLIT_FILES=force:2`), `explain_files_stops_on_cancellation` (Go's `TestExplainFilesStopsOnCancellation`, through
+the command line) and `idle_watch_ends_at_its_context_deadline` (`tsrs_execute`); the language server case of
+`command_line_termination` again checks that stderr ends with "context canceled", as `server_signals.rs` did.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_cli` (127 passed, also with SIGINT ignored by the
+parent shell), `tsrs_api_transport` (38), `tsrs_compiler` (60), `tsrs_api` (155), `tsrs_incremental` (32),
+`tsrs_execute` (23, scenario replay run separately), `tsrs_project` (176), `tsrs_lsp` (76), `tsrs_ls` (82), `tsrs_lint`
+(141) and `tsrs_wasm` (4) tests pass. The scenario replay of all 767 scenarios recorded from Go at this commit (one
+group at a time) gives 737 passed, 30 failed and no crash, as at `g136`. The `declarationEmit` (338) and `incremental`
+(4) compiler fixtures pass. On a generated 40-file project, `--extendedDiagnostics` reports the same symbol, type and
+instantiation counts as the parent commit in the default mode, with `--singleThreaded` and with `--checkers 2`, so
+binding before checking changes no count. Through `tools/go-fourslash/run.mjs`, the 1029 groups matching
+`FindAllRef|Rename|GoToDef|QuickInfo|ProjectReference|Untitled` give 944 passed, 3 failed and 82 skipped; the three
+failures (`TestFindAllRefsParameterPropertyDeclaration_inheritance`, `TestFindAllRefsWithLeadingUnderscoreNames8` and
+`9`) are baselines entry 133 changed upstream, which the runner's pinned Go tests still have in their old form.
+Warnings-denied Clippy on the 13 touched crates, the source lint (with the four changed unsafe sites recorded) and
+rustfmt pass. No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list
+change in either history, the scenario replay, fourslash or the Node API suites; the workspace tests gain the new
+cancellation tests. With the review follow-ups, the `tsrs_cli` (127), `tsrs_core` (163), `tsrs_contentmapper` (38, and
+the out-of-process mapper test), `tsrs_api_transport` (38, with the Node client round trip), `tsrs_compiler` (61),
+`tsrs_api` (157), `tsrs_execute` (25), `tsrs_project` (176), `tsrs_lsp` (76), `tsrs_ls` (82) and `tsrs_lint` (141) tests
+pass; the split-check, explain-files, idle-watch and child signal mask tests fail without their fixes. Warnings-denied
+Clippy on the touched crates, the source lint and rustfmt pass. For Windows, `cargo check --target
+x86_64-pc-windows-msvc` passes for `tsrs_core`, `tsrs_api_transport` and `tsrs_contentmapper`; `tsrs_cli` cannot be
+cross-checked on the box (mimalloc's C build needs a Windows C compiler), so `signals.rs` was checked with Clippy for
+that target in a scratch crate. Gate: `g137-006485800`; results in the batch 5 gate table at the end of this file.

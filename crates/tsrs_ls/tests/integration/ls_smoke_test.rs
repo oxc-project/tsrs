@@ -99,7 +99,11 @@ fn setup_with(files: &[(&str, &str)], vs: bool) -> (LanguageService, Context) {
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     let host: Arc<dyn CompilerHost> =
         new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let program: &'static Program = new_program(ProgramOptions::new(P::new(config.unwrap()), host));
+    let program: &'static Program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(P::new(config.unwrap()), host),
+    )
+    .unwrap();
     let fs_for_lines = std::sync::Arc::clone(&fs);
     let converters =
         lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, move |file_name| {

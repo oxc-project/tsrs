@@ -820,7 +820,9 @@ fn create_program(
         }
         Box::new(tsrs_module::new_resolver(resolver_options))
     }));
-    ProgramOwner { program: tsrs_compiler::new_program(options), _content_mappers: content_mappers }
+    let program = tsrs_compiler::new_program(&Context::default(), options)
+        .expect("a program without cancellation is always created");
+    ProgramOwner { program, _content_mappers: content_mappers }
 }
 
 /// `RAYON_NUM_THREADS` (oxlint's thread count), when set to a positive integer.
@@ -861,17 +863,21 @@ fn run_program(
     let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let pool_timings: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::new(BTreeMap::new());
     let for_each_file = |visit: &FileVisitor| -> Result<(), String> {
-        let pooled = program.for_each_checker_group(&lint_files, |checker, index, file| {
-            let mut output = Vec::new();
-            let mut file_timings = BTreeMap::new();
-            if let Err(error) = visit(checker, index, file, &mut output, &mut file_timings) {
-                errors.lock().unwrap().push(error);
-            }
-            outputs[index].lock().unwrap().extend(output);
-            if options.debug_timings {
-                merge_timings(&mut pool_timings.lock().unwrap(), file_timings);
-            }
-        });
+        let pooled = program.for_each_checker_group(
+            &Context::default(),
+            &lint_files,
+            |checker, index, file| {
+                let mut output = Vec::new();
+                let mut file_timings = BTreeMap::new();
+                if let Err(error) = visit(checker, index, file, &mut output, &mut file_timings) {
+                    errors.lock().unwrap().push(error);
+                }
+                outputs[index].lock().unwrap().extend(output);
+                if options.debug_timings {
+                    merge_timings(&mut pool_timings.lock().unwrap(), file_timings);
+                }
+            },
+        );
         if pooled { Ok(()) } else { Err("the program has no checker pool".into()) }
     };
     let declarations = payload.report_semantic && program.options().get_emit_declarations();

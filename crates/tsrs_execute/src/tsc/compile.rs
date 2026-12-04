@@ -168,6 +168,7 @@ pub enum ExitStatus {
     InvalidProjectOutputsSkipped = 3,
     ProjectReferenceCycleOutputsSkipped = 4,
     NotImplemented = 5,
+    Cancelled = 6,
 }
 
 // Go `tsc.CommandLineTesting`: hooks of the tsctests harness (execute/tsctests); the CLI passes none.
@@ -224,9 +225,9 @@ pub(crate) fn get_trace_with_writer_from_sys(
     }
 }
 
-// compile.go:61
+// compile.go:62
 pub trait Watcher {
-    fn do_cycle(&mut self);
+    fn do_cycle(&mut self, ctx: &tsrs_compiler::Context);
 }
 
 pub struct CommandLineResult {

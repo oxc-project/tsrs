@@ -12,6 +12,7 @@
 // Results: target/tsctests-results/{pass,fail,crash}.txt and the actual baselines of failures under
 // target/tsctests-results/local/. Content-mapper scenarios run with the in-process test mappers (tsrs_contentmappertest).
 
+mod cancellation_test;
 mod mockwatch;
 mod readablebuildinfo;
 mod showconfig_test;
@@ -250,8 +251,12 @@ fn execute_command(
 ) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
     writeln!(baseline, "tsc {}", args.join(" ")).unwrap();
     let testing: &'static dyn CommandLineTesting = sys;
-    let result =
-        tsrs_execute::execute::command_line_with_testing(sys, args.to_vec(), Some(testing));
+    let result = tsrs_execute::execute::command_line_with_testing(
+        &tsrs_compiler::Context::default(),
+        sys,
+        args.to_vec(),
+        Some(testing),
+    );
     baseline.push_str(match result.status {
         ExitStatus::Success => "ExitStatus:: Success",
         ExitStatus::DiagnosticsPresentOutputsSkipped => {
@@ -265,6 +270,7 @@ fn execute_command(
             "ExitStatus:: ProjectReferenceCycle_OutputsSkipped"
         }
         ExitStatus::NotImplemented => "ExitStatus:: NotImplemented",
+        ExitStatus::Cancelled => "ExitStatus:: Cancelled",
     });
     result.watcher
 }
@@ -370,7 +376,7 @@ fn run_scenario(test: &Scenario) -> String {
             }
             Some(watcher) => {
                 sys.mock_watch_backend.get().unwrap().send_changed_paths(&changed_paths);
-                watcher.do_cycle();
+                watcher.do_cycle(&tsrs_compiler::Context::default());
             }
         }
         sys.serialize_state(&mut baseline);
@@ -382,6 +388,7 @@ fn run_scenario(test: &Scenario) -> String {
         apply_ops(non_incremental_sys, &edit.fresh_ops);
         let testing: &'static dyn CommandLineTesting = non_incremental_sys;
         tsrs_execute::execute::command_line_with_testing(
+            &tsrs_compiler::Context::default(),
             non_incremental_sys,
             args.clone(),
             Some(testing),

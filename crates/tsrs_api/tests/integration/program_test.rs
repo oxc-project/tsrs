@@ -502,6 +502,33 @@ fn no_emit_on_error_reports_diagnostics_without_output() {
     assert_eq!(get(&out, "emitSkipped"), &Value::Bool(true));
 }
 
+/// session.go `handleEmit`, `emitToOutput` and `transpileOutput` run under the request's context: once it is
+/// cancelled, emit writes nothing and the request fails with the context's error (Go's `emitProgram`).
+#[test]
+fn cancelled_request_writes_no_emit_output() {
+    let dir = TempDir::new("cancelled-emit");
+    let a = dir.write("a.ts", "export const a = 1;\n");
+    let s = session(&dir.dir(), false);
+    let (snap, project) =
+        create_program(&s, &[a], &format!("{{\"outDir\":{}}}", quote(&dir.path("out"))));
+    let sp = format!("\"snapshot\":{snap},\"project\":{project}");
+    let (ctx, cancel) = tsrs_core::context::Context::background().with_cancel();
+    cancel.call();
+    let cancelled = |method: &str, params: &str| {
+        tsrs_api::session::with_request_context(&ctx, || call_err(&s, method, params))
+    };
+    let e = cancelled("emit", &format!("{{{sp}}}"));
+    assert!(e.contains("context canceled"), "{e}");
+    assert!(!std::path::Path::new(&dir.path("out/a.js")).exists());
+    let e = cancelled("emitToString", &format!("{{{sp}}}"));
+    assert!(e.contains("context canceled"), "{e}");
+    let e = cancelled("transpileModule", r#"{"input":"export const b = 2;"}"#);
+    assert!(e.contains("context canceled"), "{e}");
+    // The same requests outside a cancelled request context still emit.
+    call(&s, "emit", &format!("{{{sp}}}"));
+    assert!(std::path::Path::new(&dir.path("out/a.js")).exists());
+}
+
 /// Inferred project rebuilt while opening several `node_modules` files (a program is replaced, and its shared
 /// data freed, inside one snapshot build). Freeing the project-reference mapper there was a use-after-free;
 /// repeat to make the race likely to show.

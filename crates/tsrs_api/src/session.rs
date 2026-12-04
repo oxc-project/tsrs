@@ -638,6 +638,32 @@ impl Handler for Session {
     }
 }
 
+// The context of the request this thread is handling (`with_request_context`).
+thread_local! {
+    static REQUEST_CONTEXT: std::cell::RefCell<Option<Context>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` as the handling of a request whose context is `ctx`.
+///
+/// The build, clean, emit and transpile handlers run under it, as Go's do under the request's context. A nested
+/// request (sync mode, from a client callback) has its own.
+pub fn with_request_context<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Context>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            REQUEST_CONTEXT.with(|c| *c.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(REQUEST_CONTEXT.with(|c| c.borrow_mut().replace(ctx.clone())));
+    f()
+}
+
+/// The context of the request being handled; a background context outside one.
+pub(crate) fn request_context() -> Context {
+    REQUEST_CONTEXT.with(|c| c.borrow().clone()).unwrap_or_default()
+}
+
 /// Runs `f` with a fresh arena region as the allocation target and frees the region afterwards. Only for
 /// work whose result is owned data (JSON values) and that stores nothing arena-allocated in longer-lived state.
 fn scratch<T>(f: impl FnOnce() -> T) -> T {

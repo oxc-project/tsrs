@@ -58,7 +58,9 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
         diagnostics.clone(),
         out,
     )));
-    let result = tsrs_execute::execute::command_line(sys, request.args);
+    // The WebAssembly build has no signals (Go's platform_wasip1 notifySignals is a no-op).
+    let result =
+        tsrs_execute::execute::command_line(&tsrs_compiler::Context::default(), sys, request.args);
     sys.flush();
     let reply = match diagnostics {
         Some(list) => json::encode(&list.lock().unwrap()),

@@ -139,16 +139,17 @@ impl Session {
                     fs.write_file(file_name, text)
                 }
             };
-        let ctx = Context::background();
-        let result = program.emit(
+        let ctx = crate::session::request_context();
+        let result = emit_program(
             &ctx,
+            program,
             &EmitOptions {
                 target_source_files: None,
                 emit_only,
                 force_emit: false,
                 write_file: Some(&write),
             },
-        );
+        )?;
         let outputs = outputs.into_inner().unwrap();
         let contents = if capture {
             result
@@ -170,7 +171,7 @@ impl Session {
     pub(crate) fn handle_emit_to_string(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_of(p)?;
         let emit_only = Self::emit_only(p)?;
-        Ok(emit_to_output(program, None, emit_only, false))
+        emit_to_output(program, None, emit_only, false)
     }
 
     pub(crate) fn handle_selected_files_emit(
@@ -189,8 +190,23 @@ impl Session {
                 targets.push(resolve_source_file(program, &file)?);
                 Ok::<_, ApiError>(targets)
             })?;
-        Ok(emit_to_output(program, Some(targets), emit_only, true))
+        emit_to_output(program, Some(targets), emit_only, true)
     }
+}
+
+/// Go `emitProgram`: `Program::emit` gives no result only for a cancelled context.
+fn emit_program(
+    ctx: &Context,
+    program: &'static Program,
+    options: &EmitOptions,
+) -> ApiResult<EmitResult> {
+    if let Some(result) = program.emit(ctx, options) {
+        return Ok(result);
+    }
+    if let Some(err) = ctx.err() {
+        return Err(ApiError::internal(err.to_string()));
+    }
+    Err(ApiError::internal("compiler emit returned nil result"))
 }
 
 /// Go `emitToOutput`: captures outputs in memory, sorted by file name.
@@ -199,23 +215,24 @@ fn emit_to_output(
     targets: Option<Vec<P<SourceFile>>>,
     emit_only: EmitOnly,
     force_emit: bool,
-) -> Value {
+) -> ApiResult<Value> {
     let outputs: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
     let write = |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
         let source = data.source_file.map(|f| f.file_name().to_string());
         outputs.lock().unwrap().push((file_name.to_string(), text.to_string(), source));
         Ok(())
     };
-    let ctx = Context::background();
-    let result: EmitResult = program.emit(
+    let ctx = crate::session::request_context();
+    let result: EmitResult = emit_program(
         &ctx,
+        program,
         &EmitOptions {
             target_source_files: targets,
             emit_only,
             force_emit,
             write_file: Some(&write),
         },
-    );
+    )?;
     let mut outputs = outputs.into_inner().unwrap();
     outputs.sort_by(|a, b| a.0.cmp(&b.0));
     let files = outputs
@@ -228,11 +245,11 @@ fn emit_to_output(
                 .build()
         })
         .collect();
-    Obj::new()
+    Ok(Obj::new()
         .set("emitSkipped", b(result.emit_skipped))
         .set("diagnostics", diagnostic_responses(&result.diagnostics))
         .set("outputFiles", Value::Array(files))
-        .build()
+        .build())
 }
 
 impl Session {

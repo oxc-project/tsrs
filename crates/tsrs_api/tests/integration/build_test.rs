@@ -65,3 +65,44 @@ fn failed_replacement_build_preserves_the_last_successful_build_for_cleaning() {
     assert!(dir.0.join("next-out/a.js").is_file());
     call(&session, "disposeBuildOrchestrator", &params);
 }
+
+/// session.go `handleBuild` and `handleCleanBuild` pass the request's context to the orchestrator: a cancelled request
+/// builds and deletes nothing and reports `ExitStatusCancelled`.
+#[test]
+fn cancelled_request_builds_and_cleans_nothing() {
+    let dir = TempDir::new("build-cancelled");
+    let cfg =
+        dir.write("tsconfig.json", r#"{"compilerOptions":{"outDir":"out"},"files":["a.ts"]}"#);
+    dir.write("a.ts", "export const value = 1;\n");
+    let session = Session::new(SessionOptions {
+        cwd: dir.dir(),
+        default_library_path: bundled::lib_path(),
+        fs: Arc::new(bundled::wrap_fs(osvfs::fs())),
+        binary_responses: false,
+        run_external_code: false,
+        content_mapper_spawner: None,
+    });
+    let created =
+        call(&session, "createBuildOrchestrator", &format!(r#"{{"rootNames":[{}]}}"#, quote(&cfg)));
+    let params = format!(
+        r#"{{"buildOrchestratorID":{}}}"#,
+        json::marshal(get(&created, "buildOrchestratorID")).unwrap()
+    );
+    let (ctx, cancel) = tsrs_core::context::Context::background().with_cancel();
+    cancel.call();
+    // ExitStatusCancelled.
+    let cancelled_status = Value::Number(6.0);
+
+    let built = tsrs_api::session::with_request_context(&ctx, || call(&session, "build", &params));
+    assert_eq!(get(&built, "status"), &cancelled_status);
+    assert!(!dir.0.join("out/a.js").exists());
+
+    let built = call(&session, "build", &params);
+    assert_eq!(get(&built, "status"), &Value::Number(0.0));
+    assert!(dir.0.join("out/a.js").is_file());
+    let cleaned =
+        tsrs_api::session::with_request_context(&ctx, || call(&session, "cleanBuild", &params));
+    assert_eq!(get(&cleaned, "status"), &cancelled_status);
+    assert!(dir.0.join("out/a.js").is_file(), "a cancelled clean deleted outputs");
+    call(&session, "disposeBuildOrchestrator", &params);
+}

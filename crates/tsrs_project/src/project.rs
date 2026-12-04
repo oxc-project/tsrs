@@ -619,8 +619,11 @@ impl Project {
         false
     }
 
-    // project.go:499
-    pub(crate) fn create_program(&self) -> CreateProgramResult {
+    // project.go:529
+    pub(crate) fn create_program(&self, ctx: &Context) -> CreateProgramResult {
+        // Snapshot construction must finish so all acquired parse-cache entries have an owner.
+        // (Go `context.WithoutCancel(ctx)`: program creation reads nothing from the context but its cancellation.)
+        let program_ctx = Context::background();
         let host = self.host.clone().unwrap();
         let mut update_kind = ProgramUpdateKind::NewFiles;
         let mut program_cloned = false;
@@ -641,7 +644,7 @@ impl Project {
         let create_module_resolver: CreateModuleResolver = {
             let factory = self.module_resolver_factory.clone();
             let cleanup_module_resolver = Arc::clone(&cleanup_module_resolver);
-            let ctx = host.builder_ctx();
+            let ctx = ctx.clone();
             Arc::new(move |options: ResolverOptions<'static>| -> Box<dyn Resolver> {
                 let Some(factory) = &factory else {
                     return Box::new(module::new_resolver(options));
@@ -663,12 +666,13 @@ impl Project {
         if reuse {
             let old_program = self.program.unwrap();
             let (program, dirty_file, cloned) = old_program.update_program(
+                &program_ctx,
                 &self.dirty_file_path,
                 Arc::<CompilerHostImpl>::clone(&host),
                 Some(create_checker_pool),
                 Some(create_module_resolver),
             );
-            new_program_result = program;
+            new_program_result = program.unwrap_or_else(|err| panic!("{err}"));
             program_cloned = cloned;
             let (parse_cache, journal) = host.builder_parse_cache_journal();
             let content_mapped_parse_cache = host.builder_content_mapped_parse_cache();
@@ -728,7 +732,8 @@ impl Project {
             opts.create_checker_pool = Some(create_checker_pool);
             opts.create_module_resolver = Some(create_module_resolver);
             opts.regions = Some(Arc::default());
-            new_program_result = new_program(opts);
+            new_program_result =
+                new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }
         let cleanup = cleanup_module_resolver.lock().unwrap().take();
         if let Some(cleanup) = cleanup {

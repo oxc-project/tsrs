@@ -88,39 +88,33 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(not(feature = "system-alloc"))]
     tsrs_core::memsplit::set_heap_hooks(mimalloc_heap_stats, mimalloc_collect);
-    // main.go:21: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the
-    // native API server (docs/NODE_API.md).
-    if args.first().map(String::as_str) == Some("--lsp") {
-        signals::notify_interrupts();
-        return std::process::ExitCode::from(lsp::run_lsp(&args[1..]) as u8);
+    // main.go runMain: every command runs under signals::run_with_signals.
+    signals::notify_interrupts();
+    // main.go:65: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the
+    // native API server (docs/NODE_API.md). Type checking recurses deeply, so each command runs on a thread with a
+    // large stack (Go's goroutine stacks grow on demand).
+    match args.first().map(String::as_str) {
+        // A panic ends the language server with Rust's panic status, as when it ran on the main thread.
+        Some("--lsp") => {
+            let status =
+                signals::run_with_signals(512 << 20, 101, move |ctx| lsp::run_lsp(ctx, &args[1..]));
+            return std::process::ExitCode::from(status as u8);
+        }
+        Some("--api") => {
+            let status =
+                signals::run_with_signals(512 << 20, 1, move |ctx| api::run_api(ctx, &args[1..]));
+            return std::process::ExitCode::from(status as u8);
+        }
+        _ => {}
     }
-    if args.first().map(String::as_str) == Some("--api") {
-        // Checking recurses deeply; serve requests on a large stack like the command line below.
-        let rest = args[1..].to_vec();
-        signals::notify_interrupts();
-        let status = std::thread::Builder::new()
-            .stack_size(512 << 20)
-            .spawn(move || api::run_api(&rest))
-            .unwrap()
-            .join()
-            .unwrap_or(1);
-        return std::process::ExitCode::from(status as u8);
-    }
-    // Type checking recurses deeply; run on a thread with a large stack
-    // (Go's goroutine stacks grow on demand).
-    let status = std::thread::Builder::new()
-        .name("tsrs".to_string())
-        .stack_size(512 << 20)
-        .spawn(move || {
+    let status =
+        signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));
-            let result = execute::command_line(sys, args);
+            let result = execute::command_line(ctx, sys, args);
             tsc::System::flush(sys);
             tsrs_compiler::dump_site_counts();
-            result.status
-        })
-        .unwrap()
-        .join()
-        .unwrap_or(tsc::ExitStatus::NotImplemented);
+            result.status as i32
+        });
     // TSRS_UNION_CACHE_STATS / TSRS_UNION_CACHE=shadow: the union front cache's totals.
     tsrs_compiler::Checker::union_cache_finish();
     // TSRS_INFER_MEMO_STATS / TSRS_INFER_MEMO=shadow: the inference memo's totals.

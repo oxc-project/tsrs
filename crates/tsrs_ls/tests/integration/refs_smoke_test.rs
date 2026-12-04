@@ -183,7 +183,8 @@ fn setup(d: &Dataset) -> (LanguageService, Context) {
             Box::leak(Box::new(TestPoolState { program, slots: Mutex::new(Vec::new()) }));
         Box::new(TestPool(state)) as Box<dyn CheckerPool>
     }));
-    let program: &'static Program = new_program(options);
+    let program: &'static Program =
+        new_program(&tsrs_compiler::Context::default(), options).unwrap();
     program.bind_source_files();
     let fs_for_lines = std::sync::Arc::clone(&fs);
     // Cached like the project system's snapshot line maps (keyword references land thousands of times in the libs).

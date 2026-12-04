@@ -162,7 +162,7 @@ fn new_content_mapper_program_with_output_extensions(
     );
     // Load files on the calling goroutine for deterministic diagnostics ordering.
     opts.single_threaded = Tristate::True;
-    Some(new_program(opts))
+    Some(new_program(&tsrs_compiler::Context::default(), opts).unwrap())
 }
 
 fn result(
@@ -588,12 +588,16 @@ fn test_content_mapper_missing_source_file() {
         ..Default::default()
     }]
     .into();
-    let program = new_program(ProgramOptions::new(
-        P::new(config),
-        Arc::new(MissingContentMappedCompilerHost {
-            inner: new_compiler_host("/", fs, "/", None, None, None),
-        }),
-    ));
+    let program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(
+            P::new(config),
+            Arc::new(MissingContentMappedCompilerHost {
+                inner: new_compiler_host("/", fs, "/", None, None, None),
+            }),
+        ),
+    )
+    .unwrap();
     assert!(program.get_source_file("/src/Component.vue").is_none());
 }
 
@@ -965,10 +969,12 @@ fn content_mapper_output_extensions_rewrite_emit_and_declarations() {
         written.lock().unwrap().push((name.to_string(), body.to_string()));
         Ok(())
     };
-    let emitted = program.emit(
-        &Context::default(),
-        &tsrs_compiler::EmitOptions { write_file: Some(&write_file), ..Default::default() },
-    );
+    let emitted = program
+        .emit(
+            &Context::default(),
+            &tsrs_compiler::EmitOptions { write_file: Some(&write_file), ..Default::default() },
+        )
+        .unwrap();
     assert!(!emitted.emit_skipped, "{:#?}", emitted.diagnostics);
     let written = written.lock().unwrap();
     let main_js = written.iter().find(|(name, _)| name.ends_with("main.js")).unwrap().1.as_str();
@@ -1094,7 +1100,7 @@ fn include_program(
         new_compiler_host(base_directory, Arc::clone(fs), "/", None, None, host),
     );
     opts.single_threaded = Tristate::True;
-    new_program(opts)
+    new_program(&tsrs_compiler::Context::default(), opts).unwrap()
 }
 
 fn verbatim_host() -> Arc<dyn contentmapper::Project> {
@@ -1262,7 +1268,7 @@ fn test_content_mapper_relative_symlinked_directory() {
             ),
         );
         opts.single_threaded = Tristate::True;
-        let program = new_program(opts);
+        let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
         assert_eq!(program.source_files().len(), 2, "filtered={filtered}");
         assert_eq!(program.duplicate_source_files().len(), 0, "filtered={filtered}");
         assert!(program.get_source_file("/project/shared/data.vue").is_none());

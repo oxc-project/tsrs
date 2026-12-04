@@ -9,7 +9,9 @@ use std::time::SystemTime;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions, new_compiler_diagnostic};
-use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{
+    CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program,
+};
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
@@ -168,13 +170,14 @@ pub struct Watcher {
 }
 
 impl tsc::Watcher for Watcher {
-    fn do_cycle(&mut self) {
-        Watcher::do_cycle(self);
+    fn do_cycle(&mut self, ctx: &Context) {
+        Watcher::do_cycle(self, ctx);
     }
 }
 
-/// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until the process ends.
+/// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until ctx is cancelled.
 pub(crate) fn run_watcher(
+    ctx: &Context,
     sys: &'static dyn System,
     config: P<ParsedCommandLine>,
     compiler_options_from_command_line: P<CompilerOptions>,
@@ -241,21 +244,27 @@ pub(crate) fn run_watcher(
         fast_path_builds: 0,
         full_builds: 0,
     });
-    w.start();
+    w.start(ctx);
     if testing.is_some() {
         return Some(w);
     }
     let wm = Arc::clone(&w.wm);
     w.freer.after_cycle();
-    wm.run_loop(|| {
-        w.do_cycle();
+    wm.run_loop(ctx, |ctx| {
+        w.do_cycle(ctx);
         w.freer.after_cycle();
+    });
+    // The session ended (ctx was cancelled). Go's content mapper host closes itself with the context.
+    w.stop_signature_job();
+    drop(tsc::ContentMapperCloser {
+        host: w.content_mapper_host.take(),
+        project: w.content_mapper_project.take(),
     });
     None
 }
 
 impl Watcher {
-    fn start(&mut self) {
+    fn start(&mut self, ctx: &Context) {
         self.content_mapper_host =
             tsc::new_content_mapper_host(self.sys, &self.config.compiler_options().unwrap());
         self.replace_content_mapper_project(self.config);
@@ -281,10 +290,10 @@ impl Watcher {
             &[],
         ));
         self.watch_set_dirty = true;
-        if self.do_build(&mut state).is_err() {
+        if self.do_build(ctx, &mut state).is_err() {
             wm.force_overflow();
         }
-        if self.testing.is_none() {
+        if self.testing.is_none() && !ctx.is_canceled() {
             self.queue_files_changed_during_build();
         }
     }
@@ -472,9 +481,12 @@ impl Watcher {
     }
 
     /// Go `DoCycle`.
-    fn do_cycle(&mut self) {
+    fn do_cycle(&mut self, ctx: &Context) {
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
+        if ctx.is_canceled() {
+            return;
+        }
 
         let (mut changed_paths, overflow) = wm.drain_events();
         self.drop_own_output_events(&mut changed_paths);
@@ -591,7 +603,7 @@ impl Watcher {
                 &[],
             )
         });
-        if self.do_build(&mut state).is_err() {
+        if self.do_build(ctx, &mut state).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
         }
@@ -721,7 +733,14 @@ impl Watcher {
             || watchmanager::is_in_node_modules(p)
     }
 
-    fn do_build(&mut self, state: &mut WatchState) -> Result<(), tsrs_fswatch::Error> {
+    fn do_build(
+        &mut self,
+        ctx: &Context,
+        state: &mut WatchState,
+    ) -> Result<(), tsrs_fswatch::Error> {
+        if let Some(err) = ctx.err() {
+            return Err(tsrs_fswatch::Error::new(err.to_string()));
+        }
         if self.config_modified {
             self.source_file_cache = Arc::default();
             self.watch_set_dirty = true;
@@ -759,8 +778,11 @@ impl Watcher {
             });
             if self.try_update_program(host) {
                 self.fast_path_builds += 1;
-                let result = self.compile_and_emit();
+                let result = self.compile_and_emit(ctx);
                 cached.disable_and_clear_cache();
+                if let Some(err) = ctx.err() {
+                    return Err(tsrs_fswatch::Error::new(err.to_string()));
+                }
                 self.record_config_mtimes();
                 self.config_modified = false;
                 self.report_error_count(result.diagnostics.len());
@@ -812,13 +834,22 @@ impl Watcher {
         program_options.checker_diagnostic_regions = self.testing.is_none();
         let regions = Arc::new(tsrs_compiler::ProgramRegions::default());
         program_options.regions = Some(Arc::clone(&regions));
-        let program = new_program(program_options);
+        let program = match new_program(ctx, program_options) {
+            Ok(program) => program,
+            Err(err) => {
+                cached.disable_and_clear_cache();
+                return Err(tsrs_fswatch::Error::new(err.to_string()));
+            }
+        };
         self.install_program(program, host, Some(regions));
         self.program_ready = true;
         self.full_builds += 1;
 
-        let result = self.compile_and_emit();
+        let result = self.compile_and_emit(ctx);
         cached.disable_and_clear_cache();
+        if let Some(err) = ctx.err() {
+            return Err(tsrs_fswatch::Error::new(err.to_string()));
+        }
 
         let seen = tfs.seen_files();
         self.seen_files = seen.iter().map(|p| self.to_path(p)).collect();
@@ -1082,22 +1113,25 @@ impl Watcher {
         }
     }
 
-    fn compile_and_emit(&self) -> tsc::CompileAndEmitResult {
+    fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult {
         let program = self.program.unwrap();
-        tsc::emit_files_and_report_errors(&EmitInput {
-            sys: self.sys,
-            program: program.get_program(),
-            config: self.config,
-            report_diagnostic: &self.report_diagnostic,
-            format_diagnostic: None,
-            report_error_summary: &self.report_error_summary,
-            compile_times: tsc::CompileTimes::default(),
-            incremental: Some(program),
-            writer: None,
-            write_file: None,
-            testing: self.testing,
-            testing_m_times_cache: None,
-        })
+        tsc::emit_files_and_report_errors(
+            ctx,
+            &EmitInput {
+                sys: self.sys,
+                program: program.get_program(),
+                config: self.config,
+                report_diagnostic: &self.report_diagnostic,
+                format_diagnostic: None,
+                report_error_summary: &self.report_error_summary,
+                compile_times: tsc::CompileTimes::default(),
+                incremental: Some(program),
+                writer: None,
+                write_file: None,
+                testing: self.testing,
+                testing_m_times_cache: None,
+            },
+        )
     }
 
     fn content_mapper_manifest_changed(

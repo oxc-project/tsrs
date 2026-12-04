@@ -89,7 +89,11 @@ fn compiler_program_with(
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    new_program(ProgramOptions::new(P::new(config.unwrap()), host))
+    new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(P::new(config.unwrap()), host),
+    )
+    .unwrap()
 }
 
 // A host that hands out the file it parsed first for each path, like the watch's source file cache.
@@ -416,7 +420,8 @@ fn deletion_test_program_with_options(
             use_case_sensitive_file_names: true,
         },
     );
-    new_program(ProgramOptions::new(P::new(config), host))
+    new_program(&tsrs_compiler::Context::default(), ProgramOptions::new(P::new(config), host))
+        .unwrap()
 }
 
 #[test]

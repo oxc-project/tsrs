@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use tsrs_ast::new_compiler_diagnostic;
-use tsrs_compiler::{ProgramOptions, new_cached_fs_compiler_host, new_program};
+use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host, new_program};
 use tsrs_core::P;
 use tsrs_core::tspath;
 use tsrs_diagnostics as diagnostics;
@@ -44,16 +44,24 @@ fn not_supported(sys: &dyn System, what: &str) -> CommandLineResult {
     CommandLineResult { watcher: None, status: ExitStatus::NotImplemented }
 }
 
-pub fn command_line(sys: &'static dyn System, command_line_args: Vec<String>) -> CommandLineResult {
-    command_line_with_testing(sys, command_line_args, None)
+pub fn command_line(
+    ctx: &Context,
+    sys: &'static dyn System,
+    command_line_args: Vec<String>,
+) -> CommandLineResult {
+    command_line_with_testing(ctx, sys, command_line_args, None)
 }
 
-// tsc.go:56 CommandLine(ctx, sys, commandLineArgs, testing)
+// tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
 pub fn command_line_with_testing(
+    ctx: &Context,
     sys: &'static dyn System,
     command_line_args: Vec<String>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
+    if ctx.is_canceled() {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    }
     if let Some(first) = command_line_args.first() {
         match tsrs_core::stringutil::go_strings_to_lower(first).as_str() {
             "-b" | "--b" | "-build" | "--build" => {
@@ -63,7 +71,7 @@ pub fn command_line_with_testing(
                 if tsrs_core::NO_THREADS {
                     command.compiler_options.single_threaded = tsrs_core::Tristate::True;
                 }
-                return tsc_build_compilation(sys, P::new(command), testing);
+                return tsc_build_compilation(ctx, sys, P::new(command), testing);
             }
             _ => {}
         }
@@ -131,7 +139,7 @@ pub fn command_line_with_testing(
     if tsrs_core::NO_THREADS {
         force_single_threaded(&mut command);
     }
-    tsc_compilation(sys, host, P::new(command), testing)
+    tsc_compilation(ctx, sys, host, P::new(command), testing)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -153,6 +161,7 @@ fn force_single_threaded(command: &mut ParsedCommandLine) {
 }
 
 fn tsc_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     host: &'static SysParseConfigHost,
     command_line: P<ParsedCommandLine>,
@@ -334,6 +343,7 @@ fn tsc_compilation(
         }
         let backend = testing.and_then(crate::tsc::CommandLineTesting::watch_backend);
         let watcher = crate::watcher::run_watcher(
+            ctx,
             sys,
             config_for_compilation,
             compiler_options_from_command_line,
@@ -343,14 +353,16 @@ fn tsc_compilation(
             testing,
             backend,
         );
-        return CommandLineResult {
-            status: ExitStatus::Success,
-            watcher: watcher.map(|w| w as Box<dyn tsc::Watcher>),
-        };
+        let watcher = watcher.map(|w| w as Box<dyn tsc::Watcher>);
+        if ctx.is_canceled() {
+            return CommandLineResult { status: ExitStatus::Cancelled, watcher };
+        }
+        return CommandLineResult { status: ExitStatus::Success, watcher };
     }
     // tsc.go:245
     if config_for_compilation.compiler_options().unwrap().is_incremental() {
         return perform_incremental_compilation(
+            ctx,
             sys,
             config_for_compilation,
             &report_diagnostic,
@@ -362,6 +374,7 @@ fn tsc_compilation(
         );
     }
     perform_compilation(
+        ctx,
         sys,
         config_for_compilation,
         &report_diagnostic,
@@ -405,6 +418,7 @@ fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine) {
 }
 
 fn perform_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
@@ -463,25 +477,30 @@ fn perform_compilation(
     start_tracing_if_needed(sys, &config);
     let parse_start =
         tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
-    let program = new_program(program_options);
+    let Ok(program) = new_program(ctx, program_options) else {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    };
     compile_times.parse_time = parse_start.elapsed();
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
-    let (result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program,
-        config,
-        report_diagnostic,
-        format_diagnostic,
-        report_error_summary,
-        compile_times,
-        incremental: None,
-        writer: None,
-        write_file: None,
-        testing,
-        testing_m_times_cache: None,
-    });
+    let (result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program,
+            config,
+            report_diagnostic,
+            format_diagnostic,
+            report_error_summary,
+            compile_times,
+            incremental: None,
+            writer: None,
+            write_file: None,
+            testing,
+            testing_m_times_cache: None,
+        },
+    );
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
@@ -491,6 +510,7 @@ fn perform_compilation(
 
 // tsc.go:308
 fn perform_incremental_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
@@ -541,7 +561,7 @@ fn perform_incremental_compilation(
             sys,
             config.compiler_options().unwrap().diagnostics_enabled(),
         );
-        let program = new_program(ProgramOptions::new(config, Arc::clone(&host)));
+        let program = new_program(ctx, ProgramOptions::new(config, Arc::clone(&host)));
         (program, start.elapsed())
     };
     // Go starts tracing between the build info read and the program; nothing in between writes output.
@@ -561,6 +581,9 @@ fn perform_incremental_compilation(
                 (read.join().unwrap(), program)
             })
         };
+    let Ok(program) = program else {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    };
     compile_times.build_info_read_time = build_info_read_time;
     compile_times.parse_time = parse_time;
     let changes_compute_start =
@@ -576,20 +599,23 @@ fn perform_incremental_compilation(
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
-    let (result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program: incremental_program.get_program(),
-        config,
-        report_diagnostic,
-        format_diagnostic,
-        report_error_summary,
-        compile_times,
-        incremental: Some(incremental_program),
-        writer: None,
-        write_file: None,
-        testing,
-        testing_m_times_cache: None,
-    });
+    let (result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program: incremental_program.get_program(),
+            config,
+            report_diagnostic,
+            format_diagnostic,
+            report_error_summary,
+            compile_times,
+            incremental: Some(incremental_program),
+            writer: None,
+            write_file: None,
+            testing,
+            testing_m_times_cache: None,
+        },
+    );
 
     if let Some(testing) = testing {
         testing.on_program(incremental_program);
@@ -631,6 +657,7 @@ fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &
 
 // tsc.go:93
 fn tsc_build_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     build_command: P<tsoptions::ParsedBuildCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
@@ -672,7 +699,7 @@ fn tsc_build_compilation(
         command: build_command,
         testing,
     });
-    orchestrator.start()
+    orchestrator.start(ctx)
 }
 
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys

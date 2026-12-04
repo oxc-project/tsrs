@@ -12,6 +12,7 @@ use tsrs_module::{
 };
 use tsrs_tsoptions as tsoptions;
 
+use crate::checkerpool::Context;
 use crate::file_include::{FileIncludeKind, FileIncludeReason, SyntheticImportKind};
 use crate::fileloader::{
     DuplicateSourceFile, FileLoader, JsxRuntimeImportSpecifier, LibFile, PrefetchedResolutions,
@@ -180,10 +181,10 @@ fn task_needs_parse(loader: &FileLoader, t: TaskId) -> bool {
     true
 }
 
-fn load(t: TaskId, loader: &mut FileLoader) {
+fn load(ctx: &Context, t: TaskId, loader: &mut FileLoader) {
     loader.tasks[t].loaded = true;
     if loader.tasks[t].is_for_automatic_type_directive {
-        load_automatic_type_directives(t, loader);
+        load_automatic_type_directives(ctx, t, loader);
         return;
     }
     if loader.tasks[t].failed_lookup {
@@ -263,13 +264,16 @@ fn load(t: TaskId, loader: &mut FileLoader) {
 
     let mut file = loader.tasks[t].file;
     if file.is_none() {
-        file = loader.parse_source_file(t);
+        file = loader.parse_source_file(ctx, t);
     }
     let Some(file) = file else {
         return;
     };
 
     loader.tasks[t].file = Some(file);
+    if ctx.is_canceled() {
+        return;
+    }
     apply_virtual_file_name(&mut loader.tasks[t].data().metadata, file);
     loader.tasks[t].sub_tasks = Vec::with_capacity(
         file.referenced_files.get().len()
@@ -293,6 +297,9 @@ fn load(t: TaskId, loader: &mut FileLoader) {
             .as_mut()
             .map(|p| std::mem::take(&mut p.referenced_files).into_iter());
         for (index, ref_) in file.referenced_files.get().iter().enumerate() {
+            if ctx.is_canceled() {
+                return;
+            }
             let prefetched_lookup = prefetched
                 .as_mut()
                 .map(|p| p.next().expect("prefetched triple-slash reference lookup"));
@@ -309,11 +316,14 @@ fn load(t: TaskId, loader: &mut FileLoader) {
             }
         }
 
-        loader.resolve_type_reference_directives(t);
+        loader.resolve_type_reference_directives(ctx, t);
     }
 
     if compiler_options.no_lib != Tristate::True && !loader.opts.skip_module_resolution {
         for (index, lib) in file.lib_reference_directives.get().iter().enumerate() {
+            if ctx.is_canceled() {
+                return;
+            }
             let include_reason = FileIncludeReason::new_referenced(
                 FileIncludeKind::LibReferenceDirective,
                 loader.tasks[t].reason_path(),
@@ -342,7 +352,7 @@ fn load(t: TaskId, loader: &mut FileLoader) {
         }
     }
 
-    loader.resolve_imports_and_module_augmentations(t);
+    loader.resolve_imports_and_module_augmentations(ctx, t);
     // filesparser.go:172
     for &supplemental in file.supplemental_source_files() {
         let mut sub_task = ParseTask::new(supplemental.file_name());
@@ -395,10 +405,10 @@ fn redirect_task(t: TaskId, loader: &mut FileLoader, file_name: &str) {
     loader.tasks[t].sub_tasks = vec![id];
 }
 
-fn load_automatic_type_directives(t: TaskId, loader: &mut FileLoader) {
+fn load_automatic_type_directives(ctx: &Context, t: TaskId, loader: &mut FileLoader) {
     let normalized_file_path = loader.tasks[t].normalized_file_path.to_string();
     let (to_parse_type_refs, type_resolutions_in_file, type_resolutions_trace, p_diagnostics) =
-        loader.resolve_automatic_type_directives(&normalized_file_path);
+        loader.resolve_automatic_type_directives(ctx, &normalized_file_path);
     let data = loader.tasks[t].data();
     data.type_resolutions_in_file = type_resolutions_in_file;
     data.type_resolutions_trace = type_resolutions_trace;
@@ -521,6 +531,8 @@ struct SpeculativeParse {
 // The shared state of one speculative walk (`prefetch`).
 struct Speculation<'a> {
     ctx: &'a crate::fileloader::PrefetchContext<'a>,
+    // The program's cancellation (Go's ctx).
+    cancel: &'a Context,
     // The files a speculative job claimed, beyond those with a task already (`ctx.task_data_by_path`, read-only during
     // the walk). Sharded: one mutex for all of them serialized the workers on vscode's 110k import edges at 64 threads.
     claimed: tsrs_core::collections::SyncSet<Path>,
@@ -649,6 +661,10 @@ impl Speculation<'_> {
     fn run<'s>(&'s self, scope: &rayon::Scope<'s>, file_name: String, path: Path) {
         use tsrs_core::festats::{self, Cat};
 
+        // fileloader.go:426: a cancelled load parses no new file.
+        if self.cancel.is_canceled() {
+            return;
+        }
         let ctx = self.ctx;
         let _regions = crate::programregions::enter(ctx.opts.regions.as_deref());
         let job_start = festats::enabled().then(std::time::Instant::now);
@@ -664,7 +680,8 @@ impl Speculation<'_> {
         ));
         festats::timed(Cat::Bind, || file.map(crate::fileregions::bind));
         let resolutions = festats::timed(Cat::Resolve, || {
-            file.map(|file| Box::new(prefetch_resolutions(ctx, file, &metadata)))
+            file.and_then(|file| prefetch_resolutions(self.cancel, ctx, file, &metadata))
+                .map(Box::new)
         });
         if let (Some(file), Some(resolutions)) = (file, &resolutions) {
             self.spawn_sub_tasks(scope, file, resolutions);
@@ -700,11 +717,11 @@ impl FilesParser {
         }
     }
 
-    pub(crate) fn parse(loader: &mut FileLoader, tasks: &[TaskId]) {
+    pub(crate) fn parse(ctx: &Context, loader: &mut FileLoader, tasks: &[TaskId]) {
         // One entry per root file (vscode: 10.4k); the map is only probed, never iterated.
         loader.files_parser.task_data_by_path.reserve(tasks.len());
         loader.files_parser.datas.reserve(tasks.len());
-        Self::start(loader, tasks, 0);
+        Self::start(ctx, loader, tasks, 0);
         // Go's single-threaded work group runs the queued closures last-queued first (core/workgroup.go), a depth-first
         // order that the rounds below do not keep. The program's files do not depend on it, but two outputs do, and
         // for them the load runs Go's order:
@@ -719,13 +736,13 @@ impl FilesParser {
             || (loader.files_parser.single_threaded && !loader.content_mapper_extensions.is_empty())
         {
             while let Some(item) = loader.files_parser.queue.pop() {
-                Self::run_queued(loader, item);
+                Self::run_queued(ctx, loader, item);
             }
             return;
         }
         loop {
             let round = std::mem::take(&mut loader.files_parser.queue);
-            if round.is_empty() {
+            if round.is_empty() || ctx.is_canceled() {
                 break;
             }
             tsrs_core::phases::count(
@@ -733,12 +750,12 @@ impl FilesParser {
                 "Program:   loader rounds",
                 1,
             );
-            Self::prefetch(loader, &round);
+            Self::prefetch(ctx, loader, &round);
             let start = tsrs_core::phases::Timer::new(
                 loader.opts.config.compiler_options().unwrap().diagnostics_enabled(),
             );
             for item in round {
-                Self::run_queued(loader, item);
+                Self::run_queued(ctx, loader, item);
             }
             start.record("Program:   sequential load");
         }
@@ -751,8 +768,11 @@ impl FilesParser {
         }
     }
 
-    fn start(loader: &mut FileLoader, tasks: &[TaskId], depth: u32) {
+    fn start(ctx: &Context, loader: &mut FileLoader, tasks: &[TaskId], depth: u32) {
         for &task in tasks {
+            if ctx.is_canceled() {
+                return;
+            }
             // A sub task created from a prefetched resolution already carries this path.
             if loader.tasks[task].path.as_str().is_empty() {
                 loader.tasks[task].path = loader.to_path(&loader.tasks[task].normalized_file_path);
@@ -782,7 +802,10 @@ impl FilesParser {
         }
     }
 
-    fn run_queued(loader: &mut FileLoader, item: QueuedTask) {
+    fn run_queued(ctx: &Context, loader: &mut FileLoader, item: QueuedTask) {
+        if ctx.is_canceled() {
+            return;
+        }
         let QueuedTask { task, loaded, data, depth } = item;
         let mut start_subtasks = false;
         if loaded {
@@ -827,10 +850,13 @@ impl FilesParser {
         // The data's casings, by index: loading and starting sub tasks add tasks and datas but no casing to this data
         // (only a later `run_queued` of one of its tasks does), so the list stays as it is (one entry, nearly always).
         for index in 0..loader.files_parser.datas[data].tasks.0.len() {
+            if ctx.is_canceled() {
+                return;
+            }
             let task_by_file_name = loader.files_parser.datas[data].tasks.0[index].1;
             let mut load_sub_tasks = start_subtasks;
             if !loader.tasks[task_by_file_name].loaded {
-                load(task_by_file_name, loader);
+                load(ctx, task_by_file_name, loader);
                 if loader.tasks[task_by_file_name].redirected_parse_task.is_some() {
                     // Always load redirected task
                     load_sub_tasks = true;
@@ -844,7 +870,7 @@ impl FilesParser {
                 let lowest_depth = loader.files_parser.datas[data]
                     .lowest_depth
                     .expect("started task data has a depth");
-                Self::start(loader, &sub_tasks, lowest_depth);
+                Self::start(ctx, loader, &sub_tasks, lowest_depth);
                 loader.tasks[task_by_file_name].sub_tasks = sub_tasks;
             }
         }
@@ -856,7 +882,7 @@ impl FilesParser {
     // directives and imports. The first parallel round also walks ahead, parsing, binding and resolving the files those
     // certainly load (not with --traceResolution, project references or libReplacement). `load` falls back to doing
     // the work on the spot for anything not prefetched.
-    fn prefetch(loader: &mut FileLoader, round: &[QueuedTask]) {
+    fn prefetch(cancel: &Context, loader: &mut FileLoader, round: &[QueuedTask]) {
         let mut planned: FxHashSet<(DataId, std::sync::Arc<str>)> = FxHashSet::default();
         let mut to_parse: Vec<TaskId> = Vec::new();
         for item in round {
@@ -948,6 +974,7 @@ impl FilesParser {
         let ctx = loader.prefetch_context();
         let spec = Speculation {
             ctx: &ctx,
+            cancel,
             claimed: tsrs_core::collections::SyncSet::default(),
             results: std::sync::Mutex::new(Vec::new()),
         };
@@ -971,9 +998,13 @@ impl FilesParser {
             rayon::scope(|scope| {
                 let spec = &spec;
                 jobs.into_par_iter()
-                    .map(|(t, file_name, path, is_lib, is_root)| {
+                    .filter_map(|(t, file_name, path, is_lib, is_root)| {
                         use tsrs_core::festats::{self, Cat};
 
+                        // fileloader.go:426: a cancelled load parses no new file; the task stays as it was.
+                        if cancel.is_canceled() {
+                            return None;
+                        }
                         let _regions = crate::programregions::enter(opts.regions.as_deref());
                         let job_start = festats::enabled().then(std::time::Instant::now);
                         let file_name: &str = &file_name;
@@ -1004,7 +1035,7 @@ impl FilesParser {
                         }
                         let resolutions = festats::timed(Cat::Resolve, || match file {
                             Some(file) if resolve_ahead => {
-                                Some(Box::new(prefetch_resolutions(&ctx, file, &metadata)))
+                                prefetch_resolutions(cancel, &ctx, file, &metadata).map(Box::new)
                             }
                             _ => None,
                         });
@@ -1020,7 +1051,7 @@ impl FilesParser {
                             festats::add_max(Cat::JobMax, wall);
                             festats::add(Cat::Jobs, 1);
                         }
-                        (t, metadata, file, resolutions)
+                        Some((t, metadata, file, resolutions))
                     })
                     .collect()
             })
@@ -1099,7 +1130,11 @@ impl FilesParser {
         loader.tasks.reserve(sub_tasks);
     }
 
-    pub(crate) fn get_processed_files(loader: &mut FileLoader) -> ProcessedFiles {
+    // None when ctx is cancelled during the walk (Go returns an empty processedFiles).
+    pub(crate) fn get_processed_files(
+        ctx: &Context,
+        loader: &mut FileLoader,
+    ) -> Option<ProcessedFiles> {
         struct Collector<'a> {
             loader: &'a mut FileLoader,
             // By data: the task whose casing the data was first walked under, and the address of that casing (a map
@@ -1266,6 +1301,9 @@ impl FilesParser {
                     };
                     if next >= tasks.len() {
                         continue;
+                    }
+                    if ctx.is_canceled() {
+                        return None;
                     }
                     let mut task = tasks[next];
                     stack.push(Frame::List { owner, next: next + 1 });
@@ -1458,7 +1496,7 @@ impl FilesParser {
             }
         }
 
-        ProcessedFiles {
+        Some(ProcessedFiles {
             finished_processing: true,
             files: tsrs_core::alloc_vec(all_files),
             duplicate_source_files,
@@ -1479,7 +1517,7 @@ impl FilesParser {
             content_mapper_diagnostics: std::mem::take(
                 &mut loader.content_mapper_mu.lock().unwrap().content_mapper_diagnostics,
             ),
-        }
+        })
     }
 }
 

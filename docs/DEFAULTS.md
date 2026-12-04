@@ -58,7 +58,6 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | `--diagnostics`, `--extendedDiagnostics` output | Compiler statistics | Adds subphase timings, program-load counts and lazy-member counters. Filesystem-call, lazy-list and lazy member table counters have been removed |
 | Uncaught panic during CLI compilation | Exit status 2 with a Go stack trace | The compilation thread's panic maps to exit status 5; unflushed output can be lost. Panics before that thread starts, in LSP or in API mode have different handling |
 | Stdout | Unbuffered | Buffered, flushed at exit and on watch status lines, so stdout and stderr can interleave differently |
-| Ctrl-C, SIGTERM (Unix) | Caught; a non-incremental run finishes | Default action: the process stops at once. `--lsp` and `--api` catch them as tsgo does |
 | Stack size | Growing goroutine stacks; `TS_GO_DEBUG_STACK_LIMIT` overrides the runtime maximum | Fixed stack reservations: 512 MiB for compilation, checker and API threads, 256 MiB for parse workers; no equivalent override |
 | Concurrent filesystem calls | Separate limits of 128 blocking calls, 128 reads and 32 writes | No separate filesystem semaphore; worker concurrency still limits the calls in flight |
 | Default lib location | Embedded source builds; npm builds require libs beside the executable | The same build-time choice since 0.17.0 (`noembed` for npm), plus the `TSRS_LIB_PATH` override. npm binaries have no embedded fallback |

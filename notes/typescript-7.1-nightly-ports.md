@@ -5488,3 +5488,14 @@ do not follow upstream's (as for entry 07), and no copy of upstream's issue form
 (`53ce812f45fe`) and `packages/typescript/` tree (`b6a76f766e03`) are identical before and after the commit, so no
 compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets no gate of its
 own; the next gate covers this commit's upstream tree. The published pin is unchanged.
+
+### 155. `64a4530623` — Omit DWARF from race-instrumented test archives
+
+Upstream `64a453062389eccb5b921da56687e95a0c5a6943` (#65551) makes its Herebyfile's `goTestFlags` pass
+`-gcflags=all=-dwarf=false` for race-detector test runs too, not only for coverage runs, because Go 1.27's larger
+debug information filled its CI disks. Only `Herebyfile.mjs` changes. tsrs does not use upstream's Herebyfile or run
+Go's tests under the race detector (its one Go test run, `tools/oracle/tsctests/dump.sh`, calls `go test` directly to
+dump the scenario tables), so nothing applies. The upstream `tsc/` tree (`53ce812f45fe`) and `packages/typescript/`
+tree (`b6a76f766e03`) are identical before and after the commit, so no compiler, SDK, fixture or generated input
+changes. This is an evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's
+upstream tree. The published pin is unchanged.

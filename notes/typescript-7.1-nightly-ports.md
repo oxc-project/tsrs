@@ -4624,7 +4624,12 @@ key call `unmarshal_uri`. That needs Go's `url.Parse` and `URL.String` in full, 
 `should_escape`, the IP-literal check and the strict colon rule for http and https hosts), holding decoded parts as
 bytes as Go's strings do; `parse_file_url` now uses it. Map-key decoding becomes fallible (`JsonKey::from_key` returns
 a `Result`, `crates/tsrs_lsproto/src/json.rs`), so a bad key is reported at its JSON pointer as json/v2 does, and a
-non-string URI now reports "into Go string", as Go's inner decode does. One approximation: Go's `netip.ParseAddr` is
+non-string URI now reports "into Go string", as Go's inner decode does. Two keys that decode to one URI (`/a.ts` and
+`file:///a.ts` in a `WorkspaceEdit`'s `changes`) are rejected, as json/v2 checks the decoded key against the map:
+`jsontext: duplicate object member name "file:///a.ts" within "/changes"` (`JsonError::duplicate_name`), where tsrs
+first kept the last key's edits; three such cases with Go's answers are added to the oracle's edge cases, and
+`normalized_uri_map_keys_that_collide_are_duplicate_names` checks two. The strict colon rule follows Go's default:
+tsrs reads no `GODEBUG`, so Go's `urlstrictcolons=0` opt-out has no counterpart. One approximation: Go's `netip.ParseAddr` is
 done with Rust's address parsers, which accept the same forms; only their error text differs, and `unmarshalURI`
 replaces it with "invalid URI". tsrs's own `DocumentUri::check` stays for URIs the server builds from file names;
 decoded URIs now always pass it. The Go tests are mirrored as `test_unmarshal_uri` and
@@ -4637,7 +4642,8 @@ server cannot use and now sends three that do not decode (`file:////server/share
 re-recorded from Go at this commit for its existing inputs: 838 results with URI fields change. Only Go's check step
 was rerun (`tools/oracle/lsproto/run.sh` would also reshuffle the generated inputs), keeping the "unable to" wording
 Go picked when the file was made; `filename.txt` does not change. `docs/LSP.md` names `parse_file_url` for the lossy
-path decoding. The published pin is unchanged.
+path decoding and notes that `/%FF.ts` and `/%EF%BF%BD.ts` (now also as schemeless URIs) name one file. The published
+pin is unchanged.
 
 Validation, on the dev box with `ts-ref` at this commit: a Go probe of 97 URIs (the test cases plus odd schemes,
 escapes, user info, IP literals, ports, queries and fragments) gives the same decoded value or the same error text from
@@ -4825,3 +4831,35 @@ Clippy on the touched crates, the source lint and rustfmt pass. For Windows, `ca
 x86_64-pc-windows-msvc` passes for `tsrs_core`, `tsrs_api_transport` and `tsrs_contentmapper`; `tsrs_cli` cannot be
 cross-checked on the box (mimalloc's C build needs a Windows C compiler), so `signals.rs` was checked with Clippy for
 that target in a scratch crate. Gate: `g137-006485800`; results in the batch 5 gate table at the end of this file.
+
+### 138. `3f953582b8` — Ignore source files and module declarations in `couldContainTypeVariables`
+
+Upstream `3f953582b84e09f5065db0cb0088c81c9cc6e836` (#65481) stops `couldContainTypeVariablesWorker` from treating the
+anonymous object type that wraps a module for a synthetic default import (the type of `import("x")` with its added
+`default`) as one that could reference type parameters: its symbol is an `ObjectLiteral` whose declarations are the
+module's source file or module declaration, and a module is never within the scope of a type parameter. So inference
+no longer explores the module's members, and `import("x").then((m) => 1)` no longer reports TS5115 ("Instantiations
+of the following types appear infinitely circular") through an exported function whose return type is infinite for an
+erased type argument (microsoft/TypeScript#65445). Upstream adds the new `isModuleWrapperSymbol` and the fixture
+`syntheticDefaultImportTypeInference.ts`.
+
+tsrs follows: `is_module_wrapper_symbol` (a free function next to `create_default_property_wrapper_for_module` in
+`crates/tsrs_checker/src/checker_08.rs`) reads the symbol's first declaration as Go does, and
+`could_contain_type_variables_worker` (`checker_11.rs`) adds the check after the non-empty declarations test, in Go's
+order. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `syntheticDefaultImportTypeInference` passes every baseline in
+Go history and with `--fast`; with the new check switched off it reports Go's old TS5115 and fails. The 1034 fixture
+variants matching `inference|generic|circular|variance|basetype|syntheticdefault|importcall|esmoduleinterop|dynamicimport`
+(case-insensitive) give 947 passed, 87 skipped and no failure, crash or timeout in both modes; with the check off the
+only pass-list change is the new fixture. With `--extendedDiagnostics` over the 202 materialized fixture variants
+matching `syntheticdefault|importcall|esmoduleinterop|dynamicimport` plus `genericFunctionInference1` and
+`inferFromGenericFunctionReturnTypes3`, Go's `tsc` built at this commit and at its parent changes counts in three
+cases, and tsrs's default mode changes the same three by the same amounts: `syntheticDefaultImportTypeInference`
+Symbols 51540 → 51538, Types −4 (Go 31457 → 31453, tsrs 31194 → 31190) and Instantiations 28904 → 27958;
+`esModuleInteropImportCall` Instantiations 1386 → 1378; `dynamicImportDefer(module=nodenext)` Instantiations 27728 →
+27720. Symbols and Instantiations equal Go's in all 202, and the Types gap to Go is unchanged in every case. With
+`--fast --singleThreaded` the same three cases move (Symbols −2 in the first; Instantiations −946, −8 and −8; Types −3, 0 and 0).
+Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass. The gate should gain
+`compiler/syntheticDefaultImportTypeInference` in the pass, types, symbols and JS lists of both histories, and show no
+other change. Gate: `g138-3f953582b`; results in the batch 5 gate table at the end of this file.

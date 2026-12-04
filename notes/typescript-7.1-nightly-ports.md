@@ -7896,3 +7896,14 @@ mode takes 1.9 s either way). The 1,604 variants matching `indexed`, `keyof`, `m
 on `tsrs_checker` pass. The gate should gain `indexedAccessConstraintRelatedToLargeUnion` in both histories and lose
 nothing; the batch-end catalog check compares the moved Instantiations and Types counts with Go's. Gate:
 `g218-5a757e98d`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 219. `e0fce98eec` — Ask for more AI information in autonomous PRs
+
+Upstream `e0fce98eec043375c0d9cf5906542e7922570237` (#65671) changes the pull request template that upstream's
+`AGENTS.md` gives coding agents: the description now names the agent, model and reasoning level and has a "Motivation &
+Guidance" section on how the agent came to open the PR and what guidance its user gave, and the "Copilot Checklist" of
+`hereby validate` runs is removed. Only `AGENTS.md` changes. These are rules for working in upstream's repository;
+tsrs has its own `AGENTS.md` and `CONTRIBUTING.md`, which do not follow upstream's (as for entries 07 and 154). The
+upstream `tsc/` tree (`6d5cb6e9cc69`) and `packages/typescript/` tree (`35028a2f8e7d`) are identical before and after
+the commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets
+no gate of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.

@@ -6433,3 +6433,27 @@ needs a Windows C compiler). The Windows tests were not run (no Windows machine)
 `tsrs_vfs` for Linux, the source lint and rustfmt pass. No fixture, scenario or Fourslash test changes, so the gate
 should show no pass-list change. Gate: `g184-f142b34d6`, or the next gated entry's; results in the batch 6 gate table
 at the end of this file.
+
+### 185. `8846c4717d` — Update localization files
+
+Upstream `8846c4717d71f861f86b26bf443dd2c0aaa50b0e` (#65545) is an automated translation handback for Czech only. The
+`cs-CZ.generated.json` handback gets 12 first translations, the content mapper messages TS18130 to TS18141 that entry
+147 translated for the other 12 locales (Czech then got only six of that set), and the runtime `cs-CZ.json.gz` archive
+is regenerated with them, so Go's `--locale cs-CZ` prints them in Czech instead of in English. No other locale, no
+compiler input, fixture or baseline changes.
+
+tsrs keeps these files only as validated data (the compiler ignores `--locale`, and no Rust code reads them), and has
+no generator for them. As in entries 41, 74, 89 and 147 it copies the changed files from upstream byte for byte, and
+every file in `crates/tsrs_diagnostics/loc/` again matches upstream's `tsc/internal/diagnostics/loc/` blob at this
+commit (`git hash-object`; upstream's `README.md` there is not copied, as before). The `--locale` row of
+`docs/COMPATIBILITY.md` now names this commit as the source of the catalogs and archives;
+`tools/gen-diagnostics/README.md` still names `7d0980895` (README edits wait for a maintainer). No Rust code changes;
+no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the locale check (`tools/gen-diagnostics/check_localizations.mjs`)
+validates the 13 pairs against the 2,246 Rust diagnostics (the Czech archive equals its handback's translations of
+current diagnostics), and the two importer unit tests and the 7 `tsrs_diagnostics` tests pass. The rest of
+`tools/gen-check.sh` was not run in this lane: at this `ts-ref` its generators see upstream changes (entries 152 and
+160) that this branch has not ported yet. Upstream changes no compiler input, fixture or baseline, so the gate should
+show identical pass lists in both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code
+stage. Gate: `g185-8846c4717`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

@@ -4968,3 +4968,29 @@ Validation, on the dev box with `ts-ref` at this commit: the scenario tables dum
 for the five `generateTrace` scenarios give five failures, as before this commit (tsrs prints the warning and the
 baselines' `trace/` files are missing), and no crash; the three changed baselines differ from tsrs's output only by
 the missing trace files and the warning line, as they did at the parent.
+
+### 143. `1855302171` — Restore fourslash marker selection and native JS test discovery
+
+Upstream `18553021717818e5042f44adbfd706f47d94cab4` (#65476) fixes Go's fourslash harness and test files, not the
+language service. `GoToEachMarker` (`fourslash/fourslash.go`) tested the length of its still-empty result instead of
+the names it was given, so it always visited every marker; it now visits only the named ones, in the given order
+(new harness unit test `TestGoToEachMarker`, `fourslash_test.go`). `VerifyRenameSucceeded` and `VerifyRenameFailed`
+now also count a rename's `documentChanges`, not only its `changes`. Thirteen tests whose file names ended in
+`_js_test.go` never ran, because Go reads that suffix as a `GOOS=js` build constraint; they are renamed to
+`_jsFile_test.go` (test names unchanged), `TestFindAllRefs_importType_js` gets a source that type-checks, and four
+references baselines are added for them. `TestAllowRenameOfImportPath` had ranges but no markers, so it checked
+nothing; it now puts named markers in its three import paths and renames at each.
+
+Nothing in tsrs's Rust code corresponds: tsrs runs Go's own fourslash harness and tests (`tools/go-fourslash/`,
+extracted at the published pin) against its LSP server, and has no Rust copy of the marker selection. No skip list,
+expectation or harness patch names any renamed test, and `overlay-edits.json` does not touch the changed harness
+lines, so its edits still apply at this commit. This is an evidence-only entry and the commit gets no gate of its own;
+the fixed harness and the renamed tests reach tsrs's fourslash runs when the pin moves at the end of the batch. The
+published pin is unchanged.
+
+Validation, on the dev box with the Go fourslash tests extracted at this commit (a separate runner work directory and
+the pin commit swapped in the box's scratch checkout only): the 13 renamed tests and both tests in
+`importAllowRenameOfImportPath_test.go` pass against tsrs's server; at the published pin only the latter two run. The
+244 groups matching `Rename|_js$` (every test using `VerifyRenameSucceeded` or `VerifyRenameFailed`, and the renamed
+ones) give 242 passed, none failed and 2 skipped (Go's own skips). So the fourslash pass count should gain the 13
+renamed tests when the pin moves.

@@ -679,6 +679,77 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const plain: Record<string, number>;\nplain['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const intersection: Record<string & {}, number>;\nintersection['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const literalUnion: Record<'known' | (string & {}), number>;\nliteralUnion['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const intersection: Record<string & {}, number>;\nintersection['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowIndexSignaturePropertyAccess": true,
+            "allowKeywords": true,
+            "allowPrivateClassPropertyAccess": false,
+            "allowProtectedClassPropertyAccess": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const union: Record<string & {}, number> | Record<'known' | (string & {}), boolean>;\nunion['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const both: { known: number } & Record<string & {}, number>;\nboth['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2391,6 +2462,227 @@
                   "range": {
                     "pos": 34,
                     "end": 42
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const literalUnion: Record<'known' | (string & {}), number>;\nliteralUnion['known'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const literalUnion: Record<'known' | (string & {}), number>;\nliteralUnion.known;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"known\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 83,
+                "end": 90
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 82,
+                    "end": 82
+                  }
+                },
+                {
+                  "text": "known",
+                  "range": {
+                    "pos": 82,
+                    "end": 91
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const both: { known: number } & Record<string & {}, number>;\nboth['known'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const both: { known: number } & Record<string & {}, number>;\nboth.known;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"known\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 75,
+                "end": 82
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 74,
+                    "end": 74
+                  }
+                },
+                {
+                  "text": "known",
+                  "range": {
+                    "pos": 74,
+                    "end": 83
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const branded: Record<string & { __brand: 'x' }, number>;\nbranded['a'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const branded: Record<string & { __brand: 'x' }, number>;\nbranded.a;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.noPropertyAccessFromIndexSignature.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"a\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 75,
+                "end": 78
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 74,
+                    "end": 74
+                  }
+                },
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 74,
+                    "end": 79
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const dict: { [k: `key_${string}`]: number };\ndict['other'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const dict: { [k: `key_${string}`]: number };\ndict.other;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "useDot",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowIndexSignaturePropertyAccess": true,
+            "allowKeywords": true,
+            "allowPrivateClassPropertyAccess": false,
+            "allowProtectedClassPropertyAccess": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "dot-notation",
+              "message": {
+                "id": "useDot",
+                "description": "[\"other\"] is better written in dot notation."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 60,
+                "end": 67
+              },
+              "fixes": [
+                {
+                  "text": ".",
+                  "range": {
+                    "pos": 59,
+                    "end": 59
+                  }
+                },
+                {
+                  "text": "other",
+                  "range": {
+                    "pos": 59,
+                    "end": 68
                   }
                 }
               ],

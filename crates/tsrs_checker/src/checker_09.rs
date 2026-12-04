@@ -3318,7 +3318,7 @@ impl Checker {
     }
 
     // checker.go:19356
-    pub(crate) fn get_applicable_index_info_for_name(
+    pub fn get_applicable_index_info_for_name(
         &mut self,
         t: P<Type>,
         name: &str,

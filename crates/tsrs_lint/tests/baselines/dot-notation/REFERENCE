@@ -1,2 +1,8 @@
-tsgolint 13886a9e1d277d1c56d17cbcb61005d8e53d9327
+tsgolint 7d27be549232cf53b31d13f80172b399f33874df
 typescript-go 2bd066d87f5bafd315be9f40889d0a60b9e58e0b
+
+Scoped rule refresh for 7d27be549232cf53b31d13f80172b399f33874df (oxc-project/tsgolint#1565, the #1254 fix).
+All seven compiler patches; Go 1.26.11; @types/node 24.13.2; undici-types 7.18.2.
+Exported with tools/tsgolint/export.mts --reference 7d53109fad7dd095f05fffd36ec5b7fb8af4a4b5
+(that PR's head, whose tree is identical to 7d27be54) in a disposable checkout.
+Existing cases are unchanged; the new cases are appended.

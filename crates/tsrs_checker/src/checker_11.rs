@@ -72,149 +72,151 @@ impl Checker {
         let mut merged_instantiations = false;
         let key = HashedName::new(name);
         for &current in containing_type.types() {
-            let t = self.get_apparent_type(current);
-            if !self.is_error_type(t) && !t.flags().intersects(TypeFlags::Never) {
-                let prop =
-                    match self.try_resolved_property(t, key, skip_object_function_property_augment)
-                    {
-                        Some(prop) => prop,
-                        None => self.get_property_of_type_ex(
-                            t,
-                            name,
-                            skip_object_function_property_augment,
-                            false,
-                        ),
-                    };
-                if let Some(prop) = prop {
-                    let modifiers = get_declaration_modifier_flags_from_symbol(prop);
-                    // tsrs: a declared symbol without a set accessor has its read modifiers for writes.
-                    let write_modifiers = if prop.check_flags().intersects(CheckFlags::Synthetic)
-                        || prop.flags().intersects(SymbolFlags::SetAccessor)
-                    {
-                        get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/)
+            let mut t = current;
+            let prop: Option<P<Symbol>>;
+            if let Some(member) = self.get_value_member_of_resolved_object_type(
+                current,
+                key,
+                skip_object_function_property_augment,
+            ) {
+                prop = member;
+            } else {
+                t = self.get_apparent_type(current);
+                if self.is_error_type(t) || t.flags().intersects(TypeFlags::Never) {
+                    continue;
+                }
+                prop = self.get_property_of_type_ex(
+                    t,
+                    name,
+                    skip_object_function_property_augment,
+                    false,
+                );
+            }
+            if let Some(prop) = prop {
+                let modifiers = get_declaration_modifier_flags_from_symbol(prop);
+                // tsrs: a declared symbol without a set accessor has its read modifiers for writes.
+                let write_modifiers = if prop.check_flags().intersects(CheckFlags::Synthetic)
+                    || prop.flags().intersects(SymbolFlags::SetAccessor)
+                {
+                    get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/)
+                } else {
+                    modifiers
+                };
+                if prop.flags().intersects(SymbolFlags::ClassMember) {
+                    if is_union {
+                        optional_flag |= prop.flags() & SymbolFlags::Optional;
                     } else {
-                        modifiers
-                    };
-                    if prop.flags().intersects(SymbolFlags::ClassMember) {
-                        if is_union {
-                            optional_flag |= prop.flags() & SymbolFlags::Optional;
-                        } else {
-                            optional_flag &= prop.flags();
+                        optional_flag &= prop.flags();
+                    }
+                }
+                if single_prop.is_none() {
+                    single_prop = Some(prop);
+                    prop_flags = tsrs_core::or_else(
+                        prop.flags() & SymbolFlags::Accessor,
+                        SymbolFlags::Property,
+                    );
+                } else if let Some(sp) = single_prop
+                    && prop != sp
+                {
+                    let is_instantiation =
+                        self.get_target_symbol(prop) == self.get_target_symbol(sp);
+                    // If the symbols are instances of one another with identical types - consider the symbols
+                    // equivalent and just use the first one, which thus allows us to avoid eliding private
+                    // members when intersecting a (this-)instantiations of a class with its raw base or another instance
+                    if is_instantiation
+                        && self.compare_properties(sp, prop, |_, s, t| compare_types_equal(s, t))
+                            == Ternary::TRUE
+                    {
+                        // If we merged instantiations of a generic type, we replicate the symbol parent resetting behavior we used
+                        // to do when we recorded multiple distinct symbols so that we still get, eg, `Array<T>.length` printed
+                        // back and not `Array<string>.length` when we're looking at a `.length` access on a `string[] | number[]`
+                        merged_instantiations = match sp.parent() {
+                            Some(parent) => !self
+                                .get_local_type_parameters_of_class_or_interface_or_type_alias(
+                                    parent,
+                                )
+                                .is_empty(),
+                            None => false,
+                        };
+                    } else {
+                        if prop_set.values.is_empty() {
+                            prop_set.add(sp);
+                        }
+                        if !prop_set.contains(prop) {
+                            prop_set.add(prop);
                         }
                     }
-                    if single_prop.is_none() {
-                        single_prop = Some(prop);
-                        prop_flags = tsrs_core::or_else(
-                            prop.flags() & SymbolFlags::Accessor,
-                            SymbolFlags::Property,
-                        );
-                    } else if let Some(sp) = single_prop
-                        && prop != sp
+                    // classes created by mixins are represented as intersections
+                    // and overriding a property in a derived class redefines it completely at runtime
+                    // so a get accessor can't be merged with a set accessor in a base class,
+                    // for that reason the accessor flags are only used when they are the same in all constituents
+                    if prop_flags.intersects(SymbolFlags::Accessor)
+                        && (prop.flags() & SymbolFlags::Accessor)
+                            != (prop_flags & SymbolFlags::Accessor)
                     {
-                        let is_instantiation =
-                            self.get_target_symbol(prop) == self.get_target_symbol(sp);
-                        // If the symbols are instances of one another with identical types - consider the symbols
-                        // equivalent and just use the first one, which thus allows us to avoid eliding private
-                        // members when intersecting a (this-)instantiations of a class with its raw base or another instance
-                        if is_instantiation
-                            && self
-                                .compare_properties(sp, prop, |_, s, t| compare_types_equal(s, t))
-                                == Ternary::TRUE
-                        {
-                            // If we merged instantiations of a generic type, we replicate the symbol parent resetting behavior we used
-                            // to do when we recorded multiple distinct symbols so that we still get, eg, `Array<T>.length` printed
-                            // back and not `Array<string>.length` when we're looking at a `.length` access on a `string[] | number[]`
-                            merged_instantiations = match sp.parent() {
-                                Some(parent) => !self
-                                    .get_local_type_parameters_of_class_or_interface_or_type_alias(
-                                        parent,
-                                    )
-                                    .is_empty(),
-                                None => false,
-                            };
-                        } else {
-                            if prop_set.values.is_empty() {
-                                prop_set.add(sp);
-                            }
-                            if !prop_set.contains(prop) {
-                                prop_set.add(prop);
-                            }
-                        }
-                        // classes created by mixins are represented as intersections
-                        // and overriding a property in a derived class redefines it completely at runtime
-                        // so a get accessor can't be merged with a set accessor in a base class,
-                        // for that reason the accessor flags are only used when they are the same in all constituents
-                        if prop_flags.intersects(SymbolFlags::Accessor)
-                            && (prop.flags() & SymbolFlags::Accessor)
-                                != (prop_flags & SymbolFlags::Accessor)
-                        {
-                            prop_flags =
-                                (prop_flags & !SymbolFlags::Accessor) | SymbolFlags::Property;
-                        }
-                    }
-                    if is_union && self.is_readonly_symbol_with_modifiers(prop, || modifiers) {
-                        check_flags |= CheckFlags::Readonly;
-                    } else if !is_union
-                        && !self.is_readonly_symbol_with_modifiers(prop, || modifiers)
-                    {
-                        check_flags &= !CheckFlags::Readonly;
-                    }
-                    if modifiers.intersects(ModifierFlags::Protected)
-                        && !modifiers.intersects(ModifierFlags::Public)
-                    {
-                        check_flags |= CheckFlags::ContainsProtected;
-                    } else if modifiers.intersects(ModifierFlags::Private)
-                        && !modifiers.intersects(ModifierFlags::Public)
-                    {
-                        check_flags |= CheckFlags::ContainsPrivate;
-                    } else {
-                        check_flags |= CheckFlags::ContainsPublic;
-                    }
-                    if write_modifiers.intersects(ModifierFlags::Protected)
-                        && !write_modifiers.intersects(ModifierFlags::Public)
-                    {
-                        check_flags |= CheckFlags::ContainsWriteProtected;
-                    } else if write_modifiers.intersects(ModifierFlags::Private)
-                        && !write_modifiers.intersects(ModifierFlags::Public)
-                    {
-                        check_flags |= CheckFlags::ContainsWritePrivate;
-                    } else {
-                        check_flags |= CheckFlags::ContainsWritePublic;
-                    }
-                    if modifiers.intersects(ModifierFlags::Static) {
-                        check_flags |= CheckFlags::ContainsStatic;
-                    }
-                    if !is_prototype_property(prop) {
-                        synthetic_flag = CheckFlags::SyntheticProperty;
-                    }
-                } else if is_union {
-                    let mut index_info: Option<P<IndexInfo>> = None;
-                    if !is_late_bound_name(name) {
-                        index_info = self.get_applicable_index_info_for_name(t, name);
-                    }
-                    if let Some(index_info) = index_info {
                         prop_flags = (prop_flags & !SymbolFlags::Accessor) | SymbolFlags::Property;
-                        check_flags |= CheckFlags::WritePartial
-                            | tsrs_core::if_else(
-                                index_info.is_readonly(),
-                                CheckFlags::Readonly,
-                                CheckFlags::None,
-                            );
-                        if is_tuple_type(t) {
-                            let index_type =
-                                self.get_rest_type_of_tuple_type(t).unwrap_or(self.undefined_type);
-                            index_types.push(index_type);
-                        } else {
-                            index_types.push(index_info.value_type());
-                        }
-                    } else if is_object_literal_type(t)
-                        && !t.object_flags().intersects(ObjectFlags::ContainsSpread)
-                    {
-                        check_flags |= CheckFlags::WritePartial;
-                        index_types.push(self.undefined_type);
-                    } else {
-                        check_flags |= CheckFlags::ReadPartial;
                     }
+                }
+                if is_union && self.is_readonly_symbol_with_modifiers(prop, || modifiers) {
+                    check_flags |= CheckFlags::Readonly;
+                } else if !is_union && !self.is_readonly_symbol_with_modifiers(prop, || modifiers) {
+                    check_flags &= !CheckFlags::Readonly;
+                }
+                if modifiers.intersects(ModifierFlags::Protected)
+                    && !modifiers.intersects(ModifierFlags::Public)
+                {
+                    check_flags |= CheckFlags::ContainsProtected;
+                } else if modifiers.intersects(ModifierFlags::Private)
+                    && !modifiers.intersects(ModifierFlags::Public)
+                {
+                    check_flags |= CheckFlags::ContainsPrivate;
+                } else {
+                    check_flags |= CheckFlags::ContainsPublic;
+                }
+                if write_modifiers.intersects(ModifierFlags::Protected)
+                    && !write_modifiers.intersects(ModifierFlags::Public)
+                {
+                    check_flags |= CheckFlags::ContainsWriteProtected;
+                } else if write_modifiers.intersects(ModifierFlags::Private)
+                    && !write_modifiers.intersects(ModifierFlags::Public)
+                {
+                    check_flags |= CheckFlags::ContainsWritePrivate;
+                } else {
+                    check_flags |= CheckFlags::ContainsWritePublic;
+                }
+                if modifiers.intersects(ModifierFlags::Static) {
+                    check_flags |= CheckFlags::ContainsStatic;
+                }
+                if !is_prototype_property(prop) {
+                    synthetic_flag = CheckFlags::SyntheticProperty;
+                }
+            } else if is_union {
+                let mut index_info: Option<P<IndexInfo>> = None;
+                if !is_late_bound_name(name) {
+                    index_info = self.get_applicable_index_info_for_name(t, name);
+                }
+                if let Some(index_info) = index_info {
+                    prop_flags = (prop_flags & !SymbolFlags::Accessor) | SymbolFlags::Property;
+                    check_flags |= CheckFlags::WritePartial
+                        | tsrs_core::if_else(
+                            index_info.is_readonly(),
+                            CheckFlags::Readonly,
+                            CheckFlags::None,
+                        );
+                    if is_tuple_type(t) {
+                        let index_type =
+                            self.get_rest_type_of_tuple_type(t).unwrap_or(self.undefined_type);
+                        index_types.push(index_type);
+                    } else {
+                        index_types.push(index_info.value_type());
+                    }
+                } else if is_object_literal_type(t)
+                    && !t.object_flags().intersects(ObjectFlags::ContainsSpread)
+                {
+                    check_flags |= CheckFlags::WritePartial;
+                    index_types.push(self.undefined_type);
+                } else {
+                    check_flags |= CheckFlags::ReadPartial;
                 }
             }
         }
@@ -529,6 +531,7 @@ impl Checker {
         self.get_apparent_type_worker(t)
     }
 
+    // checker.go:22513
     #[inline(never)]
     fn get_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> {
         let original_type = t;
@@ -681,6 +684,7 @@ impl Checker {
         self.get_reduced_type_worker(t)
     }
 
+    // checker.go:22612
     #[inline(never)]
     fn get_reduced_type_worker(&mut self, t: P<Type>) -> P<Type> {
         if t.flags().intersects(TypeFlags::Union) {
@@ -831,19 +835,22 @@ impl Checker {
     // checker.go:22256
     #[inline]
     pub fn get_reduced_apparent_type(&mut self, t: P<Type>) -> P<Type> {
-        // An object type other than a mapped type is its own reduced and apparent type (most property lookups).
-        if t.flags() == TypeFlags::Object && !t.object_flags().intersects(ObjectFlags::Mapped) {
+        // Since getApparentType may return a non-reduced union or intersection type, we need to perform
+        // type reduction both before and after obtaining the apparent type. For example, given a type parameter
+        // 'T extends A | B', the type 'T & X' becomes 'A & X | B & X' after obtaining the apparent type, and
+        // that type may need further reduction to remove empty intersections.
+        if t.flags().intersects(TypeFlags::Object)
+            && !t.object_flags().intersects(ObjectFlags::Mapped)
+        {
+            // Neither reduces nor has a different apparent type.
             return t;
         }
         self.get_reduced_apparent_type_worker(t)
     }
 
+    /// tsrs: the rest of `get_reduced_apparent_type` out of line, so the object type case above inlines.
     #[inline(never)]
     fn get_reduced_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> {
-        // Since getApparentType may return a non-reduced union or intersection type, we need to perform
-        // type reduction both before and after obtaining the apparent type. For example, given a type parameter
-        // 'T extends A | B', the type 'T & X' becomes 'A & X | B & X' after obtaining the apparent type, and
-        // that type may need further reduction to remove empty intersections.
         let reduced = self.get_reduced_type(t);
         let apparent = self.get_apparent_type(reduced);
         self.get_reduced_type(apparent)

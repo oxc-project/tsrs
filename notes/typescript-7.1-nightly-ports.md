@@ -6769,3 +6769,45 @@ history and in fast mode. The `tsrs_testrunner` (12) and `tsrs_compiler` (61) te
 crates, `cargo check --workspace --all-targets`, the source lint and rustfmt pass. The gate should lose only the
 plain ids of the 25 files that now vary by order and gain their variants and the new fixtures, minus the misses above.
 Gate: `g190-c71814e7d`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 191. `1ce7a284ac` — Speed up property and index signature lookups
+
+Upstream `1ce7a284acef906d01e3be87b5cfe0ddddb2a207` (#65043) adds fast paths to property and index signature lookups,
+with no change in output. https://github.com/oxc-project/tsrs/pull/1229 (`847a219f`) ported part of it ahead of the
+pin move (`notes/typescript-post-beta-speedups.md` section 4); comparing every hunk with tsrs at this commit found
+four still in another form, now ported as Go has them. `createUnionOrIntersectionProperty` first asks the new
+`getValueMemberOfResolvedObjectType` about the constituent itself and takes its apparent type, skips error and never
+types and does the full lookup only when that does not answer; tsrs had the same test (`try_resolved_property`, now
+`get_value_member_of_resolved_object_type`) but applied it to the apparent type, after the skip. It keeps its
+answer for a missing name that none of the global `Object`/`Function` types has (`may_be_augment_member`), where
+the full lookup finds nothing either. `getApplicableIndexInfoForName` returns before anything else when the type has
+no index signatures, and a late-bound name then uses the infos already fetched (tsrs had the early return only for
+other names). `findApplicableIndexInfo` keeps the first applicable signature and collects value types only from
+the second on; tsrs collected the signatures, then their value types, in two four-entry `SmallVec`s, and now keeps
+one for Go's slice (no heap allocation with up to four). `getTypeOfPropertyOfContextualTypeEx` handles a non-union
+type directly and the old `mapType` callback is Go's `getTypeOfPropertyOfContextualTypeWorker` (it was
+`contextual_property_type_of_constituent`); tsrs's large-union shortcut is unchanged. `getReducedApparentType` now
+tests the object flag as Go does instead of `flags == Object` (the same types: object types carry no other type
+flag).
+
+Already in tsrs, compared by code: `resolve_anonymous_type_members` clones the exports only from the first inherited
+base member (#1229); `is_inherited_member` exists, and `add_inherited_members` keeps its test inline, as #1229
+measured the call at +0.08% instructions; the inline fast paths of `get_apparent_type` and `get_reduced_type` return
+the type for a superset of Go's cases (every type the worker would return unchanged), and the workers now carry Go's
+line markers; `get_type_from_index_infos_of_contextual_type` already returns before making the name's literal type.
+The order of type creation and caching is Go's. No deviation from Go beyond those named. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit, before (the parent commit) and after the change: 5,149
+variants matching index, union, intersection, contextual, property, mixin, mapped, readonly, spread, signature,
+keyof, discriminant, narrowing, object, class, static, inheritance, `this` and tuple fixtures, all baselines, in Go
+history and in fast mode, have identical pass, fail and skip lists, and every failure's output is byte-identical.
+The failures in both come from upstream changes this lane does not carry: entry 177 (six fixtures), entry 169
+(`decoratorMissingClassExpression`, `decoratorOnArrowFunction`), entry 158 (`noCheckDeclarationEmitOversizedTuple`,
+`excessivelyLargeTupleSpread(checkorder=typesfirst)`), entry 166 (`objectBindingPatternDefaultMissingElements`) and
+entry 179 (`closureNarrowingAssignmentInClassExtends`), plus the debug build's timeout on
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1`. `--extendedDiagnostics` on two vite configurations and
+vitest prints the same diagnostics and the same Types, Instantiations and Symbols before and after, in default mode
+and with `--fast --checkers 1` (several fast-mode checkers vary run to run with either binary). The `tsrs_checker`
+tests and warnings-denied Clippy on the crate pass. Gate: `g191-1ce7a284a`, or the next gated entry's; results in the
+batch 6 gate table at the end of this file.

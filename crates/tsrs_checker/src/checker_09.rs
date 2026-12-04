@@ -3074,15 +3074,19 @@ impl Checker {
         self.get_property_of_type(target.t, layout_prop.name())
     }
 
-    /// `get_property_of_type_ex(t, key.name, skip_object_function_property_augment, false)` when `t` is a plain
-    /// object type with resolved members and its members alone answer it (as in `get_resolved_property`);
-    /// `None` when the full path must decide. For a loop that looks up one name in many types.
+    // Looks up a value member on a non-mapped object type whose members are already resolved,
+    // matching getPropertyOfTypeEx(t, name, skipObjectFunctionPropertyAugment, false).
+    // Reports false when full lookup is needed (unresolved, mapped, or value-module types,
+    // symbols without SymbolFlagsValue, or missing members when Object/Function augmentation applies).
+    // checker.go:19567
+    /// tsrs: Go's `(symbol, ok)` is `Option<Option<..>>`, the name comes hashed, and a missing member is also answered
+    /// when no augment type has the name (`may_be_augment_member`), where the full lookup finds nothing either.
     #[inline]
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
-    pub(crate) fn try_resolved_property(
+    pub(crate) fn get_value_member_of_resolved_object_type(
         &mut self,
         t: P<Type>,
         key: HashedName<'_>,
@@ -3323,12 +3327,13 @@ impl Checker {
         t: P<Type>,
         name: &str,
     ) -> Option<P<IndexInfo>> {
-        if is_late_bound_name(name) {
-            return self.get_applicable_index_info(t, self.es_symbol_type);
-        }
         let index_infos = self.get_index_infos_of_type(t);
+        // Most types have no index signatures, so avoid creating a literal type for the name.
         if index_infos.is_empty() {
-            return None; // most types: the name's literal type is not needed
+            return None;
+        }
+        if is_late_bound_name(name) {
+            return self.find_applicable_index_info(index_infos, self.es_symbol_type);
         }
         let key_type = self.get_string_literal_type(name);
         self.find_applicable_index_info(index_infos, key_type)
@@ -3342,40 +3347,45 @@ impl Checker {
     ) -> Option<P<IndexInfo>> {
         // Index signatures for type 'string' are considered only when no other index signatures apply.
         let mut string_index_info: Option<P<IndexInfo>> = None;
-        let mut applicable_infos: SmallVec<[P<IndexInfo>; 4]> = SmallVec::new();
+        let mut applicable_info: Option<P<IndexInfo>> = None;
+        // Value types of all applicable index signatures, collected only when there is more than one.
+        // tsrs: Go's nil slice is an empty `SmallVec`, which also leaves up to four on the stack.
+        let mut applicable_types: SmallVec<[P<Type>; 4]> = SmallVec::new();
+        let mut is_readonly = true;
         for &info in index_infos {
             if info.key_type.get() == Some(self.string_type) {
                 string_index_info = Some(info);
             } else if self.is_applicable_index_type(key_type, info.key_type()) {
-                applicable_infos.push(info);
+                match applicable_info {
+                    None => applicable_info = Some(info),
+                    Some(applicable_info) => {
+                        if applicable_types.is_empty() {
+                            applicable_types.push(applicable_info.value_type());
+                        }
+                        applicable_types.push(info.value_type());
+                    }
+                }
+                if !info.is_readonly() {
+                    is_readonly = false;
+                }
             }
+        }
+        let Some(applicable_info) = applicable_info else {
+            if let Some(string_index_info) = string_index_info
+                && self.is_applicable_index_type(key_type, self.string_type)
+            {
+                return Some(string_index_info);
+            }
+            return None;
+        };
+        if applicable_types.is_empty() {
+            return Some(applicable_info);
         }
         // When more than one index signature is applicable we create a synthetic IndexInfo. Instead of computing
         // the intersected key type, we just use unknownType for the key type as nothing actually depends on the
         // keyType property of the returned IndexInfo.
-        match applicable_infos.len() {
-            0 => {
-                if let Some(string_index_info) = string_index_info
-                    && self.is_applicable_index_type(key_type, self.string_type)
-                {
-                    return Some(string_index_info);
-                }
-                None
-            }
-            1 => Some(applicable_infos[0]),
-            _ => {
-                let mut is_readonly = true;
-                let mut types: SmallVec<[P<Type>; 4]> =
-                    SmallVec::with_capacity(applicable_infos.len());
-                types.extend(applicable_infos.iter().map(|info| {
-                    let value_type = info.value_type();
-                    is_readonly &= info.is_readonly();
-                    value_type
-                }));
-                let value_type = self.get_intersection_type(&types);
-                Some(Self::new_index_info(self.unknown_type, value_type, is_readonly, None, &[]))
-            }
-        }
+        let value_type = self.get_intersection_type(&applicable_types);
+        Some(Self::new_index_info(self.unknown_type, value_type, is_readonly, None, &[]))
     }
 
     // checker.go:19398

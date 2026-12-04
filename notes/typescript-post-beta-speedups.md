@@ -110,3 +110,9 @@ all 22 projects).
 
 The clone it skips is not measurable on the catalog: instructions +0.003% (geomean; -0.012% to +0.036%) and
 single-threaded peak RSS +0.01% (-0.36% to +0.30%, within the run-to-run spread).
+
+Entry 191 of [typescript-7.1-nightly-ports.md](typescript-7.1-nightly-ports.md) compares each hunk with this code again
+at the pin move and ports the rest in Go's form: the union and intersection property loop looks up a value member on
+the constituent before it takes the apparent type, `findApplicableIndexInfo` and `getApplicableIndexInfoForName` follow
+Go's code, `getTypeOfPropertyOfContextualTypeEx` handles a non-union directly, and `getReducedApparentType` tests the
+object flag as Go does. `addInheritedMembers` keeps its inline test.

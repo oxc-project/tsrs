@@ -807,20 +807,26 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
-        if t.flags().intersects(TypeFlags::Union)
-            && let Some(result) = self.contextual_property_type_of_large_union(t, name, name_type)
-        {
+        if !t.flags().intersects(TypeFlags::Union) {
+            // Handle non-union types directly to avoid allocating a closure for mapTypeEx.
+            // tsrs: a Rust closure allocates nothing; this skips map_type_ex's out-of-line worker and its dyn call.
+            if t.flags().intersects(TypeFlags::Never) {
+                return Some(t);
+            }
+            return self.get_type_of_property_of_contextual_type_worker(t, name, name_type);
+        }
+        if let Some(result) = self.contextual_property_type_of_large_union(t, name, name_type) {
             return result;
         }
         self.map_type_ex(
             t,
-            |c, t| c.contextual_property_type_of_constituent(t, name, name_type),
+            |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
             true, /*noReductions*/
         )
     }
 
-    /// The `mapType` callback of `getTypeOfPropertyOfContextualType`.
-    fn contextual_property_type_of_constituent(
+    // checker.go:31580
+    fn get_type_of_property_of_contextual_type_worker(
         &mut self,
         t: P<Type>,
         name: &str,
@@ -954,11 +960,11 @@ impl Checker {
             if s.flags().intersects(TypeFlags::Union) {
                 self.map_type_ex(
                     s,
-                    |c, t| c.contextual_property_type_of_constituent(t, name, name_type),
+                    |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
                     true, /*noReductions*/
                 )
             } else {
-                self.contextual_property_type_of_constituent(s, name, name_type)
+                self.get_type_of_property_of_contextual_type_worker(s, name, name_type)
             }
         }));
         let result = if mapped_types.is_empty() {

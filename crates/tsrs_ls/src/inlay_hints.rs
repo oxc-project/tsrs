@@ -107,7 +107,7 @@ impl InlayHintState<'_> {
             return false;
         }
 
-        if ast::is_type_node(node) && !ast::is_expression_with_type_arguments(node) {
+        if ast::is_type_node(node) {
             return false;
         }
 

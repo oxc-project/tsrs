@@ -1384,9 +1384,10 @@ impl Printer {
             && let Some(symbol) = id_to_symbol.get(&node).copied()
         {
             self.write_symbol(&text, Some(symbol));
-            return;
+        } else {
+            self.write_(&text);
         }
-        self.write_(&text);
+        self.emit_display_type_arguments(node, self.emit_context.display_type_arguments(node));
     }
 
     pub(crate) fn emit_identifier_name(&mut self, node: P<Node>) {
@@ -1510,11 +1511,6 @@ impl Printer {
         match node.kind() {
             Kind::Identifier => self.emit_identifier_reference(node),
             Kind::QualifiedName => self.emit_qualified_name(node),
-            Kind::PropertyAccessExpression => {
-                // TypeQuery nodes may have PropertyAccessExpression as exprName (e.g. typeof foo.x).
-                // TS's emitter handles this via generic emit(); we dispatch to expression emitter here.
-                self.emit_expression(node, OperatorPrecedence::DISALLOW_COMMA);
-            }
             _ => panic!("unexpected EntityName: {:?}", node.kind()),
         }
     }
@@ -1746,13 +1742,7 @@ impl Printer {
     }
 
     fn emit_type_parameter_declaration_node(&mut self, node: P<Node>) {
-        // NOTE: QuickInfo uses TypeFormatFlagsWriteTypeArgumentsOfSignature to instruct the NodeBuilder to store type arguments
-        // (i.e. type nodes) instead of type parameter declarations in the type parameter list.
-        if is_type_parameter_declaration(node) {
-            self.emit_type_parameter(node);
-        } else {
-            self.emit_type_argument(node);
-        }
+        self.emit_type_parameter(node);
     }
 
     fn emit_parameter_name(&mut self, node: Option<P<Node>>) {
@@ -1827,6 +1817,14 @@ impl Printer {
                     ListFormat::None
                 },
         ); // TODO: preserve trailing comma after Strada migration
+    }
+
+    fn emit_signature_type_arguments_or_parameters(&mut self, node: P<Node>) {
+        if let Some(arguments) = self.emit_context.display_type_arguments(node) {
+            self.emit_display_type_arguments(node, Some(arguments));
+        } else {
+            self.emit_type_parameters(node, node.function_like_data().unwrap().type_parameters());
+        }
     }
 
     pub(crate) fn emit_type_annotation(&mut self, node: Option<P<Node>>) {
@@ -1920,12 +1918,7 @@ impl Printer {
     pub(crate) fn emit_signature(&mut self, node: P<Node>) {
         let n = node.function_like_data().unwrap();
 
-        // !!! In old emitter, quickinfo used type arguments in place of type parameters on instantiated signatures
-        ////if n.TypeArguments != nil {
-        ////	p.emitTypeArguments(node, n.TypeArguments)
-        ////} else {
-        self.emit_type_parameters(node, n.type_parameters());
-        ////}
+        self.emit_signature_type_arguments_or_parameters(node);
 
         self.emit_parameters(node, n.parameters());
         self.emit_type_annotation(n.type_());
@@ -2249,7 +2242,29 @@ impl Printer {
         if nodes.is_none() {
             return;
         }
-        self.emit_list(Printer::emit_type_parameter_declaration_node, parent_node, nodes, ListFormat::TypeArguments /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
+        self.emit_list(Printer::emit_type_argument, parent_node, nodes, ListFormat::TypeArguments /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
+    }
+
+    // emitDisplayTypeArguments prints type arguments recorded for display. They can
+    // include type parameter declarations.
+    fn emit_display_type_arguments(&mut self, parent_node: P<Node>, nodes: Option<P<NodeList>>) {
+        if nodes.is_none() {
+            return;
+        }
+        self.emit_list(
+            Printer::emit_display_type_argument,
+            parent_node,
+            nodes,
+            ListFormat::TypeArguments,
+        );
+    }
+
+    fn emit_display_type_argument(&mut self, node: P<Node>) {
+        if is_type_parameter_declaration(node) {
+            self.emit_type_parameter(node);
+        } else {
+            self.emit_type_argument(node);
+        }
     }
 
     pub(crate) fn emit_type_reference(&mut self, node: P<Node>) {
@@ -2293,8 +2308,7 @@ impl Printer {
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(Some(node));
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, n.type_parameters());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, n.parameters());
         self.write_space();
         self.emit_return_type(n.type_());
@@ -2312,8 +2326,7 @@ impl Printer {
         let indented = self.should_emit_indented(node);
         self.increase_indent_if(indented);
         self.push_name_generation_scope(Some(node));
-        // !!! in the old emitter, quickinfo uses type arguments in place of type parameters for instantiated signatures
-        self.emit_type_parameters(node, n.type_parameters());
+        self.emit_signature_type_arguments_or_parameters(node);
         self.emit_parameters(node, n.parameters());
         self.write_space();
         self.emit_return_type(n.type_());
@@ -2761,15 +2774,6 @@ impl Printer {
             Kind::TemplateLiteralType => self.emit_template_type(node),
             Kind::TemplateLiteralTypeSpan => self.emit_template_type_span(node),
             Kind::ImportType => self.emit_import_type_node(node),
-
-            Kind::PropertyAccessExpression => {
-                // Occurs in pseudo-types such as `f<T>.C`, where `f` is a generic function and `C` is a local type
-                self.emit_property_access_expression(node);
-            }
-            Kind::ExpressionWithTypeArguments => {
-                // !!! Should this actually be considered a type?
-                self.emit_expression_with_type_arguments(node);
-            }
 
             Kind::JSDocAllType => self.emit_jsdoc_all_type(node),
             Kind::JSDocNonNullableType => self.emit_jsdoc_non_nullable_type(node),

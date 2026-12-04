@@ -304,7 +304,12 @@ pub fn get_type_node_precedence(n: P<Node>) -> TypePrecedence {
         // context (e.g., `(typeof C)[]` instead of `typeof C[]`)
         Kind::TypeOperator | Kind::TypeQuery => TypePrecedence::TypeOperator,
         Kind::InferType => {
-            if n.as_infer_type_node().type_parameter.as_type_parameter_declaration().constraint.is_some() {
+            if n.as_infer_type_node()
+                .type_parameter
+                .as_type_parameter_declaration()
+                .constraint
+                .is_some()
+            {
                 // `infer T extends U` must be treated as FunctionTypeNode precedence as the `extends` clause eagerly consumes
                 // TypeNode
                 return TypePrecedence::Function;
@@ -338,10 +343,7 @@ pub fn get_type_node_precedence(n: P<Node>) -> TypePrecedence {
         | Kind::MappedType
         | Kind::NamedTupleMember
         | Kind::TemplateLiteralType
-        | Kind::ImportType
-        // These occur in pseudo-types like `f<T>.C`, where `f` is a generic function and `C` is a local type
-        | Kind::PropertyAccessExpression
-        | Kind::ExpressionWithTypeArguments => TypePrecedence::NonArray,
+        | Kind::ImportType => TypePrecedence::NonArray,
         _ => panic!("unhandled TypeNode: {:?}", n.kind()),
     }
 }

@@ -516,6 +516,10 @@ impl Checker {
     pub(crate) fn get_node_builder(&mut self) -> (P<NodeBuilder>, Box<dyn FnMut(&mut Checker)>) {
         let release_nodes: Box<dyn FnMut(&mut Checker)> = Box::new(|c: &mut Checker| {
             c.type_to_string_nodebuilder.unwrap().emit_context().factory.release_arenas(); // Allow any allocated nodes to be freed if they're no longer in a cache
+            if c.type_to_string_nodebuilder.unwrap().impl_.ctx.get().is_none() {
+                // Nested operations return during the outermost operation, so only the outermost one clears.
+                c.type_to_string_nodebuilder.unwrap().emit_context().clear_display_type_arguments();
+            }
         });
         if let Some(node_builder) = self.type_to_string_nodebuilder {
             return (node_builder, release_nodes);

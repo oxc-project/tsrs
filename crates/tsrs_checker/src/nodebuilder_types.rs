@@ -268,6 +268,11 @@ pub struct SignatureToSignatureDeclarationOptions {
 
 pub(crate) const MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH: usize = 3;
 
+// displayFlags make the node builder record display type arguments.
+pub(crate) const DISPLAY_FLAGS: Flags = Flags::UseInstantiationExpressions
+    .union(Flags::WriteTypeArgumentsOfSignature)
+    .union(Flags::WriteTypeParametersInQualifiedName);
+
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum PropertyNameNodeKind {

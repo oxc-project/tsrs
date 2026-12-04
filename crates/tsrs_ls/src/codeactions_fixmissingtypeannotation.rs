@@ -1111,7 +1111,8 @@ impl IsolatedDeclarationsFixer<'_> {
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
     fn create_type_of_from_entity_name_expression(&self, node: P<Node>) -> P<Node> {
         let factory = &self.change_tracker.node_factory;
-        factory.new_type_query_node(factory.deep_clone_node(Some(node)).unwrap(), None)
+        factory
+            .new_type_query_node(printer::create_entity_name_from_expression(factory, node), None)
     }
 
     // codeactions_fixmissingtypeannotation.go:940

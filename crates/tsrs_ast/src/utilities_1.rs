@@ -991,7 +991,6 @@ pub fn is_type_node_kind(kind: Kind) -> bool {
         | Kind::UndefinedKeyword
         | Kind::NeverKeyword
         | Kind::IntrinsicKeyword
-        | Kind::ExpressionWithTypeArguments
         | Kind::JSDocAllType
         | Kind::JSDocNullableType
         | Kind::JSDocNonNullableType

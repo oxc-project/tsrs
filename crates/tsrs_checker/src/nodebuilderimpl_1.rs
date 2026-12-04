@@ -229,20 +229,10 @@ impl NodeBuilderImpl {
     // nodebuilderimpl.go:273
     pub(crate) fn append_reference_to_type(
         &self,
-        c: &mut Checker,
+        _c: &mut Checker,
         root: P<Node>,
         ref_: P<Node>,
     ) -> P<Node> {
-        if !is_import_type_node(root)
-            && (is_expression_with_type_arguments(root) || is_expression_with_type_arguments(ref_))
-        {
-            // Type arguments precede the last name of root or ref, so the
-            // reference is an expression with type arguments rather than a
-            // qualified name.
-            let root = self.reference_to_expression(c, root);
-            let ref_ = self.reference_to_expression(c, ref_);
-            return self.append_reference_to_expression(root, ref_);
-        }
         if is_import_type_node(root) {
             // first shift type arguments
 
@@ -282,22 +272,15 @@ impl NodeBuilderImpl {
             );
         } else if is_type_reference_node(root) {
             let type_ref = root.as_type_reference_node();
-            let type_arguments = root.type_argument_list();
-            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
-                && type_arguments.is_some()
-                && !type_arguments.unwrap().nodes().is_empty()
-            {
-                let access = self.create_access_expression(type_ref.type_name);
-                let mut expr =
-                    self.create_expression_with_type_arguments(c, access, type_arguments);
-                expr = get_access_stack(ref_).into_iter().fold(expr, |mut expr, id| {
-                    expr = self.f.new_property_access_expression(expr, None, id, NodeFlags::None);
-
-                    expr
-                });
-                return expr;
-            }
             let mut type_name: P<Node> = type_ref.type_name;
+            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
+                && let Some(type_arguments) = root.type_argument_list()
+                && !type_arguments.nodes().is_empty()
+            {
+                // The root's type arguments belong to its last name, ahead of the
+                // appended names.
+                self.e.set_display_type_arguments(get_last_identifier(type_name), type_arguments);
+            }
             type_name = get_access_stack(ref_).into_iter().fold(type_name, |mut type_name, id| {
                 type_name = self.f.new_qualified_name(type_name, id);
 
@@ -305,62 +288,19 @@ impl NodeBuilderImpl {
             });
             return self.f.update_type_reference_node(root, type_name, ref_.type_argument_list());
         }
-        let mut expr = self.create_access_expression(root);
-        expr = get_access_stack(ref_).into_iter().fold(expr, |mut expr, id| {
-            expr = self.f.new_property_access_expression(expr, None, id, NodeFlags::None);
-
-            expr
-        });
-        expr
-    }
-
-    // nodebuilderimpl.go:334
-    // referenceToExpression returns a type reference, or a reference that is
-    // already an expression, as an expression.
-    fn reference_to_expression(&self, c: &mut Checker, ref_: P<Node>) -> P<Node> {
-        if is_type_reference_node(ref_) {
-            let access = self.create_access_expression(ref_.as_type_reference_node().type_name);
-            return self.create_expression_with_type_arguments(
-                c,
-                access,
-                ref_.type_argument_list(),
-            );
-        }
-        self.create_access_expression(ref_)
-    }
-
-    // nodebuilderimpl.go:343
-    // appendReferenceToExpression returns ref, a reference expression, as a
-    // reference to a member of root.
-    fn append_reference_to_expression(&self, root: P<Node>, ref_: P<Node>) -> P<Node> {
-        if is_identifier(ref_) {
-            self.f.new_property_access_expression(
-                root,
-                None, /*questionDotToken*/
-                ref_,
-                NodeFlags::None,
-            )
-        } else if is_property_access_expression(ref_) {
-            let expression = self.append_reference_to_expression(root, ref_.expression().unwrap());
-            self.f.new_property_access_expression(
-                expression,
-                None, /*questionDotToken*/
-                ref_.name().unwrap(),
-                NodeFlags::None,
-            )
-        } else if is_expression_with_type_arguments(ref_) {
-            let expression = self.append_reference_to_expression(root, ref_.expression().unwrap());
-            self.f.new_expression_with_type_arguments(
-                expression,
-                ref_.as_expression_with_type_arguments().type_arguments(),
-            )
-        } else {
-            panic!("unexpected reference kind: {}", ref_.kind_string());
-        }
+        debug::fail_bad_syntax_kind(&root.kind_string(), &[])
     }
 }
 
-// nodebuilderimpl.go:356
+// nodebuilderimpl.go:322
+pub(crate) fn get_last_identifier(name: P<Node>) -> P<Node> {
+    if is_qualified_name(name) {
+        return name.as_qualified_name().right;
+    }
+    name
+}
+
+// nodebuilderimpl.go:329
 fn get_access_stack(ref_: P<Node>) -> Vec<P<Node>> {
     let mut state: P<Node> = ref_.as_type_reference_node().type_name;
     let mut ids: Vec<P<Node>> = vec![];
@@ -988,20 +928,11 @@ impl NodeBuilderImpl {
         if is_indexed_access_type_node(entity_name) {
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
-        if is_entity_name(entity_name) {
-            if is_type_of {
-                return Some(self.f.new_type_query_node(entity_name, None));
-            }
-            return Some(self.f.new_type_reference_node(entity_name, type_arguments));
+        assert!(is_entity_name(entity_name));
+        if is_type_of {
+            return Some(self.f.new_type_query_node(entity_name, type_arguments));
         }
-        if is_type_of && is_expression_with_type_arguments(entity_name) {
-            let expr = entity_name.as_expression_with_type_arguments();
-            return Some(self.f.new_type_query_node(
-                self.f.deep_clone_node(Some(expr.expression)).unwrap(),
-                expr.type_arguments.get(),
-            ));
-        }
-        Some(entity_name)
+        Some(self.f.new_type_reference_node(entity_name, type_arguments))
     }
 }
 
@@ -1136,7 +1067,10 @@ impl NodeBuilderImpl {
                 return self.f.new_indexed_access_type_node(lhs, self.f.new_literal_type_node(lit));
             }
             return self.f.new_indexed_access_type_node(
-                self.f.new_type_reference_node(lhs, type_parameter_nodes),
+                self.f.new_type_reference_node(
+                    lhs,
+                    self.reference_type_arguments(lhs, type_parameter_nodes),
+                ),
                 self.f.new_literal_type_node(lit),
             );
         }
@@ -1152,19 +1086,14 @@ impl NodeBuilderImpl {
                 stopper,
                 override_type_arguments,
             );
-            if !self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
-                || is_entity_name(lhs)
-                    && (type_parameter_nodes.is_none()
-                        || type_parameter_nodes.unwrap().nodes().is_empty())
+            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
+                && index < chain.len() - 1
+                && let Some(type_parameter_nodes) = type_parameter_nodes
+                && !type_parameter_nodes.nodes().is_empty()
             {
-                return self.f.new_qualified_name(lhs, identifier);
+                self.e.set_display_type_arguments(identifier, type_parameter_nodes);
             }
-            let access = self.create_access_expression(lhs);
-            return self.create_expression_with_type_arguments(
-                c,
-                self.f.new_property_access_expression(access, None, identifier, NodeFlags::None),
-                type_parameter_nodes,
-            );
+            return self.f.new_qualified_name(lhs, identifier);
         }
         identifier
     }
@@ -1229,6 +1158,7 @@ impl NodeBuilderImpl {
             self.e.add_emit_flags(identifier, EmitFlags::NoAsciiEscaping);
             let ctx = self.ctx();
             ctx.approximate_length.set(ctx.approximate_length.get() + 1 + symbol_name.len());
+            self.set_display_type_arguments_if_any(identifier, type_parameter_nodes);
             if index > 0 {
                 let result = self.f.new_property_access_expression(
                     self.create_expression_from_symbol_chain(c, chain, index - 1),
@@ -1237,9 +1167,9 @@ impl NodeBuilderImpl {
                     NodeFlags::None,
                 );
                 self.e.add_emit_flags(result, EmitFlags::NoIndentation);
-                return self.create_expression_with_type_arguments(c, result, type_parameter_nodes);
+                return result;
             }
-            return self.create_expression_with_type_arguments(c, identifier, type_parameter_nodes);
+            return identifier;
         }
 
         if starts_with_square_bracket(&symbol_name) {
@@ -1271,16 +1201,13 @@ impl NodeBuilderImpl {
             ctx.approximate_length.set(ctx.approximate_length.get() + symbol_name.len());
             let e = self.new_identifier(c, &symbol_name, Some(symbol));
             self.e.add_emit_flags(e, EmitFlags::NoAsciiEscaping);
+            self.set_display_type_arguments_if_any(e, type_parameter_nodes);
             expression = Some(e);
         }
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 2); // []
         let lhs = self.create_expression_from_symbol_chain(c, chain, index - 1);
-        self.create_expression_with_type_arguments(
-            c,
-            self.f.new_element_access_expression(lhs, None, expression.unwrap(), NodeFlags::None),
-            type_parameter_nodes,
-        )
+        self.f.new_element_access_expression(lhs, None, expression.unwrap(), NodeFlags::None)
     }
 }
 

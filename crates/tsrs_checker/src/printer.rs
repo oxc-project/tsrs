@@ -456,8 +456,16 @@ impl Checker {
         }
         result
     }
+}
 
-    // printer.go:288
+// hoverOnlyNodeBuilderFlags affect only printed hover text. These entry points
+// return syntax trees, so they clear the flags.
+// printer.go:290
+const HOVER_ONLY_NODE_BUILDER_FLAGS: Flags =
+    Flags::WriteTypeArgumentsOfSignature.union(Flags::UseInstantiationExpressions);
+
+impl Checker {
+    // printer.go:292
     pub fn type_to_type_node(
         &mut self,
         t: P<Type>,
@@ -465,6 +473,7 @@ impl Checker {
         flags: Flags,
         id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
     ) -> Option<P<Node>> {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_to_type_node(
             self,
@@ -476,7 +485,7 @@ impl Checker {
         )
     }
 
-    // printer.go:293
+    // printer.go:298
     pub fn signature_to_signature_declaration(
         &mut self,
         signature: P<Signature>,
@@ -484,6 +493,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let (node_builder, mut release) = self.get_node_builder();
         let result = node_builder.signature_to_signature_declaration(
             self,

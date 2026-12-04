@@ -6225,3 +6225,65 @@ tests, the 998 Go fourslash groups matching `Completion` (887 passed, 111 skippe
 on these crates and `tsrs_core`, and the source lint pass. No fixture or Fourslash test changes, so the gate should show
 no pass-list change. Gate: `g178-26d0ee81a`, or the next gated entry's; results in the batch 6 gate table at the end of
 this file.
+
+### 179. `f47609967c` — Stop building invalid type syntax for hover and code fixes
+
+Upstream `f47609967cf96ed56567299c4840e4dee6f75c17` (#65502) stops the node builder from putting expressions into type
+trees. For hover text it used to build instantiated qualified names such as `C<string>.x` as property access
+expressions with `ExpressionWithTypeArguments` inside type nodes, and to put a signature's type arguments into its
+type parameter list (`WriteTypeArgumentsOfSignature`). Now the trees stay valid type syntax (qualified names, type
+references, `typeof` with its type arguments on the type query), and the type arguments are recorded on the emit
+context as display type arguments of the identifier or signature node (`EmitContext.SetDisplayTypeArguments`,
+`printer/emitcontext.go`); the printer writes them after an identifier and in place of a signature's type parameters
+(`emitDisplayTypeArguments`, `emitSignatureTypeArgumentsOrParameters`, `printer/printer.go`). The outermost
+type-to-string operation clears them (`getNodeBuilder`'s release), `visitAndTransformType` skips its serialized-type
+cache while a display flag is set, and `TypeToTypeNode` / `SignatureToSignatureDeclaration`, which return trees,
+clear the two hover-only flags (`checker/printer.go`). `IsTypeNodeKind` (`ast/utilities.go`) no longer counts
+`ExpressionWithTypeArguments`, and `GetTypeNodePrecedence` and the printer's type and entity name emitters drop their
+pseudo-type cases; so the checker now sees an assignment inside a class's `extends` expression, and `class C extends
+(x = 1, Base) {}` ends the narrowing of `x` in an earlier closure (new compiler fixture
+`closureNarrowingAssignmentInClassExtends`, TS2339). In the language service, inlay hints drop their exception for
+that kind, `getAncestorTypeNode` treats a heritage clause element as a type node itself, and the missing type
+annotation fix builds `typeof N.Nested.values` as a qualified name through the new `printer.CreateEntityNameFromExpression`.
+Quick info for a member of a local type in a generic function now shows its type argument (`(Anonymous
+function)<Date>.Y<string>`, baseline `quickInfoLocalTypeInGenericFunctionCrash`); upstream adds the Go fourslash test
+`TestCodeFixMissingTypeAnnotationOnQualifiedObjectSpread`, extends `TestQuickInfoForGenericPrototypeMember`, and drops
+`ExpressionWithTypeArguments` from the SDK's `isTypeNodeKind` and its API tests.
+
+tsrs follows in `is_type_node_kind` (`crates/tsrs_ast/src/utilities_1.rs`) and `get_type_node_precedence`
+(`precedence.rs`); in `crates/tsrs_printer/src/emitcontext.rs` (the `display` table, `set_original_ex` copying it,
+`display_type_arguments`, `set_display_type_arguments`, `clear_display_type_arguments`; tsrs's own `reset` also frees
+it), `factory_2.rs` (`create_entity_name_from_expression`, a free function over `tsrs_ast::NodeFactory` like Go's) and
+`printer_1.rs`; in the checker's `get_node_builder` (`nodebuilder.rs`), `append_reference_to_type` with the new
+`get_last_identifier` (its expression helpers removed), `symbol_to_type_node`, `create_access_from_symbol_chain` and
+`create_expression_from_symbol_chain` (`nodebuilderimpl_1.rs`), `signature_to_signature_declaration_helper`,
+`visit_and_transform_type`, `set_display_type_arguments_if_any` and `reference_type_arguments` replacing
+`create_access_expression` and `create_expression_with_type_arguments` (`nodebuilderimpl_2.rs`), `DISPLAY_FLAGS`
+(`nodebuilder_types.rs`) and `HOVER_ONLY_NODE_BUILDER_FLAGS` with the two entry points (`printer.rs`); and in
+`crates/tsrs_ls` (`inlay_hints.rs`, `get_ancestor_type_node` in `utilities.rs`, `codeactions_fixmissingtypeannotation.rs`).
+The SDK copy is synced with `sync-upstream.mjs` (no tsrs patch touched). No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (before-state: entry 177's crates, applied in the box's copy):
+`closureNarrowingAssignmentInClassExtends` passes its errors, `.types` and `.symbols` baselines (it has `@noEmit`) in
+Go history and with `--fast`, and fails all three before in both modes. The 5,298 fixture variants matching classes,
+`extends`, heritage clauses, `implements`, mixins, narrowing, closures, assignments, `typeof`, instantiation,
+qualified names, namespaces, signatures, overloads, JSDoc, declarations, quick info and type queries
+(case-insensitive) give 4,700 passed in errors, 4,286 in `.types` and `.symbols` and 4,673 in `.js`, with no failure,
+crash or timeout, the same in both modes, and differ from the before-state only by the new fixture. Through
+`tools/go-fourslash/run.mjs`, with the box copy's pin moved to this commit, the 2,186 groups matching quick info,
+hover, signature help, inlay hints, code fixes, completions, type annotations, generics, prototypes, instantiation,
+qualified names, isolated declarations, `typeof`, heritage, `extends` and `implements` give 1,907 passed, 1 failed
+and 278 skipped; the failure, `TestCompletionForStringLiteralUrlQueryOrFragmentNoCrash`, is entry 172's test, which
+the side lane ports. `TestQuickInfoLocalTypeInGenericFunctionCrash` fails before (it prints `.Y`) and passes now; the
+extended `TestQuickInfoForGenericPrototypeMember` and both missing type annotation fix tests pass before and after.
+Upstream's Node API suites at this commit (`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,043 of
+1,046 tests with 3 todo on both the source-built Go oracle and a dev build of tsrs. On mikro-orm (`tests`), vite
+(`packages/vite`) and vitest (`packages/vitest`) the diagnostics and exit codes are identical to Go built at this
+commit with `--singleThreaded` and default checkers, and Symbols, Types and Instantiations are identical before and
+after. The `tsrs_ast` (36), `tsrs_printer` (18), `tsrs_checker` (25) and `tsrs_ls` (83) integration tests,
+warnings-denied Clippy on those crates, `tools/gen-check.sh` (8 generators up to date), `sync-upstream.mjs --check`
+(205 files), the source lint and rustfmt pass. The gate should gain `closureNarrowingAssignmentInClassExtends` in
+the errors, `.types` and `.symbols` lists of both histories and `TestCodeFixMissingTypeAnnotationOnQualifiedObjectSpread`
+in Fourslash, and lose nothing; Node API unchanged. Gate: `g179-f47609967`, or the next gated entry's; results in the
+batch 6 gate table at the end of this file.

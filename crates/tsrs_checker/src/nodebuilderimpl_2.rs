@@ -6,6 +6,7 @@ use tsrs_core::*;
 // Non-function declarations in nodebuilderimpl.go:1851-end (hand-ported by printer-foundation in nodebuilder_types.rs):
 //   type SignatureToSignatureDeclarationOptions (nodebuilderimpl.go:1858)
 //   const MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH (nodebuilderimpl.go:2372)
+//   const DISPLAY_FLAGS (nodebuilderimpl.go:3725)
 //   type propertyNameNodeKind (nodebuilderimpl.go:2448)
 //   const (nodebuilderimpl.go:2450): propertyNameNodeKindIdentifier, propertyNameNodeKindNumericLiteral,
 //     propertyNameNodeKindStringLiteral
@@ -35,6 +36,7 @@ impl NodeBuilderImpl {
         options: Option<P<SignatureToSignatureDeclarationOptions>>,
     ) -> P<Node> {
         let mut type_parameters: Vec<P<Node>> = vec![];
+        let mut type_arguments: Vec<P<Node>> = vec![];
 
         let (expanded_params, mut cleanup) = self.enter_signature_scope(c, signature);
         add_approximate_length(self, 3);
@@ -45,13 +47,13 @@ impl NodeBuilderImpl {
             && signature.mapper.get().is_some()
             && !signature.target().unwrap().type_parameters().is_empty()
         {
-            type_parameters.extend(
-                signature.target().unwrap().type_parameters().iter().filter_map(|&parameter| {
+            type_arguments.extend(signature.target().unwrap().type_parameters().iter().filter_map(
+                |&parameter| {
                     let t = c.instantiate_type(parameter, signature.mapper.get());
                     // Go appends a possibly-nil node; a nil element cannot be represented in a Rust node list.
                     self.type_to_type_node(c, Some(t))
-                }),
-            );
+                },
+            ));
         } else {
             type_parameters.extend(
                 signature
@@ -248,10 +250,10 @@ impl NodeBuilderImpl {
             _ => panic!("Unhandled kind in signatureToSignatureDeclarationHelper"),
         };
 
-        // !!! TODO: Smuggle type arguments of signatures out for quickinfo
-        // if typeArguments != nil {
-        // 	node.TypeArguments = b.f.NewNodeList(typeArguments)
-        // }
+        if !type_arguments.is_empty() {
+            // The printer shows these in place of the type parameters.
+            self.e.set_display_type_arguments(node, self.f.new_node_list(type_arguments));
+        }
 
         cleanup(c);
         node
@@ -2354,7 +2356,11 @@ impl NodeBuilderImpl {
             },
         };
         // Don't rely on type cache if we're expanding a type, because we need to compute `canIncreaseExpansionDepth`.
-        let can_use_cache = self.ctx().max_expansion_depth.get().is_none();
+        // Display type arguments are cleared after each operation, and outer type
+        // parameters are written only at their first occurrence in an operation,
+        // so skip the cache when display flags are set.
+        let can_use_cache = self.ctx().max_expansion_depth.get().is_none()
+            && !self.ctx().flags.get().intersects(DISPLAY_FLAGS);
         if can_use_cache
             && self.ctx().enclosing_declaration.get().is_some()
             && self.links.has(self.ctx().enclosing_declaration.get().unwrap())
@@ -3027,40 +3033,36 @@ impl NodeBuilderImpl {
         id
     }
 
-    // nodebuilderimpl.go:3651
-    pub(crate) fn create_access_expression(&self, node: P<Node>) -> P<Node> {
-        if ast::is_qualified_name(node) {
-            let qualified_name = node.as_qualified_name();
-            let left = self.create_access_expression(qualified_name.left);
-            self.f.new_property_access_expression(
-                left,
-                None, /*questionDotToken*/
-                self.f.deep_clone_node(Some(qualified_name.right)).unwrap(),
-                NodeFlags::None,
-            )
-        } else if ast::is_identifier(node)
-            || ast::is_property_access_expression(node)
-            || ast::is_expression_with_type_arguments(node)
+    // nodebuilderimpl.go:3727
+    pub(crate) fn set_display_type_arguments_if_any(
+        &self,
+        node: P<Node>,
+        type_arguments: Option<P<NodeList>>,
+    ) {
+        if let Some(type_arguments) = type_arguments
+            && !type_arguments.nodes().is_empty()
         {
-            self.f.deep_clone_node(Some(node)).unwrap()
-        } else {
-            panic!("unexpected access node kind: {}", node.kind_string());
+            self.e.set_display_type_arguments(node, type_arguments);
         }
     }
 
-    // nodebuilderimpl.go:3662
-    pub(crate) fn create_expression_with_type_arguments(
+    // nodebuilderimpl.go:3736
+    // referenceTypeArguments returns typeArguments for a reference to name. A list
+    // with type parameter declarations is recorded as display type arguments of
+    // name's last identifier, and the reference gets no type arguments.
+    pub(crate) fn reference_type_arguments(
         &self,
-        _c: &mut Checker,
-        expr: P<Node>,
+        name: P<Node>,
         type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
-        match type_arguments {
-            None => return expr,
-            Some(type_arguments) if type_arguments.nodes().is_empty() => return expr,
-            _ => {}
+    ) -> Option<P<NodeList>> {
+        let Some(list) = type_arguments else {
+            return type_arguments;
+        };
+        if !list.nodes().iter().any(|&n| ast::is_type_parameter_declaration(n)) {
+            return type_arguments;
         }
-        self.f.new_expression_with_type_arguments(expr, type_arguments)
+        self.e.set_display_type_arguments(get_last_identifier(name), list);
+        None
     }
 
     // nodebuilderimpl.go:3669

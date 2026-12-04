@@ -1496,8 +1496,6 @@ get_parent_of_symbol | pub(crate) fn get_parent_of_symbol(&mut self, symbol: P<S
 get_parent_symbol_of_type_parameter | pub(crate) fn get_parent_symbol_of_type_parameter(c: &mut Checker, type_parameter: P<Type>) -> Option<P<Symbol>> | nodebuilderimpl.go:3055 | NodeBuilderImpl
 get_parent_type_of_class_element | pub(crate) fn get_parent_type_of_class_element(&mut self, node: P<Node>) -> P<Type> | checker.go:31017 | Checker
 get_permissive_instantiation | pub(crate) fn get_permissive_instantiation(&mut self, t: P<Type>) -> P<Type> | checker.go:24949 | Checker
-get_possible_symbol_reference_nodes | pub(crate) fn get_possible_symbol_reference_nodes(source_file: P<SourceFile>, symbol_name: &str, container: Option<P<Node>>) -> Vec<P<Node>> | services.go:646 | -
-get_possible_symbol_reference_positions | pub(crate) fn get_possible_symbol_reference_positions(source_file: P<SourceFile>, symbol_name: &str, container: Option<P<Node>>) -> Vec<u32> | services.go:655 | -
 get_primitive_type_alias_suggestions | pub(crate) fn get_primitive_type_alias_suggestions(symbols: Option<P<SymbolTable>>) -> Vec<P<Symbol>> | checker.go:1804 | -
 get_private_identifier_property_of_type | pub(crate) fn get_private_identifier_property_of_type(&mut self, left_type: P<Type>, lexically_scoped_identifier: P<Symbol>) -> Option<P<Symbol>> | checker.go:11691 | Checker
 get_promised_type_of_promise | pub fn get_promised_type_of_promise(&mut self, t: P<Type>) -> Option<P<Type>> | checker.go:29389 | Checker

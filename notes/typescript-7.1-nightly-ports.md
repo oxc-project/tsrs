@@ -4570,3 +4570,38 @@ passed, none failed and 5 skipped. The `tsrs_ls` integration tests (82 passed), 
 rustfmt pass. No compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either
 history or the scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate:
 `g132-f936cf8e6`; results in the batch 5 gate table at the end of this file.
+
+### 133. `43ab5e7116` — Respect Unicode boundaries when scanning symbol references
+
+Upstream `43ab5e71163e9792ec37abe1a2f587ae5662730d` (#65478) fixes the text scan that finds candidate positions for
+find-all-references, rename, document highlights and the checker's "is this import used" and "references in file"
+queries. The scan tested the single bytes before and after each match as identifier characters, so a name next to a
+non-ASCII character such as `obj¬` or `☺obj` was skipped (organize imports then removed a used import, and rename
+missed the use); it now decodes the whole characters before and after the match. And the first match inside a
+container was used as an absolute position although it was relative to the container's start, so the search started
+in the wrong place and skipped the container's own name: the name of a named function expression is now found from
+its uses (`(function foo() { foo })`). Go's two identical copies of the scan (`checker/services.go`,
+`ls/findallreferences.go`) become one, `GetPossibleSymbolReferenceNodes` and `GetPossibleSymbolReferencePositions` in
+`astnav/tokens.go`. Upstream adds the Go fourslash tests `TestReferenceScanningUnicodeBoundaries` and
+`TestOrganizeImportsUnicodeReferenceBoundaries`, and five references, rename and highlight baselines change.
+
+tsrs follows: `get_possible_symbol_reference_nodes` and `get_possible_symbol_reference_positions` move to
+`crates/tsrs_astnav/src/tokens.rs` (decoding with `stringutil::decode_last_rune` and `decode_rune`, Go's
+`utf8.DecodeLastRuneInString` and `utf8.DecodeRuneInString`, and adding the container's start to the first match),
+the copies in `crates/tsrs_checker/src/services.rs` and `crates/tsrs_ls/src/findallreferences.rs` go, and their
+callers use `astnav::`. The `tsrs_ls` copy's comment that kept the relative-position quirk goes with it, and the two
+removed functions leave the `docs/sigs/checker.txt` index. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit and the Go fourslash tests extracted at this commit (a
+separate runner work directory and the pin commit swapped in the box's scratch checkout only): through
+`tools/go-fourslash/run.mjs`, the two new tests pass, as do the five tests whose baselines changed
+(`TestGetOccurrencesOfAnonymousFunction`, `TestFindAllRefsParameterPropertyDeclaration_inheritance`,
+`TestFindAllRefsWithLeadingUnderscoreNames8` and `9`, `TestProcessInvalidSyntax1`); with the parent's sources all seven
+fail (four of the six organize-imports cases). The 799 groups matching
+`FindAllRef|FindReferences|ReferencesFor|GetOccurrences|Rename|DocumentHighlight|OrganizeImports|ProcessInvalidSyntax`
+and the two new tests give 794 passed, none failed and 5 skipped. The `tsrs_ls` (82 passed), `tsrs_checker` (25
+passed) and `tsrs_api` checker (48 passed; the Node API's `getReferencesToSymbolInFile` uses the scan) integration
+tests, warnings-denied Clippy on `tsrs_astnav`, `tsrs_checker` and `tsrs_ls`, the source lint and rustfmt pass. No
+compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
+scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate: `g133-43ab5e711`; results in
+the batch 5 gate table at the end of this file.

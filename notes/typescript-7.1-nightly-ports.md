@@ -4946,3 +4946,25 @@ Instantiations equal Go's in all 40 (`varianceAnnotations`: Symbols 49448, Insta
 29818 in tsrs, as before). Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass.
 The gate should show no pass-list change. Gate: `g141-acd44c388`; results in the batch 5 gate table at the end of
 this file.
+
+### 142. `2244019f63` — Route typed emit paths to per-file trace threads
+
+Upstream `2244019f63dd796034a86f4024b84685a442736b` (#65468) puts the `emitJsFileOrBundle` and
+`emitDeclarationFileOrBundle` events of a `--generateTrace` trace on the thread of the file they write, as the other
+per-file events already were: `traceThreadKeyFromArgs` (`tracing/tracing.go`) took a file thread only from a `string`
+argument, and the emitter passes those output paths as `tspath.RootedFilePath`, so the two events landed on the main
+thread. Upstream adds `TestTypedEmitPathsUseFileThreads` (`tracing_test.go`), and the three `generateTrace` tsc
+scenario baselines that emit declarations (`creates-types-in-a-stable-order` and the two
+`index-signature-sibling-types` ones) now name a `file:…/out/main.d.ts` thread. No compiler fixture or SDK file
+changes.
+
+Nothing in tsrs corresponds: tracing is not ported (`docs/PORTING.md`, "What not to port"), so `--generateTrace` prints
+Go's "Failed to start tracing" warning and writes no trace (entry 51 left out the `emitPrint` events the same way),
+and the Go test, which drives the trace writer directly, has no tsrs home. The three changed baselines can only match
+with a ported trace writer and the checker's type tracer. This is an evidence-only entry and the commit gets no gate
+of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the scenario tables dumped from Go (767 scenarios) replayed
+for the five `generateTrace` scenarios give five failures, as before this commit (tsrs prints the warning and the
+baselines' `trace/` files are missing), and no crash; the three changed baselines differ from tsrs's output only by
+the missing trace files and the warning line, as they did at the parent.

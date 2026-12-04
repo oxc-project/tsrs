@@ -4898,3 +4898,27 @@ Instantiations equal Go's in all 1177 variants (among them the largest, `recursi
 of `tsrs_checker`, the source lint and rustfmt pass. The gate should show no pass-list change: the fixture keeps its
 name and passed before as the shorter upstream version. Gate: `g139-bd5148a89`; results in the batch 5 gate table at
 the end of this file.
+
+### 140. `9f6c5a2aad` — Avoid slicing truncated source map charset values
+
+Upstream `9f6c5a2aad9f068fbb5ac11523cd2c2c805eecb2` (#65465) fixes a crash in the language service's source map
+reader: `tryParseBase64Url` (`sourcemap/source_mapper.go`) sliced the six bytes after `charset=` in a
+`data:application/json;charset=...` source map URL without checking the length, so a generated file whose
+`sourceMappingURL` ended in a short charset value (`charset=x`, `charset=utf-8`) panicked when go-to-definition read
+its declaration map. Now a charset value shorter than `utf-8;` is a data URL it cannot parse, and the reader falls back
+to the `.map` file next to the generated file, as for any other unparsable data URL. Upstream adds
+`TestTryParseBase64Url` and `TestSourceMapperSkipsMalformedDataURL` (`source_mapper_test.go`). No fixture or baseline
+changes.
+
+tsrs had the same panic (its comment said so) and follows in `try_parse_base64_url`
+(`crates/tsrs_sourcemap/src/source_mapper.rs`), with Go's length check and constant. Both Go tests are mirrored as
+`test_try_parse_base64_url` and `test_source_mapper_skips_malformed_data_url` in
+`crates/tsrs_sourcemap/tests/integration/source_mapper_test.rs`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box: the `tsrs_sourcemap` tests pass (42); with the parent's `source_mapper.rs` both new tests
+panic in `try_parse_base64_url`. Through `tools/go-fourslash/run.mjs`, the 309 groups matching
+`DeclarationMap|SourceMap|GoToDefinition|GoToImplementation|GoToTypeDefinition|FindAllRefs.*Map` (case-insensitive)
+give 308 passed, none failed and 1 skipped. Warnings-denied Clippy on `tsrs_sourcemap`, the source lint and rustfmt
+pass. No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change
+in either history or fourslash, and two more workspace tests. Gate: `g140-9f6c5a2aa`; results in the batch 5 gate
+table at the end of this file.

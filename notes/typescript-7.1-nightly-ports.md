@@ -6905,3 +6905,27 @@ handles, kinds and declarations): every answer is the same, node encodings byte 
 them. No compiler fixture or baseline changes, so the gate should show no conformance pass-list change, and with
 `--node-api` the 18 new tests passing on both binaries. Gate: `g193-6d76d1307`, or the next gated entry's; results in
 the batch 6 gate table at the end of this file.
+
+### 194. `89aecc903e` — Diagnostic utility APIs
+
+Upstream `89aecc903e0532e44a51c5c876d29e1843da9e66` (#65587) adds two diagnostic helpers to the JavaScript API, both
+in the client: `sortAndDeduplicateDiagnostics` (new `packages/typescript/src/api/diagnosticUtils.ts`) returns a sorted
+copy of diagnostics without exact duplicates (file name, range, code, category, source, text, then message chain shape
+and contents and related information), and `flattenDiagnosticMessage` (`diagnosticFormatter.ts`) becomes exported;
+the sync and async entry points re-export both. Upstream adds four tests to `test/diagnosticFormatter.test.ts`. No Go
+code changes.
+
+The SDK copy is synced with `sync-upstream.mjs` (213 files; new `src/api/diagnosticUtils.ts`; no tsrs patch touched).
+The new module is reached through the existing `sync` and `async` exports, so `npm/tsrs/package.json` needs no
+change. Nothing in tsrs's API server takes part: both helpers work on diagnostics the client already has, and the
+server's diagnostics requests are unchanged. No Rust code changes; no deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (`tsc/` is unchanged from entry 193, so the Go oracle built
+there is this commit's): `test/diagnosticFormatter.test.ts` is not in the Node API runner's suites (it runs the
+`test/sync`, `test/async` and parity directories), so it was run directly in the runner's work trees, where it passes 7
+of 7 tests against both the Go oracle and a dev build of tsrs (the three that spawn a server included). The runner's
+suites (`run-upstream.mjs --suite all --source-commit`, no trace) still pass 1,081 of 1,084 tests with 3 todo on both,
+and `sync-upstream.mjs --check` (213 files) passes. No compiler fixture or baseline changes, so the gate should show no
+conformance pass-list change, and with `--node-api` the SDK copy at this commit. Gate: `g194-89aecc903`, or the next
+gated entry's; results in the batch 6 gate table at the end of this file.

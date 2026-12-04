@@ -210,6 +210,46 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
 }
 
 #[test]
+fn test_conflict_marker_line_start() {
+    // tsrs decodes source text with invalid UTF-8 lossily, so the scanner sees U+FFFD where Go's test has the
+    // invalid bytes.
+    let invalid_byte = String::from_utf8_lossy(b"\xff").into_owned();
+    let invalid_after_line_feed = String::from_utf8_lossy(b"\n\xff\xfe").into_owned();
+    let tests: [(&str, &str, bool); 18] = [
+        ("start of file", "", true),
+        ("line feed", "\n", true),
+        ("carriage return", "\r", true),
+        ("CRLF", "\r\n", true),
+        ("line separator", "\u{2028}", true),
+        ("paragraph separator", "\u{2029}", true),
+        ("text then line separator", "a\u{2028}", true),
+        ("one ASCII byte", "a", false),
+        ("two ASCII bytes", "ab", false),
+        ("ASCII after line feed", "\nab", false),
+        ("spaces after line feed", "\n  ", false),
+        ("two byte rune after line feed", "\né", false),
+        ("three byte rune after line feed", "\n€", false),
+        ("four byte rune after line feed", "\n🦀", false),
+        ("ASCII after line separator", "\u{2028}ab", false),
+        ("ASCII after paragraph separator", "\u{2029}ab", false),
+        ("invalid UTF-8 byte", &invalid_byte, false),
+        ("invalid UTF-8 after line feed", &invalid_after_line_feed, false),
+    ];
+
+    for (name, prefix, expected) in tests {
+        for marker in ["<<<<<<< x", "======= x", ">>>>>>> x", "||||||| x"] {
+            let text = format!("{prefix}{marker}");
+            let pos = u32::try_from(prefix.len()).unwrap();
+            assert_eq!(
+                tsrs_scanner::is_conflict_marker_trivia(&text, pos),
+                expected,
+                "{name}: {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_lookup_keyword_matches_keyword_map() {
     use tsrs_scanner::{TEXT_TO_KEYWORD, get_identifier_token, lookup_keyword};
     let is_keyword = |text: &str| TEXT_TO_KEYWORD.iter().any(|&(keyword, _)| keyword == text);

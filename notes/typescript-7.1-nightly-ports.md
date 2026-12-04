@@ -5558,3 +5558,27 @@ errors and `.js` and 276 passed in `.types` and `.symbols`, with no failure, cra
 `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain
 `noCheckDeclarationEmitOversizedTuple` in every pass list of both histories and lose nothing. Gate: `g158-21ba97087`,
 or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 159. `aaca0a466f` — Check the preceding rune before recognizing conflict markers
+
+Upstream `aaca0a466f8d41e9a6446b60a4bc0cc8354bca79` (#65464) fixes the line-start test in `isConflictMarkerTrivia`
+(`scanner/scanner.go`). When the byte before a possible marker was not an ASCII line break, it decoded the last rune
+of the text ending two bytes before the marker instead of the rune right before it, so a marker two bytes after a line
+break (`\nab<<<<<<< x`, or one indented by two spaces) was taken as a conflict marker, and one right after U+2028 or
+U+2029 was not. It now decodes the rune that ends at the marker, and only when the preceding byte is not ASCII.
+Upstream adds the Go test `TestConflictMarkerLineStart`.
+
+tsrs had the same code and follows in `is_conflict_marker_trivia` (`crates/tsrs_scanner/src/scanner.rs`), which
+becomes public for the test. Go's test is mirrored as `test_conflict_marker_line_start` in the `tsrs_scanner`
+scanner tests, with every case and the four marker kinds; its two invalid UTF-8 prefixes are given as their lossy
+decoding (U+FFFD), which is what tsrs's scanner sees for such source text, with the same expected answers. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_scanner` integration tests (12) pass, and the
+mirrored test fails with the previous scanner (first on the line separator case). The 219 fixture variants matching
+`conflictMarker|lineSeparator|paragraphSeparator|unicode|scanner` (case-insensitive) give 142 passed and 77 skipped,
+with no failure, crash or timeout in either mode, and through `tools/go-fourslash/run.mjs` the 7 groups matching
+`ConflictMarker|ConflictDiff3|MergeConflict` (formatting and syntactic classification of conflict markers) pass.
+Warnings-denied Clippy on `tsrs_scanner` passes. No upstream fixture or baseline changes, so the gate should show no
+pass-list change. Gate: `g159-aaca0a466`, or the next gated entry's; results in the batch 6 gate table at the end
+of this file.

@@ -7351,3 +7351,33 @@ completes 4,622 groups with 4,214 passing, none failing and 408 skipped. The `ts
 `tsrs_core` tests and warnings-denied Clippy on those crates and `tsrs_checker` pass. The checker change is a rename,
 so conformance pass lists should not move; the next gate needs `--fourslash`. Gate: `g201-f4eb8d73f`, or the next
 gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 202. `6417c48cdb` — AST predicate APIs
+
+Upstream `6417c48cdb5b2bce30da73e03b5bf489d7a6b71f` (#65590) adds 31 node predicates to the JavaScript API's AST
+package, all in the client: optional chains (`isOptionalChain`, `isCallChain`, `isPropertyAccessChain`,
+`isElementAccessChain`, `isNonNullChain`, `isNullishCoalesce`), declaration and member groups (`isClassElement`,
+`isTypeElement`, `isClassOrTypeElement`, `isObjectLiteralElement`, `isDeclarationStatement`, `isFunctionLike`,
+`isIterationStatement`, `isParameterPropertyDeclaration`, `isAutoAccessorPropertyDeclaration`, `isRestParameter`),
+binding patterns (`isEmptyBindingElement`, `isEmptyBindingPattern`), type-only imports and exports
+(`isTypeOnlyImportDeclaration`, `isTypeOnlyExportDeclaration`, `isTypeOnlyImportOrExportDeclaration`,
+`isPartOfTypeOnlyImportOrExportDeclaration`), `isPartOfTypeNode`, `isExternalModuleNameRelative` and a few more, with
+the branded types they narrow to in `ast.ts`. Upstream adds `test/astPredicates.test.ts` (34 tests, three of which
+parse files through an API server). No Go code changes.
+
+The SDK copy is synced with `sync-upstream.mjs` (no tsrs patch touched). The predicates walk trees the client has
+already decoded, and tsrs's AST and codec generators read only `tools/scripts/tsc/ast.json`, which this commit does not
+touch, so tsrs's server and generators need nothing. As batch 6's pin move recorded, a new upstream SDK test that runs
+the client against an `--api` server joins the sync script's copied-test list in the port that brings it, so
+`test/astPredicates.test.ts` joins it here, with the edit `test/sync/ast.test.ts` already gets (its two
+`tsserverPath` lines naming upstream's repo build are dropped, so the package's own binary resolution applies); the
+copy now has 215 files. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (Go oracle built from it): the Node API runner's suites
+(`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,101 of 1,104 tests with 3 todo on both the Go oracle
+and a dev build of tsrs. The new test lives beside `test/sync` rather than in it, so the runner does not pick it up; run
+directly in the runner's work trees it passes 34 of 34 on both servers, and the synced copy
+(`npm/tsrs/test/astPredicates.test.ts` with `TSRS_BINARY`) passes 34 of 34 on both too. `sync-upstream.mjs --check`
+(215 files) and the source lint pass. No compiler fixture or baseline changes, so the gate should show no conformance
+pass-list change. Gate: `g202-6417c48cd`, or the next gated entry's; results in the batch 7 gate table at the end of
+this file.

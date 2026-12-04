@@ -37,6 +37,7 @@ const PATCHES = {
 // except ast.bench.ts, which ast.test.ts imports.
 const TEST_FILES = [
     "test/testUtils.ts",
+    "test/astPredicates.test.ts",
     "test/timingDump.test.ts",
     "test/diagnosticFormatter.test.ts",
     "test/encoder.test.ts",
@@ -97,6 +98,10 @@ function editTest(rel, text, packageName) {
     if (rel === "test/sync/ast.test.ts" || rel === "test/sync/ast.bench.ts") {
         // Upstream points at its repo build (built/local/tsc); use the package's own binary resolution instead.
         edits.push([/^\s*tsserverPath: fileURLToPath\(new URL\(`\.\.\/\.\.\/\.\.\/\.\.\/built\/local\/tsc[^\n]*\n/gm, "", 1]);
+    }
+    if (rel === "test/astPredicates.test.ts") {
+        // The same, one directory up: both of the file's API constructions name upstream's repo build.
+        edits.push([/^\s*tsserverPath: fileURLToPath\(new URL\(`\.\.\/\.\.\/\.\.\/built\/local\/tsc[^\n]*\n/gm, "", 2]);
     }
     for (const [pattern, replacement, expected] of edits) {
         const found = (text.match(pattern) ?? []).length;

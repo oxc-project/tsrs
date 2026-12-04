@@ -63,7 +63,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | Default lib location | Embedded source builds; npm builds require libs beside the executable | The same build-time choice since 0.17.0 (`noembed` for npm), plus the `TSRS_LIB_PATH` override. npm binaries have no embedded fallback |
 | Case sensitivity detection | At startup | On first use (same test) |
 | Realpath on Linux | `O_PATH` and `/proc/self/fd`, falling back to walking symlinks | Rust's `std::fs::canonicalize` |
-| Memory management | Go garbage collection; honors Go runtime environment settings | Arenas and mimalloc. On Linux, huge pages are enabled for eligible arena allocations, not mimalloc's heap by default. Go runtime variables have no effect |
+| Memory management | Go garbage collection; honors Go runtime environment settings | Arenas and mimalloc. On Linux, huge pages are enabled for eligible arena allocations, not mimalloc's heap by default; lint runs (`tsrs --lint`, `tsrs-lint`) use them for every arena allocation. Go runtime variables have no effect |
 | Arguments that aren't UTF-8 (Unix) | Kept as bytes for file lookups; diagnostics print each run of invalid bytes as U+FFFD | Each run of invalid bytes becomes U+FFFD before parsing, so diagnostics match but lookups use the replaced name: a file whose name isn't UTF-8 (possible on Linux) is not found |
 | Source files that aren't valid UTF-8 | Read as bytes: each invalid byte is one invalid character, and emit copies it | Each invalid sequence becomes one U+FFFD when the file is read. Emitted JavaScript has U+FFFD where tsgo copies the bytes; a column after a multi-byte invalid sequence on the same line is one smaller for each byte after the first; and in a regular expression with the `u` or `v` flag, an invalid byte at the end of a character class range is a real U+FFFD to tsrs: `/[a-<0x80>]/u` (one raw byte) gets TS1516 and exit status 2 from tsgo but no error from tsrs, and `/[<0x80>-a]/u` gets TS1517 instead of TS1516 ([nightly port notes](../notes/typescript-7.1-nightly-ports.md), entry 54) |
 | tsrs-only flags with `-b` | — | The tsrs-only flags (`--checkerAssignment`, `--checkerCostCache`, `--maxMemory`, `--lazyMembers`, `--noLazyMembers`) are rejected with TS5072 |
@@ -183,6 +183,7 @@ tsrs-only variables that change behavior:
 | `TSRS_LAZY_MEMBERS` | off; on in fast mode | Same as `--lazyMembers` / `--noLazyMembers`; explicit CLI flags win |
 | `TSRS_LAZY_DTS` | off; on in eligible fast-mode compilations | `1` enables lazy declaration member parsing; `0` / `off` disables it even in fast mode. Requires skipped declaration checking; unavailable in watch, LSP and API modes |
 | `TSRS_LIB_PATH` | unset | Directory to load the default libs from |
+| `TSRS_LINT_HUGE_PAGES` | on | `0` keeps `tsrs --lint` / `tsrs-lint` region slabs on 4 KiB pages, as in the compiler (Linux) |
 | `TSRS_LINT_RUN_EXTERNAL_CODE` | off | Only `1` gives `tsrs --lint` / `tsrs-lint` `--runExternalCode`, so tsconfig `contentMappers` run under oxlint |
 | `TSRS_WATCH_BACKEND` | unset | `kqueue` uses the macOS fallback watcher |
 | `TSRS_BINARY` | unset | Path of the binary the npm launcher runs |

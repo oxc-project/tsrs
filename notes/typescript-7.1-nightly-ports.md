@@ -5499,3 +5499,16 @@ dump the scenario tables), so nothing applies. The upstream `tsc/` tree (`53ce81
 tree (`b6a76f766e03`) are identical before and after the commit, so no compiler, SDK, fixture or generated input
 changes. This is an evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's
 upstream tree. The published pin is unchanged.
+
+### 156. `c823de7235` — Publish PR builds from validated, extracted files
+
+Upstream `c823de7235bc795058ef28ecf11e0a03e0128a69` (#65550) hardens the pull-request build publishing that entries
+112 and 115 recorded: `tools/scripts/validate-pr-build.mjs` now extracts each tarball into an empty output directory,
+checks the extracted files (plain, unlinked files and directories under `package/`, allowed root entries) and allows
+only a fixed list of `package.json` fields, and `.github/workflows/pr-build.yml` publishes those checked directories
+with `npm publish --ignore-scripts` instead of the tarballs, so npm never reads unvalidated input. tsrs has neither
+the workflow nor the script, and its own release publishing (`npm/tsrs`, the `@tsrs/` platform packages) is
+separate, so nothing applies. The upstream `tsc/` tree (`53ce812f45fe`) and `packages/typescript/` tree
+(`b6a76f766e03`) are identical before and after the commit, so no compiler, SDK, fixture or generated input changes.
+This is an evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream
+tree. The published pin is unchanged.

@@ -5101,3 +5101,22 @@ handback's translations of current diagnostics), and the two importer unit tests
 tests pass. Upstream changes no compiler input, fixture or baseline, so the gate should show identical pass lists in
 both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate: `g147-29a3cc977`;
 results in the batch 5 gate table at the end of this file.
+
+### 148. `bc541beed1` — Remove the obsolete `Atomics.pause` parameter from the bundled lib
+
+Upstream `bc541beed160465d6574cb360bef886b357e60bb` (#65352) declares `Atomics.pause` in
+`lib.esnext.sharedmemory.d.ts` without its optional `n` parameter, which the final proposal dropped, so
+`Atomics.pause(1)` now reports TS2554 ("Expected 0 arguments, but got 1."). The conformance fixture
+`esnextSharedMemory.ts` gains an `.errors.txt` baseline with that error, and its `.types` baseline prints
+`() => void`.
+
+tsrs regenerates its bundled libs with `tools/gen-libs/gen.mjs`, which copies the changed file into
+`crates/tsrs_vfs/libs/`; the generated registry (`libs_generated.rs`, `embed_generated.rs`) is unchanged after
+rustfmt. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `esnextSharedMemory` passes every baseline in Go history and
+with `--fast`, and fails its errors and types baselines with the previous lib. The 420 fixture variants matching
+`sharedmemory|atomics|doYouNeedToChangeYourTargetLibrary|esnext` (case-insensitive) give 351 passed and 69 skipped,
+with no failure, crash or timeout in either mode. `tools/gen-check.sh` reports the generated code up to date, and the
+`tsrs_vfs` tests (96) pass. The fixture kept its name and passed before against its old baselines, so the gate should
+show no pass-list change. Gate: `g148-bc541beed`; results in the batch 5 gate table at the end of this file.

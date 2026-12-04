@@ -43,8 +43,9 @@ pub enum DecodeError {
     GoDecoderPanic(String),
 }
 
+// Go reads positions as int32, so a position with the sign bit set is a negative (synthesized) one.
 fn decode_text_pos(pos: u32) -> TextPos {
-    if pos >= u32::MAX - 1 { TextPos::Synthetic } else { TextPos::source(pos) }
+    if i32::try_from(pos).is_err() { TextPos::Synthetic } else { TextPos::source(pos) }
 }
 
 impl std::fmt::Display for DecodeError {

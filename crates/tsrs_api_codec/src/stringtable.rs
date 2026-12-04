@@ -36,8 +36,9 @@ impl<'a> StringTable<'a> {
         let index = self.offsets.len() as u32;
         let (pos, end) = (pos.into(), end.into());
         if kind == Kind::SourceFile {
-            self.offsets.push(pos.expect_source("source files have source positions"));
-            self.offsets.push(end.expect_source("source files have source positions"));
+            // Go appends uint32(pos), uint32(end): a synthesized file (decoded from a client encoding) has -1.
+            self.offsets.push(pos.source_offset().unwrap_or(u32::MAX));
+            self.offsets.push(end.source_offset().unwrap_or(u32::MAX));
             return index;
         }
         let text = text.as_bytes();

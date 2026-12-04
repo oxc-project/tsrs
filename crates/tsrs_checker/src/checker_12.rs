@@ -1263,14 +1263,19 @@ impl Checker {
             )));
             if !outer_type_parameters.is_empty() {
                 root.instantiations.make();
-                root.instantiations.set(
-                    get_conditional_type_key(
-                        outer_type_parameters,
-                        None,  /*alias*/
-                        false, /*forConstraint*/
-                    ),
-                    links.resolved_type.get().unwrap(),
-                );
+                // The identity instantiation isn't the declared type itself when the type is declared in a
+                // distributive context, as instantiation maps distributed type parameters back to their
+                // non-distributed form.
+                if !self.is_in_distributive_context(node, None /*symbol*/) {
+                    root.instantiations.set(
+                        get_conditional_type_key(
+                            outer_type_parameters,
+                            None,  /*alias*/
+                            false, /*forConstraint*/
+                        ),
+                        links.resolved_type.get().unwrap(),
+                    );
+                }
             }
         }
         links.resolved_type.get().unwrap()

@@ -7640,3 +7640,41 @@ Clippy on `tsrs_api` pass. Upstream's Node API suites (`run-upstream.mjs --suite
 new `getSymbol accepts arbitrary nodes` tests. No compiler fixture or baseline changes, so the gate should show no
 conformance or Fourslash pass-list change. Gate: `g210-f15678d4a`, or the next gated entry's; results in the batch 7
 gate table at the end of this file.
+
+### 211. `46074db1a8` — Normalize distributed type parameters in conditional type relationships
+
+Upstream `46074db1a830da0555a2defff17c2f12b0a7861b` (#64307) fixes relations and inferences between conditional types
+whose branches refer to the check type parameter (issue #64892). Inside a distributive conditional type `T extends U
+? X : Y`, references to `T` resolve to a distributed form of `T`, and instantiation maps it back, so an
+uninstantiated conditional type and its identity instantiation were different types that compared differently: a
+callback typed `T extends string ? (item: T) => void : (item: T) => void` rejected `callback(item)`, and some unrelated
+conditional types were assignable. `checker/checker.go` adds `isInDistributiveContext` (the walk
+`getDistributedTypeParameter` did, now also for any type parameter) and `getNonDistributedConditionalType`, the
+identity instantiation of a conditional type with a distributed check type, cached under the new
+`CachedTypeKindNonDistributedConditionalType`. `getObjectTypeInstantiation` and `getTypeFromConditionalTypeNode` no
+longer seed their instantiation caches with the declared type as its own identity instantiation when it is declared
+in a distributive context. `inferToConditionalType` (`inference.go`) and both conditional-to-conditional branches of
+`structuredTypeRelatedToWorker` (`relater.go`, identity and assignability) compare the non-distributed forms of both
+sides. `conditionalTypes1.ts` and `inferTypes1.ts` gain cases (new TS2322 errors among them) and upstream adds the
+compiler fixture `distributiveConditionalCallback.ts`; the `generateTrace-creates-types-in-a-stable-order` scenario's
+types file changes with the new type creation order.
+
+tsrs follows in `crates/tsrs_checker/src/checker_11.rs` (`is_in_distributive_context`,
+`get_distributed_type_parameter`, `get_non_distributed_conditional_type`, `get_object_type_instantiation`),
+`checker_12.rs` (`get_type_from_conditional_type_node`), `inference.rs`, `relater_2.rs` and the new
+`CachedTypeKind` variant (same position as Go's), with the same cache keys and order of type creation. In
+`get_object_type_instantiation` the context check runs only when the target's instantiation table is first created
+in this checker, as Go's runs when `data.instantiations` is first made; a fast-mode fork that creates its own table for
+a target of the shared program runs it again, and skips the identity entry the same way. No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `distributiveConditionalCallback`, `conditionalTypes1` and
+`inferTypes1` pass every baseline they have in Go history and in fast mode; without the change all three fail their
+errors baseline and one its `.types` baseline in both modes. The 1,081 variants matching `conditional`, `infer`,
+`distribut`, `extract`, `exclude`, `mapped` or `generic` (case-insensitive) pass every baseline they have in both
+modes, and the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The five Go
+`generateTrace` scenarios, dumped at this commit and replayed by the tsctests harness, fail before and after the
+change because tsrs does not write `--generateTrace` output (they are among the harness's known failures), so the
+scenario's new type order is not checked here. The gate should gain `distributiveConditionalCallback`,
+`conditionalTypes1` and `inferTypes1` in both histories and lose nothing. Gate: `g211-46074db1a`, or the next gated
+entry's; results in the batch 7 gate table at the end of this file.

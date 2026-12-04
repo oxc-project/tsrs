@@ -156,6 +156,7 @@ pub enum CachedTypeKind {
     DecoratorContextStatic,
     DecoratorContextPrivate,
     DecoratorContextPrivateStatic,
+    NonDistributedConditionalType,
     SimplifiedConditionalTypeForReading,
     SimplifiedConditionalTypeForWriting,
 }

@@ -5476,3 +5476,15 @@ kqueue module and its tests are not built on Linux); warnings-denied Clippy with
 backend and the mirrored tests compile and lint clean; the source lint and rustfmt pass. The mirrored tests were not
 run (no macOS machine). No fixture, scenario or Fourslash test changes, so the gate should show no pass-list change.
 Gate: `g153-c73262b74`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 154. `6f229dad8e` — Update repo docs re: AI activity
+
+Upstream `6f229dad8e0ddfee11d20d616b79e5faa3997ae1` (#65528) rewrites the contribution rules of microsoft/TypeScript
+for people and for coding agents: `CONTRIBUTING.md` gets separate "for Humans" and "for Agents" sections (AI usage,
+pull requests, issues, comments), `.github/copilot-instructions.md` becomes `AGENTS.md` and points agents at that
+section, and a new issue form `.github/ISSUE_TEMPLATE/agent.yml` points AI-written bug reports at upstream's issue
+skill. These are rules for working in upstream's repository; tsrs has its own `AGENTS.md` and `CONTRIBUTING.md`, which
+do not follow upstream's (as for entry 07), and no copy of upstream's issue forms. The upstream `tsc/` tree
+(`53ce812f45fe`) and `packages/typescript/` tree (`b6a76f766e03`) are identical before and after the commit, so no
+compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets no gate of its
+own; the next gate covers this commit's upstream tree. The published pin is unchanged.

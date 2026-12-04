@@ -5763,3 +5763,55 @@ api --source-commit`, no trace), which include `formatNodeForInsertion`, pass 80
 oracle and a dev build of tsrs. The source lint passes. No compiler fixture, fourslash test or baseline changes, so
 the gate should show no pass-list change, with `--fourslash` and `--node-api` unchanged. Gate: `g164-1188c91a1`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 165. `0f7a537886` — Parse JSDoc `@augments` and `@implements` as TypeReference
+
+Upstream `0f7a5378866a644e86ce1a491c3f7533a660c42f` (#65537) parses the class name of a JSDoc `@augments`/`@extends`
+or `@implements` tag as a type reference (an entity name of identifiers and qualified names, with type arguments)
+instead of an expression with type arguments, so a JS class's `@implements {Base}` reports the ordinary TS2314
+"Generic type 'Base<T>' requires 1 type argument(s)." instead of TS8026, which asks for an `@extends` tag. The AST
+schema (`ast.json`) types both tags' `ClassName` as `TypeReferenceNode`; `parseJSDocHeritageTypeReference`
+(`parser/jsdoc.go`) replaces `parseExpressionWithTypeArgumentsForAugments` and
+`parsePropertyAccessEntityNameExpression`; the reparser's `@augments` case compares the `extends` expression with
+the tag's entity name through the new `isSameEntityName`, and `ast.HasSamePropertyAccessName` is deleted;
+`isPartOfTypeExpressionWithTypeArguments` no longer counts the two tags as parents; and in the checker,
+`getIntendedTypeFromJSDocTypeReference` skips a reference that names a heritage class (new `isHeritageTypeReference`),
+so `@extends {String}` and `@implements {Boolean}` keep naming the global or local class rather than becoming
+`string` or `boolean`, the TS8026 test drops its `@augments` exception, and `checkJSDocAugmentsTagMatchesExtends`
+takes the source name from the entity name (new `getLastIdentifierOfEntityName`). Hover reads the tag's type name.
+The SDK's AST types, factory, visitor and `isPartOfTypeExpressionWithTypeArguments` follow. Upstream adds the
+compiler fixtures `jsdocHeritageBuiltinNames` and `jsdocImplementsTagMissingTypeArguments`.
+
+tsrs follows in `parse_jsdoc_heritage_type_reference` (`crates/tsrs_parser/src/jsdoc.rs`), the `JSDocAugmentsTag`
+case of `reparse_hosted` and the new free function `is_same_entity_name` (`reparser.rs`), removes
+`has_same_property_access_name` and the two tag cases of `is_part_of_type_expression_with_type_arguments`
+(`crates/tsrs_ast/src/utilities_2.rs`), adds `is_heritage_type_reference` and the guard to
+`get_intended_type_from_jsdoc_type_reference` and drops the exception from `get_type_from_class_or_interface_reference`
+(`crates/tsrs_checker/src/checker_11.rs`), adds `get_last_identifier_of_entity_name` (`grammarchecks.rs`) for
+`check_jsdoc_augments_tag_matches_extends` (`jsdoc.rs`), whose source name is now never absent, and reads the type
+name in hover (`crates/tsrs_ls/src/hover.rs`). The `@implements` case still clones the class name into the class's
+`implements` clause, which now holds that type reference, as in Go. The regenerated AST, codec and AST oracle field
+tables do not change (tsrs types every child as `P<Node>`). The SDK copy is synced to this commit
+(`npm/tsrs/UPSTREAM.json` and four files); no patch is affected. Two Go-recorded test inputs follow the new parse:
+`test_jsdoc_augments_heritage` (the `tsrs_parser` mirror of Go's `TestJSDocAugmentsHeritage`) reads the tag's type
+arguments with the generic accessor, as Go's test does, and the `tsrs_api_codec` goldens are re-recorded with Go's
+`tsc` and the SDK client built at this commit (`oracle.mjs`, `goprobe.sh`, Linux dev box): the server and client
+encodings of `jsdoc_tags.js` and Go's re-encoding of the client one change, the manifest records the new commit, Go
+version and executable, and the other goldens and `get_index.txt` are unchanged. `crates/tsrs_api_codec/README.md`
+still names the old golden commit `1b86397ef` (README edits wait for a maintainer). No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both new fixtures pass every baseline they have in Go history
+and with `--fast`; with the previous parser and checker `jsdocImplementsTagMissingTypeArguments` fails its errors
+baseline (TS8026 for TS2314), and without the new heritage guard `jsdocHeritageBuiltinNames` fails it (TS8023 and
+TS2422). The 293 fixture variants matching JSDoc and the 46 fixtures that use `@augments`, `@extends` or
+`@implements` pass every baseline they have in both modes (282 passed and 11 skipped in errors and `.js`, 278 passed
+in `.types` and `.symbols`). The two JSDoc heritage regression fixtures print what Go prints at this commit, in both
+modes. The `tsrs_ast` (36), `tsrs_parser` (12), `tsrs_checker` (25), `tsrs_ls` (83) and `tsrs_api_codec` (18, whose
+encoder golden test fails before the re-recording) integration tests, warnings-denied Clippy on the touched crates,
+`tools/gen-check.sh` (8 generators up to date) and `sync-upstream.mjs --check` (205 files) pass. Through
+`tools/go-fourslash/run.mjs` the 846 groups matching JSDoc, implements, augments, extends, hover and quick info give
+740 passed, none failed and 106 skipped. Upstream's Node API suites at this commit (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,043 of 1,046 tests with 3 todo on both the source-built Go oracle and a dev build of
+tsrs. The gate should gain the two new fixtures in every pass list they have in both histories and lose nothing.
+Gate: `g165-0f7a53788`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

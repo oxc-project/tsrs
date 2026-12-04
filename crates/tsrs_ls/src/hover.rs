@@ -543,7 +543,10 @@ pub fn get_documentation_from_declaration(
                         write_optional_entity_name(&mut b, tag.name());
                     }
                     Kind::JSDocAugmentsTag => {
-                        write_optional_entity_name(&mut b, Some(tag.class_name()));
+                        write_optional_entity_name(
+                            &mut b,
+                            Some(tag.class_name().as_type_reference_node().type_name),
+                        );
                     }
                     Kind::JSDocTemplateTag => {
                         for (i, &tp) in tag.type_parameters().iter().enumerate() {

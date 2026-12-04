@@ -92,6 +92,18 @@ impl Checker {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
+pub(crate) fn get_last_identifier_of_entity_name(name: P<Node>) -> P<Node> {
+    if ast::is_qualified_name(name) {
+        return name.as_qualified_name().right;
+    }
+    name
+}
+
+// grammarchecks.go:65
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Only the public API is re-exported; implementation helpers remain crate-private."
+)]
 pub(crate) fn get_identifier_from_entity_name_expression(node: P<Node>) -> Option<P<Node>> {
     match node.kind() {
         Kind::Identifier => Some(node),

@@ -852,15 +852,12 @@ impl Parser {
                 {
                     let target_node = extends_clause.as_heritage_clause().types().nodes()[0];
                     let target = target_node.as_expression_with_type_arguments();
-                    let source = tag.class_name().as_expression_with_type_arguments();
+                    let source = tag.class_name().as_type_reference_node();
                     if target.type_arguments.get().is_none()
-                        && let Some(source_type_arguments) = source.type_arguments.get()
+                        && let Some(source_type_arguments) = source.type_arguments()
                         && target.expression.kind() != Kind::NullKeyword
                         && (!ast::is_entity_name_expression(target.expression)
-                            || ast::has_same_property_access_name(
-                                target.expression,
-                                source.expression,
-                            ))
+                            || is_same_entity_name(target.expression, source.type_name))
                     {
                         self.set_reparsed_type_arguments(target_node, source_type_arguments);
                     }
@@ -974,6 +971,22 @@ impl Parser {
         self.reparsed_clones.push(result);
         result
     }
+}
+
+// isSameEntityName reports whether an entity name expression, such as a.b,
+// spells the same name as an entity name.
+fn is_same_entity_name(expression: P<Node>, name: P<Node>) -> bool {
+    if ast::is_identifier(expression) && ast::is_identifier(name) {
+        return expression.text() == name.text();
+    }
+    if ast::is_property_access_expression(expression) && ast::is_qualified_name(name) {
+        return expression.name().unwrap().text() == name.as_qualified_name().right.text()
+            && is_same_entity_name(
+                expression.expression().unwrap(),
+                name.as_qualified_name().left,
+            );
+    }
+    false
 }
 
 fn find_matching_parameter(

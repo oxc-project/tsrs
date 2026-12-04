@@ -2953,13 +2953,23 @@ fn is_simple_identifier_type_reference(node: P<Node>) -> bool {
         && node.type_argument_list().is_none()
 }
 
+// isHeritageTypeReference reports whether node names the class or interface
+// in a heritage clause or a JSDoc @augments or @implements tag.
+fn is_heritage_type_reference(node: P<Node>) -> bool {
+    let parent = node.parent().unwrap();
+    is_heritage_clause(parent) || is_jsdoc_augments_tag(parent) || is_jsdoc_implements_tag(parent)
+}
+
 impl Checker {
     // checker.go:23481
     pub(crate) fn get_intended_type_from_jsdoc_type_reference(
         &mut self,
         node: P<Node>,
     ) -> Option<P<Type>> {
-        if node.flags().intersects(NodeFlags::JSDoc) && is_type_reference_node(node) {
+        if node.flags().intersects(NodeFlags::JSDoc)
+            && is_type_reference_node(node)
+            && !is_heritage_type_reference(node)
+        {
             let type_name = node.as_type_reference_node().type_name;
             if is_identifier(type_name) {
                 let type_args = node.type_arguments();
@@ -3169,9 +3179,7 @@ impl Checker {
                 && (num_type_arguments < min_type_argument_count
                     || num_type_arguments > type_parameters.len())
             {
-                let missing_augments_tag = is_js
-                    && is_expression_with_type_arguments(node)
-                    && !is_jsdoc_augments_tag(node.parent().unwrap());
+                let missing_augments_tag = is_js && is_expression_with_type_arguments(node);
                 let message: &'static Message = if missing_augments_tag {
                     if min_type_argument_count < type_parameters.len() {
                         &diagnostics::EXPECTED_0_1_TYPE_ARGUMENTS_PROVIDE_THESE_WITH_AN_EXTENDS_TAG

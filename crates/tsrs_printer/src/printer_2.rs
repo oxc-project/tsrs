@@ -1023,9 +1023,6 @@ impl Printer {
             Kind::SatisfiesExpression => self.emit_satisfies_expression(node),
             Kind::MetaProperty => self.emit_meta_property(node),
             Kind::SyntheticExpression => panic!("SyntheticExpression should never be printed."),
-            Kind::MissingDeclaration => {
-                // Missing declarations do not emit an expression.
-            }
 
             // JSX
             Kind::JsxElement => self.emit_jsx_element(node),

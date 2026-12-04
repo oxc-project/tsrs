@@ -2487,8 +2487,7 @@ impl Parser {
         }
         let node_pos = self.node_pos();
         self.parse_error_at(node_pos, node_pos, &diagnostics::EXPRESSION_EXPECTED, &[]);
-        let node = self.factory.new_missing_declaration(modifiers);
-        self.finish_node(node, pos)
+        self.create_missing_identifier()
     }
 
     fn unparse_expression_with_type_arguments(

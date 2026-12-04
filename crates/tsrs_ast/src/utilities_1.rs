@@ -652,7 +652,6 @@ fn is_left_hand_side_expression_kind(kind: Kind) -> bool {
             | Kind::ExpressionWithTypeArguments
             | Kind::MetaProperty
             | Kind::ImportKeyword
-            | Kind::MissingDeclaration
     )
 }
 

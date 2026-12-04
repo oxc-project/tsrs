@@ -184,8 +184,7 @@ pub fn get_operator_precedence(
         | Kind::OmittedExpression
         | Kind::JsxElement
         | Kind::JsxSelfClosingElement
-        | Kind::JsxFragment
-        | Kind::MissingDeclaration => OperatorPrecedence::Primary,
+        | Kind::JsxFragment => OperatorPrecedence::Primary,
         // !!! By necessity, this differs from the old compiler to support emit. consider backporting
         Kind::ParenthesizedExpression => OperatorPrecedence::Parentheses,
         _ => OperatorPrecedence::Invalid,

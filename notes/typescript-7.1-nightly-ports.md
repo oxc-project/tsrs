@@ -5920,3 +5920,42 @@ with `--singleThreaded` and with the default four checkers; with `--fast` they v
 warnings-denied Clippy on both crates, the source lint and rustfmt pass. With no output change, the gate should show
 no pass-list change. Gate: `g168-19b6a60f6`, or the next gated entry's; results in the batch 6 gate table at the end of
 this file.
+
+### 169. `62b4f963d1` — Return a missing identifier from parseDecoratedExpression when no class follows
+
+Upstream `62b4f963d1003e52d6f073f5579a53791f495a46` (#65496) changes how the parser recovers from a decorator in an
+expression that is not followed by `class` (`x = @dec 1`, `for await (@d of y)`, `({...@d} = {})`, `@dec () => {}`).
+`parseDecoratedExpression` (`parser/parser.go`) still reports TS1109 "Expression expected." but now returns a missing
+identifier instead of a `MissingDeclaration` node holding the decorators, so no declaration node ends up where an
+expression, assignment target or for-of initializer is expected. `MissingDeclaration` therefore leaves the expression
+kinds: `isLeftHandSideExpressionKind` (`ast/utilities.go`), `GetOperatorPrecedence` (`ast/precedence.go`) and the
+printer's `emitExpression` (`printer/printer.go`) drop it, and the AST schema's `ForInitializer` alias no longer lists
+it. In `decoratorOnArrowFunction` the arrow function after `@dec` is now parsed as one (TS7006 for its missing
+parameter instead of TS1005, and emit keeps the arrow function), and `decoratorOnFunctionExpression` no longer
+resolves `dec`. The SDK's generated AST types and `isLeftHandSideExpressionKind` (`is.ts`) follow. Upstream adds the
+compiler fixture `decoratorMissingClassExpression` (the three cases above in separate files).
+
+tsrs follows in `parse_decorated_expression` (`crates/tsrs_parser/src/parser_3.rs`, which now returns
+`create_missing_identifier()`), `is_left_hand_side_expression_kind` (`crates/tsrs_ast/src/utilities_1.rs`),
+`get_operator_precedence` (`precedence.rs`) and `emit_expression` (`crates/tsrs_printer/src/printer_2.rs`, whose
+`MissingDeclaration` arm goes, so the kind now reaches the "unexpected Expression" panic as in Go). Statement-level
+`MissingDeclaration` (the parser's declaration recovery, the checker, the declaration transformer and statement
+printing) is unchanged, as in Go. The AST generator and codec generator produce the same output (tsrs does not
+generate the alias types), and the SDK copy is synced to this commit (`npm/tsrs/UPSTREAM.json` and two files); no patch
+is affected. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `decoratorMissingClassExpression`, `decoratorOnArrowFunction`
+and `decoratorOnFunctionExpression` pass every baseline they have in Go history and with `--fast`; with the previous
+parser and printer the first two fail their errors baselines, all three their `.types`, the last two their `.symbols`
+and `decoratorOnArrowFunction` its `.js`, in both modes. The 894 fixture variants matching decorators, missing nodes,
+`for await`, object rest and parser recovery (case-insensitive) give 629 passed in errors, 348 in `.types` and
+`.symbols` and 628 in `.js`, with no failure, crash or timeout, the same in both modes. Through
+`tools/go-fourslash/run.mjs` the 141 groups matching decorators, missing nodes, `for await`, parser recovery and
+syntactic classification give 135 passed, none failed and 6 skipped. Upstream's Node API suites at this commit
+(`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,043 of 1,046 tests with 3 todo on both the
+source-built Go oracle and a dev build of tsrs. The `tsrs_ast` (36), `tsrs_parser` (12) and `tsrs_printer` (18)
+integration tests, warnings-denied Clippy on those crates, `tools/gen-check.sh` (8 generators up to date),
+`sync-upstream.mjs --check` (205 files), the source lint and rustfmt pass. The gate should gain
+`decoratorMissingClassExpression` in every pass list it has and `decoratorOnArrowFunction` and
+`decoratorOnFunctionExpression` in the lists where their baselines changed, in both histories, and lose nothing.
+Gate: `g169-62b4f963d`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

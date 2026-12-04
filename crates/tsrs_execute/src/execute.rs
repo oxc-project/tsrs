@@ -334,6 +334,15 @@ fn tsc_compilation(
     let config_options = config_for_compilation.compiler_options().unwrap();
     let report_error_summary = create_report_error_summary(sys, &config_options);
     if compiler_options_from_command_line.show_config.is_true() {
+        if !config_for_compilation.errors.is_empty() {
+            for &e in &config_for_compilation.errors {
+                report_diagnostic(e);
+            }
+            return CommandLineResult {
+                watcher: None,
+                status: ExitStatus::DiagnosticsPresentOutputsSkipped,
+            };
+        }
         show_config(sys, &config_for_compilation, &config_file_name);
         return CommandLineResult { watcher: None, status: ExitStatus::Success };
     }

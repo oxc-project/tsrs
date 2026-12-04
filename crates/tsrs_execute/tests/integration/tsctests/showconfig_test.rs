@@ -8,6 +8,7 @@ use super::{Scenario, ScenarioFile, diff_text, repo_root, run_scenario};
 
 const PROJECT: &str = "/home/src/workspaces/project";
 const INDEX_TS: (&str, &str) = ("src/index.ts", "export const a = 1;");
+const A_TS: (&str, &str) = ("a.ts", "export const a = 1;");
 
 // stringtestutil.Dedent for space-indented text: drops the blank lines around the text and the common indentation.
 fn dedent(text: &str) -> String {
@@ -183,6 +184,40 @@ fn scenarios() -> Vec<Scenario> {
             ]
         }"#,
     );
+    let unknown_option_config = dedent(
+        r#"
+        {
+            "compilerOptions": {
+                "strict": true,
+                "nonsense": true
+            }
+        }"#,
+    );
+    let incorrect_option_value_config = dedent(
+        r#"
+        {
+            "compilerOptions": {
+                "module": "zzz"
+            }
+        }"#,
+    );
+    let incorrect_option_type_config = dedent(
+        r#"
+        {
+            "compilerOptions": {
+                "strict": "yes"
+            }
+        }"#,
+    );
+    let missing_extended_config = dedent(
+        r#"
+        {
+            "extends": "./missing.json",
+            "compilerOptions": {
+                "strict": true
+            }
+        }"#,
+    );
 
     let mut scenarios = vec![
         show_config("Default initialized TSConfig", &["--showConfig"], &[]),
@@ -289,6 +324,26 @@ fn scenarios() -> Vec<Scenario> {
                 ("src/bin/tool.ts", "export const b = 2;"),
                 ("tsconfig.json", &exclude_and_out_dir_config),
             ],
+        ),
+        show_config(
+            "Show TSConfig with unknown compiler option in config",
+            &config_args,
+            &[A_TS, ("tsconfig.json", &unknown_option_config)],
+        ),
+        show_config(
+            "Show TSConfig with incorrect compiler option value in config",
+            &config_args,
+            &[A_TS, ("tsconfig.json", &incorrect_option_value_config)],
+        ),
+        show_config(
+            "Show TSConfig with incorrect compiler option type in config",
+            &config_args,
+            &[A_TS, ("tsconfig.json", &incorrect_option_type_config)],
+        ),
+        show_config(
+            "Show TSConfig with missing extended config",
+            &config_args,
+            &[A_TS, ("tsconfig.json", &missing_extended_config)],
         ),
     ];
 

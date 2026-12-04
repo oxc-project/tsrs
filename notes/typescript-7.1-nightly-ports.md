@@ -8190,3 +8190,25 @@ fixtures, run before and after the change in both modes with all baselines, the 
 moving from crash to pass; the one failure in both runs is entry 212's `enumComputedPropertyDeclarationEmit` (see
 entry 227). Warnings-denied Clippy on `tsrs_declarations` and `cargo fmt --check` pass. Gate: `g230-7355d6de1`, or the
 next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 231. `1d7796ad18` — Report tsconfig errors and exit non-zero for `tsc --showConfig`
+
+Upstream `1d7796ad18fffcce74b21a18fbc8e365fcb04e77` (#65732) makes `tsc --showConfig` report the errors of the
+config it would print, such as an unknown or mistyped compiler option or a missing `extends` target, and exit with
+status 1 (`DiagnosticsPresent_OutputsSkipped`) without printing the config. Before, `tscCompilation`
+(`execute/tsc.go`) printed the config and exited 0 whatever the parsed config's `Errors` held. Upstream adds four
+scenarios to `TestShowConfig` (`execute/tsctests/showconfig_test.go`) with their baselines.
+
+tsrs follows in `tsc_compilation` (`crates/tsrs_execute/src/execute.rs`), and the four scenarios are added to
+`crates/tsrs_execute/tests/integration/tsctests/showconfig_test.rs`, which compares every `tsc/showConfig` baseline
+byte for byte. `tsrs_cli`'s `show_config` test of a config with an unknown option expected the printed config; it now
+expects what Go's `tsc` built at this commit prints, the TS5023 error on stdout with exit status 1, and is renamed
+`show_config_reports_unknown_options`. `docs/COMPATIBILITY.md` now counts 25 `showConfig` scenarios and mentions the
+errors. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 25 `showConfig` scenarios match their baselines, and the
+four new ones differ without the change. The `tsrs_execute` (42), `tsrs_cli` (127) and `tsrs_tsoptions` (86) tests,
+warnings-denied Clippy on the two changed crates and `cargo fmt --check` pass. The scenario test lists the upstream
+baselines, so with `ts-ref` at batch 6's commit, as this branch's gates run, it fails for the four baselines that do
+not exist there yet (as in `g231-1d7796ad1`); the joined gates run it at this commit. Gate:
+`g231-1d7796ad1`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

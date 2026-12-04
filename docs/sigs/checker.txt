@@ -1410,6 +1410,7 @@ get_local_type_parameters_of_class_or_interface_or_type_alias_exported | pub fn 
 get_longest_candidate_index | pub(crate) fn get_longest_candidate_index(&mut self, candidates: &[P<Signature>], args_count: usize) -> usize | checker.go:9733 | Checker
 get_lower_bound_of_key_type | pub(crate) fn get_lower_bound_of_key_type(&mut self, t: P<Type>) -> P<Type> | checker.go:21362 | Checker
 get_mapped_type | pub(crate) fn get_mapped_type(&mut self, t: P<Type>, mapper: P<TypeMapper>) -> P<Type> | rust:mapper.rs:430 | Checker
+get_mapped_type_constituent_instantiation | fn get_mapped_type_constituent_instantiation(&mut self, t: P<Type>, type_parameters: &[P<Type>], type_variable: P<Type>, s: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23435 | Checker
 get_mapped_type_modifiers | pub fn get_mapped_type_modifiers(t: P<Type>) -> MappedTypeModifiers | checker.go:29482 | -
 get_mapped_type_name_type_kind | pub(crate) fn get_mapped_type_name_type_kind(&mut self, t: P<Type>) -> MappedTypeNameTypeKind | checker.go:27312 | Checker
 get_mapped_type_optionality | pub(crate) fn get_mapped_type_optionality(t: P<Type>) -> std::cmp::Ordering | checker.go:29496 | -
@@ -2085,8 +2086,8 @@ instantiate_instantiable_types | pub(crate) fn instantiate_instantiable_types(&m
 instantiate_list | pub(crate) fn instantiate_list<T: Copy + Eq + std::hash::Hash>(&mut self, values: &[T], m: Option<P<TypeMapper>>, instantiator: impl FnMut(&mut Checker, T, Option<P<TypeMapper>>) -> T) -> Vec<T> | checker.go:23208 | Checker
 instantiate_mapped_array_type | pub(crate) fn instantiate_mapped_array_type(&mut self, array_type: P<Type>, mapped_type: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23010 | Checker
 instantiate_mapped_tuple_type | pub(crate) fn instantiate_mapped_tuple_type(&mut self, tuple_type: P<Type>, mapped_type: P<Type>, type_variable: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23018 | Checker
-instantiate_mapped_type | pub(crate) fn instantiate_mapped_type(&mut self, t: P<Type>, m: P<TypeMapper>, alias: Option<P<TypeAlias>>) -> P<Type> | checker.go:22960 | Checker
-instantiate_mapped_type_constituent | fn instantiate_mapped_type_constituent(&mut self, t: P<Type>, type_variable: P<Type>, m: P<TypeMapper>, s: P<Type>) -> P<Type> | rust:checker_11.rs:1727 | Checker
+instantiate_mapped_type | pub(crate) fn instantiate_mapped_type(&mut self, t: P<Type>, type_parameters: &[P<Type>], m: P<TypeMapper>, alias: Option<P<TypeAlias>>) -> P<Type> | checker.go:22960 | Checker
+instantiate_mapped_type_constituent | fn instantiate_mapped_type_constituent(&mut self, t: P<Type>, type_parameters: &[P<Type>], type_variable: P<Type>, m: P<TypeMapper>, s: P<Type>) -> P<Type> | rust:checker_11.rs:1727 | Checker
 instantiate_mapped_type_template | pub(crate) fn instantiate_mapped_type_template(&mut self, t: P<Type>, key: P<Type>, is_optional: bool, m: P<TypeMapper>) -> P<Type> | checker.go:23071 | Checker
 instantiate_reverse_mapped_type | pub(crate) fn instantiate_reverse_mapped_type(&mut self, t: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23167 | Checker
 instantiate_signature | pub(crate) fn instantiate_signature(&mut self, sig: P<Signature>, m: Option<P<TypeMapper>>) -> P<Signature> | checker.go:20956 | Checker

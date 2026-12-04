@@ -1789,7 +1789,7 @@ impl Checker {
                     new_alias,
                 )
             } else if target.object_flags().intersects(ObjectFlags::Mapped) {
-                self.instantiate_mapped_type(target, new_mapper, new_alias)
+                self.instantiate_mapped_type(target, type_parameters, new_mapper, new_alias)
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
@@ -2155,6 +2155,7 @@ impl Checker {
     fn instantiate_mapped_type(
         &mut self,
         t: P<Type>,
+        type_parameters: &[P<Type>],
         m: P<TypeMapper>,
         alias: Option<P<TypeAlias>>,
     ) -> P<Type> {
@@ -2176,7 +2177,15 @@ impl Checker {
                 let reduced = self.get_reduced_type(mapped_type_variable);
                 return self.map_type_with_alias(
                     reduced,
-                    |c, s| c.instantiate_mapped_type_constituent(t, type_variable, m, s),
+                    |c, s| {
+                        c.instantiate_mapped_type_constituent(
+                            t,
+                            type_parameters,
+                            type_variable,
+                            m,
+                            s,
+                        )
+                    },
                     alias,
                 );
             }
@@ -2193,6 +2202,7 @@ impl Checker {
     fn instantiate_mapped_type_constituent(
         &mut self,
         t: P<Type>,
+        type_parameters: &[P<Type>],
         type_variable: P<Type>,
         m: P<TypeMapper>,
         s: P<Type>,
@@ -2232,12 +2242,64 @@ impl Checker {
                 let types: Vec<P<Type>> = s
                     .types()
                     .iter()
-                    .map(|&u| self.instantiate_mapped_type_constituent(t, type_variable, m, u))
+                    .map(|&u| {
+                        self.instantiate_mapped_type_constituent(
+                            t,
+                            type_parameters,
+                            type_variable,
+                            m,
+                            u,
+                        )
+                    })
                     .collect();
                 return self.get_intersection_type(&types);
             }
         }
-        self.instantiate_anonymous_type(t, prepend_type_mapping(type_variable, s, Some(m)), None)
+        self.get_mapped_type_constituent_instantiation(t, type_parameters, type_variable, s, m)
+    }
+
+    // Returns the instantiation of the homomorphic mapped type t for a single constituent of its type variable.
+    // The result is cached under the key getObjectTypeInstantiation computes when the result is itself instantiated,
+    // such that instantiating it again yields the same type instead of a structurally identical duplicate. The key
+    // is independent of any alias of the enclosing instantiation, since that alias doesn't propagate to constituents.
+    // checker.go:23435
+    fn get_mapped_type_constituent_instantiation(
+        &mut self,
+        t: P<Type>,
+        type_parameters: &[P<Type>],
+        type_variable: P<Type>,
+        s: P<Type>,
+        m: P<TypeMapper>,
+    ) -> P<Type> {
+        let mapper = prepend_type_mapping(type_variable, s, Some(m));
+        if mapper.map(self, type_variable) != s {
+            // When s is itself a type parameter mapped by m, the merged mapper maps the type variable to the mapping
+            // of s. The result then differs from the instantiation for its key, so it isn't cached.
+            return self.instantiate_anonymous_type(t, mapper, None);
+        }
+        let pending = self.instantiate_type_alias_pending(t.alias(), Some(mapper));
+        let alias = AliasArg::given_or_pending(None, pending.as_ref());
+        let mut type_arguments = self.free_type_lists.pop().unwrap_or_default();
+        type_arguments.extend(type_parameters.iter().map(|&tp| mapper.map(self, tp)));
+        let key =
+            get_type_instantiation_key(&type_arguments, alias, false /*singleSignature*/);
+        self.free_type_list(type_arguments);
+        // `data.instantiations` is `self.object_type_instantiations[t]`, which getObjectTypeInstantiation created
+        // before it called instantiateMappedType; the seed's entries are read through as there.
+        let mut result = self.object_type_instantiations.own.get(&t).and_then(|m| m.get(&key));
+        if result.is_none() {
+            result = self.object_type_instantiations.base_get(&t).and_then(|m| m.get(&key));
+        }
+        if let Some(result) = result {
+            return result;
+        }
+        let too_complex_before = self.too_complex_reports;
+        let result = self.instantiate_anonymous_type(t, mapper, alias.alias());
+        // tsrs-only: not cached when the instantiation reported TS2590 (`too_complex_since`).
+        if !self.too_complex_since(too_complex_before) {
+            self.object_type_instantiations.own.get_mut(&t).unwrap().insert(key, result);
+        }
+        result
     }
 
     // checker.go:23005

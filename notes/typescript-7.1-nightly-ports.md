@@ -6811,3 +6811,47 @@ vitest prints the same diagnostics and the same Types, Instantiations and Symbol
 and with `--fast --checkers 1` (several fast-mode checkers vary run to run with either binary). The `tsrs_checker`
 tests and warnings-denied Clippy on the crate pass. Gate: `g191-1ce7a284a`, or the next gated entry's; results in the
 batch 6 gate table at the end of this file.
+
+### 192. `58fb153dbe` — Cache homomorphic mapped type constituent instantiations under their re-instantiation key
+
+Upstream `58fb153dbeedfd93a7f0b26b71dbd351931a9352` (#65562) stops a homomorphic mapped type distributed over a union
+(`Partial<T>` with `T` a union, or applied to an element of `(Partial<X> | string)[]`) from creating a new, structurally
+identical type for a constituent each time it is instantiated again: `either(options[0], options.map(value =>
+value)[0])` was typed `string | Partial<{ verbose: boolean; }> | Partial<{ verbose: boolean; }>` and is now `string |
+Partial<{ verbose: boolean; }>` (#65560), and the duplicates made a 4,000-key case
+(`homomorphicMappedTypeReinstantiationLargeUnion`) slow enough to time out. `instantiateMappedType` now gets the outer
+type parameters from `getObjectTypeInstantiation`, and its constituent closure calls the new
+`getMappedTypeConstituentInstantiation`, which builds the merged mapper (type variable to constituent, then the outer
+mapper) and, unless that mapper maps the type variable to something other than the constituent (the constituent is
+itself a type parameter the outer mapper maps), looks the result up in the mapped type's own `instantiations` under the
+key `getObjectTypeInstantiation` would compute for the result: the type parameters mapped through the merged mapper and
+the mapped type's alias instantiated through it, never the enclosing instantiation's alias. Upstream adds
+`homomorphicMappedTypeReinstantiation` (types, symbols), `homomorphicMappedTypeReinstantiationOverlappingParameters`
+(types, symbols) and the large-union fixture (errors only), and `declarationEmitUnserializableTypes.types` prints `any`
+where the duplicate used to print an expanded conditional type.
+
+tsrs follows in `crates/tsrs_checker/src/checker_11.rs`: `instantiate_mapped_type` and
+`instantiate_mapped_type_constituent` take the type parameters and the new `get_mapped_type_constituent_instantiation`
+is Go's, with the same calls in the same order (the merged mapper's lookup of the type variable, the alias's type
+arguments, then the type parameters). It reads and writes the same table as `get_object_type_instantiation`
+(`object_type_instantiations`, its own entries first and then the seed's, as there), builds the alias as a pending
+alias that is allocated only when a type is created, as the other instantiation caches do, and, like them, does not
+store a result whose instantiation reported TS2590 outside Go's checker history (`too_complex_since`,
+notes/open-history-dependence.md section 4); with Go's history it stores every result, as Go does. No other
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit, before (entry 191) and after the change: the three new
+fixtures and `declarationEmitUnserializableTypes` pass their types and symbols baselines in Go history and in fast
+mode (before, two types baselines differed and the large-union fixture timed out);
+`declarationEmitUnserializableTypes` still differs in its errors and JavaScript output from entry 177, which this lane
+does not carry. On 3,231 variants matching mapped, homomorphic, `Partial`, readonly, keyof, record, generic,
+instantiation, inference, conditional, union, intersection, tuple, array, spread, declaration emit, alias, indexed
+access, template, variance and recursion fixtures, all baselines, in both modes, those are the only changes; every
+other result and output is byte-identical (the failures in both runs come from entries 158, 166, 170, 175 and 177,
+plus debug-build timeouts of entry 190's check order fixtures and of two others). `--extendedDiagnostics` on two vite
+configurations and vitest, built Go compilers at entries 191 and 192 against tsrs before and after: single-threaded
+and at four checkers, tsrs's Types, Instantiations and Symbols change by exactly Go's amounts (vitest single-threaded:
+Types -19, Instantiations -104, Symbols -80 in both), so no gap widens; diagnostics are unchanged (vitest's extra
+TS7031 on an object binding default, in both, is entry 166's). The 98 regression fixtures pass before and after,
+the `tsrs_checker` tests, warnings-denied Clippy on the crate and the source lint pass. Gate: `g192-58fb153db`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

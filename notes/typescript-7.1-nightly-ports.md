@@ -7947,3 +7947,25 @@ baselines, the only difference is that JavaScript baseline moving from fail to p
 `enumMemberListModuleBlock`, is entry 199's new upstream fixture, which another branch ports. The `tsrs_transformers`
 tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g221-c69680742`, or the next gated
 entry's; results in the batch 7 gate table at the end of this file.
+
+### 222. `6327ae1667` — Preserve export bindings in CommonJS postfix updates
+
+Upstream `6327ae16673fe527482c24c37814a5b55162395d` (#65701) fixes CommonJS output for a postfix `++` or `--` on an
+exported variable that also has other export names, such as `export let x1 = 0; export { x1 as y1 }; x1++;`.
+`visitPostfixUnaryExpression` (`transformers/moduletransforms/commonjsmodule.go`) re-reads the variable after the
+update to assign the other export names, and that re-read used a clone of the bare operand, which CommonJS output
+does not declare: `exports.y1 = (exports.x1++, x1)` threw a `ReferenceError`. The clone is now visited like the
+operand, giving `exports.y1 = (exports.x1++, exports.x1)`. Upstream extends the fixture
+`moduleExportsUnaryExpression` with these cases (JavaScript, types and symbols baselines change).
+
+tsrs follows in `visit_postfix_unary_expression`
+(`crates/tsrs_transformers/src/moduletransforms/commonjsmodule_4.rs`). No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the changed fixture passes all its baselines in Go history
+and in fast mode; before the change its JavaScript baseline failed. On 3,322 variants matching CommonJS, unary,
+increment, decrement, postfix, prefix, module, export and import fixtures, run before and after the change in both
+modes with all baselines, the only difference is that JavaScript baseline moving from fail to pass; the one crash in
+both runs is entry 199's `enumMemberListModuleBlock` (see entry 221). The `tsrs_transformers` tests,
+warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g222-6327ae166`, or the next gated entry's;
+results in the batch 7 gate table at the end of this file.

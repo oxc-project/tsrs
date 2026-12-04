@@ -5120,3 +5120,26 @@ with `--fast`, and fails its errors and types baselines with the previous lib. T
 with no failure, crash or timeout in either mode. `tools/gen-check.sh` reports the generated code up to date, and the
 `tsrs_vfs` tests (96) pass. The fixture kept its name and passed before against its old baselines, so the gate should
 show no pass-list change. Gate: `g148-bc541beed`; results in the batch 5 gate table at the end of this file.
+
+### 149. `3772d1ef3a` — Bind every destructured parameter in node-builder scopes
+
+Upstream `3772d1ef3a0224726ffcee38e966119487f5e2a1` (#65467) fixes the fake parameter scope that the node builder
+enters for a signature (`enterNewScope`, `checker/nodebuilderscopes.go`): `bindPatternWorker` returned after the first
+element of a destructured parameter, and before binding anything when that element was omitted, so only the first
+name of each binding pattern shadowed outer names. A later name such as `isNaN` in `([first, isNaN]) =>
+globalThis.isNaN` therefore did not count as shadowing the global, and declaration emit printed the return type as
+`typeof isNaN` instead of `typeof globalThis.isNaN`. It now binds every element, skipping omitted ones. Upstream
+extends `declarationEmitGlobalThisPreserved.ts` with later array and object elements, an omitted element and nested
+patterns.
+
+tsrs follows in `bind_pattern` (`crates/tsrs_checker/src/nodebuilderscopes.rs`), which had copied the early return
+(with a comment saying so): it now loops over every element and binds each binding element. No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `declarationEmitGlobalThisPreserved` passes every baseline
+in Go history and with `--fast`; with the previous checker it fails only its JS/declaration baseline. The 925 fixture
+variants matching `declarationEmit|isolatedDeclaration|globalThis|destructur|bindingPattern` (case-insensitive) give
+824 passed and 101 skipped, with no failure, crash or timeout in either mode. Warnings-denied Clippy and the tests of
+`tsrs_checker`, the source lint and rustfmt pass. The fixture kept its name and passed before as the shorter upstream
+version, so the gate should show no pass-list change. Gate: `g149-3772d1ef3`; results in the batch 5 gate table at
+the end of this file.

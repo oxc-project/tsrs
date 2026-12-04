@@ -5626,3 +5626,20 @@ examples, `tools/gen-check.sh` (8 generators up to date), `sync-upstream.mjs --c
 rustfmt pass. No compiler fixture or baseline changes, so the gate should show no pass-list change, and with
 `--node-api` the SDK copy at this commit and the two new tests passing on both binaries. Gate: `g160-10eae76e2`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 161. `aacfe85418` — Fix incorrect node type annotations
+
+Upstream `aacfe85418fb7d9dd76bca79e008f818d64cbe3e` (#65489) corrects the documented node kinds in Go signatures:
+`tryReuseExistingNodeHelper` (`checker/nodecopy.go`) takes and returns any node rather than a type node; the printer
+factory's `getName`, `GetLocalName(Ex)`, `GetExportName(Ex)` and `GetDeclarationName(Ex)` return any node and
+`GetNamespaceMemberName` a property access (`printer/factory.go`); the `transformNamedEvaluationOf...` functions
+return the kind they update instead of an expression (`transformers/estransforms/namedevaluation.go`); and
+`IsGeneratedIdentifier` (`transformers/utilities.go`) takes any node. These names are all Go aliases of `ast.Node`
+(`ast_generated.go`), so no code path or output changes. tsrs passes every node as `P<Node>` (`docs/PORTING.md`
+"Naming": no alias names for the common pointer), and its `try_reuse_existing_node_helper`, `get_name` and the other
+factory name helpers, `transform_named_evaluation*` and `is_generated_identifier` already have the signatures these
+annotations now describe, so nothing applies. The upstream `tsc/` tree changes (`29ea3130200f` to `9d359e4c0563`)
+only in these four Go files, and `packages/typescript/` (`beee38c7c7b4`) not at all. This is an evidence-only entry:
+no Rust, test or generated code changes. The published pin is unchanged. Gate: `g161-aacfe8541`, queued on this
+commit for the main lane's entries since batch 5's merge (152, 154 to 156 and 158 to 161); results in the batch 6
+gate table at the end of this file.

@@ -6352,3 +6352,26 @@ source-built Go oracle and a dev build of tsrs, including the two new API tests.
 `sync-upstream.mjs --check` (205 files) and rustfmt pass. No compiler fixture or baseline changes, so the gate should
 show no conformance pass-list change, and with `--node-api` the two new tests passing on both binaries. Gate:
 `g181-fb1d462f2`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 182. `9c4ad5cbc5` — Update types for SourceFile.jsDoc and JSDocTypeDefTag.typeExpression
+
+Upstream `9c4ad5cbc5a24f3e8893c6e395ac8981c1154c16` (#65572) tightens two types of the JavaScript API: a node's
+`jsDoc` is `readonly JSDoc[]` instead of `readonly Node[]` (`packages/typescript/src/ast/ast.ts`, and the remote node's
+getter, which now picks its children with `isJSDoc`), and `JSDocTypedefTag.typeExpression` is `JSDocTypeExpression |
+JSDocTypeLiteral` instead of `Node`, recorded in `tools/scripts/tsc/ast.json` with the type guard
+`isJSDocTypeExpressionOrJSDocTypeLiteral`, from which the SDK's AST, factory and visitor are regenerated. No Go code
+changes; upstream adds an API test that a `@typedef` with a type, an `@typedef {Object}` with properties and one
+without a type give a `JSDocTypeExpression`, a `JSDocTypeLiteral` and no type expression.
+
+The SDK copy is synced with `sync-upstream.mjs` (no tsrs patch touched). tsrs's own generators that read `ast.json`
+(`tools/gen-ast/gen-ast.ts`, `crates/tsrs_api_codec/gen/gen-codec.ts`) were rerun with `tools/gen-check.sh --write` and
+change nothing: like Go's, the Rust AST and codec type every child as `P<Node>`. No Rust code changes; no deviation
+from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: upstream's Node API suites (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,046 of 1,049 tests with 3 todo on both the source-built Go oracle and a dev build of
+tsrs, including the new typedef test. The `tsrs_api_codec` (19, one benchmark ignored) and `tsrs_ast` (36) integration
+tests, `tools/gen-check.sh` (8 generators up to date) and `sync-upstream.mjs --check` (205 files) pass. No compiler
+fixture or baseline changes, so the gate should show no conformance pass-list change, and with `--node-api` the new
+test passing on both binaries. Gate: `g182-9c4ad5cbc`, or the next gated entry's; results in the batch 6 gate table
+at the end of this file.

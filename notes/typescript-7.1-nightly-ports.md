@@ -7415,3 +7415,28 @@ fixture that uses `immediate` as a name (`underscoreTest1`). Upstream's Node API
 --source-commit`, no trace) pass 1,101 of 1,104 tests with 3 todo on both the Go oracle built at this commit and a dev
 build of tsrs. No baseline changes upstream, so the gate should show no conformance or Fourslash pass-list change.
 Gate: `g203-01f1a759d`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 204. `b96365b4ed` — Produce union types when instantiating generic contextual types
+
+Upstream `b96365b4ed74a765dd2d4b6ccb810424acce1aef` (#65617) fixes return-type inference against a union contextual
+type, as in `function f(): Ok<string[]> | Err<string> { return ok([]); }` with `declare function ok<const T>(value:
+T): Ok<T>` (issue #64690): `inferTypeArguments` (`checker/checker.go`) now infers from the instantiated contextual
+return type with `InferencePriorityReturnType` instead of `InferencePriorityNone`, so the candidates from each union
+member combine into a union rather than failing to find a common supertype, and `instantiateContextualType` no longer
+returns a return-mapper instantiation that came out `never`, keeping the uninstantiated contextual type instead (as
+it already did for `any` and `unknown`). The `checkorder=typesfirst` variants of `contextualReturnArrayPatternCallback`
+(which loses its TS2322 on `const text: string = value`, the callback parameter now `string` instead of `unknown`) and
+`returnTypeInferenceNotTooBroad` (the `$ExpectType` literal types are kept) now match their default-order variants.
+Upstream adds the compiler fixture `contextualReturnTypeInferenceUnions.ts`.
+
+tsrs follows in `infer_type_arguments` (`crates/tsrs_checker/src/checker_05.rs`) and `instantiate_contextual_type`
+(`checker_15.rs`) with the same priority and flag test. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 5 variants of `contextualReturnTypeInferenceUnions`,
+`contextualReturnArrayPatternCallback` and `returnTypeInferenceNotTooBroad` pass every baseline they have in Go
+history and in fast mode; without the change 2 fail their errors baseline and 3 their `.types` baseline in both
+modes. The 1,777 variants matching `infer`, `contextual`, `generic`, `return`, `literal` or `widen`
+(case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker` integration tests and
+warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `contextualReturnTypeInferenceUnions` and the
+two changed `checkorder=typesfirst` variants in both histories and lose nothing. Gate: `g204-b96365b4e`, or the next
+gated entry's; results in the batch 7 gate table at the end of this file.

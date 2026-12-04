@@ -1369,7 +1369,7 @@ impl Checker {
                     // the 'boolean' type from the contextual type such that contextually typed boolean
                     // literals actually end up widening to 'boolean' (see #48363).
                     let t = self.instantiate_instantiable_types(contextual_type, return_mapper);
-                    if !t.flags().intersects(TypeFlags::AnyOrUnknown) {
+                    if !t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Never) {
                         if t.flags().intersects(TypeFlags::Union)
                             && contains_type(self, t.types(), self.regular_false_type)
                             && contains_type(self, t.types(), self.regular_true_type)

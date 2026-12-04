@@ -4,8 +4,13 @@
 // and positioned clone of formatNodeForInsertion) allocate inside that region, which is freed with the
 // decoded tree once the text has been copied out.
 
-use tsrs_api_codec::{DecodeError, DecodedNode, decode_nodes};
+use tsrs_api_codec::{DecodeError, DecodedNode, decode_nodes, decode_nodes_with_callback};
+use tsrs_ast::{Kind, Node};
+use tsrs_core::collections::OrderedMap;
 use tsrs_core::json::Value;
+use tsrs_core::{P, TextRange};
+use tsrs_printer::emitcontext::{EmitContext, SynthesizedComment, new_emit_context};
+use tsrs_printer::emitflags::EmitFlags;
 use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
 use tsrs_project::Handle as ProjectHandle;
 
@@ -15,14 +20,161 @@ use crate::program::resolve_source_file;
 use crate::session::Session;
 use crate::wire::{Params, s};
 
-/// Go `decodePrintNode`. A Go decoder panic surfaces like the Go server's recovered panic.
+/// The base64 and decoding steps of Go `handleFormatNodeForInsertion`.
+///
+/// A Go decoder panic surfaces like the Go server's recovered panic.
 fn decode(encoded: &str) -> ApiResult<DecodedNode> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
-    decode_nodes(&data).map_err(|e| match e {
+    decode_nodes(&data).map_err(decode_error)
+}
+
+fn decode_error(e: DecodeError) -> ApiError {
+    match e {
         DecodeError::GoDecoderPanic(m) => ApiError::internal(format!("panic: {m}")),
         e => ApiError::client(format!("failed to decode AST: {e}")),
+    }
+}
+
+/// proto.go `PrintEmitNode`: the emit flags and synthetic comments a client attaches to one node (by index).
+#[derive(Clone, Debug, Default)]
+pub struct PrintEmitNode {
+    pub emit_flags: u32,
+    pub leading_comments: Vec<PrintSynthesizedComment>,
+    pub trailing_comments: Vec<PrintSynthesizedComment>,
+}
+
+/// proto.go `PrintSynthesizedComment`.
+#[derive(Clone, Debug, Default)]
+pub struct PrintSynthesizedComment {
+    pub kind: i32,
+    pub text: String,
+    pub has_trailing_new_line: bool,
+    pub has_leading_new_line: bool,
+}
+
+/// `PrintNodeParams.EmitNodes` (`map[int]*PrintEmitNode`).
+///
+/// Member names are node indices and a null member is a nil entry. `predecode` has checked the names and values the
+/// way Go's decoder does.
+fn emit_nodes(v: &Value) -> ApiResult<OrderedMap<i64, Option<PrintEmitNode>>> {
+    let mut emit_nodes = OrderedMap::default();
+    let Value::Object(o) = v else {
+        return Ok(emit_nodes);
+    };
+    for (key, item) in o {
+        let index = key
+            .parse::<i64>()
+            .map_err(|_| ApiError::invalid_request("emitNodes keys must be integers"))?;
+        let emit_node = match item {
+            Value::Null => None,
+            _ => Some(print_emit_node(Params(item))?),
+        };
+        emit_nodes.insert(index, emit_node);
+    }
+    Ok(emit_nodes)
+}
+
+fn print_emit_node(p: Params) -> ApiResult<PrintEmitNode> {
+    let comments = |key: &str| -> ApiResult<Vec<PrintSynthesizedComment>> {
+        p.array(key)?.iter().map(|v| print_synthesized_comment(Params(v))).collect()
+    };
+    Ok(PrintEmitNode {
+        emit_flags: u32::try_from(p.u64("emitFlags")?)
+            .map_err(|_| ApiError::invalid_request("emitFlags exceeds uint32"))?,
+        leading_comments: comments("leadingComments")?,
+        trailing_comments: comments("trailingComments")?,
     })
+}
+
+/// A null element is the zero value, as in Go.
+fn print_synthesized_comment(p: Params) -> ApiResult<PrintSynthesizedComment> {
+    let kind = match p.get("kind") {
+        // int32 range and syntax were checked by `predecode`.
+        Value::Number(n) => *n as i32,
+        Value::Null => 0,
+        _ => return Err(ApiError::invalid_request("kind must be an integer")),
+    };
+    Ok(PrintSynthesizedComment {
+        kind,
+        text: p.str("text")?.to_string(),
+        has_trailing_new_line: p.bool("hasTrailingNewLine")?,
+        has_leading_new_line: p.bool("hasLeadingNewLine")?,
+    })
+}
+
+fn map_comments(comments: &[PrintSynthesizedComment]) -> Vec<SynthesizedComment> {
+    comments
+        .iter()
+        .map(|c| SynthesizedComment {
+            kind: Kind::from_i16(c.kind as i16),
+            loc: TextRange::synthetic(),
+            has_leading_new_line: c.has_leading_new_line,
+            has_trailing_new_line: c.has_trailing_new_line,
+            text: c.text.clone(),
+        })
+        .collect()
+}
+
+/// Go `decodePrintNode`.
+///
+/// A Go decoder panic surfaces like the Go server's recovered panic. The emit context is created when the decoder
+/// reports the first node, so it lives in the decoded tree's region and is freed with it.
+pub fn decode_print_node(
+    encoded: &str,
+    emit_nodes: &OrderedMap<i64, Option<PrintEmitNode>>,
+) -> ApiResult<(DecodedNode, P<EmitContext>)> {
+    let data = base64_decode(encoded)
+        .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
+    for (index, emit_node) in emit_nodes {
+        let Some(emit_node) = emit_node else {
+            continue;
+        };
+        for comments in [&emit_node.leading_comments, &emit_node.trailing_comments] {
+            for comment in comments {
+                if comment.kind != Kind::SingleLineCommentTrivia as i32
+                    && comment.kind != Kind::MultiLineCommentTrivia as i32
+                {
+                    return Err(ApiError::client(format!(
+                        "invalid synthetic comment kind {} for node {index}",
+                        comment.kind
+                    )));
+                }
+            }
+        }
+    }
+    let mut emit_context = None;
+    let mut used_emit_nodes = 0;
+    let decoded = decode_nodes_with_callback(
+        &data,
+        Some(&mut |node: P<Node>, index: usize| {
+            let emit_context = *emit_context.get_or_insert_with(new_emit_context);
+            let Some(Some(emit_node)) =
+                i64::try_from(index).ok().and_then(|index| emit_nodes.get(&index))
+            else {
+                return;
+            };
+            used_emit_nodes += 1;
+            // InternalSymbolName is a tsrs-only flag, not one of Go's: its bit means nothing to Go's printer.
+            emit_context.set_emit_flags(
+                node,
+                EmitFlags::from_bits_retain(emit_node.emit_flags) - EmitFlags::InternalSymbolName,
+            );
+            if !emit_node.leading_comments.is_empty() {
+                let leading_comments = map_comments(&emit_node.leading_comments);
+                emit_context.set_synthetic_leading_comments(node, leading_comments);
+            }
+            if !emit_node.trailing_comments.is_empty() {
+                let trailing_comments = map_comments(&emit_node.trailing_comments);
+                emit_context.set_synthetic_trailing_comments(node, trailing_comments);
+            }
+        }),
+    )
+    .map_err(decode_error)?;
+    if used_emit_nodes != emit_nodes.len() {
+        return Err(ApiError::client("emitNodes had indices outside of the actual parsed nodes"));
+    }
+    Ok((decoded, emit_context.expect("a decoded tree has a root node")))
 }
 
 impl Session {
@@ -31,7 +183,8 @@ impl Session {
         reason = "API request handlers share the Session receiver used by the request dispatcher."
     )]
     pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
-        let decoded = decode(p.str("data")?)?;
+        let (decoded, emit_context) =
+            decode_print_node(p.str("data")?, &emit_nodes(p.get("emitNodes"))?)?;
         let options = PrinterOptions {
             preserve_source_newlines: p.bool("preserveSourceNewlines")?,
             never_ascii_escape: p.bool("neverAsciiEscape")?,
@@ -43,7 +196,8 @@ impl Session {
             let node = decoded.root();
             let source_file = tsrs_ast::is_source_file(node).then(|| node.as_source_file_p());
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                new_printer(options, PrintHandlers::default(), None).emit(node, source_file)
+                new_printer(options, PrintHandlers::default(), Some(emit_context))
+                    .emit(node, source_file)
             }))
         };
         drop(decoded);

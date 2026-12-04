@@ -758,57 +758,61 @@ impl Printer {
         comment.kind == Kind::SingleLineCommentTrivia || comment.has_trailing_new_line
     }
 
-    fn synthetic_comment_will_emit_new_line(comment: &SynthesizedComment) -> bool {
-        comment.kind == Kind::SingleLineCommentTrivia || comment.has_trailing_new_line
+    fn synthetic_leading_comment_will_emit_new_line(comment: &SynthesizedComment) -> bool {
+        comment.kind == Kind::SingleLineCommentTrivia
+            || comment.has_leading_new_line
+            || comment.has_trailing_new_line
+            || comment.text.chars().any(|c| stringutil::is_line_break(c as u32))
+    }
+
+    fn has_synthetic_leading_comment_introducing_new_line(&self, node: P<Node>) -> bool {
+        !self.emit_context.emit_flags(node).intersects(EmitFlags::NoLeadingComments)
+            && self.emit_context.any_synthetic_leading_comment(
+                node,
+                Self::synthetic_leading_comment_will_emit_new_line,
+            )
     }
 
     fn will_emit_leading_new_line(&self, node: P<Node>) -> bool {
-        let Some(current_source_file) = self.current_source_file() else {
-            return false;
-        };
-        let mut has_leading_comment_ranges = false;
-        let mut has_new_line_comment = false;
-        // A synthesized node has no comment ranges: Go's scanner yields none for its position (-1).
-        let text = current_source_file.text();
-        for comment in node
-            .pos()
-            .source_offset()
-            .into_iter()
-            .flat_map(|pos| scanner::get_leading_comment_ranges(text, pos))
-        {
-            has_leading_comment_ranges = true;
-            if Self::comment_will_emit_new_line(comment) {
-                has_new_line_comment = true;
+        if let Some(current_source_file) = self.current_source_file() {
+            let mut has_leading_comment_ranges = false;
+            let mut has_new_line_comment = false;
+            // A synthesized node has no comment ranges: Go's scanner yields none for its position (-1).
+            for comment in node.pos().source_offset().into_iter().flat_map(|pos| {
+                scanner::get_leading_comment_ranges(current_source_file.text(), pos)
+            }) {
+                has_leading_comment_ranges = true;
+                if Self::comment_will_emit_new_line(comment) {
+                    has_new_line_comment = true;
+                }
             }
-        }
-        if has_leading_comment_ranges {
-            let parse_node = self.emit_context.parse_node(Some(node));
-            if let Some(parse_node) = parse_node
-                && parse_node.parent().is_some_and(is_parenthesized_expression)
-            {
+            if has_leading_comment_ranges {
+                let parse_node = self.emit_context.parse_node(Some(node));
+                if let Some(parse_node) = parse_node
+                    && parse_node.parent().is_some_and(is_parenthesized_expression)
+                {
+                    return true;
+                }
+            }
+            if has_new_line_comment {
                 return true;
             }
         }
-        if has_new_line_comment {
-            return true;
-        }
-        if self
-            .emit_context
-            .get_synthetic_leading_comments(node)
-            .iter()
-            .any(Self::synthetic_comment_will_emit_new_line)
-        {
+        if self.has_synthetic_leading_comment_introducing_new_line(node) {
             return true;
         }
         if is_partially_emitted_expression(node) {
             let pee = node.as_partially_emitted_expression();
-            if node.pos() != pee.expression().pos()
+            if let Some(current_source_file) = self.current_source_file()
+                && node.pos() != pee.expression().pos()
                 && pee
                     .expression()
                     .pos()
                     .source_offset()
                     .into_iter()
-                    .flat_map(|pos| scanner::get_trailing_comment_ranges(text, pos))
+                    .flat_map(|pos| {
+                        scanner::get_trailing_comment_ranges(current_source_file.text(), pos)
+                    })
                     .any(Self::comment_will_emit_new_line)
             {
                 return true;
@@ -822,6 +826,11 @@ impl Printer {
     // that would introduce a line separator between the node and its parent.
     fn parenthesize_expression_for_no_asi(&mut self, node: P<Node>) -> P<Node> {
         if !self.comments_disabled {
+            if node.kind() != Kind::PartiallyEmittedExpression
+                && self.has_synthetic_leading_comment_introducing_new_line(node)
+            {
+                return self.emit_context.factory.new_parenthesized_expression(node);
+            }
             match node.kind() {
                 Kind::PartiallyEmittedExpression => {
                     if self.will_emit_leading_new_line(node) {

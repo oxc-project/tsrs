@@ -947,7 +947,7 @@ impl Printer {
 
 impl Printer {
     pub(crate) fn should_emit_comments(&self, node: P<Node>) -> bool {
-        !self.comments_disabled && self.current_source_file().is_some() && !is_source_file(node)
+        !self.comments_disabled && !is_source_file(node)
     }
 
     pub(crate) fn should_write_comment(&self, comment: CommentRange) -> bool {

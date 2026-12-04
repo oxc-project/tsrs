@@ -896,9 +896,9 @@ fn test_writers_used_by_checker() {
 }
 
 #[test]
-fn test_synthetic_comments_with_source_file() {
-    // nodebuilderimpl.go attaches "/*unresolved*/" and "/*elided*/" comments; they print only with comments enabled and
-    // a current source file (checker printer.go uses the default printer for the unresolved type).
+fn test_synthetic_comments_with_and_without_source_file() {
+    // nodebuilderimpl.go attaches "/*unresolved*/" and "/*elided*/" comments; they print whenever comments are enabled,
+    // with or without a current source file (checker printer.go uses the default printer for the unresolved type).
     let ec = new_emit_context();
     let file = parse_type_script("let x;", false);
     let any = {
@@ -916,7 +916,7 @@ fn test_synthetic_comments_with_source_file() {
     p.write(any, Some(file), &mut writer, None);
     assert_eq!(writer.string(), "/*unresolved*/ any");
     p.write(any, None, &mut writer, None);
-    assert_eq!(writer.string(), "any");
+    assert_eq!(writer.string(), "/*unresolved*/ any");
 
     let literal = {
         let f = &ec.factory;
@@ -936,6 +936,85 @@ fn test_synthetic_comments_with_source_file() {
     ec.set_emit_flags(literal, EmitFlags::SingleLine);
     p.write(literal, Some(file), &mut writer, None);
     assert_eq!(writer.string(), "{ a: string; /*elided*/ }");
+    p.write(literal, None, &mut writer, None);
+    assert_eq!(writer.string(), "{ a: string; /*elided*/ }");
+
+    let mut p = new_printer(
+        PrinterOptions { remove_comments: true, ..Default::default() },
+        PrintHandlers::default(),
+        Some(ec),
+    );
+    p.write(any, None, &mut writer, None);
+    assert_eq!(writer.string(), "any");
+}
+
+// TestSyntheticLeadingCommentsIntroducingNewLine
+#[test]
+fn test_synthetic_leading_comments_introducing_new_line() {
+    let comment =
+        |kind: Kind, text: &str, has_leading_new_line: bool, has_trailing_new_line: bool| {
+            SynthesizedComment {
+                kind,
+                loc: TextRange::new(0, 0),
+                has_leading_new_line,
+                has_trailing_new_line,
+                text: text.to_string(),
+            }
+        };
+    let mut tests: Vec<(String, SynthesizedComment, String)> = vec![
+        (
+            "inline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", false, false),
+            "/* comment */ x".to_string(),
+        ),
+        (
+            "leading newline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", true, false),
+            "(\n/* comment */ x)".to_string(),
+        ),
+        (
+            "trailing newline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", false, true),
+            "(/* comment */\nx)".to_string(),
+        ),
+        (
+            "single line".to_string(),
+            comment(Kind::SingleLineCommentTrivia, " comment", false, false),
+            "(\n// comment\nx)".to_string(),
+        ),
+    ];
+    for (name, text) in
+        [("LF", "\n"), ("CR", "\r"), ("CRLF", "\r\n"), ("LS", "\u{2028}"), ("PS", "\u{2029}")]
+    {
+        tests.push((
+            name.to_string(),
+            comment(Kind::MultiLineCommentTrivia, &format!(" first{text}second "), false, false),
+            "(/* first\nsecond */ x)".to_string(),
+        ));
+    }
+
+    for keyword in ["return", "throw"] {
+        for (name, comment, operand) in &tests {
+            let emit_context = new_emit_context();
+            let operand_node = emit_context.factory.new_identifier("x");
+            emit_context.set_synthetic_leading_comments(operand_node, vec![comment.clone()]);
+            let statement = if keyword == "throw" {
+                emit_context.factory.new_throw_statement(operand_node)
+            } else {
+                emit_context.factory.new_return_statement(Some(operand_node))
+            };
+            let mut p = new_printer(
+                PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
+                PrintHandlers::default(),
+                Some(emit_context),
+            );
+            assert_eq!(
+                p.emit(statement, None),
+                format!("{keyword} {operand};"),
+                "{keyword}/{name}"
+            );
+        }
+    }
 }
 
 #[test]

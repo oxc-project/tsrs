@@ -30,6 +30,10 @@ fn json_kind(v: &Value) -> &'static str {
 }
 
 fn go_type_name(t: &str) -> String {
+    if let Some((key, elem)) = map_types(t) {
+        let pointers = elem.len() - elem.trim_start_matches('*').len();
+        return format!("map[{key}]{}{}", &elem[..pointers], go_type_name(elem));
+    }
     let base = t.trim_start_matches('*');
     if base.contains('.')
         || base.starts_with("[]")
@@ -95,6 +99,10 @@ fn int_ok(v: &Value, lexeme: Option<&str>, range: IntRange) -> bool {
         None => None,
     };
     let Some(n) = exact else { return false };
+    int_in_range(n, range)
+}
+
+fn int_in_range(n: i128, range: IntRange) -> bool {
     match range {
         IntRange::I32 => (i32::MIN as i128..=i32::MAX as i128).contains(&n),
         IntRange::I64 => (i64::MIN as i128..=i64::MAX as i128).contains(&n),
@@ -126,7 +134,7 @@ fn field_elem(kind: FieldKind) -> Option<Elem> {
         FieldKind::Bool => Elem::Bool,
         FieldKind::Object => Elem::Object,
         FieldKind::Any => Elem::Any,
-        FieldKind::Doc | FieldKind::DocList | FieldKind::Array => return None,
+        FieldKind::Doc | FieldKind::DocList | FieldKind::Array | FieldKind::Map => return None,
     })
 }
 
@@ -217,7 +225,29 @@ fn check_synthetic_id(v: &Value, pointer: &str) -> Result<(), String> {
     }
 }
 
+/// The key and element types of a Go map type (`map[int]*PrintEmitNode`).
+fn map_types(go_type: &str) -> Option<(&str, &str)> {
+    go_type.strip_prefix("map[")?.split_once(']')
+}
+
+/// A JSON object member name decoded into a Go integer map key by encoding/json/v2: a decimal integer without `+`,
+/// leading zeros, fraction or exponent (`-0` is 0), within the key type's range.
+fn int_map_key(name: &str, range: IntRange) -> Result<i128, &'static str> {
+    let digits = name.strip_prefix('-').unwrap_or(name);
+    if digits.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || digits.len() > 1 && digits.starts_with('0')
+    {
+        return Err("invalid syntax");
+    }
+    match name.parse::<i128>() {
+        Ok(n) if int_in_range(n, range) => Ok(n),
+        _ => Err("value out of range"),
+    }
+}
+
 fn base_type(go_type: &str) -> &str {
+    let go_type = map_types(go_type).map_or(go_type, |(_, elem)| elem);
     if !go_type.starts_with(['*', '[']) {
         return go_type;
     }
@@ -516,6 +546,55 @@ fn check_field(
             }
             _ => Err(mismatch(v, pointer.as_str(), spec.go_type)),
         },
+        // Members in document order, as Go decodes them: the name as an integer key (one that equals an earlier
+        // key is a duplicate name), then the value as an element.
+        FieldKind::Map => match v {
+            Value::Object(members) => {
+                let (key_type, elem_type) = map_types(spec.go_type).expect("a map type");
+                let range = match key_type {
+                    "int" => IntRange::I64,
+                    _ => unreachable!("map key type {key_type}"),
+                };
+                let elem = spec.elem.unwrap_or(Elem::Any);
+                let mut keys = FxHashSet::default();
+                let len = pointer.len();
+                for (name, item) in members {
+                    pointer.truncate(len);
+                    let key = match int_map_key(name, range) {
+                        Ok(key) => key,
+                        Err(reason) => {
+                            pointer.push_key(name);
+                            return Err(format!(
+                                "cannot unmarshal JSON string {} into Go {key_type} within \"{pointer}\": {reason}",
+                                tsrs_core::json::marshal_string(name)
+                            ));
+                        }
+                    };
+                    if !keys.insert(key) {
+                        return Err(format!(
+                            "jsontext: duplicate object member name {} within \"{pointer}\"",
+                            tsrs_core::json::marshal_string(name)
+                        ));
+                    }
+                    pointer.push_key(name);
+                    if !matches!(item, Value::Null)
+                        && !check_scalar(
+                            elem,
+                            item,
+                            lexemes.get(pointer.as_str()).map(String::as_str),
+                        )
+                    {
+                        return Err(mismatch(item, pointer.as_str(), elem_type));
+                    }
+                    if let Value::Object(o) = item {
+                        check_struct(elem_type, o, pointer, lexemes)?;
+                    }
+                }
+                pointer.truncate(len);
+                Ok(())
+            }
+            _ => Err(mismatch(v, pointer.as_str(), spec.go_type)),
+        },
         _ => Ok(()),
     }
 }
@@ -688,7 +767,9 @@ pub(crate) fn predecode(
         return Ok(lexemes);
     }
     check_params(method, o, &mut Pointer::new(true), &lexemes).map_err(|e| {
-        ApiError::invalid_request(format!("failed to unmarshal *api.{go_type}: json: {e}"))
+        // A duplicate map key is a jsontext (syntactic) error in Go, like a duplicate member name.
+        let e = if e.starts_with("jsontext: ") { e } else { format!("json: {e}") };
+        ApiError::invalid_request(format!("failed to unmarshal *api.{go_type}: {e}"))
     })?;
     Ok(lexemes)
 }

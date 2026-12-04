@@ -212,7 +212,8 @@ and current directory, reading saved files rather than editor overlays.
   produce node handles `"<index>.<kind>.#<sourceFileID>.<path>"` and resolve request handles
   `"<index>.#<sourceFileID>"` (the source-file id is the file's node id, so a handle names one exact AST);
 - `decode_nodes(&[u8])` (Go `encoder.DecodeNodes`) for `printNode` / `formatNodeForInsertion` and
-  `createSourceFile` round trips.
+  `createSourceFile` round trips, and `decode_nodes_with_callback` (Go `DecodeNodesWithCallback`), which reports
+  each decoded node with its index so `printNode` can attach the client's emit flags and synthetic comments.
 - Positions: the encoder itself writes UTF-16 positions (as the pinned Go encoder does); request positions
   from the client are UTF-16 and are converted with the file's position map.
 
@@ -425,7 +426,7 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol from a 
 | 165 | `getProgramDiagnostics` | core | supported | program_test (empty case) |
 | 166 | `getGlobalDiagnostics` | core | supported | program_test (empty case) |
 | 167 | `getConfigFileParsingDiagnostics` | core | supported | program_test (client-supplied diagnostics round trip) |
-| 168 | `printNode` | core | partial | upstream sync printNode/printFile tests pass; recovered printer panics use Go's `Kind…` names (`printing.rs` unit test) |
+| 168 | `printNode` | core | partial | upstream sync printNode/printFile tests pass; recovered printer panics use Go's `Kind…` names (`printing.rs` unit test); `emitNodes` (emit flags and synthetic comments by node index, upstream `5440a4cc3`): `printing_test` ports Go's session_printnode_test.go and checks malformed `emitNodes` against Go's decoder errors |
 | 169 | `formatNodeForInsertion` | core | partial | upstream sync formatNodeForInsertion tests pass |
 | 170 | `emit` | core | supported | program_test (write-through, no TSRS_EMIT), requestfs_test (full filesystem returns emittedFilesContents, no disk write) |
 | 171 | `emitToString` | core | supported | program_test |

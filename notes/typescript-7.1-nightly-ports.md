@@ -6522,3 +6522,72 @@ fixtures moving from crash to pass. The failures in both runs come from upstream
 `templateLiteralTypeExcessiveLength`. Warnings-denied Clippy on `tsrs_declarations` (which has no integration tests)
 and the source lint pass. The gate should gain the three new fixtures in both histories. Gate: `g187-20448db17`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 188. `5440a4cc39` — Add support for setting emit flags and synthetic comments
+
+Upstream `5440a4cc395c5a4f3292af04282c9bde0b75be5f` (#65447) lets JavaScript API clients attach emit flags and
+synthetic comments to the nodes they print: the SDK gains the `EmitFlags` enum and `Printer.createEmitContext()`
+(`setEmitFlags`, `add`/`set`/`getSynthetic{Leading,Trailing}Comments`), and `printNode`/`printFile` with an
+`emitContext` send `emitNodes`, a map from each node's index in the client encoding (`encodeNode` now reports them)
+to its flags and comments. Go's `PrintNodeParams.EmitNodes` (`map[int]*PrintEmitNode`, comments as
+`PrintSynthesizedComment`) feeds `decodePrintNode`, which rejects a comment kind other than single- or multi-line,
+decodes with the new `encoder.DecodeNodesWithCallback` to apply each entry to its node, and rejects a null entry or an
+index no decoded node has; all three are client errors. The printer emits comments without a current source file
+(`shouldEmitComments`), so synthetic comments now print for a node printed on its own and for a type printed without
+an enclosing file (the checker's `/*unresolved*/ any`); a synthetic leading comment that brings a line break (a
+single-line comment, either newline flag, or a line break in its text) and is not turned off by `NoLeadingComments`
+parenthesizes a `return`/`throw` operand or its leftmost operand, so ASI cannot split them; and a trailing synthetic
+comment starts a new line for `hasLeadingNewLine` and always ends the line after a single-line comment.
+`emitflags.go` merges its constant blocks (no value changes) for the enum generator, and `enum_values_generated.go`
+lists the flags. Upstream adds Go tests (`session_printnode_test.go`, `TestSyntheticLeadingCommentsIntroducingNewLine`)
+and eight sync and eight async API tests.
+
+tsrs follows it. In `tsrs_printer`: `should_emit_comments` (`printer_1.rs`),
+`synthetic_leading_comment_will_emit_new_line`, `has_synthetic_leading_comment_introducing_new_line`,
+`will_emit_leading_new_line` and `parenthesize_expression_for_no_asi` (`printer_2.rs`) and
+`emit_trailing_synthesized_comment` (`printer_3.rs`); `SynthesizedComment`'s fields and the synthetic comment getters
+become public, as Go exports them. Go scans the stored comment slice for one that brings a line break; tsrs's getter
+returns a copy, so the scan uses `EmitContext::any_synthetic_leading_comment`, which tests the stored comments in
+place (added after review; with `ts-ref` at `f5a247c0c` the `tsrs_printer` tests (19) and warnings-denied Clippy on
+`tsrs_printer` pass with it). `tsrs_api_codec` gets `decode_nodes_with_callback`, which passes the callback to
+`Decoder::decode` rather than storing it on the decoder (a Rust borrow detail). In `tsrs_api`, `printing.rs` gets
+`PrintEmitNode`, `PrintSynthesizedComment` and Go's `decode_print_node` (the emit context is created when the first
+node is decoded, so it lives and dies with the decoded tree's region), and `handle_print_node` prints with it;
+`paramfields.rs` gets the new field and structs by hand as before, and `predecode.rs` checks a Go `map[int]` the way
+encoding/json/v2 decodes it (key syntax and range, a key equal to an earlier one as a duplicate member name, then the
+value), with Go's error texts recorded from Go's `unmarshalPayload` at this commit. No API method is added, so the
+method inventory and coverage table are unchanged (`tools/port/generated.mjs` refuses to run while ts-ref is ahead of
+the pin, and the `Method` constants it reads did not change); `enum_values_generated.go` has no tsrs counterpart, and
+the synced `enums/emitFlags.*` match tsrs's `EmitFlags`. Two differences from Go, neither visible: tsrs's printer has a
+port-only flag bit (`InternalSymbolName`, bit 25), which `decode_print_node` clears from client flags so the bit means
+nothing, as in Go; and Go checks the comment kinds in random map order, tsrs in request order (one of Go's answers).
+tsrs's own printer test `test_synthetic_comments_with_source_file` held Go's earlier answer for printing without a
+source file (`any`); it is renamed `test_synthetic_comments_with_and_without_source_file` and expects Go's answer at
+this commit (`/*unresolved*/ any`), recorded with a Go probe, plus the type literal without a file and the
+remove-comments printer. Go's new tests are mirrored in `tsrs_printer`'s `printer_test.rs` and `tsrs_api`'s
+`printing_test.rs` (which needs `tsrs_parser` as a dev-dependency), with a table of malformed `emitNodes` answered as
+Go answers. The SDK copy is synced with `sync-upstream.mjs` (208 files; new `enums/emitFlags.{js,d.ts}` and
+`src/api/printer.ts`; no tsrs patch touched). Re-recording the `tsrs_api_codec` goldens from Go and the client at this
+commit changes none of them, so they stay. `docs/NODE_API.md` describes the callback decoder and the `printNode`
+evidence, and `docs/COMPATIBILITY.md`'s Node API row the new printer option. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (before-state: HEAD's crates, applied in the box's copy): the
+`tsrs_printer` (19), `tsrs_api` (166), `tsrs_api_codec` (19, one benchmark ignored), `tsrs_ls` (83), `tsrs_checker`
+(25), `tsrs_transformers` (3) and `tsrs_compiler` (61) integration tests pass; with only the printer change reverted,
+the new and the updated `tsrs_printer` test and the four `tsrs_api` print tests fail. Go's new unit tests pass at this
+commit. The 2,445 fixtures matching comments, `return`, `throw`, `yield`, ASI, parentheses, JSDoc, enums, arrows,
+declaration emit and emit (case-insensitive) give 2,158 passed in errors, 2,059 in `.types` and `.symbols` and 2,150 in
+`.js`, with no failure, in Go history and with `--fast`, and the same pass lists as the before-state; the 3 crashes are
+the side lane's `declarationEmitCommonjs*` fixtures (entry 187) and the 2 timeouts
+(`declarationEmitPrivatePromiseLikeInterface`, `hugeDeclarationOutputGetsTruncatedWithError`) are the same before.
+mikro-orm's `core`, `sql`, `knex-compat` and `entity-generator` packages emit 764 identical JavaScript, declaration and
+map files with Go built at this commit, tsrs and the before-state. Through `tools/go-fourslash/run.mjs`, with the box
+copy's pin moved to this commit, the 2,394 groups matching quick info, hover, signature help, completions, inlay hints,
+code fixes, refactors, extract, organize imports, auto imports, formatting, JSDoc and comments give 2,101 passed, 1
+failed and 292 skipped; the failure, `TestCompletionForStringLiteralUrlQueryOrFragmentNoCrash`, is entry 172's test,
+which the side lane ports. Upstream's Node API suites at this commit (`run-upstream.mjs --suite all --source-commit`, no
+trace) pass 1,063 of 1,066 tests with 3 todo on both the source-built Go oracle and a dev build of tsrs, including the
+16 new ones. Warnings-denied Clippy on the three changed crates, `tools/gen-check.sh` (8 generators up to date),
+`sync-upstream.mjs --check` (208 files), the source lint and rustfmt pass. The gate should show no conformance or
+Fourslash pass-list change, and with `--node-api` 16 more tests passing on both binaries. Gate: `g188-5440a4cc3`, or the
+next gated entry's; results in the batch 6 gate table at the end of this file.

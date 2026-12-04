@@ -1177,11 +1177,24 @@ impl EmitContext {
         node
     }
 
-    pub(crate) fn get_synthetic_leading_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_leading_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.leading_comments.clone());
         }
         Vec::new()
+    }
+
+    // Go `slices.ContainsFunc(c.GetSyntheticLeadingComments(node), f)`, testing the stored comments without copying them.
+    pub fn any_synthetic_leading_comment(
+        &self,
+        node: P<Node>,
+        f: impl FnMut(&SynthesizedComment) -> bool,
+    ) -> bool {
+        self.emit_nodes
+            .borrow()
+            .get(&node)
+            .and_then(|emit_node| emit_node.rare())
+            .is_some_and(|r| r.leading_comments.iter().any(f))
     }
 
     pub fn set_synthetic_trailing_comments(
@@ -1213,7 +1226,7 @@ impl EmitContext {
         node
     }
 
-    pub(crate) fn get_synthetic_trailing_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_trailing_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.trailing_comments.clone());
         }
@@ -1298,11 +1311,11 @@ pub struct SnippetElement {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SynthesizedComment {
-    pub(crate) kind: Kind,
-    loc: TextRange,
-    pub(crate) has_leading_new_line: bool,
-    pub(crate) has_trailing_new_line: bool,
-    pub(crate) text: String,
+    pub kind: Kind,
+    pub loc: TextRange,
+    pub has_leading_new_line: bool,
+    pub has_trailing_new_line: bool,
+    pub text: String,
 }
 
 // The checker's node builder sets emit flags on hundreds of thousands of synthesized nodes and nothing else, so the

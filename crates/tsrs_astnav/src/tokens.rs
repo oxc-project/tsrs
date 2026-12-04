@@ -243,7 +243,7 @@ fn get_token_at_position_worker(
             // and do nothing on subsequent visits.
             let node = node?;
             if node.flags().intersects(NodeFlags::Reparsed) {
-                return None;
+                return Some(node);
             }
             if st.node_after_left.get().is_none() {
                 st.node_after_left.set(Some(node));

@@ -1030,7 +1030,7 @@ impl DeclarationTransformer {
         let mut is_static = false;
         let this_container = ast::get_this_container(node, false, false);
         let Some(this_target) = this_container.parent() else {
-            return None; // thisContainer was source file, can't have expando-this
+            return Some(node); // thisContainer was source file, can't have expando-this
         };
         if ast::has_static_modifier(this_container)
             || ast::is_class_static_block_declaration(this_container)
@@ -1038,7 +1038,7 @@ impl DeclarationTransformer {
             is_static = true;
         }
         if Some(this_target) != self.enclosing_declaration.get() {
-            return None; // stop searching within new `this` contexts
+            return Some(node); // stop searching within new `this` contexts
         }
         'case_block: {
             if ast::get_assignment_declaration_kind(node) == JSDeclarationKind::ThisProperty {

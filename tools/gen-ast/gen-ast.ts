@@ -852,7 +852,7 @@ function header() {
     w("use crate::nodeflags::NodeFlags;");
     w("use crate::symbol::{Symbol, SymbolTable};");
     w("use crate::tokenflags::TokenFlags;");
-    w("use crate::visitor::{required_child, same_map_nodes, NodeVisitor};");
+    w("use crate::visitor::{required_child, required_nilable_child, same_map_nodes, NodeVisitor};");
     w();
 }
 
@@ -1155,7 +1155,7 @@ function genVisitEachChild(node: NodeType) {
         const access = `self.${f.rust}()`;
         const opt = f.ty.startsWith("Option");
         if (m.type.kind === "list" && m.type.listKind === "raw") {
-            w(`        let ${paramName(m)} = same_map_nodes(${access}, |n| v.visit_node_hooked(Some(n)).expect("visitor removed a raw list element"));`);
+            w(`        let ${paramName(m)} = same_map_nodes(${access}, |n| required_child(v.visit_node_hooked(Some(n))));`);
             args.push(paramName(m));
             continue;
         }
@@ -1166,8 +1166,13 @@ function genVisitEachChild(node: NodeType) {
         else call = "v.visit_node_hooked";
         if (m.visit === "modifiers") call = "v.visit_modifiers_hooked";
         const local = `${paramName(m)}_`;
-        if (opt) w(`        let ${local} = ${call}(${access});`);
-        else w(`        let ${local} = required_child(${call}(Some(${access})), ${access});`);
+        // Go wraps every required (non-optional) child in requiredChild.
+        if (m.optional) {
+            if (!opt) throw new Error(`optional child ${node.name}.${m.name} has non-optional Rust type ${f.ty}`);
+            w(`        let ${local} = ${call}(${access});`);
+        }
+        else if (opt) w(`        let ${local} = required_nilable_child(${access}, ${call}(${access}));`);
+        else w(`        let ${local} = required_child(${call}(Some(${access})));`);
         args.push(local);
     }
     w(`        v.factory.update_${snake(node.name)}(node, ${args.join(", ")})`);

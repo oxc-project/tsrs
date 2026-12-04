@@ -119,6 +119,11 @@ impl TypeEraserTransformer {
             | Kind::IndexedAccessType
             | Kind::MappedType
             | Kind::LiteralType
+            | Kind::ImportType
+            | Kind::JSDocNullableType
+            | Kind::JSDocNonNullableType
+            | Kind::JSDocOptionalType
+            | Kind::JSDocVariadicType
             // TypeScript index signatures are elided.
             | Kind::IndexSignature => None,
 
@@ -452,6 +457,11 @@ impl TypeEraserTransformer {
                     return None;
                 }
                 Some(node)
+            }
+
+            Kind::ExportAssignment => {
+                let n = node.as_export_assignment();
+                Some(f.update_export_assignment(node, v.visit_modifiers(node.modifiers()), n.is_export_equals, None, v.visit_node(Some(n.expression())).unwrap()))
             }
 
             Kind::EnumDeclaration => {

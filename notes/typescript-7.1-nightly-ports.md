@@ -4669,3 +4669,54 @@ in `crates/tsrs_checker/src/flow.rs`. Comparing that function with Go's at this 
 shared-node branch reads `flow_node_post_super`, recurses with `noCacheCheck` set, stores the result and returns it.
 No Rust, test or generated code changes, so this commit gets no gate of its own; the next gate covers this commit's
 upstream tree. The published pin is unchanged.
+
+### 136. `c04e140021` — Reject visitor removal of required children
+
+Upstream `c04e140021f49798f8db9daed5ba347d41f2c355` (#65288) makes `VisitEachChild` panic ("Visitor returned nil for
+a required child") when a visitor returns nil for a non-nil child that the AST schema does not mark optional, where
+it used to build the node with a nil child. Upstream's AST generator wraps every such child (and every element of a raw
+list) in the new `requiredChild(original, visited)`, and `ast.go` does the same by hand for `SourceFile` and
+`JSDocParameterOrPropertyTag`. The visitors the check caught are fixed: astnav's `getTokenAtPosition` returns a
+reparsed node instead of nil, the declaration transformer's `visitThisPropertyAssignments` returns the node instead
+of nil outside its `this` container, and the type eraser now erases `ImportType` and the JSDoc nullable,
+non-nullable, optional and variadic types (whose required inner type it used to drop) and visits `ExportAssignment`
+itself, dropping its JSDoc type. Upstream adds `TestVisitEachChildRequiredChild` and `TestVisitEachChildElision`
+(`deepclone_test.go`) and `TestTypeEraserJSDocExportAssignment` and `TestTypeEraserJSDocWrappedTypes`
+(`typeeraser_test.go`). No fixture or baseline changes.
+
+tsrs's types already rule out a nil original for most required children (their Rust fields are not optional), but
+not a visitor returning `None`: until now `required_child(visited, original)` kept the original child in that case,
+and the raw-list case panicked with its own message. This is an internal invariant, so tsrs ports Go's panic with its
+message (`crates/tsrs_ast/src/visitor.rs`): `required_child(child)` panics when visiting a child whose Rust field is
+not optional returned `None`, and `required_nilable_child(original, child)` does Go's full check for the four
+required children Go leaves nil in some trees (Rust `Option` fields from `tools/gen-ast/nilable-fields.json`:
+function-like `Parameters`, `ArrowFunction.EqualsGreaterThanToken`, `ImportAttribute.name`,
+`TypeAliasDeclaration.Type`). `tools/gen-ast/gen-ast.ts` now decides from the schema's optionality, as Go's
+generator does, instead of from the Rust field type, and uses `required_child` for raw lists; per node, the
+regenerated `crates/tsrs_ast/src/generated.rs` wraps the same 217 children as `ast_generated.go`. The hand-written
+`SourceFile` and `JSDocParameterOrPropertyTag` visitors (`ast.rs`) use `required_child` for the same children as Go.
+The three visitor fixes are ported as in Go (`crates/tsrs_astnav/src/tokens.rs`,
+`crates/tsrs_declarations/src/transform_2.rs`, `crates/tsrs_transformers/src/tstransforms/typeeraser.rs`). The
+declaration transformer's hand-written `transform_mapped_type_node` and `transform_conditional_type_node`, which used
+the old fallback, keep it with `unwrap_or`: Go does not check there (it still stores a nil child), and the Rust
+factory needs a child. The Go tests are mirrored as `visit_each_child_required_child` and `visit_each_child_elision`
+(`tsrs_ast` `deepclone_test.rs`) and `type_eraser_jsdoc_export_assignment` and `type_eraser_jsdoc_wrapped_types` in a
+new `tsrs_transformers` `typeeraser_test.rs`. `docs/AST.md` describes the panic. No deviation from Go. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ast` (36 passed) and `tsrs_transformers` (3 passed)
+integration tests pass; both type eraser tests fail with the parent's eraser (the new check panics), and
+`visit_each_child_required_child` fails with the parent's AST sources (the old fallback does not panic). The `tsrs_ls`
+astnav tests (11 passed), warnings-denied Clippy on `tsrs_ast`,
+`tsrs_astnav`, `tsrs_declarations` and `tsrs_transformers`, `tools/gen-check.sh`, the source lint and rustfmt pass. In
+Go history and with `--fast`, the 1069 compiler and conformance fixtures matching
+`jsdoc|checkjs|importtype|exportassign|exportdefault|jsdeclaration|typefromprop|typefromparam|thisprop|expando|nullable|satisfies|typetag|jscontainer|commonjs`
+and the 3359 matching
+`decorator|classfield|privatename|privateident|async|generator|destructuring|declarationemit|jsx|tsx|enum|namespace|using|importequals|exportstar|moduleexport|isolateddecl`
+(case-insensitive) have no failure, crash or timeout in any baseline. Through `tools/go-fourslash/run.mjs` (the pinned
+Go tests; this commit changes none), the 286 groups matching
+`jsdoc|satisfies|javascript|injs|jsfile|checkjs|typetag|salsa` give 254 passed, none failed and 32 skipped, and the
+413 matching `quickinfo|signaturehelp|hover|gotodef|findallref|rename` give 334 passed, none failed and 79 skipped.
+No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change in
+either history, the scenario replay or fourslash; a pass-list loss would be a crash from a tsrs visitor that drops a
+required child where Go's does not. Gate: `g136-c04e14002`; results in the batch 5 gate table at the end of this file.

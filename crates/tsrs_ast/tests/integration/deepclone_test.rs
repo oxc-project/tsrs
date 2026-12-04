@@ -1,7 +1,93 @@
+use std::rc::Rc;
+
 use tsrs_ast::*;
 use tsrs_core::undefined_text_range;
 
-use tsrs_core::TextRange;
+use tsrs_core::{P, TextRange, alloc_slice};
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("")
+}
+
+#[test]
+fn visit_each_child_required_child() {
+    let factory = NodeFactory::default();
+    let cases: [(&str, P<Node>, Kind, NodeVisitorHooks); 5] = [
+        (
+            "node",
+            factory.new_expression_statement(factory.new_identifier("x")),
+            Kind::Identifier,
+            NodeVisitorHooks::default(),
+        ),
+        (
+            "embedded statement",
+            factory.new_if_statement(
+                factory.new_identifier("x"),
+                factory.new_empty_statement(),
+                None,
+            ),
+            Kind::EmptyStatement,
+            NodeVisitorHooks::default(),
+        ),
+        (
+            "raw list",
+            factory.new_syntax_list(alloc_slice(&[factory.new_identifier("x")])),
+            Kind::Identifier,
+            NodeVisitorHooks::default(),
+        ),
+        (
+            "hook",
+            factory.new_expression_statement(factory.new_identifier("x")),
+            Kind::Unknown,
+            NodeVisitorHooks { visit_node: Some(Rc::new(|_, _| None)), ..Default::default() },
+        ),
+        (
+            "list hook",
+            factory.new_block(factory.new_node_list(Vec::new()), false),
+            Kind::Unknown,
+            NodeVisitorHooks { visit_nodes: Some(Rc::new(|_, _| None)), ..Default::default() },
+        ),
+    ];
+    for (name, node, kind, hooks) in cases {
+        let mut visitor = new_node_visitor(
+            Some(Rc::new(
+                move |_: &mut NodeVisitor, node: P<Node>| {
+                    if node.kind() == kind { None } else { Some(node) }
+                },
+            )),
+            Some(factory.clone()),
+            hooks,
+        );
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            visitor.visit_each_child(Some(node));
+        }));
+        let payload = result.expect_err(name);
+        assert_eq!(panic_message(&*payload), "Visitor returned nil for a required child", "{name}");
+    }
+}
+
+#[test]
+fn visit_each_child_elision() {
+    let factory = NodeFactory::default();
+    let node = factory.new_return_statement(Some(factory.new_identifier("x")));
+    let mut visitor = new_node_visitor(
+        Some(Rc::new(|_: &mut NodeVisitor, _: P<Node>| None)),
+        Some(factory.clone()),
+        NodeVisitorHooks::default(),
+    );
+    assert!(
+        visitor.visit_each_child(Some(node)).unwrap().as_return_statement().expression().is_none()
+    );
+    let block = factory.new_block(factory.new_node_list(vec![node]), false);
+    assert_eq!(
+        visitor.visit_each_child(Some(block)).unwrap().as_block().statements().nodes().len(),
+        0
+    );
+}
 
 #[test]
 fn deep_clone_reparse_copies_subtree_and_sets_parents() {

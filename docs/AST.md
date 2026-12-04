@@ -267,9 +267,9 @@ methods: `visit_node`, `visit_nodes` (NodeList), `visit_modifiers`, `visit_embed
 `visit_slice`, `visit_each_child`, `visit_source_file`; `new_node_visitor(visit, Option<NodeFactory>, hooks)`.
 The visitor owns a factory handle: to share an existing factory (Go passes the same pointer), pass `Some(f.clone())`.
 `NodeVisitor` is `Clone` (it carries no state besides the callback, factory and hooks, so a copy behaves like Go's
-shared pointer). When a visitor returns nil for a non-optional child, Go's `VisitEachChild` stores the nil; the Rust
-`visit_each_child` keeps the original child (`required_child`), which only matters for traversals whose result is
-discarded (the declaration transformer's side-effect visitors).
+shared pointer). As in Go (`requiredChild`), `visit_each_child` panics when visiting a non-nil required
+(non-optional) child returns nil: `required_child` for children whose Rust field is not optional,
+`required_nilable_child` for the required children Go leaves nil in some trees (`tools/gen-ast/nilable-fields.json`).
 
 ## Symbols
 

@@ -816,8 +816,8 @@ impl DeclarationTransformer {
         self.factory().update_mapped_type_node(
             input,
             mapped.readonly_token,
-            // Go stores a nil child here; see ast::required_child.
-            ast::required_child(self.visit_fn(Some(mapped.type_parameter)), mapped.type_parameter),
+            // Go stores a nil child here; the Rust factory takes a non-optional child, so keep the original.
+            self.visit_fn(Some(mapped.type_parameter)).unwrap_or(mapped.type_parameter),
             self.visit_fn(mapped.name_type),
             mapped.question_token,
             type_node,
@@ -914,13 +914,13 @@ impl DeclarationTransformer {
         self.enclosing_declaration.set(old_enclosing_decl);
         let false_type = self.visit_fn(Some(conditional.false_type));
 
-        // Go stores nil children here; see ast::required_child.
+        // Go stores nil children here; the Rust factory takes non-optional children, so keep the originals.
         self.factory().update_conditional_type_node(
             input,
-            ast::required_child(check_type, conditional.check_type),
-            ast::required_child(extends_type, conditional.extends_type),
-            ast::required_child(true_type, conditional.true_type),
-            ast::required_child(false_type, conditional.false_type),
+            check_type.unwrap_or(conditional.check_type),
+            extends_type.unwrap_or(conditional.extends_type),
+            true_type.unwrap_or(conditional.true_type),
+            false_type.unwrap_or(conditional.false_type),
         )
     }
 

@@ -5534,3 +5534,27 @@ Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ipc` (34) and
 warnings-denied Clippy on both crates passes. No fixture, scenario or Fourslash test changes, so the gate should show
 no pass-list change. Gate: `g157-be7b4fec6`, or the next gated entry's; results in the batch 6 gate table at the end
 of this file.
+
+### 158. `21ba970871` — Fix panic when declaration emit resolves an oversized tuple type
+
+Upstream `21ba970871efd2766ee46813d0bb67253e7878fa` (#64385) fixes a crash in declaration emit. When the emit resolver
+resolves a type whose spread would make a tuple of 10,000 or more elements (`TupleNormalizer.normalize`,
+`checker/checker.go`), the checker has no current node, and `ast.IsPartOfTypeNode(nil)` panicked while choosing
+between TS2799 and TS2800. It now reports the error only when there is a current node, and otherwise just fails the
+normalization (the type becomes the error type), since an error raised during emit has no location and is never shown.
+Upstream adds the compiler fixture `noCheckDeclarationEmitOversizedTuple.ts` (`@noCheck` with declaration emit of a
+class property typed with a recursive tuple-doubling alias).
+
+tsrs follows in `TupleNormalizer::normalize` (`crates/tsrs_checker/src/checker_11.rs`), with Go's comment: the
+diagnostic is chosen and reported only when `current_node` is set. tsrs did not panic before: with no current node it
+reported TS2800 without a location, which the test runner caught as a diagnostic added by the emit resolver, and its
+`.types` baseline printed `any` where Go prints `error`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `noCheckDeclarationEmitOversizedTuple` passes its errors,
+`.types`, `.symbols` and `.js` baselines in Go history and in fast mode; with the previous checker it fails its errors
+baseline (the TS2800 emit-resolver error above) and its `.types` baseline in both modes. The 293 fixture variants
+matching `tuple|noCheck|tooLarge|variadic|restElement|spread` (case-insensitive) give 280 passed and 13 skipped in
+errors and `.js` and 276 passed in `.types` and `.symbols`, with no failure, crash or timeout in either mode. The
+`tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The gate should gain
+`noCheckDeclarationEmitOversizedTuple` in every pass list of both histories and lose nothing. Gate: `g158-21ba97087`,
+or the next gated entry's; results in the batch 6 gate table at the end of this file.

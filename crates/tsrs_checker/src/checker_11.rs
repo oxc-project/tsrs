@@ -3490,12 +3490,17 @@ impl TupleNormalizer {
                 } else if is_tuple_type(t) {
                     let spread_types = c.get_element_types(t);
                     if spread_types.len() + self.types.len() >= 10_000 {
-                        let message = if c.current_node.is_some_and(is_part_of_type_node) {
-                            &diagnostics::TYPE_PRODUCES_A_TUPLE_TYPE_THAT_IS_TOO_LARGE_TO_REPRESENT
-                        } else {
-                            &diagnostics::EXPRESSION_PRODUCES_A_TUPLE_TYPE_THAT_IS_TOO_LARGE_TO_REPRESENT
-                        };
-                        c.error(c.current_node, message, &[]);
+                        // c.currentNode is nil when declaration emit resolves a type through the emit
+                        // resolver. There is no location to report against, and a diagnostic raised
+                        // during emit would never be shown on the command line or in the editor.
+                        if let Some(current_node) = c.current_node {
+                            let message = if is_part_of_type_node(current_node) {
+                                &diagnostics::TYPE_PRODUCES_A_TUPLE_TYPE_THAT_IS_TOO_LARGE_TO_REPRESENT
+                            } else {
+                                &diagnostics::EXPRESSION_PRODUCES_A_TUPLE_TYPE_THAT_IS_TOO_LARGE_TO_REPRESENT
+                            };
+                            c.error(Some(current_node), message, &[]);
+                        }
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.

@@ -7724,3 +7724,16 @@ the nine copied root-level test files (`astPredicates`, `timingDump`, `diagnosti
 `proto`, `scanner`, `spanMap`, `wtf8`) pass 127 of 127 on both. No compiler fixture or baseline changes, so the gate
 should show no conformance or Fourslash pass-list change. Gate: `g213-7fae6649c`, or the next gated entry's; results
 in the batch 7 gate table at the end of this file.
+
+### 214. `502a981024` — Move release maintenance workflows to Azure Pipelines
+
+Upstream `502a981024b79219b447ed5f376a529df50118e3` (#65663) replaces five GitHub Actions workflows
+(`bump-vscode-typescript.yml`, `create-cherry-pick-pr.yml`, `new-release-branch.yaml`, `set-version.yaml` and
+`sync-branch.yaml`) with two Azure Pipelines definitions (`tools/pipelines/release-maintenance.yml` and
+`tools/pipelines/bump-vscode-typescript.yml`) and a Node script, `tools/scripts/release-maintenance.mjs`, that
+cherry-picks PRs, creates release branches, sets the version in `Herebyfile.mjs` and `tsc/internal/core/version.go`
+and syncs branches as the automation bot. tsrs has none of these workflows, pipelines or scripts; its own release
+process (`docs/RELEASING_CRATES.md`, `.github/workflows/release.yml`) is separate, so nothing applies. The upstream
+`tsc/` tree (`a5170edf3920`) and `packages/typescript/` tree (`5d3d1faffb1e`) are identical before and after the
+commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets
+no gate of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.

@@ -60,10 +60,9 @@ fn test_jsdoc_augments_heritage() {
         assert_eq!(tags.nodes().len(), 1, "{name}");
         let tag = tags.nodes()[0];
         assert_eq!(tag.kind(), Kind::JSDocAugmentsTag, "{name}");
-        let source_type_arguments =
-            tag.class_name().as_expression_with_type_arguments().type_arguments.get().unwrap();
-        assert_eq!(source_type_arguments.nodes().len(), 1, "{name}");
-        let source_argument = source_type_arguments.nodes()[0];
+        let source_type_arguments = tag.class_name().type_arguments();
+        assert_eq!(source_type_arguments.len(), 1, "{name}");
+        let source_argument = source_type_arguments[0];
 
         let type_arguments = base.type_arguments.get();
         if augments {

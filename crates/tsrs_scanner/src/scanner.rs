@@ -2078,7 +2078,10 @@ impl Scanner {
 
     // Scans a JSX identifier; these differ from normal identifiers in that they allow dashes
     pub fn scan_jsx_identifier(&mut self) -> Kind {
-        if token_is_identifier_or_keyword(self.state.token) {
+        // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+        if self.state.token != Kind::PrivateIdentifier
+            && token_is_identifier_or_keyword(self.state.token)
+        {
             // An identifier or keyword has already been parsed - check for a `-` or a single instance of `:` and then append it and
             // everything after it to the token
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token
@@ -3469,7 +3472,7 @@ pub fn skip_trivia_ex(text: &str, pos: u32, options: Option<&SkipTriviaOptions>)
 const MERGE_CONFLICT_MARKER_LENGTH: u32 = "<<<<<<<".len() as u32;
 const MAX_ASCII_CHARACTER: u8 = 127;
 
-fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
+pub fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
     let bytes = text.as_bytes();
     let len = bytes.len() as u32;
 
@@ -3483,8 +3486,8 @@ fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
     // Conflict markers must be at the start of a line.
     let mut at_line_start =
         pos == 0 || stringutil::is_line_break(u32::from(bytes[(pos - 1) as usize]));
-    if !at_line_start && pos >= 2 {
-        let (prev, _) = decode_last_rune(&bytes[..(pos - 2) as usize]);
+    if !at_line_start && bytes[(pos - 1) as usize] > MAX_ASCII_CHARACTER {
+        let (prev, _) = decode_last_rune(&bytes[..pos as usize]);
         at_line_start = stringutil::is_line_break(prev);
     }
     if at_line_start {

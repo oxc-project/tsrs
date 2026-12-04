@@ -6,8 +6,7 @@ use tsrs_core::json::Value;
 use tsrs_ipc as ipc;
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // synthesizing.go:12
@@ -25,12 +24,12 @@ impl ipc::Handler for SynthesizingHandler {
             METHOD_INITIALIZE => Ok(initialize_result("mapper").marshal_json()),
             METHOD_TRANSFORM => {
                 let _p: TransformParams = unmarshal_params(params)?;
-                let mappings = marshal_span_map(&[])?;
+                let mappings = tsrs_spanmap::new(&[]).tuples();
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: SYNTHESIZED_OUTPUT.to_string(),
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     ..Default::default()

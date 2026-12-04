@@ -91,6 +91,30 @@ fn decoded_tree_shape() {
     );
 }
 
+/// Go `TestDecodeSourceFile_SynthesizedRanges`: positions with the sign bit set decode as synthesized ranges.
+#[test]
+fn decode_synthesized_ranges() {
+    let (_region, file) = parse_like_server("test.ts", "foo();");
+    let (mut buf, _) = encode_source_file(file.get()).unwrap();
+    let nodes_offset =
+        u32::from_le_bytes(buf[HEADER_OFFSET_NODES..HEADER_OFFSET_NODES + 4].try_into().unwrap())
+            as usize;
+    let mut offset = nodes_offset + NODE_SIZE;
+    while offset < buf.len() {
+        put_u32(&mut buf, offset + NODE_OFFSET_POS, u32::MAX);
+        put_u32(&mut buf, offset + NODE_OFFSET_END, u32::MAX);
+        offset += NODE_SIZE;
+    }
+    let decoded = decode_source_file(&buf).unwrap();
+    let sf = decoded.root().as_source_file();
+
+    let synthesized = tsrs_core::TextRange::synthetic();
+    assert_eq!(decoded.root().loc(), synthesized);
+    assert_eq!(sf.statements.loc(), synthesized);
+    assert_eq!(sf.statements.nodes()[0].loc(), synthesized);
+    assert_eq!(sf.end_of_file_token.loc(), synthesized);
+}
+
 #[test]
 fn decode_source_phase_import() {
     let (_region, file) =
@@ -255,8 +279,8 @@ fn decode_nodes_rejects_invalid_string_indices() {
 /// Go `DecodeNodes` followed by `EncodeNode(node, nil)` (`EncodeSourceFile` for a `SourceFile` root), run by
 /// the pinned sources (gen/goprobe.sh, tests/golden/reencode), against the same in Rust, byte for byte.
 /// Covers the server's `SourceFile` encodings and every client-encoded print input, incl. synthesized trees
-/// whose wire positions are 0xFFFFFFFF (Go decodes them to int 4294967295, Rust to `TextPos::Synthetic`; both
-/// write 0xFFFFFFFF back).
+/// whose wire positions are 0xFFFFFFFF (Go decodes them to -1, Rust to `TextPos::Synthetic`; both write
+/// 0xFFFFFFFF back).
 #[test]
 fn decode_reencode_matches_pinned_go() {
     let dir = crate_dir().join("tests/golden/reencode");

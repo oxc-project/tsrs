@@ -129,3 +129,42 @@ fn max_nesting_depth() {
         .join()
         .unwrap();
 }
+
+// Go decodes a typed integer from the raw literal and writes a raw json.Value with its numbers as written:
+// `unmarshal_with_lexemes` keeps the literal of every number that is not a plain integer of at most 15 digits, by JSON
+// pointer (member names decoded, then escaped), with the value `unmarshal` gives, and `marshal_with_lexemes` writes
+// them back into the compact encoding.
+#[test]
+fn number_literals_survive_a_decode_and_encode() {
+    let input = r#"{ "a" : [1, 1.0, [2, 1e0]], "b\/~" : {"c": 123456789012345, "d": 9007199254740993},
+        "e": -0, "f": -1.5E+2, "s": "é" }"#;
+    let decoded = unmarshal_with_lexemes(input).unwrap();
+    assert_eq!(decoded.value, unmarshal(input).unwrap());
+    let mut lexemes: Vec<(&str, &str)> = decoded
+        .lexemes
+        .iter()
+        .map(|(pointer, lexeme)| (pointer.as_str(), lexeme.as_str()))
+        .collect();
+    lexemes.sort_unstable();
+    assert_eq!(
+        lexemes,
+        [("/a/1", "1.0"), ("/a/2/1", "1e0"), ("/b~1~0/d", "9007199254740993"), ("/f", "-1.5E+2")]
+    );
+    assert_eq!(
+        marshal_with_lexemes(&decoded.value, &decoded.lexemes).unwrap(),
+        r#"{"a":[1,1.0,[2,1e0]],"b/~":{"c":123456789012345,"d":9007199254740993},"e":-0,"f":-1.5E+2,"s":"é"}"#
+    );
+    assert_eq!(
+        marshal(&decoded.value).unwrap(),
+        r#"{"a":[1,1,[2,1]],"b/~":{"c":123456789012345,"d":9007199254740992},"e":-0,"f":-150,"s":"é"}"#
+    );
+    let mut member: Vec<(String, String)> = decoded.member_lexemes("b/~").into_iter().collect();
+    member.sort_unstable();
+    assert_eq!(member, [("/d".to_string(), "9007199254740993".to_string())]);
+    assert!(decoded.member_lexemes("a/2").is_empty());
+
+    assert!(unmarshal_with_lexemes(r#"[1, -2, {"a": [3]}]"#).unwrap().lexemes.is_empty());
+    let scalar = unmarshal_with_lexemes("2.50").unwrap();
+    assert_eq!(scalar.lexemes.get(""), Some(&"2.50".to_string()));
+    assert_eq!(marshal_with_lexemes(&scalar.value, &scalar.lexemes).unwrap(), "2.50");
+}

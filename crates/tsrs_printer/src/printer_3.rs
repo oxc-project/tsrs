@@ -1017,11 +1017,14 @@ impl Printer {
     }
 
     fn emit_trailing_synthesized_comment(&mut self, comment: &SynthesizedComment) {
-        if !self.writer().is_at_start_of_line() {
+        if comment.has_leading_new_line {
+            self.writer().write_line();
+        } else if !self.writer().is_at_start_of_line() {
             self.writer().write_space(" ");
         }
         self.write_synthesized_comment(comment);
-        if comment.has_trailing_new_line {
+        // A single-line comment must end the line, or it would comment out the code that follows it.
+        if comment.has_trailing_new_line || comment.kind == Kind::SingleLineCommentTrivia {
             self.writer().write_line();
         }
     }

@@ -7,7 +7,7 @@ use crate::lsptestutil::{
 };
 
 // server_projectinfo_test.go:16
-fn expected_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
+pub fn expected_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
     vec![
         lsproto::CodeActionKind::QUICK_FIX,
         lsproto::CodeActionKind("source.organizeImports.ts"),

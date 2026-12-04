@@ -155,7 +155,9 @@ fn spawn_call(
     let conn = Arc::clone(conn);
     let method = method.to_string();
     thread::spawn(move || {
-        let _ = done.send(conn.call(&Context::background(), &method, params.as_ref()));
+        let _ = done.send(
+            conn.call(&Context::background(), &method, params.as_ref()).map(|r| r.map(|r| r.value)),
+        );
     });
     result
 }
@@ -451,7 +453,9 @@ fn concurrent_calls_each_get_their_own_response() {
         thread::spawn(move || {
             if (0..100).any(|i| {
                 let params = value(&format!(r#"{{"fileName":"/f{t}_{i}.vue","n":{i}}}"#));
-                let result = conn.call(&Context::background(), "echo", Some(&params));
+                let result = conn
+                    .call(&Context::background(), "echo", Some(&params))
+                    .map(|r| r.map(|r| r.value));
                 if result != Ok(Some(params.clone())) {
                     let _ = done.send(Err(format!("{params:?} got {result:?}")));
                     return true;
@@ -615,7 +619,7 @@ fn a_call_past_its_deadline_gives_up_with_deadline_exceeded() {
     let next = Value::String("next".to_string());
     assert_eq!(call(&host.conn, "echo", Some(next.clone())).unwrap(), Some(next.clone()));
     let (ctx, cancel) = Context::background().with_timeout(PATIENCE);
-    assert_eq!(host.conn.call(&ctx, "echo", Some(&next)).unwrap(), Some(next));
+    assert_eq!(host.conn.call(&ctx, "echo", Some(&next)).unwrap().map(|r| r.value), Some(next));
     cancel.call();
     shut_down(&host, &mapper);
 }

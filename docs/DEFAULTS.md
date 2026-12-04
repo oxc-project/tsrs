@@ -1,8 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`68672025cc6f`](https://github.com/microsoft/TypeScript/tree/68672025cc6f01c845051d9f9b04200b0382942c/tsc)
-(`typescript@7.1.0-dev.20261117.1`). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`f5a247c0ca4e`](https://github.com/microsoft/TypeScript/tree/f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e/tsc)
+(`typescript@7.1.0-dev.20261120.1`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -94,7 +94,7 @@ The tsrs-only flags are described in [Performance options](USAGE.md#performance-
 | FSEvents streams | A stream can watch multiple roots | Gives up to 256 roots their own streams; additional roots share streams. Uses a `USER_INITIATED` dispatch queue |
 | When to watch a parent recursively | At least 10 watches under the parent | At least 10 distinct children of the parent with watches |
 | kqueue descriptor limit | Raised by the Go runtime | Raised by tsrs, which reports when it isn't enough |
-| Events that start a rebuild | Every relevant event | Skips the build's own outputs and files whose modification time didn't change; rescans files changed during the first build; watches directories reached through symlinks; rebuilds on case-only renames |
+| Events that start a rebuild | Every relevant event; `--watch` skips the files its builds wrote | `-b --watch` also skips files whose modification time didn't change, and new directories that no project's wildcards match, that lead to no directory it watches, outside `node_modules` (`--watch` runs a cycle for both, as tsgo does); rescans files changed during the first build; watches directories reached through symlinks; rebuilds on case-only renames |
 | Parsed files in `-b --watch` | Reparsed every cycle | Reused when the text is unchanged |
 | Backend override | none | `TSRS_WATCH_BACKEND=kqueue` uses the macOS fallback |
 
@@ -212,7 +212,7 @@ library files matched. Probes with source-built binaries on macOS covered help, 
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
 behavior, runtime scheduling and the remaining server/API details were checked in source. The current
-source pin is `68672025cc6f` (`7.1.0-dev.20261117.1`); its broader conformance evidence is in the
+source pin is `f5a247c0ca4e` (`7.1.0-dev.20261120.1`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
 [beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

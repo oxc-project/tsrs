@@ -8467,6 +8467,16 @@ pub static CANNOT_FIND_MODULE_OR_TYPE_DECLARATIONS_FOR_SIDE_EFFECT_IMPORT_OF_0: 
 
 pub static THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_2_FROM_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY: Message = Message { code: 2883, category: Category::Error, key: Key("The_inferred_type_of_0_cannot_be_named_without_a_reference_to_2_from_1_This_is_likely_not_portable_A_2883"), text: "The inferred type of '{0}' cannot be named without a reference to '{2}' from '{1}'. This is likely not portable. A type annotation is necessary.", reports_unnecessary: false, elided_in_compatibility_pyramid: false, reports_deprecated: false };
 
+pub static INTERFACE_0_CANNOT_EXTEND_TYPE_PARAMETER_1: Message = Message {
+    code: 2884,
+    category: Category::Error,
+    key: Key("Interface_0_cannot_extend_type_parameter_1_2884"),
+    text: "Interface '{0}' cannot extend type parameter '{1}'.",
+    reports_unnecessary: false,
+    elided_in_compatibility_pyramid: false,
+    reports_deprecated: false,
+};
+
 pub static IMPORT_DECLARATION_0_IS_USING_PRIVATE_NAME_1: Message = Message {
     code: 4000,
     category: Category::Error,
@@ -19328,7 +19338,7 @@ pub static JSDOC_COMMENT: Message = Message {
     reports_deprecated: false,
 };
 
-pub static ALL_MESSAGES: [&Message; 2246] = [
+pub static ALL_MESSAGES: [&Message; 2247] = [
     &UNTERMINATED_STRING_LITERAL,
     &IDENTIFIER_EXPECTED,
     &X_0_EXPECTED,
@@ -20339,6 +20349,7 @@ pub static ALL_MESSAGES: [&Message; 2246] = [
     &THIS_EXPRESSION_IS_NEVER_NULLISH,
     &CANNOT_FIND_MODULE_OR_TYPE_DECLARATIONS_FOR_SIDE_EFFECT_IMPORT_OF_0,
     &THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_2_FROM_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY,
+    &INTERFACE_0_CANNOT_EXTEND_TYPE_PARAMETER_1,
     &IMPORT_DECLARATION_0_IS_USING_PRIVATE_NAME_1,
     &TYPE_PARAMETER_0_OF_EXPORTED_CLASS_HAS_OR_IS_USING_PRIVATE_NAME_1,
     &TYPE_PARAMETER_0_OF_EXPORTED_INTERFACE_HAS_OR_IS_USING_PRIVATE_NAME_1,

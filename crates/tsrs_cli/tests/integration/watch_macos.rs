@@ -332,9 +332,10 @@ fn an_edit_during_the_first_build_is_seen_by_build_watch() {
 }
 
 #[test]
-fn a_metadata_change_starts_no_cycle() {
+fn a_metadata_change_reports_what_a_fresh_build_does() {
     let _shared = shared();
-    // chmod changes no content and no modification time; FSEvents still reports the file.
+    // chmod changes no content and no modification time; FSEvents still reports the file, and the watch reads it
+    // again in a cycle of its own, as Go's does.
     let dir =
         project("chmod", &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")]);
     let mut watch = Watch::start(&dir);
@@ -344,7 +345,7 @@ fn a_metadata_change_starts_no_cycle() {
         std::os::unix::fs::PermissionsExt::from_mode(0o600),
     )
     .unwrap();
-    watch.assert_idle(Duration::from_secs(1));
+    assert_eq!(watch.next_cycle(), fresh(&dir));
     // An edit after it is still seen.
     std::fs::write(dir.join("src/a.ts"), format!("export const a = 1;{ERR}")).unwrap();
     assert_eq!(watch.next_cycle().len(), 1);
@@ -381,20 +382,21 @@ fn an_idle_watch_does_not_wake_up() {
 }
 
 #[test]
-fn a_new_directory_beside_the_project_starts_no_cycle_in_watch() {
+fn a_new_directory_beside_the_project_starts_a_cycle_in_watch() {
     let _shared = shared();
-    a_new_directory_beside_the_project_starts_no_cycle(&["--watch", "-p", "."]);
+    a_new_directory_beside_the_project(&["--watch", "-p", "."]);
 }
 
 #[test]
 fn a_new_directory_beside_the_project_starts_no_cycle_in_build_watch() {
     let _shared = shared();
-    a_new_directory_beside_the_project_starts_no_cycle(&["-b", ".", "--watch"]);
+    a_new_directory_beside_the_project(&["-b", ".", "--watch"]);
 }
 
-fn a_new_directory_beside_the_project_starts_no_cycle(args: &[&str]) {
-    // The project's parent is watched for node_modules lookups; a directory made there that no lookup goes through
-    // changes nothing.
+fn a_new_directory_beside_the_project(args: &[&str]) {
+    // `--watch` watches the project's parent for node_modules lookups. A directory made there is under that watch and
+    // the config does not exclude it, so `--watch` runs a cycle for it, as Go's does, and the cycle reports what a
+    // fresh build does. `-b --watch` starts none.
     let dir = project(
         &format!("beside-{}", args[0].trim_start_matches('-')),
         &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")],
@@ -405,6 +407,9 @@ fn a_new_directory_beside_the_project_starts_no_cycle(args: &[&str]) {
         dir.with_file_name(format!("{}-sibling", dir.file_name().unwrap().to_str().unwrap()));
     std::fs::create_dir(&beside).unwrap();
     std::fs::write(beside.join("x.txt"), "x").unwrap();
+    if args[0] == "--watch" {
+        assert_eq!(watch.next_cycle(), fresh(&dir));
+    }
     watch.assert_idle(Duration::from_secs(1));
     // A directory the project's wildcards cover still counts.
     std::fs::create_dir(dir.join("src/sub")).unwrap();

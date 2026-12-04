@@ -62,8 +62,31 @@ static HARNESS_COMMAND_LINE_OPTIONS: LazyLock<Vec<&'static CommandLineOption>> =
             opt("reportDiagnostics", Boolean),
             // Adds suggestion diagnostics to error baselines
             opt("captureSuggestions", Boolean),
+            // Changes the order in which the checker is queried; see checkOrders
+            opt("checkOrder", String),
         ]
     });
+
+// Checker results should not depend on the order in which files and
+// locations are queried. These orders let tests demonstrate that. Each
+// applies to both checking and emit, which queries the checker too.
+const CHECK_ORDERS: [&str; 5] = [
+    // Check and emit all files in program order.
+    "default",
+    // Check and emit files one at a time in reverse program order.
+    "reverse",
+    // Check and emit each file with a fresh program that has checked
+    // nothing else.
+    "isolated",
+    // Before checking or emitting, ask for the type, symbol, contextual
+    // type and resolved signature of every expression and name in each
+    // file, innermost and last first, as an editor might.
+    "typesfirst",
+    // Before checking or emitting, make the requests an editor makes of
+    // each file: signature help at every argument, its inlay hints, then
+    // hover over every name, innermost and last first.
+    "editorfirst",
+];
 
 pub(crate) fn get_command_line_option(option: &str) -> Option<&'static CommandLineOption> {
     HARNESS_COMPILER_OPTIONS.iter().copied().find(|d| d.name.eq_ignore_ascii_case(option))
@@ -77,7 +100,7 @@ fn get_harness_option(name: &str) -> Option<&'static CommandLineOption> {
 pub fn tsoptions_option_table() -> OptionTable {
     // Source 17 generates compilerVaryBy from the shared options model. Keep this exact
     // inventory so the Rust compiler runner expands the same fixture variations as Go.
-    let vary_by: FxHashSet<String> = [
+    let mut vary_by: FxHashSet<String> = [
         "all",
         "allowarbitraryextensions",
         "allowimportingtsextensions",
@@ -174,21 +197,23 @@ pub fn tsoptions_option_table() -> OptionTable {
     .into_iter()
     .map(str::to_string)
     .collect();
+    // compiler_runner.go compilerTestVaryBy adds harness options that may vary to the compiler options
+    // that may vary.
+    vary_by.insert("checkorder".to_string());
 
-    let decls = HARNESS_COMPILER_OPTIONS
-        .iter()
-        .map(|o| OptionDecl {
-            name: o.name.to_string(),
-            kind: match o.kind {
-                CommandLineOptionKind::Boolean => OptKind::Boolean,
-                CommandLineOptionKind::Enum => OptKind::Enum(o.enum_map().map_or_default(|m| {
-                    m.iter().map(|(k, v)| (k.to_string(), format!("{v:?}"))).collect()
-                })),
-                _ => OptKind::Other,
-            },
-        })
-        .collect();
-    OptionTable { decls, vary_by }
+    let decl = |o: &&'static CommandLineOption| OptionDecl {
+        name: o.name.to_string(),
+        kind: match o.kind {
+            CommandLineOptionKind::Boolean => OptKind::Boolean,
+            CommandLineOptionKind::Enum => OptKind::Enum(o.enum_map().map_or_default(|m| {
+                m.iter().map(|(k, v)| (k.to_string(), format!("{v:?}"))).collect()
+            })),
+            _ => OptKind::Other,
+        },
+    };
+    let decls = HARNESS_COMPILER_OPTIONS.iter().map(decl).collect();
+    let harness_decls = HARNESS_COMMAND_LINE_OPTIONS.iter().map(decl).collect();
+    OptionTable { decls, harness_decls, vary_by }
 }
 
 fn get_option_value(
@@ -289,6 +314,13 @@ fn parse_harness_option(
         "reportDiagnostics" => harness_options.report_diagnostics = b(),
         "captureSuggestions" => harness_options.capture_suggestions = b(),
         "typescriptVersion" => harness_options.typescript_version = s(),
+        "checkOrder" => {
+            let order = s().to_lowercase();
+            if !CHECK_ORDERS.contains(&order.as_str()) {
+                return Err(format!("Unknown check order '{}'.", s()));
+            }
+            harness_options.check_order = order;
+        }
         _ => return Err(format!("Unknown harness option '{key}'.")),
     }
     Ok(())

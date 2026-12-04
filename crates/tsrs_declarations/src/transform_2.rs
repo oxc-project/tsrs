@@ -1197,30 +1197,41 @@ impl DeclarationTransformer {
 
         let mut input_nodes: Vec<P<Node>> =
             declaration_list.as_variable_declaration_list().declarations.nodes().to_vec();
-        let mut extra_imports: &'static [P<Node>] = &[];
+        let mut extra_imports: Vec<P<Node>> = Vec::new();
         if self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some() {
             let mut normal_declarations = Vec::new();
             let mut imports = Vec::new();
-            (imports, normal_declarations) = input_nodes.iter().fold(
-                (imports, normal_declarations),
-                |(mut imports, mut normal_declarations), &n| {
-                    if ast::is_variable_declaration_initialized_to_require(n) {
-                        imports.push(n);
-                    } else {
-                        normal_declarations.push(n);
-                    }
-
-                    (imports, normal_declarations)
-                },
-            );
+            let mut partial_imports = Vec::new();
+            for &n in &input_nodes {
+                if !ast::is_variable_declaration_initialized_to_require(n) {
+                    normal_declarations.push(n);
+                } else if can_transform_cjs_require_to_import(n) {
+                    imports.push(n);
+                } else {
+                    // dynamic, nested and rest bindings are declared as variables, and static identifier bindings are imported
+                    normal_declarations.push(n);
+                    partial_imports.push(n);
+                }
+            }
             input_nodes = normal_declarations;
-            (extra_imports, _) = self.visitor().visit_slice(alloc_vec(imports));
+            extra_imports = self.visitor().visit_slice(alloc_vec(imports)).0.to_vec();
+            for n in partial_imports {
+                // match visitDeclarationSubtree's @internal and visibility checks
+                if self.should_strip_internal(Some(n))
+                    || is_declaration_and_not_visible(self.emit_context(), self.resolver, n)
+                {
+                    continue;
+                }
+                if let Some(imp) = self.transform_cjs_require_variable_declaration(n) {
+                    extra_imports.push(imp);
+                }
+            }
         }
 
         let (nodes, _) = self.visitor().visit_slice(alloc_vec(input_nodes));
         if nodes.is_empty() {
             if !extra_imports.is_empty() {
-                return Some(f.new_syntax_list(extra_imports));
+                return Some(f.new_syntax_list(alloc_vec(extra_imports)));
             }
             return None;
         }
@@ -1243,9 +1254,8 @@ impl DeclarationTransformer {
         }
         let res = f.update_variable_statement(input, modifiers, decl_list);
         if !extra_imports.is_empty() {
-            let mut list = extra_imports.to_vec();
-            list.push(res);
-            return Some(f.new_syntax_list(alloc_vec(list)));
+            extra_imports.push(res);
+            return Some(f.new_syntax_list(alloc_vec(extra_imports)));
         }
         Some(res)
     }

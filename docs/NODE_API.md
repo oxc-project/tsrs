@@ -7,7 +7,7 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`68672025cc6f` (`typescript@7.1.0-dev.20261117.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`f5a247c0ca4e` (`typescript@7.1.0-dev.20261120.1`; published 7.1.0-beta.tsrsN releases follow the beta's
 `3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
@@ -85,7 +85,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`68672025cc6f01c845051d9f9b04200b0382942c`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -96,8 +96,8 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,072/1,072 passing tests on both tsgo and tsrs at the pin,
-with successful responses for 183 of 190 methods. Methods absent from that suite need separate evidence;
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,137/1,137 passing tests on both tsgo and tsrs at the pin,
+with successful responses for 198 of 205 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
 
@@ -194,7 +194,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`68672025cc6f`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`f5a247c0ca4e`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and
@@ -212,7 +212,8 @@ and current directory, reading saved files rather than editor overlays.
   produce node handles `"<index>.<kind>.#<sourceFileID>.<path>"` and resolve request handles
   `"<index>.#<sourceFileID>"` (the source-file id is the file's node id, so a handle names one exact AST);
 - `decode_nodes(&[u8])` (Go `encoder.DecodeNodes`) for `printNode` / `formatNodeForInsertion` and
-  `createSourceFile` round trips.
+  `createSourceFile` round trips, and `decode_nodes_with_callback` (Go `DecodeNodesWithCallback`), which reports
+  each decoded node with its index so `printNode` can attach the client's emit flags and synthetic comments.
 - Positions: the encoder itself writes UTF-16 positions (as the pinned Go encoder does); request positions
   from the client are UTF-16 and are converted with the file's position map.
 
@@ -234,7 +235,7 @@ Core provides (stable API for the checker lane):
 - `session::parse_params`, `session::json_response`; node handles through `CheckerHost::node_handle` /
   `resolve_node_handle` (core wraps the codec's `node_handle` / `resolve_node_index`).
 
-`handle` receives every method whose `methods::METHODS` owner is `Checker` (130 methods). `None` means
+`handle` receives every method whose `methods::METHODS` owner is `Checker` (146 methods). `None` means
 "not recognized" and becomes `ApiError::unsupported`.
 
 ## Lifetimes
@@ -246,8 +247,10 @@ Core provides (stable API for the checker lane):
 
 ## Coverage matrix
 
-The pinned protocol has 190 `Method` constants (core 59, checker 131): the previous pin's 189 and
-`getProgramStatistics`, which upstream `ee71fb304` (microsoft/TypeScript#64988) adds. Those 189 are the 177 of the pin
+The pinned protocol has 205 `Method` constants (core 59, checker 146): the previous pin's 190, the nine node builder
+and formatting methods upstream `6d76d1307` (microsoft/TypeScript#65585) adds and the six checker queries upstream
+`f5a247c0c` (microsoft/TypeScript#65589) adds. Those 190 are the 189 of the pin before them
+and `getProgramStatistics`, which upstream `ee71fb304` (microsoft/TypeScript#64988) adds. Those 189 are the 177 of the pin
 before, the 11 checker methods upstream `fdcfaff94` (microsoft/TypeScript#65037) adds and `parseConfigFileTextToJson`
 from upstream `e68e56403` (microsoft/TypeScript#65328). Kept in sync with `crates/tsrs_api/src/methods.rs`.
 
@@ -345,109 +348,124 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol from a 
 | 85 | `getNameTypeOfMappedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
 | 86 | `getTemplateTypeOfMappedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
 | 87 | `getTypeParametersOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 88 | `getParametersOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 89 | `getThisParameterOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 90 | `getTargetOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 91 | `getContextualType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 92 | `getContextualTypeForArgument` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 93 | `getAwaitedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 94 | `getBaseTypeOfLiteralType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 95 | `getNonNullableType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 96 | `getNullableType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 97 | `getStringLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 98 | `getNumberLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 99 | `getBigIntLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 100 | `getFalseType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 101 | `getTrueType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 102 | `getJsxIntrinsicTagNamesAt` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 103 | `getPrivateIdentifierPropertyOfType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 104 | `getTypeFromTypeNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 105 | `getWidenedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 106 | `getParameterType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 107 | `getTypeParameterAtPosition` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 108 | `isArrayLikeType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 109 | `isTypeAssignableTo` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 110 | `getShorthandAssignmentValueSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 111 | `getTypeOfSymbolAtLocation` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 112 | `typeToTypeNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 113 | `signatureToSignatureDeclaration` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 114 | `typeToString` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 115 | `isContextSensitive` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 116 | `getReturnTypeOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 117 | `getRestTypeOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 118 | `getTypePredicateOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 119 | `getBaseTypes` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 120 | `getPropertiesOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 121 | `getApparentPropertiesOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 122 | `getApparentType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 123 | `getReducedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 124 | `getPropertyOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 125 | `getTypeOfPropertyOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 126 | `getIndexInfoOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 127 | `getIndexInfosOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 128 | `getConstraintOfTypeParameter` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 129 | `getDefaultFromTypeParameter` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 130 | `getBaseConstraintOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 131 | `getTypeArguments` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 132 | `getImportAdderEdits` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 133 | `getTrueTypeOfConditionalType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 134 | `getFalseTypeOfConditionalType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 135 | `getConstantValue` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 136 | `getSignatureFromDeclaration` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 137 | `getExportSpecifierLocalTargetSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 138 | `getAliasedSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 139 | `getImmediateAliasedSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 140 | `getTargetSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 141 | `getMergedSymbol` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
-| 142 | `getSymbolOfNode` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
-| 143 | `getSymbolOfDeclarationForChecker` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
-| 144 | `getParentOfSymbolForChecker` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
-| 145 | `getExportSymbolOfSymbolForChecker` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 146 | `getFullyQualifiedName` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 147 | `getExportsOfModule` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 148 | `getMemberInModuleExports` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 149 | `getJsDocTags` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 150 | `getDocumentationComment` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 151 | `isArrayType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 152 | `isReadonlySymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 153 | `isImplementationOfOverload` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 154 | `getPropertySymbolOfDestructuringAssignment` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 155 | `getAmbientModules` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
-| 156 | `getReferencesToSymbolInFile` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 157 | `getReferencedSymbolsForNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 158 | `getSignatureUsages` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 159 | `getCompletionsAtPosition` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 160 | `getSyntacticDiagnostics` | core | supported | program_test |
-| 161 | `getBindDiagnostics` | core | supported | program_test |
-| 162 | `getSemanticDiagnostics` | core | supported | program_test |
-| 163 | `getSuggestionDiagnostics` | core | partial | dispatches; no fixture asserting a specific suggestion yet |
-| 164 | `getDeclarationDiagnostics` | core | supported | program_test |
-| 165 | `getProgramDiagnostics` | core | supported | program_test (empty case) |
-| 166 | `getGlobalDiagnostics` | core | supported | program_test (empty case) |
-| 167 | `getConfigFileParsingDiagnostics` | core | supported | program_test (client-supplied diagnostics round trip) |
-| 168 | `printNode` | core | partial | upstream sync printNode/printFile tests pass; recovered printer panics use Go's `Kind…` names (`printing.rs` unit test) |
-| 169 | `formatNodeForInsertion` | core | partial | upstream sync formatNodeForInsertion tests pass |
-| 170 | `emit` | core | supported | program_test (write-through, no TSRS_EMIT), requestfs_test (full filesystem returns emittedFilesContents, no disk write) |
-| 171 | `emitToString` | core | supported | program_test |
-| 172 | `getJavaScriptEmit` | core | supported | program_test |
-| 173 | `getDeclarationEmit` | core | supported | program_test |
-| 174 | `getAnyType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 175 | `getStringType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 176 | `getNumberType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 177 | `getBooleanType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 178 | `getVoidType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 179 | `getUndefinedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 180 | `getNullType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 181 | `getNeverType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 182 | `getUnknownType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 183 | `getBigIntType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 184 | `getESSymbolType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 185 | `getNonPrimitiveType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 186 | `getWellKnownSymbols` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 187 | `getWellKnownSignatures` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
-| 188 | `startCPUProfile` | core | not implemented |  |
-| 189 | `stopCPUProfile` | core | not implemented |  |
-| 190 | `saveHeapProfile` | core | not implemented |  |
+| 88 | `getTypeArgumentsForResolvedSignature` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 89 | `getParametersOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 90 | `getThisParameterOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 91 | `getTargetOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 92 | `isOptionalParameter` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 93 | `getTypeOfAssignmentPattern` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 94 | `isValidPropertyAccess` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 95 | `getSymbolsOfParameterPropertyDeclaration` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 96 | `getContextualType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 97 | `getContextualTypeForArgument` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 98 | `getAwaitedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 99 | `getBaseTypeOfLiteralType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 100 | `getNonNullableType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 101 | `getNullableType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 102 | `getStringLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 103 | `getNumberLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 104 | `getBigIntLiteralType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 105 | `getFalseType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 106 | `getTrueType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 107 | `getJsxIntrinsicTagNamesAt` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 108 | `getPrivateIdentifierPropertyOfType` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 109 | `getTypeFromTypeNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 110 | `getWidenedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 111 | `getParameterType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 112 | `getTypeParameterAtPosition` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 113 | `isArrayLikeType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 114 | `isTypeAssignableTo` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 115 | `getShorthandAssignmentValueSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 116 | `getTypeOfSymbolAtLocation` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 117 | `typeToTypeNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 118 | `signatureToSignatureDeclaration` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 119 | `typeToString` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 120 | `symbolToString` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 121 | `symbolToEntityName` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 122 | `symbolToExpression` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 123 | `symbolToParameterDeclaration` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 124 | `symbolToTypeParameterDeclarations` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 125 | `typeParameterToDeclaration` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 126 | `indexInfoToIndexSignatureDeclaration` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 127 | `typePredicateToString` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 128 | `signatureToString` | checker | partial | checker lane: real-session Rust tests (`checker_serialization_test.rs`) and upstream sync/async API cases, added with upstream `6d76d1307`; no pinned-Go golden |
+| 129 | `isContextSensitive` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 130 | `getReturnTypeOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 131 | `getRestTypeOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 132 | `getTypePredicateOfSignature` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 133 | `getBaseTypes` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 134 | `getPropertiesOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 135 | `getApparentPropertiesOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 136 | `getApparentType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 137 | `getReducedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 138 | `getPropertyOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 139 | `getTypeOfPropertyOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 140 | `getIndexInfoOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 141 | `getIndexInfosOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 142 | `getConstraintOfTypeParameter` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 143 | `getDefaultFromTypeParameter` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 144 | `getBaseConstraintOfType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 145 | `getTypeArguments` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 146 | `getImportAdderEdits` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 147 | `getTrueTypeOfConditionalType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 148 | `getFalseTypeOfConditionalType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 149 | `getConstantValue` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 150 | `getSignatureFromDeclaration` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 151 | `getExportSpecifierLocalTargetSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 152 | `getAliasedSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 153 | `getImmediateAliasedSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 154 | `getTargetSymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 155 | `getMergedSymbol` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
+| 156 | `getRootSymbols` | checker | partial | checker lane: real-session Rust tests (`checker_query_test.rs`) and upstream sync/async API cases, added with upstream `f5a247c0c`; no pinned-Go golden |
+| 157 | `getSymbolOfNode` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
+| 158 | `getSymbolOfDeclarationForChecker` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
+| 159 | `getParentOfSymbolForChecker` | checker | partial | checker lane: source 29 real-program Rust test and upstream sync/async API cases; no pinned-Go golden or byte-level response comparison |
+| 160 | `getExportSymbolOfSymbolForChecker` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 161 | `getFullyQualifiedName` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 162 | `getExportsOfModule` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 163 | `getMemberInModuleExports` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 164 | `getJsDocTags` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 165 | `getDocumentationComment` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 166 | `isArrayType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 167 | `isReadonlySymbol` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 168 | `isImplementationOfOverload` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 169 | `getPropertySymbolOfDestructuringAssignment` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 170 | `getAmbientModules` | checker | partial | checker lane: real-snapshot Rust tests (`checker_test.rs`) and upstream sync/async API cases, added with upstream `fdcfaff94`; no pinned-Go golden or byte-level response comparison |
+| 171 | `getReferencesToSymbolInFile` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 172 | `getReferencedSymbolsForNode` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 173 | `getSignatureUsages` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 174 | `getCompletionsAtPosition` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 175 | `getSyntacticDiagnostics` | core | supported | program_test |
+| 176 | `getBindDiagnostics` | core | supported | program_test |
+| 177 | `getSemanticDiagnostics` | core | supported | program_test |
+| 178 | `getSuggestionDiagnostics` | core | partial | dispatches; no fixture asserting a specific suggestion yet |
+| 179 | `getDeclarationDiagnostics` | core | supported | program_test |
+| 180 | `getProgramDiagnostics` | core | supported | program_test (empty case) |
+| 181 | `getGlobalDiagnostics` | core | supported | program_test (empty case) |
+| 182 | `getConfigFileParsingDiagnostics` | core | supported | program_test (client-supplied diagnostics round trip) |
+| 183 | `printNode` | core | partial | upstream sync printNode/printFile tests pass; recovered printer panics use Go's `Kind…` names (`printing.rs` unit test); `emitNodes` (emit flags and synthetic comments by node index, upstream `5440a4cc3`): `printing_test` ports Go's session_printnode_test.go and checks malformed `emitNodes` against Go's decoder errors |
+| 184 | `formatNodeForInsertion` | core | partial | upstream sync formatNodeForInsertion tests pass |
+| 185 | `emit` | core | supported | program_test (write-through, no TSRS_EMIT), requestfs_test (full filesystem returns emittedFilesContents, no disk write) |
+| 186 | `emitToString` | core | supported | program_test |
+| 187 | `getJavaScriptEmit` | core | supported | program_test |
+| 188 | `getDeclarationEmit` | core | supported | program_test |
+| 189 | `getAnyType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 190 | `getStringType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 191 | `getNumberType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 192 | `getBooleanType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 193 | `getVoidType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 194 | `getUndefinedType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 195 | `getNullType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 196 | `getNeverType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 197 | `getUnknownType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 198 | `getBigIntType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 199 | `getESSymbolType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 200 | `getNonPrimitiveType` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 201 | `getWellKnownSymbols` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 202 | `getWellKnownSignatures` | checker | partial | checker lane: real-snapshot unit tests + pinned-Go golden subset; dispatched through core Session; not byte-compared end-to-end |
+| 203 | `startCPUProfile` | core | not implemented |  |
+| 204 | `stopCPUProfile` | core | not implemented |  |
+| 205 | `saveHeapProfile` | core | not implemented |  |
 
 ## Request-filesystem regression fixtures
 

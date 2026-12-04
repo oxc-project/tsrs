@@ -43,8 +43,9 @@ pub enum DecodeError {
     GoDecoderPanic(String),
 }
 
+// Go reads positions as int32, so a position with the sign bit set is a negative (synthesized) one.
 fn decode_text_pos(pos: u32) -> TextPos {
-    if pos >= u32::MAX - 1 { TextPos::Synthetic } else { TextPos::source(pos) }
+    if i32::try_from(pos).is_err() { TextPos::Synthetic } else { TextPos::source(pos) }
 }
 
 impl std::fmt::Display for DecodeError {
@@ -100,10 +101,20 @@ impl DecodedNode {
 
 /// Go `DecodeNodes`, decoding into a fresh region owned by the result.
 pub fn decode_nodes(data: &[u8]) -> Result<DecodedNode, DecodeError> {
+    decode_nodes_with_callback(data, None)
+}
+
+/// Go `DecodeNodesWithCallback`.
+///
+/// `on_node_decoded` runs inside the result's region, so what it allocates lives as long as the decoded tree.
+pub fn decode_nodes_with_callback(
+    data: &[u8],
+    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
+) -> Result<DecodedNode, DecodeError> {
     let region = Region::new((data.len() * 4).clamp(4096, 64 << 20));
     let root = {
         let _scope = region.enter();
-        decode_nodes_in_current_region(data, &NodeFactory::default())?
+        decode_nodes_in_current_region(data, &NodeFactory::default(), on_node_decoded)?
     };
     Ok(DecodedNode { root, region })
 }
@@ -122,9 +133,10 @@ pub fn decode_source_file(data: &[u8]) -> Result<DecodedNode, DecodeError> {
 fn decode_nodes_in_current_region(
     data: &[u8],
     factory: &NodeFactory,
+    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
 ) -> Result<P<Node>, DecodeError> {
     let mut d = Decoder::new(data, factory.clone())?;
-    d.decode()
+    d.decode(on_node_decoded)
 }
 
 pub(crate) struct Decoder<'a> {
@@ -298,7 +310,11 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
-    fn decode(&mut self) -> Result<P<Node>, DecodeError> {
+    /// Go stores `onNodeDecoded` on the decoder; it is only used here.
+    fn decode(
+        &mut self,
+        mut on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
+    ) -> Result<P<Node>, DecodeError> {
         if self.node_count < 2 {
             return Err(DecodeError::NoNodes);
         }
@@ -342,6 +358,9 @@ impl<'a> Decoder<'a> {
                 node.as_source_file()
                     .is_declaration_file
                     .set(node.flags().intersects(NodeFlags::Ambient));
+            }
+            if let Some(on_node_decoded) = on_node_decoded.as_mut() {
+                on_node_decoded(node, i);
             }
             self.nodes[i] = Some(node);
         }

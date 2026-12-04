@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through ee71fb304a5b2c956bb1e1af8d94d9b24613abf4 (190 entries, same order).
+// tsc/internal/api/proto.go through f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e (205 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 190] = [
+pub const METHODS: [MethodInfo; 205] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -177,6 +177,11 @@ pub const METHODS: [MethodInfo; 190] = [
         owner: Owner::Checker,
         status: Status::Partial,
     },
+    MethodInfo {
+        name: "getTypeArgumentsForResolvedSignature",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
     MethodInfo { name: "getParametersOfSignature", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
         name: "getThisParameterOfSignature",
@@ -184,6 +189,18 @@ pub const METHODS: [MethodInfo; 190] = [
         status: Status::Partial,
     },
     MethodInfo { name: "getTargetOfSignature", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "isOptionalParameter", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
+        name: "getTypeOfAssignmentPattern",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo { name: "isValidPropertyAccess", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
+        name: "getSymbolsOfParameterPropertyDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
     MethodInfo { name: "getContextualType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
         name: "getContextualTypeForArgument",
@@ -236,6 +253,31 @@ pub const METHODS: [MethodInfo; 190] = [
         status: Status::Partial,
     },
     MethodInfo { name: "typeToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToEntityName", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "symbolToExpression", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo {
+        name: "symbolToParameterDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "symbolToTypeParameterDeclarations",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "typeParameterToDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo {
+        name: "indexInfoToIndexSignatureDeclaration",
+        owner: Owner::Checker,
+        status: Status::Partial,
+    },
+    MethodInfo { name: "typePredicateToString", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "signatureToString", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "isContextSensitive", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getReturnTypeOfSignature", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getRestTypeOfSignature", owner: Owner::Checker, status: Status::Partial },
@@ -299,6 +341,7 @@ pub const METHODS: [MethodInfo; 190] = [
     },
     MethodInfo { name: "getTargetSymbol", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getMergedSymbol", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getRootSymbols", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getSymbolOfNode", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
         name: "getSymbolOfDeclarationForChecker",
@@ -488,10 +531,15 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getTrueTypeOfConditionalType", Some("GetTypePropertyParams")),
     ("getFalseTypeOfConditionalType", Some("GetTypePropertyParams")),
     ("getTypeParametersOfSignature", Some("GetSignaturePropertyParams")),
+    ("getTypeArgumentsForResolvedSignature", Some("GetSignaturePropertyParams")),
     ("getParametersOfSignature", Some("GetSignaturePropertyParams")),
     ("getThisParameterOfSignature", Some("GetSignaturePropertyParams")),
     ("getTargetOfSignature", Some("GetSignaturePropertyParams")),
     ("getContextualType", Some("GetContextualTypeParams")),
+    ("isOptionalParameter", Some("CheckerNodeParams")),
+    ("getTypeOfAssignmentPattern", Some("CheckerNodeParams")),
+    ("isValidPropertyAccess", Some("IsValidPropertyAccessParams")),
+    ("getSymbolsOfParameterPropertyDeclaration", Some("CheckerNodeParams")),
     ("getContextualTypeForArgument", Some("GetContextualTypeForArgumentParams")),
     ("getAwaitedType", Some("CheckerTypeParams")),
     ("getBaseTypeOfLiteralType", Some("GetBaseTypeOfLiteralTypeParams")),
@@ -515,6 +563,15 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("typeToTypeNode", Some("TypeToTypeNodeParams")),
     ("signatureToSignatureDeclaration", Some("SignatureToSignatureDeclarationParams")),
     ("typeToString", Some("TypeToTypeNodeParams")),
+    ("symbolToString", Some("SymbolToStringParams")),
+    ("symbolToEntityName", Some("SymbolToNodeParams")),
+    ("symbolToExpression", Some("SymbolToNodeParams")),
+    ("symbolToParameterDeclaration", Some("SymbolToDeclarationParams")),
+    ("symbolToTypeParameterDeclarations", Some("SymbolToDeclarationParams")),
+    ("typeParameterToDeclaration", Some("TypeToTypeNodeParams")),
+    ("indexInfoToIndexSignatureDeclaration", Some("IndexInfoToIndexSignatureDeclarationParams")),
+    ("typePredicateToString", Some("TypePredicateToStringParams")),
+    ("signatureToString", Some("SignatureToStringParams")),
     ("isContextSensitive", Some("GetContextualTypeParams")),
     ("getReturnTypeOfSignature", Some("GetSignaturePropertyParams")),
     ("getRestTypeOfSignature", Some("CheckerSignatureParams")),
@@ -540,6 +597,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getImmediateAliasedSymbol", Some("CheckerSymbolParams")),
     ("getTargetSymbol", Some("CheckerSymbolParams")),
     ("getMergedSymbol", Some("CheckerSymbolParams")),
+    ("getRootSymbols", Some("CheckerSymbolParams")),
     ("getSymbolOfNode", Some("CheckerNodeParams")),
     ("getSymbolOfDeclarationForChecker", Some("CheckerNodeParams")),
     ("getParentOfSymbolForChecker", Some("CheckerSymbolParams")),

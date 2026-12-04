@@ -9,7 +9,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{MappingError, SpanMap};
 use tsrs_tsoptions::{Mapper, OptionPathSegment};
 
-use crate::hostimpl::{DiagnosticDirectivePolicy, PositionEncoding};
+use crate::protocol_generated::{DiagnosticDirectivePolicy, PositionEncoding};
 
 // TransformErrorKind identifies the stage at which a content mapper transform failed.
 // host.go:14

@@ -652,7 +652,6 @@ fn is_left_hand_side_expression_kind(kind: Kind) -> bool {
             | Kind::ExpressionWithTypeArguments
             | Kind::MetaProperty
             | Kind::ImportKeyword
-            | Kind::MissingDeclaration
     )
 }
 
@@ -749,7 +748,6 @@ pub fn is_function_like_kind(kind: Kind) -> bool {
     match kind {
         Kind::MethodSignature
         | Kind::CallSignature
-        | Kind::JSDocSignature
         | Kind::ConstructSignature
         | Kind::IndexSignature
         | Kind::FunctionType
@@ -993,7 +991,6 @@ pub fn is_type_node_kind(kind: Kind) -> bool {
         | Kind::UndefinedKeyword
         | Kind::NeverKeyword
         | Kind::IntrinsicKeyword
-        | Kind::ExpressionWithTypeArguments
         | Kind::JSDocAllType
         | Kind::JSDocNullableType
         | Kind::JSDocNonNullableType

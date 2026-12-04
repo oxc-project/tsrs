@@ -221,8 +221,15 @@ fn native_realpath(path: &str) -> io::Result<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn native_realpath(path: &str) -> io::Result<String> {
-    let p = fs::canonicalize(path)?.to_string_lossy().into_owned();
+pub fn native_realpath(path: &str) -> io::Result<String> {
+    let mut result = fs::canonicalize(path);
+    // Reserved DOS device names like "con" are interpreted as devices in the normal namespace, even
+    // when used as path components. Avoid scanning every path; on failure, detect this rare case and
+    // retry with the extended path syntax, which treats the components literally.
+    if result.is_err() && has_reserved_path_component(path) {
+        result = extended_path(path).and_then(fs::canonicalize);
+    }
+    let p = result?.to_string_lossy().into_owned();
     if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
         return Ok(format!(r"\\{rest}"));
     }
@@ -230,6 +237,156 @@ pub(crate) fn native_realpath(path: &str) -> io::Result<String> {
         return Ok(rest.to_string());
     }
     Ok(p)
+}
+
+// openMetadata's useExtendedPath: the full path in the extended syntax.
+#[cfg(windows)]
+fn extended_path(path: &str) -> io::Result<String> {
+    if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+        return Ok(path.to_string());
+    }
+    // windows.FullPath (GetFullPathNameW).
+    let path = std::path::absolute(path)?.to_string_lossy().into_owned();
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        return Ok(format!(r"\\?\UNC\{rest}"));
+    }
+    Ok(format!(r"\\?\{path}"))
+}
+
+// realpath_windows.go:130
+#[cfg(windows)]
+pub fn has_reserved_path_component(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut component_start = 0;
+    for i in 0..=bytes.len() {
+        if i == bytes.len() || bytes[i] == b'\\' || bytes[i] == b'/' {
+            let component = &path[component_start..i];
+            if has_reserved_name_prefix(component) && !is_local(component) {
+                return true;
+            }
+            component_start = i + 1;
+        }
+    }
+    false
+}
+
+// realpath_windows.go:144
+#[cfg(windows)]
+fn has_reserved_name_prefix(name: &str) -> bool {
+    let name = name.as_bytes();
+    if name.len() < 3 {
+        return false;
+    }
+    let a = name[0] | 0x20;
+    let b = name[1] | 0x20;
+    let c = name[2] | 0x20;
+    a == b'c' && (b == b'o' && (c == b'n' || c == b'm'))
+        || a == b'p' && b == b'r' && c == b'n'
+        || a == b'a' && b == b'u' && c == b'x'
+        || a == b'n' && b == b'u' && c == b'l'
+        || a == b'l' && b == b'p' && c == b't'
+}
+
+// filepath.IsLocal (Go's internal/filepathlite isLocal for Windows), for a path element without separators, which
+// is what has_reserved_path_component passes. The path loop then sees one element, and Clean, which Go applies when
+// an element is `.` or `..`, returns such an element unchanged, so neither is spelled out.
+#[cfg(windows)]
+fn is_local(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    if matches!(path.as_bytes()[0], b'\\' | b'/') {
+        // Path rooted in the current drive.
+        return false;
+    }
+    if path.contains(':') {
+        // Colons are only valid when marking a drive letter ("C:foo").
+        // Rejecting any path with a colon is conservative but safe.
+        return false;
+    }
+    if is_reserved_name(path) {
+        return false;
+    }
+    if path == ".." || path.starts_with(r"..\") {
+        return false;
+    }
+    true
+}
+
+// isReservedName (internal/filepathlite) reports if name is a Windows reserved device name.
+#[cfg(windows)]
+fn is_reserved_name(name: &str) -> bool {
+    // Device names can have arbitrary trailing characters following a dot or colon.
+    let mut base = name;
+    let mut i = 0;
+    while i < base.len() {
+        if matches!(base.as_bytes()[i], b':' | b'.') {
+            base = &base[..i];
+        }
+        i += 1;
+    }
+    // Trailing spaces in the last path element are ignored.
+    base = base.trim_end_matches(' ');
+    if !is_reserved_base_name(base) {
+        return false;
+    }
+    if base.len() == name.len() {
+        return true;
+    }
+    // The path element is a reserved name with an extension.
+    // Since Windows 11, reserved names with extensions are no
+    // longer reserved. For example, "CON.txt" is a valid file
+    // name. Use RtlIsDosDeviceName_U to see if the name is reserved.
+    if name.contains('\0') {
+        return false;
+    }
+    let p: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.
+    unsafe { windows_sys::Wdk::Storage::FileSystem::RtlIsDosDeviceName_U(p.as_ptr()) > 0 }
+}
+
+// isReservedBaseName (internal/filepathlite).
+#[cfg(windows)]
+fn is_reserved_base_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    if b.len() == 3
+        && let b"CON" | b"PRN" | b"AUX" | b"NUL" = &[to_upper(b[0]), to_upper(b[1]), to_upper(b[2])]
+    {
+        return true;
+    }
+    if b.len() >= 4
+        && let b"COM" | b"LPT" = &[to_upper(b[0]), to_upper(b[1]), to_upper(b[2])]
+    {
+        if b.len() == 4 && (b'1'..=b'9').contains(&b[3]) {
+            return true;
+        }
+        // Superscript ¹, ², and ³ are considered numbers as well.
+        return matches!(&name[3..], "\u{b2}" | "\u{b3}" | "\u{b9}");
+    }
+
+    // Passing CONIN$ or CONOUT$ to CreateFile opens a console handle.
+    // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea#consoles
+    //
+    // While CONIN$ and CONOUT$ aren't documented as being files,
+    // they behave the same as CON. For example, ./CONIN$ also opens the console input.
+    if b.len() == 6 && b[5] == b'$' && equal_fold(b, b"CONIN$") {
+        return true;
+    }
+    if b.len() == 7 && b[6] == b'$' && equal_fold(b, b"CONOUT$") {
+        return true;
+    }
+    false
+}
+
+// equalFold (internal/filepathlite): ASCII-only case folding.
+#[cfg(windows)]
+fn equal_fold(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| to_upper(a) == to_upper(b))
+}
+
+#[cfg(windows)]
+fn to_upper(c: u8) -> u8 {
+    c.to_ascii_uppercase()
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]

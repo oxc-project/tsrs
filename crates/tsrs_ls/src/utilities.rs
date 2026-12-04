@@ -1898,14 +1898,16 @@ pub fn get_contextual_type_from_parent_or_ancestor_type_node(
 // utilities.go:1394
 pub fn get_ancestor_type_node(node: P<Node>) -> Option<P<Node>> {
     let mut last_type_node: Option<P<Node>> = None;
+    // A heritage clause element such as Base<T> is an ExpressionWithTypeArguments,
+    // and its type arguments are written in a type position.
+    let is_type_node =
+        |n: P<Node>| ast::is_type_node(n) || ast::is_expression_with_type_arguments(n);
     ast::find_ancestor(node, |n| {
-        if ast::is_type_node(n) {
+        if is_type_node(n) {
             last_type_node = Some(n);
         }
         let parent = n.parent().unwrap();
-        !ast::is_qualified_name(parent)
-            && !ast::is_type_node(parent)
-            && !ast::is_type_element(parent)
+        !ast::is_qualified_name(parent) && !is_type_node(parent) && !ast::is_type_element(parent)
     });
     last_type_node
 }

@@ -70,6 +70,8 @@ var compilerVaryBy = func() map[string]struct{} {
 	for _, option := range varyByOptions {
 		varyByMap[strings.ToLower(option)] = struct{}{}
 	}
+	// compiler_runner.go compilerTestVaryBy adds harness options that may vary to the compiler options that may vary.
+	varyByMap["checkorder"] = struct{}{}
 	return varyByMap
 }()
 

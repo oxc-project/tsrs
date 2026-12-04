@@ -41,13 +41,12 @@ pub fn print_and_position_node(
     (text, positioned)
 }
 
-// CreateSyntheticSourceFile wraps a positioned node in a synthetic source file
-// suitable for use with the formatter. The node must already have valid source
-// positions assigned (e.g. via PrintAndPositionNode or AssignPositionsToNode).
+// CreateSyntheticSourceFile provides text and line maps for formatting a printed
+// fragment. The fragment is formatted separately: it need not be a statement and
+// must not be added to the source file's statement list.
 // syntheticfile.go:39
 pub fn create_synthetic_source_file(
     factory: &NodeFactory,
-    node: P<Node>,
     text: &str,
     parse_options: SourceFileParseOptions,
 ) -> P<SourceFile> {
@@ -55,8 +54,8 @@ pub fn create_synthetic_source_file(
     let text_len =
         u32::try_from(text.len()).expect("synthetic source file exceeds supported source length");
     eof.set_loc(TextRange::new(text_len, text_len));
-    let statements = factory.new_node_list(vec![node]);
-    statements.loc.set(TextRange::from_text_pos(node.pos(), node.end()));
+    let statements = factory.new_node_list(Vec::new());
+    statements.loc.set(TextRange::new(0, 0));
     let synthetic_file = factory.new_source_file(parse_options, alloc_str(text), statements, eof);
     synthetic_file.set_loc(TextRange::new(0, text_len));
     set_parent_in_children(synthetic_file);

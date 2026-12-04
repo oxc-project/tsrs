@@ -230,7 +230,9 @@ impl Parser {
             signature.function_like_data().unwrap().type_parameters.set(type_parameters);
         }
         let mut parameters: Vec<P<Node>> = Vec::new();
-        for (pi, &param) in js_signature.parameters().iter().enumerate() {
+        for (pi, &param) in
+            js_signature.as_jsdoc_signature().parameters().nodes().iter().enumerate()
+        {
             let parameter;
             if param.kind() == Kind::JSDocThisTag {
                 let this_tag = param.as_jsdoc_this_tag();
@@ -312,12 +314,11 @@ impl Parser {
             parameters.push(parameter);
             self.reparse_jsdoc_comment(parameter, param);
         }
-        let parameter_list_loc =
-            js_signature.as_jsdoc_signature().function_like_base.parameters.get().unwrap().loc();
+        let parameter_list_loc = js_signature.as_jsdoc_signature().parameters().loc();
         let parameter_list = self.new_node_list(parameter_list_loc, &parameters);
         signature.function_like_data().unwrap().parameters.set(Some(parameter_list));
 
-        if let Some(return_tag) = js_signature.type_node()
+        if let Some(return_tag) = js_signature.as_jsdoc_signature().type_()
             && let Some(type_expression) = return_tag.type_expression()
         {
             let t = self.add_deep_clone_reparse(type_expression.type_node());
@@ -851,15 +852,12 @@ impl Parser {
                 {
                     let target_node = extends_clause.as_heritage_clause().types().nodes()[0];
                     let target = target_node.as_expression_with_type_arguments();
-                    let source = tag.class_name().as_expression_with_type_arguments();
+                    let source = tag.class_name().as_type_reference_node();
                     if target.type_arguments.get().is_none()
-                        && let Some(source_type_arguments) = source.type_arguments.get()
+                        && let Some(source_type_arguments) = source.type_arguments()
                         && target.expression.kind() != Kind::NullKeyword
                         && (!ast::is_entity_name_expression(target.expression)
-                            || ast::has_same_property_access_name(
-                                target.expression,
-                                source.expression,
-                            ))
+                            || is_same_entity_name(target.expression, source.type_name))
                     {
                         self.set_reparsed_type_arguments(target_node, source_type_arguments);
                     }
@@ -973,6 +971,22 @@ impl Parser {
         self.reparsed_clones.push(result);
         result
     }
+}
+
+// isSameEntityName reports whether an entity name expression, such as a.b,
+// spells the same name as an entity name.
+fn is_same_entity_name(expression: P<Node>, name: P<Node>) -> bool {
+    if ast::is_identifier(expression) && ast::is_identifier(name) {
+        return expression.text() == name.text();
+    }
+    if ast::is_property_access_expression(expression) && ast::is_qualified_name(name) {
+        return expression.name().unwrap().text() == name.as_qualified_name().right.text()
+            && is_same_entity_name(
+                expression.expression().unwrap(),
+                name.as_qualified_name().left,
+            );
+    }
+    false
 }
 
 fn find_matching_parameter(

@@ -147,7 +147,24 @@ impl Checker {
         symbols_to_array(Some(self.get_exports_of_module(symbol)))
     }
 
+    // services.go:161
+    pub fn is_optional_parameter_exported(&mut self, node: P<Node>) -> bool {
+        self.is_optional_parameter(node)
+    }
+
     // services.go:165
+    pub fn get_type_arguments_for_resolved_signature(
+        &mut self,
+        signature: P<Signature>,
+    ) -> Vec<P<Type>> {
+        if signature.mapper.get().is_none() {
+            return Vec::new();
+        }
+        let target = signature.target().unwrap_or(signature);
+        self.instantiate_types(target.type_parameters(), signature.mapper.get())
+    }
+
+    // services.go:173
     pub fn is_valid_property_access_exported(
         &mut self,
         node: P<Node>,
@@ -156,7 +173,7 @@ impl Checker {
         self.is_valid_property_access(node, property_name)
     }
 
-    // services.go:169
+    // services.go:181
     fn is_valid_property_access(&mut self, node: P<Node>, property_name: &str) -> bool {
         match node.kind() {
             Kind::PropertyAccessExpression => {
@@ -1306,7 +1323,6 @@ impl Checker {
         None
     }
 
-    // services.go:1090
     // Gets the type of object literal or array literal of destructuring assignment.
     // { a } from
     //
@@ -1316,9 +1332,13 @@ impl Checker {
     // [ a ] from
     //
     //	[a] = [ some array ...]
-    // pub: the API's getPropertySymbolOfDestructuringAssignment handler computes it before the point where Go's
-    // GetPropertySymbolOfDestructuringAssignment can panic in location.Text().
-    pub fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
+    // services.go:1043
+    pub fn get_type_of_assignment_pattern_exported(&mut self, expr: P<Node>) -> Option<P<Type>> {
+        self.get_type_of_assignment_pattern(expr)
+    }
+
+    // services.go:1047
+    pub(crate) fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
         let parent = expr.parent().unwrap();
         // If this is from "for of"
         //     for ( { a } of elems) {

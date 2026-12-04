@@ -969,6 +969,7 @@ dependencies = [
  "tsrs_ls",
  "tsrs_lsproto",
  "tsrs_module",
+ "tsrs_parser",
  "tsrs_printer",
  "tsrs_project",
  "tsrs_scanner",
@@ -1357,6 +1358,7 @@ dependencies = [
  "tsrs_api_transport",
  "tsrs_compiler",
  "tsrs_contentmapper",
+ "tsrs_contentmappertest",
  "tsrs_core",
  "tsrs_diagnostics",
  "tsrs_fswatch",
@@ -1517,6 +1519,8 @@ dependencies = [
  "tsrs_core",
  "tsrs_diagnostics",
  "tsrs_incremental",
+ "tsrs_ls",
+ "tsrs_lsproto",
  "tsrs_parser",
  "tsrs_scanner",
  "tsrs_sourcemap",
@@ -1573,6 +1577,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "tsrs_core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

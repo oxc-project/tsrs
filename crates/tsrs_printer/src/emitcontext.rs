@@ -23,6 +23,7 @@ pub struct EmitContext {
     text_source: RefCell<FxHashMap<P<Node>, P<Node>>>,
     original: RefCell<FxHashMap<P<Node>, P<Node>>>,
     emit_nodes: RefCell<FxHashMap<P<Node>, EmitNode>>,
+    display: RefCell<FxHashMap<P<Node>, P<NodeList>>>,
     assigned_name: RefCell<FxHashMap<P<Node>, P<Node>>>,
     class_this: RefCell<FxHashMap<P<Node>, P<Node>>>,
     var_scope_stack: RefCell<Stack<Rc<RefCell<VarScope>>>>,
@@ -72,6 +73,7 @@ fn new_emit_context_in(scratch: bool) -> P<EmitContext> {
             text_source: RefCell::default(),
             original: RefCell::default(),
             emit_nodes: RefCell::default(),
+            display: RefCell::default(),
             assigned_name: RefCell::default(),
             class_this: RefCell::default(),
             var_scope_stack: RefCell::default(),
@@ -94,6 +96,7 @@ impl EmitContext {
         *self.text_source.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.original.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.emit_nodes.borrow_mut() = rustc_hash::FxHashMap::default();
+        *self.display.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.assigned_name.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.class_this.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.var_scope_stack.borrow_mut() = Stack::default();
@@ -589,6 +592,10 @@ impl EmitContext {
                 if let Some(emit_node) = source {
                     self.emit_nodes.borrow_mut().entry(node).or_default().copy_from(&emit_node);
                 }
+                let type_arguments = self.display.borrow().get(&original).copied();
+                if let Some(type_arguments) = type_arguments {
+                    self.display.borrow_mut().insert(node, type_arguments);
+                }
             }
             Entry::Occupied(mut entry) => {
                 if allow_overwrite {
@@ -652,6 +659,25 @@ impl EmitContext {
     //
     // Emit-related Data
     //
+
+    // DisplayTypeArguments returns type arguments shown with node: after an
+    // identifier in an entity name or property access, as in C<string>.x, or in
+    // place of a signature's type parameters, as in <string>(value: string). They
+    // may include type parameter declarations, as in
+    // C<out T extends string = "a">.prototype.
+    pub fn display_type_arguments(&self, node: P<Node>) -> Option<P<NodeList>> {
+        self.display.borrow().get(&node).copied()
+    }
+
+    pub fn set_display_type_arguments(&self, node: P<Node>, type_arguments: P<NodeList>) {
+        self.display.borrow_mut().insert(node, type_arguments);
+    }
+
+    // ClearDisplayTypeArguments removes all display type arguments, so they are
+    // not retained once their nodes have been printed.
+    pub fn clear_display_type_arguments(&self) {
+        self.display.borrow_mut().clear();
+    }
 
     pub fn emit_flags(&self, node: P<Node>) -> EmitFlags {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
@@ -1151,11 +1177,24 @@ impl EmitContext {
         node
     }
 
-    pub(crate) fn get_synthetic_leading_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_leading_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.leading_comments.clone());
         }
         Vec::new()
+    }
+
+    // Go `slices.ContainsFunc(c.GetSyntheticLeadingComments(node), f)`, testing the stored comments without copying them.
+    pub fn any_synthetic_leading_comment(
+        &self,
+        node: P<Node>,
+        f: impl FnMut(&SynthesizedComment) -> bool,
+    ) -> bool {
+        self.emit_nodes
+            .borrow()
+            .get(&node)
+            .and_then(|emit_node| emit_node.rare())
+            .is_some_and(|r| r.leading_comments.iter().any(f))
     }
 
     pub fn set_synthetic_trailing_comments(
@@ -1187,7 +1226,7 @@ impl EmitContext {
         node
     }
 
-    pub(crate) fn get_synthetic_trailing_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_trailing_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.trailing_comments.clone());
         }
@@ -1272,11 +1311,11 @@ pub struct SnippetElement {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SynthesizedComment {
-    pub(crate) kind: Kind,
-    loc: TextRange,
-    pub(crate) has_leading_new_line: bool,
-    pub(crate) has_trailing_new_line: bool,
-    pub(crate) text: String,
+    pub kind: Kind,
+    pub loc: TextRange,
+    pub has_leading_new_line: bool,
+    pub has_trailing_new_line: bool,
+    pub text: String,
 }
 
 // The checker's node builder sets emit flags on hundreds of thousands of synthesized nodes and nothing else, so the

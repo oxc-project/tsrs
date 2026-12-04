@@ -594,6 +594,37 @@ impl ParsedCommandLine {
         })
     }
 
+    pub fn is_excluded_directory(&self, directory_path: &str) -> bool {
+        let Some(config_file) = self.config_file else {
+            return false;
+        };
+        let specs = config_file.config_file_specs.lock().unwrap();
+        let Some(specs) = specs.as_ref() else {
+            return false;
+        };
+        // Match excluded directories themselves, not just the files beneath them.
+        let directory_specs: Vec<String> = specs
+            .validated_exclude_specs
+            .iter()
+            .map(|spec| {
+                if let Some(before) = spec.strip_suffix("/*") {
+                    format!("{before}/**")
+                } else if vfsmatch::is_implicit_glob(&tspath::get_base_file_name(spec)) {
+                    tspath::combine_paths(spec, &["**"])
+                } else {
+                    spec.clone()
+                }
+            })
+            .collect();
+        vfsmatch::new_spec_matcher(
+            &directory_specs,
+            self.get_current_directory(),
+            vfsmatch::Usage::Exclude,
+            self.use_case_sensitive_file_names(),
+        )
+        .is_some_and(|matcher| matcher.match_string(directory_path))
+    }
+
     pub fn get_matched_file_spec(&self, file_name: &str) -> String {
         let config_file = self.config_file.unwrap();
         let specs = config_file.config_file_specs.lock().unwrap();

@@ -4,6 +4,8 @@
 
 use std::fmt::Write;
 
+use rustc_hash::FxHashMap;
+
 use super::{Entry, JsonMap};
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -44,6 +46,79 @@ pub fn marshal_indent(v: &Value, prefix: &str, indent: &str) -> Result<String, S
 /// Appends the compact (`marshal`) encoding of `v`, for writers that stream a large document piece by piece.
 pub fn write_compact(out: &mut String, v: &Value) -> Result<(), String> {
     write_value(out, v, "", "", 0)
+}
+
+/// `marshal`, writing each number that has a literal in `lexemes` as that literal.
+///
+/// The value was read by `unmarshal_with_lexemes`; `lexemes` are by JSON pointer. Go writes a raw json.Value this
+/// way: the encoder compacts it and leaves its numbers as written.
+#[expect(clippy::implicit_hasher, reason = "The lexemes are those of a `Decoded`, an FxHashMap.")]
+pub fn marshal_with_lexemes(
+    v: &Value,
+    lexemes: &FxHashMap<String, String>,
+) -> Result<String, String> {
+    if lexemes.is_empty() {
+        return marshal(v);
+    }
+    let mut out = String::new();
+    write_with_lexemes(&mut out, v, lexemes, &mut String::new())?;
+    Ok(out)
+}
+
+fn write_with_lexemes(
+    out: &mut String,
+    v: &Value,
+    lexemes: &FxHashMap<String, String>,
+    pointer: &mut String,
+) -> Result<(), String> {
+    match v {
+        Value::Number(_) => match lexemes.get(pointer.as_str()) {
+            Some(literal) => out.push_str(literal),
+            None => write_value(out, v, "", "", 0)?,
+        },
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let len = pointer.len();
+                let _ = write!(pointer, "/{i}");
+                write_with_lexemes(out, item, lexemes, pointer)?;
+                pointer.truncate(len);
+            }
+            out.push(']');
+        }
+        Value::Object(members) => {
+            out.push('{');
+            for (i, (k, item)) in members.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(out, k);
+                out.push(':');
+                let len = pointer.len();
+                pointer.push('/');
+                push_pointer_token(pointer, k);
+                write_with_lexemes(out, item, lexemes, pointer)?;
+                pointer.truncate(len);
+            }
+            out.push('}');
+        }
+        _ => write_value(out, v, "", "", 0)?,
+    }
+    Ok(())
+}
+
+// A JSON pointer reference token (RFC 6901): `~` and `/` escaped.
+fn push_pointer_token(pointer: &mut String, name: &str) {
+    for c in name.chars() {
+        match c {
+            '~' => pointer.push_str("~0"),
+            '/' => pointer.push_str("~1"),
+            c => pointer.push(c),
+        }
+    }
 }
 
 /// Appends the encoding of a string, as `marshal` writes `Value::String`.
@@ -210,17 +285,44 @@ fn write_string(out: &mut String, s: &str) {
 }
 
 pub fn unmarshal(input: &str) -> Result<Value, String> {
-    let mut p = JsonParser { s: input.as_bytes(), pos: 0 };
-    p.skip_ws();
-    let v = p.parse_value(0)?;
-    p.skip_ws();
-    if p.pos != p.s.len() {
-        return Err(format!(
-            "jsontext: invalid character after top-level value at offset {}",
-            p.pos
-        ));
+    JsonParser::<false>::new(input.as_bytes()).parse_document()
+}
+
+/// A JSON document read by `unmarshal_with_lexemes`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Decoded {
+    pub value: Value,
+    /// The literal of each number that is not a plain integer of at most 15 digits (it has a fraction, an exponent or
+    /// more digits), by JSON pointer. Go decodes a Go integer only from plain integer syntax (`1.0` and `1e0` are
+    /// invalid syntax) and exactly, which the f64 of such a literal cannot tell; every other number is a plain integer
+    /// that its f64 holds exactly.
+    pub lexemes: FxHashMap<String, String>,
+}
+
+/// `unmarshal`, keeping the literals that typed decoding needs (Go decodes from the raw value).
+pub fn unmarshal_with_lexemes(input: &str) -> Result<Decoded, String> {
+    let mut p = JsonParser::<true>::new(input.as_bytes());
+    let value = p.parse_document()?;
+    Ok(Decoded { value, lexemes: p.lexemes })
+}
+
+impl Decoded {
+    /// The lexemes of member `name` of the top-level object, by JSON pointer within that member.
+    pub fn member_lexemes(&self, name: &str) -> FxHashMap<String, String> {
+        if self.lexemes.is_empty() {
+            return FxHashMap::default();
+        }
+        let mut prefix = String::from("/");
+        push_pointer_token(&mut prefix, name);
+        self.lexemes
+            .iter()
+            .filter_map(|(pointer, lexeme)| {
+                let pointer = pointer.strip_prefix(&prefix)?;
+                (pointer.is_empty() || pointer.starts_with('/'))
+                    .then(|| (pointer.to_string(), lexeme.clone()))
+            })
+            .collect()
     }
-    Ok(v)
 }
 
 /// The f64 of a JSON number literal `text` (valid JSON number syntax), or `None` when it is out of range.
@@ -245,12 +347,64 @@ pub fn exact_integer_value(text: &str) -> Option<f64> {
 // limit also bounds the parser's recursion, so a deeply nested input cannot overflow the stack.
 pub const MAX_NESTING_DEPTH: usize = 10000;
 
-struct JsonParser<'a> {
+// With `LEXEMES`, the parser tracks the path to the value it reads and records the literals `Decoded::lexemes` keeps.
+struct JsonParser<'a, const LEXEMES: bool> {
     s: &'a [u8],
     pos: usize,
+    path: Vec<PathToken>,
+    lexemes: FxHashMap<String, String>,
 }
 
-impl JsonParser<'_> {
+#[derive(Clone, Copy)]
+enum PathToken {
+    Index(usize),
+    // The offset of the member name's opening quote; the name is decoded only for a pointer.
+    Name(usize),
+}
+
+impl<'a, const LEXEMES: bool> JsonParser<'a, LEXEMES> {
+    fn new(s: &'a [u8]) -> Self {
+        JsonParser { s, pos: 0, path: Vec::new(), lexemes: FxHashMap::default() }
+    }
+
+    fn parse_document(&mut self) -> Result<Value, String> {
+        self.skip_ws();
+        let v = self.parse_value(0)?;
+        self.skip_ws();
+        if self.pos != self.s.len() {
+            return Err(format!(
+                "jsontext: invalid character after top-level value at offset {}",
+                self.pos
+            ));
+        }
+        Ok(v)
+    }
+
+    // The JSON pointer of the value being read.
+    fn pointer(&self) -> String {
+        let mut pointer = String::new();
+        for &token in &self.path {
+            pointer.push('/');
+            match token {
+                PathToken::Index(i) => {
+                    let _ = write!(pointer, "{i}");
+                }
+                PathToken::Name(start) => {
+                    let mut p = JsonParser::<false>::new(self.s);
+                    p.pos = start;
+                    push_pointer_token(&mut pointer, &p.parse_string().unwrap_or_default());
+                }
+            }
+        }
+        pointer
+    }
+
+    fn set_path_token(&mut self, token: PathToken) {
+        if LEXEMES && let Some(last) = self.path.last_mut() {
+            *last = token;
+        }
+    }
+
     fn skip_ws(&mut self) {
         self.pos += (self.pos..self.s.len())
             .take_while(|&index| matches!(self.s[index], b' ' | b'\t' | b'\n' | b'\r'))
@@ -280,14 +434,21 @@ impl JsonParser<'_> {
                     self.pos += 1;
                     return Ok(Value::Array(items));
                 }
+                if LEXEMES {
+                    self.path.push(PathToken::Index(0));
+                }
                 loop {
                     self.skip_ws();
+                    self.set_path_token(PathToken::Index(items.len()));
                     items.push(self.parse_value(depth + 1)?);
                     self.skip_ws();
                     match self.s.get(self.pos) {
                         Some(b',') => self.pos += 1,
                         Some(b']') => {
                             self.pos += 1;
+                            if LEXEMES {
+                                self.path.pop();
+                            }
                             return Ok(Value::Array(items));
                         }
                         _ => return self.err("invalid character in array"),
@@ -302,11 +463,15 @@ impl JsonParser<'_> {
                     self.pos += 1;
                     return Ok(Value::Object(members));
                 }
+                if LEXEMES {
+                    self.path.push(PathToken::Name(self.pos));
+                }
                 loop {
                     self.skip_ws();
                     if self.s.get(self.pos) != Some(&b'"') {
                         return self.err("invalid character in object key");
                     }
+                    self.set_path_token(PathToken::Name(self.pos));
                     let key = self.parse_string()?;
                     self.skip_ws();
                     if self.s.get(self.pos) != Some(&b':') {
@@ -331,6 +496,9 @@ impl JsonParser<'_> {
                         Some(b',') => self.pos += 1,
                         Some(b'}') => {
                             self.pos += 1;
+                            if LEXEMES {
+                                self.path.pop();
+                            }
                             return Ok(Value::Object(members));
                         }
                         _ => return self.err("invalid character in object"),
@@ -383,6 +551,10 @@ impl JsonParser<'_> {
             }
         }
         let text = std::str::from_utf8(&self.s[start..self.pos]).unwrap();
+        if LEXEMES && exact_integer_value(text).is_none() {
+            let pointer = self.pointer();
+            self.lexemes.insert(pointer, text.to_string());
+        }
         match number_value(text) {
             Some(f) => Ok(Value::Number(f)),
             None => self.err("number out of range"),

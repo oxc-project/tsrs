@@ -7,10 +7,10 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions, new_compiler_diagnostic};
 use tsrs_compiler::{
-    CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program,
+    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host, new_program,
 };
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
@@ -152,10 +152,8 @@ pub struct Watcher {
 
     wm: Arc<WatchManager>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
-    // tsrs-only (`directory_change_matters`): the directories that contain a seen file, at any depth.
-    seen_dirs: FxHashSet<Path>,
-    // tsrs-only (`drop_own_output_events`): what the config's builds write.
-    own_outputs: FxHashSet<Path>,
+    seen_directories: FxHashSet<Path>,
+    emitted_files: SyncMap<Path, Path>, // output → source; empty source for build info
     config_mtimes: FxHashMap<String, Option<SystemTime>>,
     watch_set_dirty: bool,
     // A reason that requires a full `new_program` rebuild (an overflow, a mid-cycle watch failure, a newly appeared
@@ -235,8 +233,8 @@ pub(crate) fn run_watcher(
         freer: Freer::new(testing.is_some()),
         wm,
         seen_files: FxHashSet::default(),
-        seen_dirs: FxHashSet::default(),
-        own_outputs: FxHashSet::default(),
+        seen_directories: FxHashSet::default(),
+        emitted_files: SyncMap::default(),
         config_mtimes: FxHashMap::default(),
         watch_set_dirty: false,
         force_full_rebuild: false,
@@ -489,8 +487,6 @@ impl Watcher {
         }
 
         let (mut changed_paths, overflow) = wm.drain_events();
-        self.drop_own_output_events(&mut changed_paths);
-        self.drop_unchanged_file_events(&mut changed_paths);
         let has_events = !changed_paths.is_empty() || overflow;
 
         let manifest_changed = self.content_mapper_manifest_changed(&changed_paths);
@@ -500,11 +496,12 @@ impl Watcher {
 
         if has_events && !overflow && !self.config_modified {
             // Filter fswatch events against known dependencies
-            if !self.is_relevant_change(&state, &changed_paths) {
+            let event_count = changed_paths.len();
+            self.filter_relevant_changes(&state, &mut changed_paths);
+            if changed_paths.is_empty() {
                 if let Some(log) = wm.debug_log() {
                     log(&format!(
-                        "[watch] DoCycle: {} event(s) not relevant to compilation, skipping rebuild\n",
-                        changed_paths.len()
+                        "[watch] DoCycle: {event_count} event(s) not relevant to compilation, skipping rebuild\n"
                     ));
                 }
                 if let Some(testing) = self.testing {
@@ -519,11 +516,14 @@ impl Watcher {
                 self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
             let mut content_mapper_config_changed = false;
             for event_path in sorted_keys(&changed_paths) {
-                if fs.directory_exists(event_path) {
+                if self.is_directory_change(event_path) {
                     // A watched directory changed: the wildcard file set may have changed, so reload file names on
                     // the next build.
-                    if self.directory_change_matters(&self.to_path(event_path)) {
-                        self.watch_set_dirty = true;
+                    self.watch_set_dirty = true;
+                    if changed_paths[event_path] == EventKind::DELETE
+                        || self.seen_directories.contains(&self.to_path(event_path))
+                    {
+                        self.force_full_rebuild = true;
                     }
                     continue;
                 }
@@ -609,128 +609,66 @@ impl Watcher {
         }
     }
 
-    // tsrs-only: the build's own writes (its outputs and build info) come back as events. When they land under a
-    // watched directory that the config's wildcards cover (an outDir inside `include: ["**/*"]`, or the build info
-    // beside the config), each would look like a new project file and start a full rebuild after every cycle; the
-    // TypeScript (JavaScript) watch ignores the program's emitted files the same way (isIgnoredFileFromWildCardWatching).
-    // Go does not (tsgo runs that second cycle). An output that is also a source of the program is kept.
-    fn drop_own_output_events(&self, changed_paths: &mut FxHashMap<String, EventKind>) {
-        if self.own_outputs.is_empty() || self.program.is_none() {
-            return;
-        }
-        let program_files = self.compiler_program().files_by_path();
-        let before = changed_paths.len();
-        let mut dropped: Vec<Path> = Vec::new();
-        changed_paths.retain(|event_path, _| {
-            let p = self.to_path(event_path);
-            let keep = !self.own_outputs.contains(&p) || program_files.contains_key(&p);
-            if !keep {
-                dropped.push(p);
-            }
-            keep
-        });
-        // A backend that reports the ancestors of a changed file (the test harness's, FSEvents for a created file)
-        // reports those of the outputs too.
-        if !dropped.is_empty() {
-            let options = self.compare_paths_options();
-            changed_paths.retain(|event_path, _| {
-                let p = self.to_path(event_path);
-                !dropped
-                    .iter()
-                    .any(|output| tspath::contains_path(p.as_str(), output.as_str(), &options))
-            });
-        }
-        if changed_paths.len() != before
-            && let Some(log) = self.wm.debug_log()
-        {
-            log(&format!(
-                "[watch] ignoring {} event(s) for the build's own outputs\n",
-                before - changed_paths.len()
-            ));
-        }
-    }
-
-    // tsrs-only: an event for a source file whose modification time is still the one it was parsed at changes
-    // nothing: the cycle would reuse the parsed file (`watchCompilerHost`), so it is dropped. Such events come from
-    // metadata changes (chmod, extended attributes) and from writes made just before the watch started, which
-    // FSEvents delivers after (about 12 ms late). Go runs a cycle for them.
-    fn drop_unchanged_file_events(&self, changed_paths: &mut FxHashMap<String, EventKind>) {
-        let fs = self.sys.fs();
-        let before = changed_paths.len();
-        changed_paths.retain(|event_path, kind| {
-            if *kind != EventKind::UPDATE {
-                return true;
-            }
-            let Some(cached) = self.source_file_cache.load(&self.to_path(event_path)) else {
-                return true;
-            };
-            // The program's spelling: a case-only rename must still be seen.
-            cached.file.file_name() != event_path.as_str()
-                || fs.stat(event_path).is_none_or(|s| s.mod_time() != cached.mod_time)
-        });
-        if changed_paths.len() != before
-            && let Some(log) = self.wm.debug_log()
-        {
-            log(&format!(
-                "[watch] ignoring {} event(s) for files unchanged since they were read\n",
-                before - changed_paths.len()
-            ));
-        }
-    }
-
-    fn compute_own_outputs(&self) -> FxHashSet<Path> {
-        let options = self.config.compiler_options().unwrap();
-        if options.no_emit.is_true() {
-            return FxHashSet::default();
-        }
-        let mut outputs: FxHashSet<Path> =
-            self.config.get_output_file_names().iter().map(|f| self.to_path(f)).collect();
-        let build_info = self.config.get_build_info_file_name();
-        if !build_info.is_empty() {
-            outputs.insert(self.to_path(&build_info));
-        }
-        outputs
-    }
-
-    fn is_relevant_change(
+    // watcher.go:401
+    fn filter_relevant_changes(
         &self,
         state: &WatchState,
-        changed_paths: &FxHashMap<String, EventKind>,
-    ) -> bool {
-        let fs = self.sys.fs();
-        let opts = self.compare_paths_options();
+        changed_paths: &mut FxHashMap<String, EventKind>,
+    ) {
+        let use_case_sensitive_file_names = self.sys.fs().use_case_sensitive_file_names();
+        let options = self.config.compiler_options();
+        let mut supported_extensions =
+            tsoptions::get_supported_extensions_with_json_if_resolve_json_module(
+                options.as_deref(),
+                &tsoptions::get_supported_extensions(
+                    options.as_deref(),
+                    &self.config.content_mapper_extensions(),
+                ),
+            );
+        if !use_case_sensitive_file_names {
+            for extensions in &mut supported_extensions {
+                for extension in extensions {
+                    *extension =
+                        tspath::get_canonical_file_name(extension, use_case_sensitive_file_names);
+                }
+            }
+        }
+        let supported_extensions: Vec<Vec<&str>> = supported_extensions
+            .iter()
+            .map(|extensions| extensions.iter().map(String::as_str).collect())
+            .collect();
         let content_mapper_watched_files: FxHashSet<Path> =
             self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
-        sorted_keys(changed_paths).into_iter().any(|event_path| {
+        let opts = self.compare_paths_options();
+        changed_paths.retain(|event_path, _| {
             let p = self.to_path(event_path);
-            // tsrs-only: Go also asks `PossiblyMatchesDirectoryName` of a changed file, which is true of any file under a
-            // recursive wildcard directory (an editor's swap file, a log, a .md), so each write to one rebuilt the
-            // program. Only a directory (or a deleted path, which may have been one) can bring in files that match.
-            let maybe_directory = || {
-                changed_paths[event_path] == EventKind::DELETE || fs.directory_exists(event_path)
-            };
-            content_mapper_watched_files.contains(&p)
-                || self.seen_files.contains(&p)
-                || (self.config.config_file.is_some()
-                    && self.config.possibly_matches_file_name(event_path))
-                || (self.config.config_file.is_some()
-                    && self.config.possibly_matches_directory_name(&p)
-                    && maybe_directory())
-                || (fs.directory_exists(event_path)
-                    && WatchManager::is_path_under_watch(state, event_path, &opts)
-                    && self.directory_change_matters(&p))
-        })
+            if content_mapper_watched_files.contains(&p) || self.seen_files.contains(&p) {
+                return true;
+            }
+            if self.is_directory_change(event_path) {
+                WatchManager::is_path_under_watch(state, event_path, &opts)
+                    && (self.seen_directories.contains(&p)
+                        || !self.config.is_excluded_directory(event_path))
+            } else {
+                self.emitted_files.load(&p).is_none()
+                    && supported_extensions
+                        .iter()
+                        .any(|extensions| tspath::file_extension_is_one_of(p.as_str(), extensions))
+                    && self.config.config_file.is_some()
+                    && self.config.possibly_matches_file_name(event_path)
+            }
+        });
     }
 
-    // tsrs-only: a directory that appeared or changed under a watched one matters when the config's wildcards may
-    // match it, when a file the build read or looked for lies below it, or when it is or lies in a node_modules (an
-    // installed package). Go
-    // counts any directory under any watch, so a new directory beside the project (the watch of its parent is for a
-    // node_modules lookup) ran a full cycle.
-    fn directory_change_matters(&self, p: &Path) -> bool {
-        (self.config.config_file.is_some() && self.config.possibly_matches_directory_name(p))
-            || self.seen_dirs.contains(p)
-            || watchmanager::is_in_node_modules(p)
+    // watcher.go:435
+    fn is_directory_change(&self, path: &str) -> bool {
+        if self.sys.fs().directory_exists(path) {
+            return true;
+        }
+        // Events do not distinguish files from directories. A former directory may
+        // now be absent or a file after a coalesced update, but its dependencies
+        // must still invalidate the file set and module resolutions.
+        self.seen_directories.contains(&self.to_path(path))
     }
 
     fn do_build(
@@ -842,6 +780,16 @@ impl Watcher {
             }
         };
         self.install_program(program, host, Some(regions));
+        if !self.program_ready {
+            let fs = self.sys.fs();
+            self.program.unwrap().for_each_emitted_declaration_file(&mut |output, source_file| {
+                // Restored emit signatures confirm prior emission. Do not track these
+                // output probes as input dependencies.
+                if fs.file_exists(output) {
+                    self.emitted_files.store(self.to_path(output), source_file.path().clone());
+                }
+            });
+        }
         self.program_ready = true;
         self.full_builds += 1;
 
@@ -852,9 +800,16 @@ impl Watcher {
         }
 
         let seen = tfs.seen_files();
-        self.seen_files = seen.iter().map(|p| self.to_path(p)).collect();
-        self.seen_dirs = seen_directories(&self.seen_files);
-        self.own_outputs = self.compute_own_outputs();
+        self.seen_files = FxHashSet::with_capacity_and_hasher(seen.len(), FxBuildHasher);
+        self.seen_directories.clear();
+        for p in &seen {
+            let path = self.to_path(p);
+            let mut dir = path.get_directory_path();
+            while self.seen_directories.insert(dir.clone()) {
+                dir = dir.get_directory_path();
+            }
+            self.seen_files.insert(path);
+        }
         self.record_config_mtimes();
 
         if let Err(err) = self.reconcile_watches(state, &seen) {
@@ -942,6 +897,20 @@ impl Watcher {
             self.install_program(new_program.unwrap(), host, None);
         }
         reused
+    }
+
+    // watcher.go:650
+    // FastPathBuilds reports how many builds reused an existing program via the
+    // UpdateProgram single-file fast path. It is intended for tests that need to
+    // verify which build path was taken.
+    pub fn fast_path_builds(&self) -> usize {
+        self.fast_path_builds
+    }
+
+    // FullBuilds reports how many builds constructed a full program via NewProgram.
+    // It is intended for tests that need to verify which build path was taken.
+    pub fn full_builds(&self) -> usize {
+        self.full_builds
     }
 
     // tsrs-only (Go's GC): makes `program` the current one and frees the compiler program it replaces, with its
@@ -1102,8 +1071,12 @@ impl Watcher {
     }
 
     fn evict_changed_source_files(&self, changed_paths: &FxHashMap<String, EventKind>) {
+        let mut changed_directories: FxHashSet<Path> = FxHashSet::default();
         for event_path in sorted_keys(changed_paths) {
             let p = self.to_path(event_path);
+            if self.seen_directories.contains(&p) {
+                changed_directories.insert(p.clone());
+            }
             if self.source_file_cache.load(&p).is_some() {
                 if let Some(log) = self.wm.debug_log() {
                     log(&format!("[watch] evicting cached source file: {p}\n"));
@@ -1111,15 +1084,87 @@ impl Watcher {
                 self.source_file_cache.delete(&p);
             }
         }
+        if changed_directories.is_empty() {
+            return;
+        }
+        self.source_file_cache.range(|path, _| {
+            let mut dir = path.get_directory_path();
+            loop {
+                if changed_directories.contains(&dir) {
+                    self.source_file_cache.delete(path);
+                    break;
+                }
+                let parent = dir.get_directory_path();
+                if dir == parent {
+                    break;
+                }
+                dir = parent;
+            }
+            true
+        });
+    }
+
+    // watcher.go:704
+    fn prune_emitted_files(&self, program: &'static Program) {
+        // Go's PathKey of an empty build info file name is empty; `to_path` would resolve it to the directory.
+        let build_info_file_name = self.config.get_build_info_file_name();
+        let build_info_path = if build_info_file_name.is_empty() {
+            Path::default()
+        } else {
+            self.to_path(&build_info_file_name)
+        };
+        let options = program.options();
+        self.emitted_files.retain(|output_path, source_path| {
+            if source_path.is_empty() {
+                return *output_path == build_info_path;
+            }
+            let source_file = program.get_source_file_by_path(source_path).filter(|source_file| {
+                !options.no_emit.is_true()
+                    && program.source_file_may_be_emitted(*source_file, false)
+            });
+            let Some(source_file) = source_file else {
+                return false;
+            };
+            let paths = tsoptions::outputpaths::get_output_paths_for(
+                source_file,
+                &options,
+                program,
+                tsoptions::outputpaths::ForceEmitPaths::default(),
+            );
+            [
+                paths.js_file_path(),
+                paths.source_map_file_path(),
+                paths.declaration_file_path(),
+                paths.declaration_map_path(),
+                paths.external_output_file_path(),
+            ]
+            .iter()
+            .any(|path| !path.is_empty() && self.to_path(path) == *output_path)
+        });
     }
 
     fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult {
         let program = self.program.unwrap();
+        let compiler_program = program.get_program();
+        self.prune_emitted_files(compiler_program);
+        let emitted_files = &self.emitted_files;
+        let current_directory = self.sys.get_current_directory();
+        let use_case_sensitive_file_names = self.sys.fs().use_case_sensitive_file_names();
+        let write_file = |file_name: &str, text: &str, data: &mut WriteFileData| {
+            compiler_program.host().fs().write_file(file_name, text)?;
+            let source_path =
+                data.source_file.map_or_default(|source_file| source_file.path().clone());
+            emitted_files.store(
+                tspath::to_path(file_name, current_directory, use_case_sensitive_file_names),
+                source_path,
+            );
+            Ok(())
+        };
         tsc::emit_files_and_report_errors(
             ctx,
             &EmitInput {
                 sys: self.sys,
-                program: program.get_program(),
+                program: compiler_program,
                 config: self.config,
                 report_diagnostic: &self.report_diagnostic,
                 format_diagnostic: None,
@@ -1127,7 +1172,7 @@ impl Watcher {
                 compile_times: tsc::CompileTimes::default(),
                 incremental: Some(program),
                 writer: None,
-                write_file: None,
+                write_file: Some(&write_file),
                 testing: self.testing,
                 testing_m_times_cache: None,
             },
@@ -1228,24 +1273,6 @@ impl Watcher {
         self.extended_config_cache = extended_config_cache;
         config_parse_result.map(P::new)
     }
-}
-
-// tsrs-only: every directory that contains one of `files`, at any depth.
-fn seen_directories(files: &FxHashSet<Path>) -> FxHashSet<Path> {
-    let mut dirs: FxHashSet<Path> = FxHashSet::default();
-    #[expect(clippy::iter_over_hash_type, reason = "builds a set; the order does not matter")]
-    for file in files {
-        let mut dir = file.get_directory_path();
-        // Stop at a directory already added: its ancestors are too.
-        while dirs.insert(dir.clone()) {
-            let parent = dir.get_directory_path();
-            if parent == dir {
-                break;
-            }
-            dir = parent;
-        }
-    }
-    dirs
 }
 
 // Go ranges over the event map; the order only matters for debug logs and the first matching reason.

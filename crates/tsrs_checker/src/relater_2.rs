@@ -1650,22 +1650,22 @@ impl Relater {
             })
     }
 
-    // The `relateVariances` closure of structuredTypeRelatedToWorker; the variables it captures by reference are passed
-    // as `&mut` parameters.
+    // relater.go:3321
+    // relateVariances relates type arguments according to the given variances. The boolean result
+    // reports whether the returned Ternary is final; otherwise a structural comparison should follow.
     fn relate_variances(
         &self,
         c: &mut Checker,
         source_type_arguments: &[P<Type>],
         target_type_arguments: &[P<Type>],
         variances: &[VarianceFlags],
-        intersection_state: IntersectionState,
         report_errors: bool,
+        intersection_state: IntersectionState,
         save_error_state: &ErrorState,
-        result: &mut Ternary,
         variance_check_failed: &mut bool,
         original_error_chain: &mut Option<P<ErrorChain>>,
     ) -> (Ternary, bool) {
-        *result = self.type_arguments_related_to(
+        let result = self.type_arguments_related_to(
             c,
             source_type_arguments,
             target_type_arguments,
@@ -1673,8 +1673,8 @@ impl Relater {
             report_errors,
             intersection_state,
         );
-        if *result != Ternary::FALSE {
-            return (*result, true);
+        if result != Ternary::FALSE {
+            return (result, true);
         }
         if variances.iter().any(|v| v.intersects(VarianceFlags::AllowsStructuralFallback)) {
             // If some type parameter was `Unmeasurable` or `Unreliable`, and we couldn't pass by assuming it was identical, then we
@@ -1731,7 +1731,7 @@ impl Relater {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut source = source;
-        let mut result: Ternary = Ternary::FALSE;
+        let mut result: Ternary;
         let mut variance_check_failed = false;
         let mut original_error_chain: Option<P<ErrorChain>> = None;
         let save_error_state = self.get_error_state(c);
@@ -1941,10 +1941,9 @@ impl Relater {
                 &source_types,
                 &target_types,
                 variances,
-                intersection_state,
                 report_errors,
+                intersection_state,
                 &save_error_state,
-                &mut result,
                 &mut variance_check_failed,
                 &mut original_error_chain,
             );
@@ -2755,10 +2754,9 @@ impl Relater {
                     source_type_arguments,
                     target_type_arguments,
                     variances,
-                    intersection_state,
                     report_errors,
+                    intersection_state,
                     &save_error_state,
-                    &mut result,
                     &mut variance_check_failed,
                     &mut original_error_chain,
                 );

@@ -1,9 +1,13 @@
 use tsrs_ls::format::api::*;
 
-use tsrs_core::{ScriptKind, TextChange, Tristate};
+use tsrs_ast::{Kind, Node, NodeFactoryHooks, is_statement, new_node_factory};
+use tsrs_core::{LanguageVariant, P, ScriptKind, TextChange, Tristate};
 
 use crate::astnav::tokens_test::{parse_for_test, repo_root};
-use tsrs_ls::lsutil::{EditorSettings, FormatCodeSettings, IndentStyle};
+use tsrs_ls::lsutil::{
+    EditorSettings, FormatCodeSettings, IndentStyle, SemicolonPreference,
+    get_default_format_code_settings,
+};
 
 // api_test.go:19
 pub fn apply_bulk_edits(text: &str, edits: &[TextChange]) -> String {
@@ -63,6 +67,119 @@ fn test_format_checker_ts() {
     let new_text = apply_bulk_edits(&text, &edits);
     assert_ne!(new_text, "");
     assert_ne!(text, new_text);
+}
+
+fn visit_for_kind(node: P<Node>, kind: Kind, fragment: &mut Option<P<Node>>) -> bool {
+    if node.kind() == kind {
+        *fragment = Some(node);
+        return true;
+    }
+    node.for_each_child(&mut |child| visit_for_kind(child, kind, fragment))
+}
+
+// api_test.go:69
+#[test]
+fn test_format_printed_fragment() {
+    struct Case {
+        name: &'static str,
+        text: &'static str,
+        kind: Kind,
+        want: &'static str,
+        semicolons: SemicolonPreference,
+    }
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "The TypeScript source texts contain object type literals such as `{x:number}`."
+    )]
+    let cases = [
+        Case {
+            name: "class member",
+            text: "class C { method(x:number){return x;} }",
+            kind: Kind::MethodDeclaration,
+            want: "method(x: number) { return x; }",
+            semicolons: SemicolonPreference::Ignore,
+        },
+        Case {
+            name: "case clause",
+            text: "switch (x) { case 1: break; }",
+            kind: Kind::CaseClause,
+            want: "case 1: break;",
+            semicolons: SemicolonPreference::Ignore,
+        },
+        Case {
+            name: "type",
+            text: "type T = {x:number};",
+            kind: Kind::TypeLiteral,
+            want: "{\n    x: number;\n}",
+            semicolons: SemicolonPreference::Ignore,
+        },
+        Case {
+            name: "import specifier",
+            text: r#"import {x as y} from "m";"#,
+            kind: Kind::ImportSpecifier,
+            want: "x as y",
+            semicolons: SemicolonPreference::Ignore,
+        },
+        Case {
+            name: "trailing line comment",
+            text: r#"import { x } from "m"; // comment"#,
+            kind: Kind::ImportDeclaration,
+            want: r#"import { x } from "m" // comment"#,
+            semicolons: SemicolonPreference::Remove,
+        },
+        Case {
+            name: "trailing block comment",
+            text: r#"import { x } from "m"; /* comment */"#,
+            kind: Kind::ImportDeclaration,
+            want: r#"import { x } from "m" /* comment */"#,
+            semicolons: SemicolonPreference::Remove,
+        },
+        Case {
+            name: "multiline else branches",
+            text: "function f() {\nif (a)\none();\nelse if (b)\ntwo();\nelse // comment\nthree();\n}",
+            kind: Kind::FunctionDeclaration,
+            want: "function f() {\n    if (a) one();\n    else if (b) two();\n    else // comment\n        three();\n}",
+            semicolons: SemicolonPreference::Ignore,
+        },
+        Case {
+            name: "else block trivia",
+            text: "class C { method() {\nif (a) {\none();\n} else /* comment */ {\ntwo();\n}\n} }",
+            kind: Kind::MethodDeclaration,
+            want: "method() {\n    if (a) {\n        one();\n    } else /* comment */ {\n        two();\n    }\n}",
+            semicolons: SemicolonPreference::Ignore,
+        },
+    ];
+    for tt in cases {
+        let source = parse_for_test("/main.ts", tt.text, ScriptKind::TS);
+        assert!(source.diagnostics().is_empty(), "{}: unexpected parse diagnostics", tt.name);
+        let mut fragment = None;
+        source.as_node().for_each_child(&mut |child| visit_for_kind(child, tt.kind, &mut fragment));
+        let fragment = fragment.unwrap_or_else(|| panic!("{}: no {:?} node", tt.name, tt.kind));
+        let factory = new_node_factory(NodeFactoryHooks::default());
+        let (text, positioned) =
+            tsrs_printer::print_and_position_node(&factory, fragment, Some(source), "\n", 4, None);
+        let file = tsrs_printer::create_synthetic_source_file(
+            &factory,
+            &text,
+            source.parse_options().clone(),
+        );
+        // A source-file context must remain a valid AST for ordinary consumers.
+        file.as_node().for_each_child(&mut |child| {
+            assert!(
+                is_statement(child) || child.kind() == Kind::EndOfFile,
+                "{}: invalid source-file child: {:?}",
+                tt.name,
+                child.kind()
+            );
+            false
+        });
+        let mut options = get_default_format_code_settings();
+        options.semicolons = tt.semicolons;
+        let ctx = with_format_code_settings(&FormatContext::default(), options, "\n");
+        let edits =
+            format_node_given_indentation(&ctx, positioned, file, LanguageVariant::Standard, 0, 0);
+        assert_eq!(apply_bulk_edits(&text, &edits), tt.want, "{}", tt.name);
+    }
 }
 
 // tsrs-only: a huge tab size (a client's `tabSize: 1e9`) indents by MAX_INDENT_SIZE columns per level instead of

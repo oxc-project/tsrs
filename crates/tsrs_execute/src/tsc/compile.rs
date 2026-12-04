@@ -228,8 +228,8 @@ pub(crate) fn get_trace_with_writer_from_sys(
     }
 }
 
-// compile.go:62
-pub trait Watcher {
+// compile.go:62. `Any` stands in for Go's type assertion to the concrete watcher (`result.Watcher.(*execute.Watcher)`).
+pub trait Watcher: std::any::Any {
     fn do_cycle(&mut self, ctx: &tsrs_compiler::Context);
 }
 

@@ -436,6 +436,7 @@ crates/tsrs_fswatch/src/kqueue.rs	open_for_events	block	boundary	`cpath` is NUL-
 crates/tsrs_fswatch/src/kqueue.rs	raise_open_file_limit	block	boundary	`lim` is a live, writable rlimit out-parameter.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	raise_open_file_limit	block	boundary	`lim` is a valid rlimit; failure leaves the old limit.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	raise_open_file_limit	block	boundary	`name` is NUL-terminated; `max_files` and `len` are live out-parameters of the sizes given.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/watcher.rs	PlatformWatcher::leak	leak	ownership		keep	process-lifetime by design, like the package-level watchers its watches refer to; one per test watcher
 crates/tsrs_incremental/src/program.rs	Program::drop_replaced	block	ownership	both are arena values the thread arenas never drop, and nothing uses them any more (this function's	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_incremental/src/program.rs	Program::drop_replaced	fn	ownership	Nothing reads `program` or its snapshot afterwards: the program made from it (if any) has been created, and it	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_incremental/src/program.rs	Program::free_replaced	block	ownership	this function's contract; the blocks are dead once dropped.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
@@ -464,11 +465,13 @@ crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::create_release	block	log
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::get_persistent_checker	block	logic	the persistent checker is held (`persistentHeld`, one semaphore slot) until `release` runs; the	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_project/src/memregions.rs	ProgramOwner::drop	block	ownership	the last project value referring to the program is being dropped: no snapshot, language service or	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_project/src/memregions.rs	ProgramOwner::new	block	ownership	`base` is freed after the last program owner holding it freed its program.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_testrunner/src/compile.rs	create_program_like	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
-crates/tsrs_testrunner/src/compile.rs	create_program_like	leak	ownership	#2	keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	compile_files_with_host	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	create_program_with_checkers	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	create_program_with_checkers	leak	ownership	#2	keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_testrunner/src/options.rs	new_option	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_testrunner/src/types_dump.rs	run	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_vfs/src/internal/internal.rs	decode_bytes	block	logic	simdutf8 validated every byte, and s has not been modified since validation.	keep	from_utf8_unchecked after validation, or deliberate WTF-8
+crates/tsrs_vfs/src/osvfs/os.rs	is_reserved_name	block	boundary	`p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host staged exactly `n` bytes for this call; `fs_take` copies them into `out`, which has `n` bytes.	keep	OS, FFI or allocator call

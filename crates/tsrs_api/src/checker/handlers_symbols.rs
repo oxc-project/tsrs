@@ -278,7 +278,7 @@ pub fn get_property_symbol_of_destructuring_assignment(
     if tsrs_ast::is_array_literal_or_object_literal_destructuring_pattern(Some(grandparent))
         && !has_text(node)
     {
-        if s.c().get_type_of_assignment_pattern(grandparent).is_some() {
+        if s.c().get_type_of_assignment_pattern_exported(grandparent).is_some() {
             return Err(go_panic(format!("Unhandled case in Node.Text: Kind{:?}", node.kind())));
         }
         return Ok(Value::Null);

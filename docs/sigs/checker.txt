@@ -592,7 +592,6 @@ contains_regular_literal_type | fn contains_regular_literal_type(c: &mut Checker
 contains_same_named_this_property | pub(crate) fn contains_same_named_this_property(&mut self, this_property: P<Node>, expression: P<Node>) -> bool | checker.go:18496 | Checker
 contains_type | pub(crate) fn contains_type(c: &mut Checker, types: &[P<Type>], t: P<Type>) -> bool | checker.go:27086 | -
 contains_undefined_type | pub(crate) fn contains_undefined_type(t: P<Type>) -> bool | checker.go:28324 | Checker
-contextual_property_type_of_constituent | fn contextual_property_type_of_constituent(&mut self, t: P<Type>, name: &str, name_type: Option<P<Type>>) -> Option<P<Type>> | rust:checker_15.rs:667 | Checker
 contextual_property_type_of_large_union | fn contextual_property_type_of_large_union(&mut self, t: P<Type>, name: &str, name_type: Option<P<Type>>) -> Option<Option<P<Type>>> | rust:checker_15.rs:732 | Checker
 contextually_check_function_expression_or_object_literal_method | pub(crate) fn contextually_check_function_expression_or_object_literal_method(&mut self, node: P<Node>, check_mode: CheckMode) | checker.go:10347 | Checker
 convert_auto_to_any | pub(crate) fn convert_auto_to_any(&self, t: P<Type>) -> P<Type> | checker.go:31705 | Checker
@@ -929,7 +928,7 @@ get_apparent_type_exported | pub fn get_apparent_type_exported(&mut self, t: P<T
 get_apparent_type_of_contextual_type | pub fn get_apparent_type_of_contextual_type(&mut self, node: P<Node>, context_flags: ContextFlags) -> Option<P<Type>> | checker.go:31175 | Checker
 get_apparent_type_of_intersection_type | pub(crate) fn get_apparent_type_of_intersection_type(&mut self, t: P<Type>, this_argument: P<Type>) -> P<Type> | checker.go:22158 | Checker
 get_apparent_type_of_mapped_type | pub(crate) fn get_apparent_type_of_mapped_type(&mut self, t: P<Type>) -> P<Type> | checker.go:22126 | Checker
-get_apparent_type_worker | fn get_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> | rust:checker_11.rs:454 | Checker
+get_apparent_type_worker | fn get_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> | checker.go:22513 | Checker
 get_applicable_index_info | pub(crate) fn get_applicable_index_info(&mut self, t: P<Type>, key_type: P<Type>) -> Option<P<IndexInfo>> | checker.go:19352 | Checker
 get_applicable_index_info_for_name | pub(crate) fn get_applicable_index_info_for_name(&mut self, t: P<Type>, name: &str) -> Option<P<IndexInfo>> | checker.go:19356 | Checker
 get_applicable_index_infos | pub(crate) fn get_applicable_index_infos(&mut self, t: P<Type>, key_type: P<Type>) -> Vec<P<IndexInfo>> | checker.go:32575 | Checker
@@ -1411,6 +1410,7 @@ get_local_type_parameters_of_class_or_interface_or_type_alias_exported | pub fn 
 get_longest_candidate_index | pub(crate) fn get_longest_candidate_index(&mut self, candidates: &[P<Signature>], args_count: usize) -> usize | checker.go:9733 | Checker
 get_lower_bound_of_key_type | pub(crate) fn get_lower_bound_of_key_type(&mut self, t: P<Type>) -> P<Type> | checker.go:21362 | Checker
 get_mapped_type | pub(crate) fn get_mapped_type(&mut self, t: P<Type>, mapper: P<TypeMapper>) -> P<Type> | rust:mapper.rs:430 | Checker
+get_mapped_type_constituent_instantiation | fn get_mapped_type_constituent_instantiation(&mut self, t: P<Type>, type_parameters: &[P<Type>], type_variable: P<Type>, s: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23435 | Checker
 get_mapped_type_modifiers | pub fn get_mapped_type_modifiers(t: P<Type>) -> MappedTypeModifiers | checker.go:29482 | -
 get_mapped_type_name_type_kind | pub(crate) fn get_mapped_type_name_type_kind(&mut self, t: P<Type>) -> MappedTypeNameTypeKind | checker.go:27312 | Checker
 get_mapped_type_optionality | pub(crate) fn get_mapped_type_optionality(t: P<Type>) -> std::cmp::Ordering | checker.go:29496 | -
@@ -1538,7 +1538,7 @@ get_reduced_apparent_type | pub(crate) fn get_reduced_apparent_type(&mut self, t
 get_reduced_apparent_type_worker | fn get_reduced_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> | rust:checker_11.rs:701 | Checker
 get_reduced_type | pub fn get_reduced_type(&mut self, t: P<Type>) -> P<Type> | checker.go:22181 | Checker
 get_reduced_type_exported | pub fn get_reduced_type_exported(&mut self, t: P<Type>) -> P<Type> | exports.go:312 | Checker
-get_reduced_type_worker | fn get_reduced_type_worker(&mut self, t: P<Type>) -> P<Type> | rust:checker_11.rs:566 | Checker
+get_reduced_type_worker | fn get_reduced_type_worker(&mut self, t: P<Type>) -> P<Type> | checker.go:22612 | Checker
 get_reduced_union_type | pub(crate) fn get_reduced_union_type(&mut self, union_type: P<Type>) -> P<Type> | checker.go:22240 | Checker
 get_ref | pub fn get_ref(&self) -> Option<P<RefCell<FxHashMap<K, V>>>> | rust:types.rs:156 | GoMap
 get_reference_candidate | pub(crate) fn get_reference_candidate(node: P<Node>) -> P<Node> | flow.go:1861 | Checker
@@ -1821,6 +1821,7 @@ get_type_of_property_in_types | pub(crate) fn get_type_of_property_in_types(&mut
 get_type_of_property_of_contextual_type | pub fn get_type_of_property_of_contextual_type(&mut self, t: P<Type>, name: &str) -> Option<P<Type>> | checker.go:31040 | Checker
 get_type_of_property_of_contextual_type_ex | pub(crate) fn get_type_of_property_of_contextual_type_ex(&mut self, t: P<Type>, name: &str, name_type: Option<P<Type>>) -> Option<P<Type>> | checker.go:31044 | Checker
 get_type_of_property_of_contextual_type_exported | pub fn get_type_of_property_of_contextual_type_exported(&mut self, t: P<Type>, name: &str) -> Option<P<Type>> | exports.go:163 | Checker
+get_type_of_property_of_contextual_type_worker | fn get_type_of_property_of_contextual_type_worker(&mut self, t: P<Type>, name: &str, name_type: Option<P<Type>>) -> Option<P<Type>> | checker.go:31580 | Checker
 get_type_of_property_of_type | pub fn get_type_of_property_of_type(&mut self, t: P<Type>, name: &str) -> Option<P<Type>> | checker.go:19295 | Checker
 get_type_of_property_of_type_exported | pub fn get_type_of_property_of_type_exported(&mut self, t: P<Type>, name: &str) -> Option<P<Type>> | exports.go:264 | Checker
 get_type_of_property_or_index_signature_of_type | pub fn get_type_of_property_or_index_signature_of_type(&mut self, t: P<Type>, name: &str) -> Option<P<Type>> | checker.go:29803 | Checker
@@ -1899,6 +1900,7 @@ get_unmatched_properties_worker_ex | fn get_unmatched_properties_worker_ex(&mut 
 get_unmatched_property | pub(crate) fn get_unmatched_property(&mut self, source: P<Type>, target: P<Type>, require_optional_properties: bool, match_discriminant_properties: bool) -> Option<P<Symbol>> | relater.go:967 | Checker
 get_unmatched_property_recording | pub(crate) fn get_unmatched_property_recording(&mut self, source: P<Type>, target: P<Type>, require_optional_properties: bool, found: &mut Vec<Option<Option<P<Symbol>>>>) -> Option<P<Symbol>> | rust:relater_1.rs:1506 | Checker
 get_unresolved_symbol_for_entity_name | pub(crate) fn get_unresolved_symbol_for_entity_name(&mut self, name: P<Node>) -> P<Symbol> | checker.go:23563 | Checker
+get_value_member_of_resolved_object_type | pub(crate) fn get_value_member_of_resolved_object_type(&mut self, t: P<Type>, key: HashedName<'_>, skip_object_function_property_augment: bool) -> Option<Option<P<Symbol>>> | checker.go:19567 | Checker
 get_variable_declaration_of_object_literal | pub(crate) fn get_variable_declaration_of_object_literal(&mut self, symbol: P<Symbol>, meaning: SymbolFlags) -> Option<P<Symbol>> | symbolaccessibility.go:226 | Checker
 get_variance_stack_index | pub(crate) fn get_variance_stack_index(&self, symbol: P<Symbol>) -> Option<usize> | relater.go:1437 | Checker
 get_variances | pub(crate) fn get_variances(&mut self, t: P<Type>) -> Vec<VarianceFlags> | relater.go:1317 | Checker
@@ -2084,8 +2086,8 @@ instantiate_instantiable_types | pub(crate) fn instantiate_instantiable_types(&m
 instantiate_list | pub(crate) fn instantiate_list<T: Copy + Eq + std::hash::Hash>(&mut self, values: &[T], m: Option<P<TypeMapper>>, instantiator: impl FnMut(&mut Checker, T, Option<P<TypeMapper>>) -> T) -> Vec<T> | checker.go:23208 | Checker
 instantiate_mapped_array_type | pub(crate) fn instantiate_mapped_array_type(&mut self, array_type: P<Type>, mapped_type: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23010 | Checker
 instantiate_mapped_tuple_type | pub(crate) fn instantiate_mapped_tuple_type(&mut self, tuple_type: P<Type>, mapped_type: P<Type>, type_variable: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23018 | Checker
-instantiate_mapped_type | pub(crate) fn instantiate_mapped_type(&mut self, t: P<Type>, m: P<TypeMapper>, alias: Option<P<TypeAlias>>) -> P<Type> | checker.go:22960 | Checker
-instantiate_mapped_type_constituent | fn instantiate_mapped_type_constituent(&mut self, t: P<Type>, type_variable: P<Type>, m: P<TypeMapper>, s: P<Type>) -> P<Type> | rust:checker_11.rs:1727 | Checker
+instantiate_mapped_type | pub(crate) fn instantiate_mapped_type(&mut self, t: P<Type>, type_parameters: &[P<Type>], m: P<TypeMapper>, alias: Option<P<TypeAlias>>) -> P<Type> | checker.go:22960 | Checker
+instantiate_mapped_type_constituent | fn instantiate_mapped_type_constituent(&mut self, t: P<Type>, type_parameters: &[P<Type>], type_variable: P<Type>, m: P<TypeMapper>, s: P<Type>) -> P<Type> | rust:checker_11.rs:1727 | Checker
 instantiate_mapped_type_template | pub(crate) fn instantiate_mapped_type_template(&mut self, t: P<Type>, key: P<Type>, is_optional: bool, m: P<TypeMapper>) -> P<Type> | checker.go:23071 | Checker
 instantiate_reverse_mapped_type | pub(crate) fn instantiate_reverse_mapped_type(&mut self, t: P<Type>, m: P<TypeMapper>) -> P<Type> | checker.go:23167 | Checker
 instantiate_signature | pub(crate) fn instantiate_signature(&mut self, sig: P<Signature>, m: Option<P<TypeMapper>>) -> P<Signature> | checker.go:20956 | Checker
@@ -3363,7 +3365,6 @@ try_js_type_node_to_type_node | pub(crate) fn try_js_type_node_to_type_node(&sel
 try_merge_union_of_object_type_and_empty_object | pub(crate) fn try_merge_union_of_object_type_and_empty_object(&mut self, t: P<Type>, readonly: bool) -> P<Type> | checker.go:13748 | Checker
 try_resolve_alias | pub(crate) fn try_resolve_alias(&mut self, symbol: P<Symbol>) -> Option<P<Symbol>> | checker.go:16626 | Checker
 try_resolve_pattern_ambient_module | pub(crate) fn try_resolve_pattern_ambient_module(&mut self, resolved_symbol: Option<P<Symbol>>, module_reference: &str, import_attributes_type: P<Type>) -> Option<P<Symbol>> | checker.go:15696 | Checker
-try_resolved_property | pub(crate) fn try_resolved_property(&mut self, t: P<Type>, key: HashedName<'_>, skip_object_function_property_augment: bool) -> Option<Option<P<Symbol>>> | rust:checker_09.rs:2394 | Checker
 try_reuse_existing_node_helper | pub(crate) fn try_reuse_existing_node_helper(&self, c: &mut Checker, existing: P<Node>) -> Option<P<Node>> | nodecopy.go:222 | NodeBuilderImpl
 try_reuse_existing_non_parameter_type_node | pub(crate) fn try_reuse_existing_non_parameter_type_node(&self, c: &mut Checker, existing: P<Node>, t: P<Type>, host: Option<P<Node>>, annotation_type: Option<P<Type>>) -> Option<P<Node>> | nodebuilderimpl.go:548 | NodeBuilderImpl
 try_symbol_table | pub(crate) fn try_symbol_table(&mut self, ctx: &accessibleSymbolChainContext, symbols: Option<P<SymbolTable>>, table_id: symbolTableID, ignore_qualification: bool, is_local_name_lookup: bool) -> Vec<P<Symbol>> | symbolaccessibility.go:535 | Checker

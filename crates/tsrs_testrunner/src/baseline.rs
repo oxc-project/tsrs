@@ -160,11 +160,51 @@ pub fn first_hunk(diff: &str) -> String {
     out
 }
 
-// baseline.go:31 (DiffText). Go uses a patience diff with 3 lines of context; `similar`'s patience algorithm and
-// unified format stand in for it (only the `!!!! File ... differs ... in noCheck emit` sections use this).
+// baseline.go:31 (DiffText). Go diffs `stringutil.SplitLines` of both texts with github.com/peter-evans/patience and
+// formats it with `UnifiedDiffTextWithOptions` (3 lines of context). `similar`'s patience algorithm stands in for the
+// diff; the output below is that library's format: lines joined with "\n" and no trailing newline, an empty context
+// line written without its leading space, and every hunk header with both counts.
 pub(crate) fn diff_text(old_name: &str, new_name: &str, expected: &str, actual: &str) -> String {
+    let old_lines = tsrs_core::stringutil::split_lines(expected);
+    let new_lines = tsrs_core::stringutil::split_lines(actual);
     let diff = similar::TextDiff::configure()
         .algorithm(similar::Algorithm::Patience)
-        .diff_lines(expected, actual);
-    diff.unified_diff().context_radius(3).header(old_name, new_name).to_string()
+        .diff_slices(&old_lines, &new_lines);
+    let mut lines = Vec::new();
+    if !old_name.is_empty() {
+        lines.push(format!("--- {old_name}"));
+    }
+    if !new_name.is_empty() {
+        lines.push(format!("+++ {new_name}"));
+    }
+    for group in diff.grouped_ops(3) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        // Go's makeHunks returns no hunks when every line is equal (texts that differ only in line ends).
+        if group.iter().all(|op| op.tag() == similar::DiffTag::Equal) {
+            continue;
+        }
+        let old_start = first.old_range().start;
+        let old_len = last.old_range().end - old_start;
+        let new_start = first.new_range().start;
+        let new_len = last.new_range().end - new_start;
+        lines.push(format!(
+            "@@ -{},{old_len} +{},{new_len} @@",
+            if old_len > 0 { old_start + 1 } else { 0 },
+            if new_len > 0 { new_start + 1 } else { 0 },
+        ));
+        for op in &group {
+            for change in diff.iter_changes(op) {
+                let text = change.value();
+                lines.push(match change.tag() {
+                    similar::ChangeTag::Equal if text.is_empty() => String::new(),
+                    similar::ChangeTag::Equal => format!(" {text}"),
+                    similar::ChangeTag::Delete => format!("-{text}"),
+                    similar::ChangeTag::Insert => format!("+{text}"),
+                });
+            }
+        }
+    }
+    lines.join("\n")
 }

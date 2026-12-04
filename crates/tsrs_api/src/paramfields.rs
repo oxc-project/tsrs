@@ -13,6 +13,7 @@ pub enum FieldKind {
     Doc,
     DocList,
     Array,
+    Map,
     Object,
     Any,
 }
@@ -807,7 +808,10 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getExportSpecifierLocalTargetSymbol"
         | "getJsxIntrinsicTagNamesAt"
         | "isImplementationOfOverload"
-        | "getPropertySymbolOfDestructuringAssignment" => &[
+        | "getPropertySymbolOfDestructuringAssignment"
+        | "isOptionalParameter"
+        | "getTypeOfAssignmentPattern"
+        | "getSymbolsOfParameterPropertyDeclaration" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -894,7 +898,8 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getExportsOfModule"
         | "getJsDocTags"
         | "getDocumentationComment"
-        | "isReadonlySymbol" => &[
+        | "isReadonlySymbol"
+        | "getRootSymbols" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -1134,6 +1139,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
             },
         ],
         "getTypeParametersOfSignature"
+        | "getTypeArgumentsForResolvedSignature"
         | "getParametersOfSignature"
         | "getThisParameterOfSignature"
         | "getTargetOfSignature"
@@ -1156,6 +1162,36 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 name: "objectId",
                 go_type: "SignatureID",
                 kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "isValidPropertyAccess" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "propertyName",
+                go_type: "string",
+                kind: FieldKind::Str,
                 nullable: false,
                 elem: None,
             },
@@ -1455,7 +1491,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 elem: None,
             },
         ],
-        "typeToTypeNode" | "typeToString" => &[
+        "typeToTypeNode" | "typeToString" | "typeParameterToDeclaration" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -1532,6 +1568,284 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 name: "flags",
                 go_type: "int32",
                 kind: FieldKind::I32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "symbolToString" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "symbol",
+                go_type: "SymbolReference",
+                kind: FieldKind::Object,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "meaning",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: true,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: true,
+                elem: None,
+            },
+        ],
+        "symbolToEntityName" | "symbolToExpression" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "symbol",
+                go_type: "SymbolReference",
+                kind: FieldKind::Object,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "meaning",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "symbolToParameterDeclaration" | "symbolToTypeParameterDeclarations" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "symbol",
+                go_type: "SymbolReference",
+                kind: FieldKind::Object,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "indexInfoToIndexSignatureDeclaration" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "keyType",
+                go_type: "TypeID",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "valueType",
+                go_type: "TypeID",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "isReadonly",
+                go_type: "bool",
+                kind: FieldKind::Bool,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "declaration",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "typePredicateToString" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "kind",
+                go_type: "int32",
+                kind: FieldKind::I32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "parameterName",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "parameterIndex",
+                go_type: "int32",
+                kind: FieldKind::I32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "type",
+                go_type: "TypeID",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: true,
+                elem: None,
+            },
+        ],
+        "signatureToString" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "signature",
+                go_type: "SignatureID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "flags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
                 nullable: false,
                 elem: None,
             },
@@ -1804,6 +2118,13 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 kind: FieldKind::Bool,
                 nullable: false,
                 elem: None,
+            },
+            FieldSpec {
+                name: "emitNodes",
+                go_type: "map[int]*PrintEmitNode",
+                kind: FieldKind::Map,
+                nullable: false,
+                elem: Some(Elem::Object),
             },
         ],
         "formatNodeForInsertion" => &[
@@ -2350,6 +2671,59 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
                 name: "peerDependencies",
                 go_type: "string",
                 kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "PrintEmitNode" => &[
+            FieldSpec {
+                name: "emitFlags",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "leadingComments",
+                go_type: "[]PrintSynthesizedComment",
+                kind: FieldKind::Array,
+                nullable: false,
+                elem: Some(Elem::Object),
+            },
+            FieldSpec {
+                name: "trailingComments",
+                go_type: "[]PrintSynthesizedComment",
+                kind: FieldKind::Array,
+                nullable: false,
+                elem: Some(Elem::Object),
+            },
+        ],
+        "PrintSynthesizedComment" => &[
+            FieldSpec {
+                name: "kind",
+                go_type: "int32",
+                kind: FieldKind::I32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "text",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "hasTrailingNewLine",
+                go_type: "bool",
+                kind: FieldKind::Bool,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "hasLeadingNewLine",
+                go_type: "bool",
+                kind: FieldKind::Bool,
                 nullable: false,
                 elem: None,
             },

@@ -96,10 +96,29 @@ pub(crate) fn literal_value_to_json(value: Option<LiteralValue>) -> Value {
     }
 }
 
-/// The start of Go's one `ErrInvalidRequest` that a handler returns after its params decoded.
+/// The starts of Go's `ErrInvalidRequest`s that a handler returns after its params decoded.
 ///
-/// Dispatch reports it as is, not as an unmarshal error of the params struct.
+/// Dispatch reports them as is, not as unmarshal errors of the params struct.
 pub(crate) const INVALID_NUMBER_LITERAL_VALUE: &str = "invalid number literal value ";
+pub(crate) const EXPECTED_PARAMETER_DECLARATION: &str = "expected a parameter declaration";
+pub(crate) const EXPECTED_ASSIGNMENT_PATTERN: &str =
+    "expected an object or array assignment pattern in an assignment or for-of initializer";
+pub(crate) const EXPECTED_PARAMETER_PROPERTY: &str =
+    "expected a parameter property with an identifier name";
+pub(crate) const EXPECTED_PROPERTY_ACCESS: &str =
+    "expected a property access, qualified name, or import type";
+
+pub(crate) fn is_handler_invalid_request(message: &str) -> bool {
+    [
+        INVALID_NUMBER_LITERAL_VALUE,
+        EXPECTED_PARAMETER_DECLARATION,
+        EXPECTED_ASSIGNMENT_PATTERN,
+        EXPECTED_PARAMETER_PROPERTY,
+        EXPECTED_PROPERTY_ACCESS,
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
+}
 
 // numberLiteralValueFromJSON decodes a request-direction number literal value
 // encoded by the API client, reversing literalValueToJSON's NaN/Infinity string

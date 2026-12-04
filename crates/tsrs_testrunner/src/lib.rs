@@ -1,6 +1,8 @@
 // The `tsrs-test` harness (src/main.rs is its command line), a library so the integration tests can call it.
 
 pub mod baseline;
+pub mod checkorderfuzz;
+pub mod checkorderfuzz_ls;
 pub mod compile;
 pub mod compiler_runner;
 pub mod compiler_test_filter;

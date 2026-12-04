@@ -1339,10 +1339,10 @@ impl Parser {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
         let is_this = self.token == Kind::ThisKeyword;
-        let tag_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let tag_name = self.parse_jsx_identifier_name();
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(tag_name, name);
             return self.finish_node(node, pos);
         }
@@ -1351,6 +1351,17 @@ impl Parser {
             return self.finish_node(result, pos);
         }
         tag_name
+    }
+
+    fn parse_jsx_identifier_name(&mut self) -> P<Node> {
+        if self.token == Kind::PrivateIdentifier {
+            // '#' is not a valid JSX identifier character. Consume the private identifier and produce a missing
+            // identifier, as parseRightSideOfDot does for `<a.#b />`.
+            self.parse_error_at_current_token(&diagnostics::IDENTIFIER_EXPECTED, &[]);
+            self.next_token();
+            return self.create_missing_identifier();
+        }
+        self.parse_identifier_name_error_on_unicode_escape_sequence()
     }
 
     fn parse_jsx_attributes(&mut self) -> P<Node> {
@@ -1385,10 +1396,10 @@ impl Parser {
     fn parse_jsx_attribute_name(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
-        let attr_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let attr_name = self.parse_jsx_identifier_name();
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(attr_name, name);
             return self.finish_node(node, pos);
         }
@@ -2487,8 +2498,7 @@ impl Parser {
         }
         let node_pos = self.node_pos();
         self.parse_error_at(node_pos, node_pos, &diagnostics::EXPRESSION_EXPECTED, &[]);
-        let node = self.factory.new_missing_declaration(modifiers);
-        self.finish_node(node, pos)
+        self.create_missing_identifier()
     }
 
     fn unparse_expression_with_type_arguments(

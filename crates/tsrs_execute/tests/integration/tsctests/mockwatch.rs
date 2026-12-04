@@ -57,7 +57,7 @@ impl MockWatchBackend {
     }
 
     /// Go `SendEvents`.
-    fn send_events(&self, events: &[Event]) {
+    pub(crate) fn send_events(&self, events: &[Event]) {
         // Snapshot callbacks under the lock, then invoke outside the lock (a callback may re-enter the mock).
         let mut targets: Vec<(String, WatchCallback, Vec<Event>)> = Vec::new();
         {

@@ -1,4 +1,4 @@
-// @generated from tsc/internal/api/proto.go at microsoft/TypeScript 68672025cc6f. One row per Method constant.
+// @generated from tsc/internal/api/proto.go at microsoft/TypeScript f5a247c0ca4e. One row per Method constant.
 // Lane: Checker = owned by the checker lane; Ls = language-service backed (unassigned, needs core decision); Other = owned by another lane.
 use crate::checker::coverage_types::{Lane::*, Row, Status::*};
 
@@ -94,9 +94,14 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getNameTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getTemplateTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getTypeParametersOfSignature", lane: Checker, status: Tested },
+    Row { method: "getTypeArgumentsForResolvedSignature", lane: Checker, status: Tested },
     Row { method: "getParametersOfSignature", lane: Checker, status: Tested },
     Row { method: "getThisParameterOfSignature", lane: Checker, status: Tested },
     Row { method: "getTargetOfSignature", lane: Checker, status: Tested },
+    Row { method: "isOptionalParameter", lane: Checker, status: Tested },
+    Row { method: "getTypeOfAssignmentPattern", lane: Checker, status: Tested },
+    Row { method: "isValidPropertyAccess", lane: Checker, status: Tested },
+    Row { method: "getSymbolsOfParameterPropertyDeclaration", lane: Checker, status: Tested },
     Row { method: "getContextualType", lane: Checker, status: Tested },
     Row { method: "getContextualTypeForArgument", lane: Checker, status: Tested },
     Row { method: "getAwaitedType", lane: Checker, status: Tested },
@@ -121,6 +126,15 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "typeToTypeNode", lane: Checker, status: Tested },
     Row { method: "signatureToSignatureDeclaration", lane: Checker, status: Tested },
     Row { method: "typeToString", lane: Checker, status: Tested },
+    Row { method: "symbolToString", lane: Checker, status: Tested },
+    Row { method: "symbolToEntityName", lane: Checker, status: Tested },
+    Row { method: "symbolToExpression", lane: Checker, status: Tested },
+    Row { method: "symbolToParameterDeclaration", lane: Checker, status: Tested },
+    Row { method: "symbolToTypeParameterDeclarations", lane: Checker, status: Tested },
+    Row { method: "typeParameterToDeclaration", lane: Checker, status: Tested },
+    Row { method: "indexInfoToIndexSignatureDeclaration", lane: Checker, status: Tested },
+    Row { method: "typePredicateToString", lane: Checker, status: Tested },
+    Row { method: "signatureToString", lane: Checker, status: Tested },
     Row { method: "isContextSensitive", lane: Checker, status: Tested },
     Row { method: "getReturnTypeOfSignature", lane: Checker, status: Tested },
     Row { method: "getRestTypeOfSignature", lane: Checker, status: Tested },
@@ -148,6 +162,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getImmediateAliasedSymbol", lane: Checker, status: Tested },
     Row { method: "getTargetSymbol", lane: Checker, status: Tested },
     Row { method: "getMergedSymbol", lane: Checker, status: Tested },
+    Row { method: "getRootSymbols", lane: Checker, status: Tested },
     Row { method: "getSymbolOfNode", lane: Checker, status: Tested },
     Row { method: "getSymbolOfDeclarationForChecker", lane: Checker, status: Tested },
     Row { method: "getParentOfSymbolForChecker", lane: Checker, status: Tested },

@@ -3407,6 +3407,21 @@ pub struct TypePredicate {
     pub(crate) t: Cell<Option<P<Type>>>,
 }
 
+// types.go:1774
+pub fn new_type_predicate(
+    kind: TypePredicateKind,
+    parameter_name: &str,
+    parameter_index: Option<usize>,
+    t: Option<P<Type>>,
+) -> P<TypePredicate> {
+    P::new(TypePredicate {
+        kind: Cell::new(kind),
+        parameter_index: Cell::new(parameter_index),
+        parameter_name: Cell::new(alloc_str(parameter_name)),
+        t: Cell::new(t),
+    })
+}
+
 impl TypePredicate {
     #[inline]
     pub fn type_(&self) -> Option<P<Type>> {
@@ -3436,6 +3451,22 @@ pub struct IndexInfo {
     pub(crate) declaration: Cell<Option<P<Node>>>, // IndexSignatureDeclaration
     pub(crate) index_symbol: Cell<Option<P<Symbol>>>, // Synthetic property symbol for this index signature
     pub(crate) components: Cell<&'static [P<Node>]>,  // ElementWithComputedPropertyName
+}
+
+// types.go:1805
+pub fn new_index_info(
+    key_type: P<Type>,
+    value_type: P<Type>,
+    is_readonly: bool,
+    declaration: Option<P<Node>>,
+) -> P<IndexInfo> {
+    P::new(IndexInfo {
+        key_type: Cell::new(Some(key_type)),
+        value_type: Cell::new(Some(value_type)),
+        is_readonly: Cell::new(is_readonly),
+        declaration: Cell::new(declaration),
+        ..Default::default()
+    })
 }
 
 impl IndexInfo {

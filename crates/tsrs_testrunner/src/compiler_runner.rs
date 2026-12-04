@@ -82,7 +82,22 @@ pub(crate) fn testdata_path() -> PathBuf {
 }
 
 fn reference_baseline_path(suite: &str, name: &str) -> PathBuf {
-    testdata_path().join("baselines/reference").join(suite).join(format!("{name}.errors.txt"))
+    let file = format!("{name}.errors.txt");
+    fast_baseline_path(suite, &file)
+        .unwrap_or_else(|| testdata_path().join("baselines/reference").join(suite).join(file))
+}
+
+// tsrs-only: testdata/fast-baselines holds what fast mode prints for the few tests whose tsgo baseline depends on Go's
+// check history or checker assignment (the test's notes say why). They are the expected output in fast mode's
+// default configuration only: canonical history, parallel programs, the harness's checker count and no named
+// assignment (`tsrs_determinism conformance --mode default`). Every other configuration compares with tsgo's baseline.
+fn fast_baseline_path(suite: &str, file: &str) -> Option<PathBuf> {
+    let default_fast = !tsrs_core::compat::go_compatible_history()
+        && crate::test_checkers().is_none()
+        && !crate::compile::test_program_is_single_threaded()
+        && std::env::var_os("TSRS_CHECKER_ASSIGNMENT").is_none_or(|v| v.is_empty());
+    let path = repo_root().join("testdata/fast-baselines").join(suite).join(file);
+    (default_fast && path.is_file()).then_some(path)
 }
 
 pub(crate) fn read_reference_baseline(suite: &str, name: &str) -> Option<String> {
@@ -93,8 +108,9 @@ pub(crate) fn read_reference_baseline(suite: &str, name: &str) -> Option<String>
 
 // The reference `.types` / `.symbols` baseline (`ext` = "types" | "symbols").
 pub(crate) fn read_reference_extra_baseline(suite: &str, name: &str, ext: &str) -> Option<String> {
-    let path =
-        testdata_path().join("baselines/reference").join(suite).join(format!("{name}.{ext}"));
+    let file = format!("{name}.{ext}");
+    let path = fast_baseline_path(suite, &file)
+        .unwrap_or_else(|| testdata_path().join("baselines/reference").join(suite).join(file));
     let text = std::fs::read(path).ok().map(|b| tsrs_core::utf8::from_utf8_lossy(&b).into_owned());
     if ext == "js" && crate::compile::dts_only_mode() {
         let block = extract_dts_block(text.as_deref().unwrap_or(""));
@@ -253,6 +269,28 @@ pub fn find_configuration(
         .find(|c| c.name == config)
         .map(Some)
         .ok_or_else(|| format!("configuration '{config}' not found"))
+}
+
+// When a program checks its files on several checkers, these tests can see different results depending on which
+// checker answers a query first.
+const CONCURRENT_SKIPPED_TESTS: [(&str, &str); 3] = [
+    (
+        "checkOrderCircularDefaults.ts",
+        "Circular default results depend on which checker resolves the cycle first.",
+    ),
+    (
+        "checkOrderSpreadCycle.ts",
+        "Spread cycle results depend on which checker resolves the cycle first.",
+    ),
+    (
+        "checkOrderStableInstantiationErrors.ts",
+        "Instantiation limit errors depend on which checker instantiates first.",
+    ),
+];
+
+// The reason runSingleConfigTest skips the test file `basename` in concurrent mode, if it does.
+pub(crate) fn concurrent_skipped_test(basename: &str) -> Option<&'static str> {
+    CONCURRENT_SKIPPED_TESTS.iter().find(|(name, _)| *name == basename).map(|&(_, msg)| msg)
 }
 
 // What running one variant produced.

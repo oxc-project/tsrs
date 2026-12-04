@@ -598,6 +598,7 @@ pub struct CheckerPoolImpl {
     // deep files: the import graph is the same.
     pub inherited_associations: Option<Vec<usize>>,
     inherited_deep: Vec<u32>,
+    associations: Option<Vec<usize>>, // from ProgramFactories.AssignCheckers, if set
 }
 
 /*
@@ -821,21 +822,40 @@ fn get_checker_association_weights(base_weights: &[i64], import_counts: &[i64]) 
 impl CheckerPoolImpl {
     // checkerpool.go:305 newCheckerPool / checkerpool.go:309 newCheckerPoolWithTracing (tracing is not ported).
     pub fn new(program: &'static Program, previous: Option<&CheckerPoolImpl>) -> CheckerPoolImpl {
-        // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
-        let checker_count: i64 = if program.single_threaded() {
-            1
-        } else if let Some(c) = program.options().checkers {
-            c
-        } else if program.build_checkers {
-            fast_build_checkers(available_parallelism(), checked_file_count(program))
+        CheckerPoolImpl::new_with_assignment(program, previous, None)
+    }
+
+    // checkerpool.go:316
+    // newCheckerPoolWithAssignment is newCheckerPoolWithTracing with the checker
+    // of each file given by assign, if set; see ProgramFactories.AssignCheckers.
+    pub fn new_with_assignment(
+        program: &'static Program,
+        previous: Option<&CheckerPoolImpl>,
+        assign: Option<&(dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync)>,
+    ) -> CheckerPoolImpl {
+        let mut associations = None;
+        let checker_count = if let Some(assign) = assign {
+            let assigned = assign(program.files);
+            let checker_count = assigned.iter().max().map_or(1, |&max| max + 1);
+            associations = Some(assigned);
+            checker_count
         } else {
-            default_checker_count(program)
+            // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
+            let checker_count: i64 = if program.single_threaded() {
+                1
+            } else if let Some(c) = program.options().checkers {
+                c
+            } else if program.build_checkers {
+                fast_build_checkers(available_parallelism(), checked_file_count(program))
+            } else {
+                default_checker_count(program)
+            };
+            // Go `max(min(checkerCount, len(files), 256), 1)` on int: a negative or zero count is one checker.
+            checker_count.min(program.files.len() as i64).clamp(1, 256) as usize
         };
 
-        // Go `max(min(checkerCount, len(files), 256), 1)` on int: a negative or zero count is one checker.
-        let checker_count = checker_count.min(program.files.len() as i64).clamp(1, 256) as usize;
-
         let (inherited_associations, inherited_deep) = previous
+            .filter(|_| associations.is_none())
             .and_then(|previous| inherited_associations(program, checker_count, previous))
             .map_or((None, Vec::new()), |(associations, deep)| (Some(associations), deep));
         CheckerPoolImpl {
@@ -845,6 +865,7 @@ impl CheckerPoolImpl {
             state: OnceLock::new(),
             inherited_associations,
             inherited_deep,
+            associations,
         }
     }
 
@@ -927,9 +948,13 @@ impl CheckerPoolImpl {
                         .into_boxed_slice(),
                 );
                 create_start.record("Checkers: create");
-                let (associations, deep) = match &self.inherited_associations {
-                    Some(associations) => (associations.clone(), self.inherited_deep.clone()),
-                    None => tsrs_core::phases::time(
+                let (associations, deep) = match (&self.associations, &self.inherited_associations)
+                {
+                    (Some(associations), _) => (associations.clone(), Vec::new()),
+                    (None, Some(associations)) => {
+                        (associations.clone(), self.inherited_deep.clone())
+                    }
+                    (None, None) => tsrs_core::phases::time(
                         program.options().diagnostics_enabled(),
                         "Checkers: assign files",
                         || compute_associations(program, self.checker_count),
@@ -1086,7 +1111,13 @@ impl CheckerPoolImpl {
         // runs on the calling thread instead of creating `checkers.len()` threads per file.
         let active: Vec<usize> = (0..n).filter(|&c| !positions[c].is_empty()).collect();
         let single = single_threaded || self.single_threaded || active.len() <= 1;
-        let steal = allow_steal && !single && stealing_enabled();
+        // tsrs-only: files stay with the checker an explicit assignment (ProgramFactories.AssignCheckers) gives them,
+        // and in a program made without work stealing (`ProgramOptions::work_stealing`).
+        let steal = allow_steal
+            && !single
+            && stealing_enabled()
+            && self.associations.is_none()
+            && self.program.work_stealing;
         // Like the module affinity (affinity.rs `applies`; steal_sticky).
         let sticky = steal && crate::affinity::applies(n, files.len()) && steal_sticky();
         let max_thieves = max_thieves_per_queue(n);

@@ -12,12 +12,22 @@ use std::hash::Hash;
 pub fn filter<T: Clone>(slice: &[T], mut f: impl FnMut(&T) -> bool) -> Cow<'_, [T]> {
     for (i, value) in slice.iter().enumerate() {
         if !f(value) {
-            let mut result = slice[..i].to_vec();
-            result.extend(
-                slice[i + 1..]
-                    .iter()
-                    .filter_map(|value| if f(value) { Some(value.clone()) } else { None }),
-            );
+            // Find the next kept element so the result can be sized to an upper bound
+            // up front, and nothing is allocated if no elements are kept.
+            let mut j = i + 1;
+            while j < slice.len() && !f(&slice[j]) {
+                j += 1;
+            }
+            let mut result = Vec::with_capacity(i + slice.len() - j);
+            result.extend_from_slice(&slice[..i]);
+            if j < slice.len() {
+                result.push(slice[j].clone());
+                result.extend(
+                    slice[j + 1..]
+                        .iter()
+                        .filter_map(|value| if f(value) { Some(value.clone()) } else { None }),
+                );
+            }
             return Cow::Owned(result);
         }
     }
@@ -622,7 +632,8 @@ pub fn deduplicate<T: Clone + PartialEq>(slice: &[T]) -> Cow<'_, [T]> {
     if slice.len() > 1 {
         for (i, value) in slice.iter().enumerate() {
             if slice[..i].contains(value) {
-                let mut result = slice[..i].to_vec();
+                let mut result = Vec::with_capacity(slice.len() - 1);
+                result.extend_from_slice(&slice[..i]);
                 for value in &slice[i + 1..] {
                     if !result.contains(value) {
                         result.push(value.clone());

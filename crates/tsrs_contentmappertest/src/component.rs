@@ -1,14 +1,13 @@
 use tsrs_contentmapper::{
-    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, TransformParams,
-    TransformResult,
+    METHOD_INITIALIZE, METHOD_TRANSFORM, MappedOutput, ProtocolJson, SpanMapSegment,
+    TransformParams, TransformResult,
 };
 use tsrs_core::json::Value;
 use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // component.go:15
@@ -28,7 +27,7 @@ impl ipc::Handler for ComponentHandler {
                     mapped_output: MappedOutput {
                         text,
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     ..Default::default()
@@ -91,7 +90,7 @@ impl ComponentWriter {
 }
 
 // component.go:36
-fn transform_component(content: &str) -> Result<(String, Value), ipc::Error> {
+fn transform_component(content: &str) -> Result<(String, Vec<SpanMapSegment>), ipc::Error> {
     let mut w = ComponentWriter { virtual_: String::new(), segments: Vec::new() };
 
     if let Some(script_open) = content.find("<script") {
@@ -147,11 +146,10 @@ fn transform_component(content: &str) -> Result<(String, Value), ipc::Error> {
     }
     w.write_anchored("export default {};\n", 0, Feature::Definition | Feature::References);
 
-    let mappings = marshal_span_map(&w.segments)?;
-    Ok((w.virtual_, mappings))
+    Ok((w.virtual_, tsrs_spanmap::new(&w.segments).tuples()))
 }
 
-// component.go:127
+// component.go:123
 fn component_name_range(content: &str) -> Option<(usize, usize)> {
     let component_start = content.find("<component")?;
     let tag_end_rel = content[component_start..].find('>')?;
@@ -162,12 +160,12 @@ fn component_name_range(content: &str) -> Option<(usize, usize)> {
     Some((start, start + end_rel))
 }
 
-// component.go:149
+// component.go:145
 fn is_identifier_start(ch: u8) -> bool {
     ch == b'_' || ch == b'$' || ch.is_ascii_uppercase() || ch.is_ascii_lowercase()
 }
 
-// component.go:153
+// component.go:149
 fn is_identifier_part(ch: u8) -> bool {
     is_identifier_start(ch) || ch.is_ascii_digit()
 }

@@ -31,6 +31,7 @@
     "gen:libs": "node tools/gen-libs/gen.mjs",
     "gen:lsproto": "node tools/gen-lsproto/generate.mts",
     "gen:lsproto-model": "node tools/gen-lsproto/fetchModel.mts",
+    "gen:contentmapper": "node tools/gen-contentmapper/gen.mjs",
     "gen:tsoptions": "node tools/gen-tsoptions/gen_decls.mjs",
     "gen:tsconfig-tests": "node tools/gen-tsoptions/gen_tsconfig_tests.mjs",
     "gen:signatures": "node tools/sigs-from-rust.mjs",
@@ -122,7 +123,7 @@
     "wasm:serve-example": "node npm/tsrs-wasm/examples/browser/serve.mjs"
   },
   "devDependencies": {
-    "typescript": "7.1.0-dev.20261117.1",
+    "typescript": "7.1.0-dev.20261120.1",
     "vite-plus": "catalog:",
     "void": "1.2.1"
   },

@@ -160,21 +160,6 @@ pub fn is_dotted_name(node: P<Node>) -> bool {
     }
 }
 
-pub fn has_same_property_access_name(node1: P<Node>, node2: P<Node>) -> bool {
-    if node1.kind() == Kind::Identifier && node2.kind() == Kind::Identifier {
-        return node1.text() == node2.text();
-    } else if node1.kind() == Kind::PropertyAccessExpression
-        && node2.kind() == Kind::PropertyAccessExpression
-    {
-        return node1.name().unwrap().text() == node2.name().unwrap().text()
-            && has_same_property_access_name(
-                node1.expression().unwrap(),
-                node2.expression().unwrap(),
-            );
-    }
-    false
-}
-
 pub fn is_ambient_module(node: P<Node>) -> bool {
     is_module_declaration(node)
         && (node.name().unwrap().kind() == Kind::StringLiteral
@@ -731,8 +716,6 @@ fn is_part_of_type_expression_with_type_arguments(node: P<Node>) -> bool {
     is_heritage_clause(parent)
         && (!is_class_like(parent.parent().unwrap())
             || parent.as_heritage_clause().token == Kind::ImplementsKeyword)
-        || is_jsdoc_implements_tag(parent)
-        || is_jsdoc_augments_tag(parent)
 }
 
 pub fn is_jsdoc_link_like(node: P<Node>) -> bool {

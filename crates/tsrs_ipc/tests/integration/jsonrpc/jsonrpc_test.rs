@@ -142,16 +142,36 @@ fn request_and_response_messages_marshal_like_the_protocol() {
     assert!(jsonrpc::marshal_request_message(None, "m", Some(&Value::Number(f64::NAN))).is_err());
 }
 
+// Also the cases of Go's TestResponseErrorString (lsp/lsproto/jsonrpc_test.go), which tests this same function.
 #[test]
 fn response_error_string() {
     let err = ResponseError { code: -32603, message: "boom".to_string(), data: None };
     assert_eq!(err.to_string(), "[-32603]: boom");
+    // Data json cannot encode is left out.
     let err = ResponseError {
         code: -32603,
         message: "boom".to_string(),
         data: Some(Value::Number(f64::NAN)),
     };
-    assert_eq!(err.to_string(), "[-32603]: boom\n[]");
+    assert_eq!(err.to_string(), "[-32603]: boom");
+    let mut details = json::JsonMap::new();
+    details.extend([(
+        "details".to_string(),
+        Value::Array(vec![
+            Value::String(r#"expected "name""#.to_string()),
+            Value::String("line\nbreak".to_string()),
+        ]),
+    )]);
+    let err = ResponseError {
+        code: jsonrpc::CODE_INVALID_PARAMS,
+        message: "invalid params".to_string(),
+        data: Some(Value::Object(details)),
+    };
+    assert_eq!(
+        err.to_string(),
+        "[-32602]: invalid params\n".to_string()
+            + r#"{"details":["expected \"name\"","line\nbreak"]}"#
+    );
 }
 
 // Decoding: kinds, null and empty ids, unknown and differently cased members ignored, null for absent, and
@@ -272,6 +292,29 @@ fn message_unmarshal_and_remarshal() {
     assert_eq!((m.params, m.result), (None, None));
     let m = Message::unmarshal(br#"{"id":"x","result":null}"#).unwrap();
     assert_eq!(m.result, Some(Value::Null));
+}
+
+// Go keeps a response's result as its raw json.Value, which typed decoding reads integers from: the literals of the
+// result's numbers that the parsed value cannot tell from plain integers are kept, by JSON pointer within the result.
+#[test]
+fn message_unmarshal_keeps_result_number_literals() {
+    let m = Message::unmarshal(
+        br#"{"id":"x","result":{"mappings":[[0,1.0,0,1e0,0]],"n":9007199254740993},"resultx":2.5}"#,
+    )
+    .unwrap();
+    let mut lexemes: Vec<(&str, &str)> = m
+        .result_lexemes
+        .iter()
+        .map(|(pointer, lexeme)| (pointer.as_str(), lexeme.as_str()))
+        .collect();
+    lexemes.sort_unstable();
+    assert_eq!(
+        lexemes,
+        [("/mappings/0/1", "1.0"), ("/mappings/0/3", "1e0"), ("/n", "9007199254740993")]
+    );
+    let m = Message::unmarshal(br#"{"id":"x","result":2.0}"#).unwrap();
+    assert_eq!(m.result_lexemes.get(""), Some(&"2.0".to_string()));
+    assert!(Message::unmarshal(br#"{"id":"x","result":[1,2]}"#).unwrap().result_lexemes.is_empty());
 }
 
 // json/v2's error texts for a message whose members have the wrong JSON kind or do not fit their Go type.

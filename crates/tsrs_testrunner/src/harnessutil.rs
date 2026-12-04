@@ -44,6 +44,7 @@ pub struct HarnessOptions {
     pub(crate) report_diagnostics: bool,
     pub(crate) capture_suggestions: bool,
     pub(crate) typescript_version: String,
+    pub(crate) check_order: String,
 }
 
 // The subset of a tsoptions.CommandLineOption that the configuration logic needs. `Enum` carries the
@@ -61,16 +62,22 @@ pub struct OptionDecl {
     pub(crate) kind: OptKind,
 }
 
-// `compilerOptions` (tsoptions.OptionsDeclarations + the harness-only compiler options) together with the
-// set of options for which variations are allowed (`compilerVaryBy`, lower-cased names).
+// `compilerOptions` (tsoptions.OptionsDeclarations + the harness-only compiler options), the harness options, and
+// the set of options for which variations are allowed (`compilerTestVaryBy`, lower-cased names).
 pub struct OptionTable {
     pub(crate) decls: Vec<OptionDecl>,
+    // harnessCommandLineOptions
+    pub(crate) harness_decls: Vec<OptionDecl>,
     pub(crate) vary_by: rustc_hash::FxHashSet<String>,
 }
 
 impl OptionTable {
     fn get_command_line_option(&self, option: &str) -> Option<&OptionDecl> {
         self.decls.iter().find(|d| d.name.eq_ignore_ascii_case(option))
+    }
+
+    fn get_harness_option(&self, name: &str) -> Option<&OptionDecl> {
+        self.harness_decls.iter().find(|d| d.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -266,7 +273,8 @@ fn try_get_value_of_option_string(
     value: &str,
     table: &OptionTable,
 ) -> Option<String> {
-    let option_decl = table.get_command_line_option(option)?;
+    let option_decl =
+        table.get_command_line_option(option).or_else(|| table.get_harness_option(option))?;
     match &option_decl.kind {
         OptKind::Enum(map) => {
             let lower = value.to_lowercase();

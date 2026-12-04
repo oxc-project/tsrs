@@ -382,7 +382,7 @@ const SURFACE = [
     ["omit","fn","InterfaceDeclaration","flow_node local_symbol set_flow_node set_local_symbol set_symbol symbol"],
     ["omit","fn","IterationStatementBase","flow_node set_flow_node statement"],
     ["omit","fn","JSDocCommentBase","text"],
-    ["omit","fn","JSDocSignature","full_signature locals next_container set_full_signature set_locals set_next_container set_parameters set_symbol set_type set_type_parameters symbol"],
+    ["omit","fn","JSDocSignature","set_symbol symbol"],
     ["omit","fn","JSDocTagBase","comment tag_name"],
     ["omit","fn","JSDocTypeLiteral","set_symbol symbol"],
     ["omit","fn","JsxAttribute","set_symbol symbol"],

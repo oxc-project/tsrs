@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use rustc_hash::FxHashMap;
 use tsrs_contentmappertest::{VERBATIM_MAPPER, package_json};
+use tsrs_fswatch::{Event, EventKind};
 
 use super::mockwatch::FileChange;
 use super::{
@@ -18,7 +19,7 @@ use super::{
 };
 
 const LIB_FILE: &str = "/home/src/tslibs/TS/Lib/lib.esnext.full.d.ts";
-const LIB: &str = "/// <reference no-default-lib=\"true\"/>\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ninterface Array<T> { length: number; [n: number]: T; }\ninterface ReadonlyArray<T> {}\n";
+pub(super) const LIB: &str = "/// <reference no-default-lib=\"true\"/>\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ninterface Array<T> { length: number; [n: number]: T; }\ninterface ReadonlyArray<T> {}\n";
 const ROOT: &str = "/home/src/workspaces/solution";
 // --runExternalCode runs the content mappers (the in-process test mappers, under test).
 const BUILD_APP: &[&str] = &["--b", "app", "-w", "--runExternalCode"];
@@ -264,6 +265,70 @@ fn content_mapper_watch_lifecycle() {
     }
 }
 
+// contentmapper_watch_test.go:570. A new file with a mapper's extension spelled in capitals rebuilds the program, on
+// both a case-sensitive and a case-insensitive file system.
+#[test]
+fn content_mapper_watch_new_uppercase_extension() {
+    const ROOT: &str = "/home/src/workspaces/project/";
+    for ignore_case in [false, true] {
+        let args: Vec<String> =
+            ["--watch", "--runExternalCode"].iter().map(std::string::ToString::to_string).collect();
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.clone(),
+            cwd: ROOT.trim_end_matches('/').to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case,
+            windows_style_root: String::new(),
+            files: vec![
+                file(
+                    &format!("{ROOT}tsconfig.json"),
+                    r#"{
+                        "compilerOptions":{"listFiles":true},
+                        "contentMappers":[{"package":"mapper","extensions":[".BOX"]}]
+                    }"#,
+                ),
+                file(&format!("{ROOT}first.ts"), "export const first = 1;"),
+                file(
+                    &format!("{ROOT}node_modules/mapper/package.json"),
+                    &package_json(VERBATIM_MAPPER),
+                ),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        assert!(!sys.get_output(false).contains("error TS"), "{}", sys.get_output(false));
+
+        let path = format!("{ROOT}new.BOX");
+        apply_ops(
+            sys,
+            &[ScenarioOp {
+                op: "write".to_string(),
+                path: path.clone(),
+                content: "export const added = 2;".to_string(),
+                target: String::new(),
+            }],
+        );
+        sys.clear_output();
+        let full_builds = |watcher: &dyn tsrs_execute::tsc::Watcher| {
+            let watcher: &dyn std::any::Any = watcher;
+            watcher.downcast_ref::<tsrs_execute::watcher::Watcher>().unwrap().full_builds()
+        };
+        let builds = full_builds(&*watcher);
+        sys.mock_watch_backend.get().unwrap().send_events(&[Event::new(EventKind::UPDATE, &path)]);
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        assert_eq!(full_builds(&*watcher), builds + 1, "ignoreCase={ignore_case}");
+        // The root-file set must refresh even if compiling the newly discovered file reports an error.
+        assert!(sys.get_output(false).contains(&path), "{}", sys.get_output(false));
+    }
+}
+
 #[test]
 fn one_file_edits_build_what_a_fresh_build_does() {
     let main = |rest: &str| format!("import {{ f }} from \"../core/a\";\n{rest}");
@@ -480,42 +545,59 @@ fn kept_diagnostics_of_a_content_mapped_file_outlive_a_full_build() {
 }
 
 // The events of the files a build wrote (outputs next to their sources, the build info) come after its report; they
-// start no cycle, and the next edit is built as usual.
+// start no cycle, and the next edit is built as usual. Go drops them as files the build emitted
+// (watcher.go `filterRelevantChanges`). An event of a directory the build saw starts a cycle (Go's too), and the
+// scenario runner sends one for each parent of a changed file, so this test sends the events itself.
 #[test]
 fn the_watch_ignores_its_own_outputs() {
     let config = r#"{ "compilerOptions": { "composite": true, "target": "esnext" } }"#;
     let main = |rest: &str| format!("import {{ v }} from \"./v\";\n{rest}");
-    let baseline = run(
-        "own-outputs",
-        &["-w", "-p", "app"],
-        &[
-            ("app/tsconfig.json", config),
-            ("app/v.ts", "export const v = 1;\n"),
-            ("app/main.ts", &main("export const x: number = v;\n")),
+    let args: Vec<String> =
+        ["-w", "-p", "app"].iter().map(std::string::ToString::to_string).collect();
+    let test = Scenario {
+        baseline: String::new(),
+        args: args.clone(),
+        cwd: ROOT.to_string(),
+        env: FxHashMap::default(),
+        output_is_tty: None,
+        ignore_case: false,
+        windows_style_root: String::new(),
+        files: vec![
+            file(&format!("{ROOT}/app/tsconfig.json"), config),
+            file(&format!("{ROOT}/app/v.ts"), "export const v = 1;\n"),
+            file(&format!("{ROOT}/app/main.ts"), &main("export const x: number = v;\n")),
+            file(LIB_FILE, LIB),
         ],
-        vec![
-            ("edit", vec![write("app/v.ts", "export const v = 's';\n")]),
-            (
-                "the edit's outputs",
-                vec![
-                    touch("app/v.js"),
-                    touch("app/v.d.ts"),
-                    touch("app/main.js"),
-                    touch("app/tsconfig.tsbuildinfo"),
-                ],
-            ),
-            ("fix", vec![write("app/v.ts", "export const v = 2;\n")]),
-        ],
-    );
-    let cycles: Vec<&str> = baseline.split("\nEdit [").skip(1).collect();
+        default_libs: vec![LIB_FILE.to_string()],
+        edits: Vec::new(),
+        signature_job: false,
+    };
+    let sys = new_test_sys(&test);
+    let mut baseline = String::new();
+    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let mut cycle = |ops: &[ScenarioOp]| {
+        apply_ops(sys, ops);
+        sys.clear_output();
+        let events: Vec<Event> =
+            ops.iter().map(|op| Event::new(EventKind::UPDATE, op.path.as_str())).collect();
+        sys.mock_watch_backend.get().unwrap().send_events(&events);
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        sys.get_output(false)
+    };
+
+    let output = cycle(&[write("app/v.ts", "export const v = 's';\n")]);
+    assert!(output.contains("File change detected") && output.contains("TS2322"), "{output}");
+    let output = cycle(&[
+        touch("app/v.js"),
+        touch("app/v.d.ts"),
+        touch("app/main.js"),
+        touch("app/tsconfig.tsbuildinfo"),
+    ]);
+    assert!(!output.contains("File change detected"), "the outputs start no cycle\n{output}");
+    let output = cycle(&[write("app/v.ts", "export const v = 2;\n")]);
     assert!(
-        cycles[0].contains("File change detected") && cycles[0].contains("TS2322"),
-        "{baseline}"
-    );
-    assert!(!cycles[1].contains("File change detected"), "the outputs start no cycle\n{baseline}");
-    assert!(
-        cycles[2].contains("File change detected") && cycles[2].contains("Found 0 errors"),
-        "{baseline}"
+        output.contains("File change detected") && output.contains("Found 0 errors"),
+        "{output}"
     );
 }
 

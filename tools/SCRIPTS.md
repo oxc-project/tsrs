@@ -90,6 +90,7 @@ Seeded fuzz and mutation generators use a deterministic JavaScript PRNG, so a se
 | `vp run gen:libs` | `node tools/gen-libs/gen.mjs` |
 | `vp run gen:lsproto` | `node tools/gen-lsproto/generate.mts` |
 | `vp run gen:lsproto-model` | `node tools/gen-lsproto/fetchModel.mts` |
+| `vp run gen:contentmapper` | `node tools/gen-contentmapper/gen.mjs` |
 | `vp run gen:tsoptions` | `node tools/gen-tsoptions/gen_decls.mjs` |
 | `vp run gen:tsconfig-tests` | `node tools/gen-tsoptions/gen_tsconfig_tests.mjs` |
 | `vp run gen:signatures` | `node tools/sigs-from-rust.mjs` |

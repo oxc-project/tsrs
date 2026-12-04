@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use tsrs_contentmapper::{
     CloseProjectParams, Diagnostic, DiagnosticDirectivePolicy, DiagnosticDirectives,
     METHOD_INITIALIZE, METHOD_TRANSFORM, MappedDiagnosticDirective, MappedOutput,
-    OpenProjectParams, ProtocolJson, TransformParams, TransformResult,
+    OpenProjectParams, ProtocolJson, SpanMapSegment, TransformParams, TransformResult,
     UnusedExpectDirectiveDiagnostic,
 };
 use tsrs_core::TextRange;
@@ -13,8 +13,8 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment, SpanMap};
 
 use crate::protocol::{
-    ProjectLifecycleHandler, TestHandler, initialize_result, marshal_span_map, no_notifications,
-    quote, unexpected_method, unmarshal_params,
+    ProjectLifecycleHandler, TestHandler, initialize_result, no_notifications, quote,
+    unexpected_method, unmarshal_params,
 };
 
 // transforming.go:17
@@ -82,7 +82,7 @@ impl ipc::Handler for Handler {
                     mapped_output: MappedOutput {
                         text,
                         extension: mapped_extension(&p.content),
-                        mappings: Some(mappings),
+                        mappings,
                         diagnostic_directives,
                     },
                     diagnostics,
@@ -114,10 +114,14 @@ fn mapped_extension(content: &str) -> String {
     ".ts".to_string()
 }
 
-type TransformOutput = (String, Value, Vec<Diagnostic>, Option<DiagnosticDirectives>);
+type TransformOutput = (String, Vec<SpanMapSegment>, Vec<Diagnostic>, Option<DiagnosticDirectives>);
 
 // transforming.go:91 (Go's writeVerbatim and writeAtom closures share the builder and the segments, which
 // `virtualWriter` holds.)
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Go's transform keeps its error result, which its caller checks."
+)]
 fn transform(content: &str, options: Option<&JsonMap>) -> Result<TransformOutput, ipc::Error> {
     let mut w = VirtualWriter { virtual_: String::new(), segments: Vec::new() };
     let mut diagnostics = Vec::new();
@@ -157,9 +161,7 @@ fn transform(content: &str, options: Option<&JsonMap>) -> Result<TransformOutput
     }
 
     let span_map = tsrs_spanmap::new(&w.segments);
-    let mappings = marshal_span_map(&span_map.segments())?;
-    let directives = diagnostic_directives(content, &span_map);
-    Ok((w.virtual_, mappings, diagnostics, directives))
+    Ok((w.virtual_, span_map.tuples(), diagnostics, diagnostic_directives(content, &span_map)))
 }
 
 struct VirtualWriter {
@@ -200,7 +202,7 @@ impl VirtualWriter {
     }
 }
 
-// transforming.go:169
+// transforming.go:165
 fn diagnostic_directives(content: &str, mappings: &SpanMap) -> Option<DiagnosticDirectives> {
     const INVALID_PREFIX: &str = "// @box-invalid-directive:";
 
@@ -341,7 +343,7 @@ fn diagnostic_directives(content: &str, mappings: &SpanMap) -> Option<Diagnostic
     wrap(result, unused_diagnostics)
 }
 
-// transforming.go:267 (A member's raw json.Value is never empty; its text is the value's compact JSON.)
+// transforming.go:263 (A member's raw json.Value is never empty; its text is the value's compact JSON.)
 fn render_option(options: Option<&JsonMap>, name: &str) -> String {
     if let Some(value) = options.and_then(|options| options.get(name)) {
         return json::marshal(value).unwrap_or_default();

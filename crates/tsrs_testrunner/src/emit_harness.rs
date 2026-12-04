@@ -102,13 +102,10 @@ pub struct EmitOutputs {
 // harnessutil.go:626 (from the pre-emit program on). Returns the diagnostics and the emit result of the post-emit
 // program.
 pub(crate) fn compile_files_with_host_emit(
-    host: Arc<dyn CompilerHost>,
+    host: &Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
     harness_options: &HarnessOptions,
-    create_program: &dyn Fn(
-        Arc<dyn CompilerHost>,
-        P<ParsedCommandLine>,
-    ) -> &'static dyn compiler::ProgramLike,
+    create_program: &crate::compile::CreateProgram,
 ) -> (Vec<P<tsrs_ast::Diagnostic>>, &'static compiler::Program, compiler::EmitResult) {
     let ctx = &compiler::Context::default();
 
@@ -127,12 +124,19 @@ pub(crate) fn compile_files_with_host_emit(
     );
     pre_config.config_file = config.config_file;
     pre_config.errors.clone_from(&config.errors);
-    let pre_program = create_program(Arc::clone(&host), P::new(pre_config));
+    let pre_config = P::new(pre_config);
+    let pre_program = create_program(Arc::clone(host), pre_config);
     pre_errors.extend(pre_program.get_config_file_parsing_diagnostics());
     pre_errors.extend(pre_program.get_program_diagnostics());
     pre_errors.extend(pre_program.get_syntactic_diagnostics(ctx, None));
-    pre_errors.extend(pre_program.get_semantic_diagnostics(ctx, None));
-    pre_errors.extend(pre_program.get_global_diagnostics(ctx));
+    pre_errors.extend(crate::compile::get_checker_diagnostics(
+        ctx,
+        host,
+        pre_config,
+        pre_program,
+        &harness_options.check_order,
+        create_program,
+    ));
     if harness_options.capture_suggestions {
         pre_errors.extend(pre_program.get_suggestion_diagnostics(ctx, None));
     }
@@ -141,15 +145,27 @@ pub(crate) fn compile_files_with_host_emit(
     }
     let pre_errors = compiler::sort_and_deduplicate_diagnostics(&pre_errors);
 
-    let post_program = create_program(host, config);
-    // Go `postProgram.Emit` returns nil only on cancellation.
-    let emit_result = post_program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
+    let post_program = create_program(Arc::clone(host), config);
+    let emit_result = crate::compile::emit_in_order(
+        ctx,
+        host,
+        config,
+        post_program,
+        &harness_options.check_order,
+        create_program,
+    );
     let mut post_errors = Vec::new();
     post_errors.extend(post_program.get_config_file_parsing_diagnostics());
     post_errors.extend(post_program.get_program_diagnostics());
     post_errors.extend(post_program.get_syntactic_diagnostics(ctx, None));
-    post_errors.extend(post_program.get_semantic_diagnostics(ctx, None));
-    post_errors.extend(post_program.get_global_diagnostics(ctx));
+    post_errors.extend(crate::compile::get_checker_diagnostics(
+        ctx,
+        host,
+        config,
+        post_program,
+        &harness_options.check_order,
+        create_program,
+    ));
     if post_program.options().get_emit_declarations() {
         post_errors.extend(post_program.get_declaration_diagnostics(ctx, None));
     }

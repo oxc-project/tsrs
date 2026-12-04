@@ -162,12 +162,26 @@ impl crate::NodeFactory {
         });
         Some(expression)
     }
+}
 
-    //
-    // Utilities
-    //
+//
+// Utilities
+//
 
-    // factory.go:283
+// factory.go:284
+pub fn create_entity_name_from_expression(f: &ast::NodeFactory, node: P<Node>) -> P<Node> {
+    if ast::is_identifier(node) {
+        return f.deep_clone_node(Some(node)).unwrap();
+    }
+    assert!(ast::is_property_access_expression(node) && ast::is_identifier(node.name().unwrap()));
+    f.new_qualified_name(
+        create_entity_name_from_expression(f, node.expression().unwrap()),
+        f.deep_clone_node(node.name()).unwrap(),
+    )
+}
+
+impl crate::NodeFactory {
+    // factory.go:295
     pub fn create_expression_from_entity_name(&self, node: P<Node>) -> P<Node> {
         if ast::is_qualified_name(node) {
             let left = self.create_expression_from_entity_name(node.as_qualified_name().left);

@@ -1,6 +1,8 @@
 // Go internal/lsp/lsproto/jsonrpc.go (named lsproto_jsonrpc.rs because the crate also holds Go package
 // internal/jsonrpc as module `jsonrpc`).
 
+use rustc_hash::FxHashMap;
+
 use crate::json::{Json, JsonError, ObjectWriter, Value, kind};
 use crate::jsonrpc::{self, ID, JSONRPCVersion, MessageKind, ResponseError};
 use crate::structcodec::{field, opt, struct_members};
@@ -135,6 +137,7 @@ impl Json for Message {
                     result: raw.result,
                     error: raw.error,
                     raw_result: true,
+                    ..Default::default()
                 }),
             });
         }
@@ -147,9 +150,39 @@ impl Json for Message {
                 id: raw.id,
                 method: raw.method,
                 params: raw.params,
+                ..Default::default()
             }),
         })
     }
+}
+
+impl Message {
+    // The literals to write for the numbers of the message's raw params or result, by JSON pointer within the message.
+    pub fn number_lexemes(&self) -> FxHashMap<String, String> {
+        let (member, lexemes) = match &self.msg {
+            MessageMsg::Request(r) => ("/params", &r.params_lexemes),
+            MessageMsg::Response(r) => ("/result", &r.result_lexemes),
+        };
+        lexemes
+            .iter()
+            .map(|(pointer, lexeme)| (format!("{member}{pointer}"), lexeme.clone()))
+            .collect()
+    }
+}
+
+// Go `json.Unmarshal(data, msg)` of a message read from the connection, whose params or result Go keeps as raw
+// json.Values: the literals of their numbers are kept (`RequestMessage::params_lexemes`,
+// `ResponseMessage::result_lexemes`).
+pub fn unmarshal_message(data: &[u8]) -> Result<Message, JsonError> {
+    let text = tsrs_core::utf8::basic::from_utf8(data)
+        .map_err(|_| JsonError::plain("jsontext: invalid UTF-8"))?;
+    let decoded = tsrs_core::json::unmarshal_with_lexemes(text).map_err(JsonError::plain)?;
+    let mut message = Message::from_json(&decoded.value)?;
+    match &mut message.msg {
+        MessageMsg::Request(r) => r.params_lexemes = decoded.member_lexemes("params"),
+        MessageMsg::Response(r) => r.result_lexemes = decoded.member_lexemes("result"),
+    }
+    Ok(message)
 }
 
 // jsonrpc.go:80
@@ -158,6 +191,9 @@ pub struct RequestMessage {
     pub id: Option<ID>,
     pub method: Method,
     pub params: Option<Value>,
+    // The literals of the numbers in `params` that Go's raw json.Value keeps and the parsed value cannot
+    // (`tsrs_core::json::Decoded::lexemes`), by JSON pointer within `params`; written back as they are.
+    pub params_lexemes: FxHashMap<String, String>,
 }
 
 impl RequestMessage {
@@ -184,7 +220,12 @@ impl Json for RequestMessage {
     fn from_json(v: &Value) -> Result<Self, JsonError> {
         let raw = unmarshal_raw_message(v, false)
             .map_err(|err| invalid_request(v, Self::GO_TYPE, &err))?;
-        Ok(RequestMessage { id: raw.id, method: raw.method, params: raw.params })
+        Ok(RequestMessage {
+            id: raw.id,
+            method: raw.method,
+            params: raw.params,
+            ..Default::default()
+        })
     }
 }
 
@@ -197,6 +238,8 @@ pub struct ResponseMessage {
     // Set on responses read by Message's decoding, whose Go Result is always a (possibly empty) raw
     // json.Value: it marshals as null when the response had no result.
     pub raw_result: bool,
+    // The literals of the numbers in `result` when it is a raw json.Value in Go, as `RequestMessage::params_lexemes`.
+    pub result_lexemes: FxHashMap<String, String>,
 }
 
 impl ResponseMessage {

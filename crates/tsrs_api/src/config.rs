@@ -1,4 +1,5 @@
-// session.go handleParseCommandLine / handleReadConfigFile / handleParseConfigFileTextToJson /
+// session.go handleGetEffectiveTypeRoots / handleGetTsBuildInfoEmitOutputFilePath / handleParseCommandLine /
+// handleReadConfigFile / handleParseConfigFileTextToJson /
 // handleParseJsonConfigFileContent / handleParseConfigFile and proto.go NewConfigFileResponse /
 // toProtocolJSONValue / jsonValueToAny.
 
@@ -128,19 +129,27 @@ fn to_rooted_file_path(path: &str, current_directory: &str) -> Result<String, &'
     if has_rooted_url_suffix(path) {
         return Err("path must not contain a URL query or fragment");
     }
-    if matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Relative)
-        && has_url_root(current_directory)
-        && path.contains(['?', '#'])
-    {
+    if is_relative(path) && has_url_root(current_directory) && path.contains(['?', '#']) {
         return Err("relative URL path must not contain a query or fragment");
     }
-    let normalized = tspath::get_normalized_absolute_path(path, current_directory);
+    // path.go:409 `getNormalizedAbsolutePathFromDirectory`: unlike `tspath::get_normalized_absolute_path`, it appends
+    // to the directory as given, so a backslash there stays an ordinary character.
+    let joined = if tspath::get_root_length(path) == 0 && !current_directory.is_empty() {
+        append_path_to_directory(current_directory, &tspath::normalize_slashes(path))
+    } else {
+        tspath::normalize_slashes(path)
+    };
+    let normalized = tspath::get_normalized_absolute_path_from_normalized_slashes(joined);
     if matches!(tspath::get_encoded_root_length(&normalized), tspath::EncodedRootLength::Relative)
         || has_rooted_url_suffix(&normalized)
     {
         return Err("path must be rooted");
     }
     Ok(tspath::ensure_rooted_path_root_separator(normalized))
+}
+
+fn is_relative(path: &str) -> bool {
+    matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Relative)
 }
 
 // rooted_path.go:106
@@ -155,7 +164,242 @@ fn has_url_root(path: &str) -> bool {
         && path.contains("://")
 }
 
+// The `tspath.Rooted*Path` methods that Go's `GetEffectiveTypeRoots` and `GetBuildInfoFileName` call. The API passes
+// those functions the compiler options exactly as the client sent them (`CompilerOptionsParams` decodes straight into
+// `core.CompilerOptions`), so unlike the compiler's own options they can be relative or unnormalized, and these keep
+// Go's text operations and its assertions: an `Err` is the value Go panics with.
+
+// rooted_path.go:212 `RootedPath.Directory`, and path.go:267 `getDirectoryPathFromNormalized`, which is the same.
+fn directory_of(path: &str) -> &str {
+    let root_length = tspath::get_root_length(path);
+    if root_length == path.len() {
+        return path;
+    }
+    let path = tspath::remove_trailing_directory_separator(path);
+    &path[..path.rfind('/').map_or(root_length, |i| i.max(root_length))]
+}
+
+// path.go:887 `getBaseFileNameFromNormalized`
+fn base_name_of(path: &str) -> &str {
+    if tspath::get_root_length(path) == path.len() {
+        return "";
+    }
+    let path = tspath::remove_trailing_directory_separator(path);
+    &path[path.rfind('/').map_or(0, |i| i + 1).max(tspath::get_root_length(path))..]
+}
+
+// rooted_path.go:895
+fn append_path_to_directory(directory: &str, path: &str) -> String {
+    if tspath::has_trailing_directory_separator(directory) {
+        format!("{directory}{path}")
+    } else {
+        format!("{directory}/{path}")
+    }
+}
+
+// rooted_path.go:856
+fn can_append_path_without_normalization(path: &str) -> bool {
+    is_normalized_slashes_relative_path(path)
+        && !tspath::has_relative_path_segment(path)
+        && !tspath::has_trailing_directory_separator(path)
+}
+
+// rooted_path.go:862
+fn is_normalized_slashes_relative_path(path: &str) -> bool {
+    !path.is_empty() && is_relative(path) && !path.contains('\\')
+}
+
+// rooted_path.go:872 `appendPathWithLeadingDotSegments`
+fn append_path_with_leading_dot_segments(directory: &str, path: &str) -> Option<String> {
+    let mut directory = directory;
+    let mut rest = path;
+    loop {
+        if let Some(after) = rest.strip_prefix("./") {
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("../") {
+            let parent = directory_of(directory);
+            if parent == directory {
+                return None;
+            }
+            directory = parent;
+            rest = after;
+        } else {
+            break;
+        }
+    }
+    if rest.len() == path.len() || !can_append_path_without_normalization(rest) {
+        return None;
+    }
+    Some(append_path_to_directory(directory, rest))
+}
+
+// rooted_path.go:818 `rootedFilePathFromResolved`
+fn rooted_from_resolved(path: String) -> Result<String, String> {
+    if has_rooted_url_suffix(&path) {
+        return Err("path must not contain a URL query or fragment".to_string());
+    }
+    Ok(path)
+}
+
+// rooted_path.go:727 `RootedDirectoryPath.ResolveFile`, and `ResolveDirectory` (rooted_path.go:787), which takes the
+// same steps.
+fn resolve_path(directory: &str, path: &str) -> Result<String, String> {
+    if directory.is_empty() {
+        return Err("cannot resolve from an empty directory name".to_string());
+    }
+    if path.is_empty() {
+        return Ok(directory.to_string());
+    }
+    if is_relative(path) && has_url_root(directory) && path.contains(['?', '#']) {
+        return Err("relative URL path must not contain a query or fragment".to_string());
+    }
+    if can_append_path_without_normalization(path) {
+        return rooted_from_resolved(append_path_to_directory(directory, path));
+    }
+    if is_normalized_slashes_relative_path(path) {
+        if let Some(resolved) = append_path_with_leading_dot_segments(directory, path) {
+            return rooted_from_resolved(resolved);
+        }
+        return rooted_from_resolved(tspath::get_normalized_absolute_path_from_normalized_slashes(
+            append_path_to_directory(directory, path),
+        ));
+    }
+    to_rooted_file_path(path, directory).map_err(str::to_string)
+}
+
+// rooted_path.go:749 `RootedDirectoryPath.ResolveRelativeFile`
+fn resolve_relative_file(directory: &str, path: &str) -> Result<String, String> {
+    if directory.is_empty() {
+        return Err("cannot resolve from an empty directory name".to_string());
+    }
+    if path.is_empty() {
+        return Ok(directory.to_string());
+    }
+    if has_url_root(directory) && path.contains(['?', '#']) {
+        return Err("relative URL path must not contain a query or fragment".to_string());
+    }
+    // relative_path.go:70 `requiresResolution`
+    if path == ".." || path.starts_with("../") || tspath::has_trailing_directory_separator(path) {
+        return to_rooted_file_path(path, directory).map_err(str::to_string);
+    }
+    rooted_from_resolved(append_path_to_directory(directory, path))
+}
+
+// rooted_path.go:86 `TryRootedPathFromNormalized`
+fn is_rooted_and_normalized(path: &str) -> bool {
+    if has_rooted_url_suffix(path) {
+        return false;
+    }
+    let root_length = tspath::get_root_length(path);
+    !(path.is_empty()
+        || root_length == 0
+        || path.contains('\\')
+        || root_length < path.len() && path.as_bytes()[root_length] == b'/'
+        || tspath::has_relative_path_segment(&path[root_length..])
+        || path.len() == root_length && !tspath::has_trailing_directory_separator(path)
+        || path.len() > root_length && tspath::has_trailing_directory_separator(path))
+}
+
+// rooted_path.go:293 `FileNameStem.AppendSuffix`, for a suffix without a directory separator.
+fn append_suffix(stem: &str, suffix: &str) -> Result<String, String> {
+    if stem.is_empty() && !suffix.is_empty() {
+        return Err("cannot append a suffix to an empty file name".to_string());
+    }
+    let result = format!("{stem}{suffix}");
+    if !result.is_empty() && !is_rooted_and_normalized(&result) {
+        return Err(format!("path must be rooted and normalized: {result}"));
+    }
+    Ok(result)
+}
+
+// compileroptions.go:129 `CompilerOptions.GetEffectiveTypeRoots`
+fn effective_type_roots(
+    options: &tsrs_core::CompilerOptions,
+    current_directory: &str,
+) -> Result<Vec<String>, String> {
+    if let Some(type_roots) = &options.type_roots {
+        return Ok(type_roots.clone());
+    }
+    let mut directory = if options.config_file_path.is_empty() {
+        if current_directory.is_empty() {
+            return Err(
+                "cannot get effective type roots without a config file path or current directory"
+                    .to_string(),
+            );
+        }
+        current_directory
+    } else {
+        directory_of(&options.config_file_path)
+    };
+    // rooted_path.go:825 `ForEachAncestorDirectory`
+    let mut type_roots = Vec::new();
+    loop {
+        type_roots.push(resolve_path(directory, "node_modules/@types")?);
+        let parent = directory_of(directory);
+        if parent == directory {
+            return Ok(type_roots);
+        }
+        directory = parent;
+    }
+}
+
+// outputpaths.go:269 `GetBuildInfoFileName`
+fn build_info_file_name(
+    options: &tsrs_core::CompilerOptions,
+    use_case_sensitive_file_names: bool,
+) -> Result<String, String> {
+    if !options.is_incremental() && !options.build.is_true() {
+        return Ok(String::new());
+    }
+    if !options.ts_build_info_file.is_empty() {
+        return Ok(options.ts_build_info_file.clone());
+    }
+    let config_file_name = &options.config_file_path;
+    if config_file_name.is_empty() {
+        return Ok(String::new());
+    }
+    let build_info_file_name = if options.out_dir.is_empty() {
+        config_file_name.clone()
+    } else if options.root_dir.is_empty() {
+        resolve_path(&options.out_dir, base_name_of(config_file_name))?
+    } else {
+        // relative_path.go:76 `RelativePathFromDirectory`
+        match tspath::relative_path_from_path(
+            &options.root_dir,
+            config_file_name,
+            use_case_sensitive_file_names,
+        ) {
+            Some(relative_path) => resolve_relative_file(&options.out_dir, &relative_path)?,
+            None => config_file_name.clone(),
+        }
+    };
+    append_suffix(
+        tspath::remove_file_extension(&build_info_file_name),
+        tspath::EXTENSION_TS_BUILD_INFO,
+    )
+}
+
 impl Session {
+    pub(crate) fn handle_get_effective_type_roots(&self, p: Params) -> ApiResult<Value> {
+        let options = crate::raw_options::compiler_options_from_json(p.get("compilerOptions"))?;
+        let roots = effective_type_roots(&options, self.current_directory())
+            .map_err(|panic| ApiError::internal(format!("panic: {panic}")))?;
+        Ok(strings(roots))
+    }
+
+    pub(crate) fn handle_get_ts_build_info_emit_output_file_path(
+        &self,
+        p: Params,
+    ) -> ApiResult<Value> {
+        let options = crate::raw_options::compiler_options_from_json(p.get("compilerOptions"))?;
+        let path = build_info_file_name(&options, self.use_case_sensitive_file_names())
+            .map_err(|panic| ApiError::internal(format!("panic: {panic}")))?;
+        if path.is_empty() {
+            return Ok(Value::Null);
+        }
+        Ok(Value::String(path))
+    }
+
     pub(crate) fn handle_parse_command_line(&self, p: Params) -> ApiResult<Value> {
         let command_line = p.strings("commandLine")?;
         Ok(config_file_response(&tsrs_tsoptions::parse_command_line(

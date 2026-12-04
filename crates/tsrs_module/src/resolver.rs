@@ -2753,8 +2753,8 @@ impl<'r> ResolutionState<'r> {
                 continue_searching()
             }
             _ => {
-                let is_extra_extension =
-                    self.resolver.extra_extensions.iter().any(|e| e == original_extension);
+                let is_extra_extension = self.extensions.intersects(Extensions::TypeScript)
+                    && self.resolver.extra_extensions.iter().any(|e| e == original_extension);
                 if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let mut resolved = self.try_extension(original_extension, extensionless, false);

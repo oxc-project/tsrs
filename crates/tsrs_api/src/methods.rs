@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e (205 entries, same order).
+// tsc/internal/api/proto.go through 8e8b07711ad3896eac4b717239a20834363c34c5 (208 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 205] = [
+pub const METHODS: [MethodInfo; 208] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -57,6 +57,17 @@ pub const METHODS: [MethodInfo; 205] = [
     MethodInfo { name: "createModuleResolver", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseModuleResolver", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "resolveModuleName", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "resolveTypeReferenceDirective",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
+    MethodInfo { name: "getEffectiveTypeRoots", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "getTsBuildInfoEmitOutputFilePath",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
     MethodInfo { name: "parseCommandLine", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "readConfigFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "parseConfigFileTextToJson", owner: Owner::Core, status: Status::Supported },
@@ -458,6 +469,9 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("createModuleResolver", Some("CreateModuleResolverParams")),
     ("releaseModuleResolver", Some("ReleaseModuleResolverParams")),
     ("resolveModuleName", Some("ResolveModuleNameParams")),
+    ("resolveTypeReferenceDirective", Some("ResolveTypeReferenceDirectiveParams")),
+    ("getEffectiveTypeRoots", Some("CompilerOptionsParams")),
+    ("getTsBuildInfoEmitOutputFilePath", Some("CompilerOptionsParams")),
     ("parseCommandLine", Some("ParseCommandLineParams")),
     ("readConfigFile", Some("ReadConfigFileParams")),
     ("parseConfigFileTextToJson", Some("ParseConfigFileTextToJsonParams")),

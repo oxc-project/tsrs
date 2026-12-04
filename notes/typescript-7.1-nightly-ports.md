@@ -7486,3 +7486,70 @@ the 13 pairs against the 2,247 Rust diagnostics, the two importer unit tests pas
 `tsrs_diagnostics` tests pass. Upstream changes no compiler input, fixture or baseline, so the gate should show
 identical pass lists and a clean generated-code stage. Gate: `g206-131c3d30c`, or the next gated entry's; results in
 the batch 7 gate table at the end of this file.
+
+### 207. `8e8b07711a` — Resolution utility APIs
+
+Upstream `8e8b07711ad3896eac4b717239a20834363c34c5` (#65591) gives JavaScript API clients three resolution requests:
+`resolveTypeReferenceDirective` (a module resolver resolves a `/// <reference types>` name from a containing file, with
+the same snapshot, in-progress snapshot, callback and static-entry layering as `resolveModuleName`; callbacks and static
+entries only answer module names, so type references fall through to the resolver), `getEffectiveTypeRoots` and
+`getTsBuildInfoEmitOutputFilePath` (both take `compilerOptions` and answer from `CompilerOptions.GetEffectiveTypeRoots`
+and `outputpaths.GetBuildInfoFileName`, the latter `null` when there is no build info file). In `api/module_resolution.go`
+the resolver lookup moves out of `handleResolveModuleName` into `moduleResolverForRequest` and the mode check into
+`parseResolutionMode`, which both handlers call (the mode is now checked before the resolver is looked up), and
+`handleResolveTypeReferenceDirective` rejects an empty name or containing file. In `module/resolver.go`,
+`tryAddingExtensions` resolves a fully specified import of a content-mapper extension directly only when TypeScript
+files are being looked up, so type reference directives and declaration-only lookups fall back to a `.d.<ext>.ts`
+shim instead of returning the mapped source. Upstream adds Go tests `TestResolveTypeReferenceDirectiveRejectsInvalidRequests`,
+`TestExtraExtensionTypeReferenceDirectives` and `TestExtraExtensionModuleFromTypeRoots`, and the SDK gains the methods
+with 12 sync and async API tests and generator parity cases.
+
+tsrs follows it. `tsrs_module`'s `try_adding_extensions` (`resolver.rs`) checks `self.extensions` for TypeScript before
+treating the extension as extra. In `tsrs_api`, `module_resolution.rs` gets `with_module_resolver_for_request` (Go's
+`moduleResolverForRequest`; the resolver is handed to a closure because the standalone and snapshot resolvers borrow a
+host on that frame), `parse_resolution_mode`, `module_resolution_trace_to_strings` and
+`handle_resolve_type_reference_directive`, reusing `resolution.rs`'s `type_ref_response`; `config.rs` gets
+`handle_get_effective_type_roots` and `handle_get_ts_build_info_emit_output_file_path`. Go decodes their
+`compilerOptions` straight into `core.CompilerOptions`, with no `Finalize` step, so `GetEffectiveTypeRoots` and
+`GetBuildInfoFileName` see the paths exactly as the client sent them: a relative, `${configDir}` or trailing-slash
+`typeRoots` entry or `tsBuildInfoFile` comes back unchanged, and where a result must be a rooted path (a type root
+below a relative config file's directory, a build info file below a relative `outDir`) Go's `tspath` assertions
+panic. The handlers decode the same way (`raw_options::compiler_options_from_json`, without the resolution against
+the session directory that `compiler_options_from_raw` adds for raw options) and answer through ports of those two
+functions and of the `Rooted*Path` methods they call, which work on the text as Go does and return Go's panic value,
+sent as `panic: <value>`; `tspath::get_normalized_absolute_path_from_normalized_slashes` is split out of
+`get_normalized_absolute_path` for them. `session.rs` dispatches the three (the type reference request runs in a scratch region
+like `resolveModuleName`), and `methods.rs` (208 methods, the three core and `Supported`), `PARAMS_TYPES`,
+`paramfields.rs` and the coverage table follow `proto.go` at this commit (the table's generated header keeps naming
+the pin, as for entry 193). Two differences from Go that the new code paths reach are fixed: tsrs's invalid
+`resolutionMode` message named the raw number (`request has invalid resolutionMode 2`) where Go names the kind
+(`invalid resolutionMode AMD`), and a `compilerOptions` member of the wrong JSON kind was reported in an older
+wording (`json: cannot unmarshal string into field "module" of type int`) where Go's decoder names the field's Go
+type and JSON pointer (`cannot unmarshal JSON string into Go core.ModuleKind within "/compilerOptions/module"`), which
+upstream's new `getEffectiveTypeRoots` test checks. `predecode.rs` now checks a typed `core.CompilerOptions`
+(`createModuleResolver`, `createBuildOrchestrator`, the two new requests) as Go does, member by member in document
+order: `COMPILER_OPTIONS_FIELDS` lists the non-Tristate fields of `options_generated.go` with their Go types, integer
+fields report Go's type in the syntax and range errors, and `paths` and `plugins` follow their own decoders; `gojson`
+now decodes a `null` plugin as an empty one, as Go does. `paramfields.rs` had typed the raw `compilerOptions` of
+`createPrograms`, `reconfigurePrograms` and transpile options as `core.CompilerOptions`; they are
+`*tsoptions.RawCompilerOptions` in `proto.go`, now named so, and keep their previous integer checks (Go accepts any
+JSON there and panics or ignores later, a difference this entry leaves as it was). Upstream's Go tests are mirrored in `tsrs_module`'s `resolver_test.rs` and `tsrs_api`'s
+`module_resolution_test.rs`, which also checks a type root resolution with its trace; `config_test.rs` checks the
+two option requests against 41 answers recorded from the Go server (relative, trailing-slash, `${configDir}`,
+backslash and URL paths, and Go's panics) and `predecode_test.rs` the field table against the pinned `options_generated.go` and 19 decode
+errors and three accepted inputs recorded from the Go server. The SDK copy is synced (no tsrs patch touched).
+`docs/NODE_API.md`'s matrix has the three rows (208 methods, core 62) and `docs/COMPATIBILITY.md`'s Node API row names
+the requests. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api` (188), `tsrs_module` (86) and `tsrs_tsoptions`
+tests pass, and the two mirrored resolver tests fail without the resolver change; warnings-denied Clippy on the three
+crates, the source lint and `sync-upstream.mjs --check` pass, as do the content mapper end-to-end cases
+(`tools/contentmapper-e2e.sh`) and the one `allowArbitraryExtensions` fixture. Upstream's Node API suites at this
+commit (`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,117 of 1,120 tests with 3 todo on both the Go
+oracle built at this commit and a dev build of tsrs, including the 12 new ones (before the decode error fix, tsrs failed
+the two `getEffectiveTypeRoots` tests). Probes through the sync client sent 116 `compilerOptions` (malformed and
+edge-case) to both servers' typed requests, and every answer now agrees. The two option requests were checked again
+at the `7.1.0-dev.20261202.1` pin: 89 path cases get identical answers from the published Go package and tsrs (before
+this, tsrs resolved relative and `${configDir}` paths against the session directory and dropped trailing slashes). No compiler fixture or baseline changes upstream, so the gate should show no
+conformance pass-list change. Gate: `g207-8e8b07711`, or the next gated entry's; results in the batch 7 gate table at
+the end of this file.

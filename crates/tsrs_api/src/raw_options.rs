@@ -32,9 +32,7 @@ fn rooted_option(path: &str, cwd: &str) -> String {
     reason = "Public for the integration tests; the comment keeps its upstream wording."
 )]
 pub fn compiler_options_from_raw(value: &Value, cwd: &str) -> ApiResult<CompilerOptions> {
-    let mut options =
-        gojson::compiler_options_from_go_json(value).map_err(ApiError::invalid_request)?;
-    crate::predecode::exact_compiler_options_ints(value, &mut options);
+    let mut options = compiler_options_from_json(value)?;
 
     macro_rules! rooted_fields {
         ($($field:ident),* $(,)?) => {
@@ -63,5 +61,14 @@ pub fn compiler_options_from_raw(value: &Value, cwd: &str) -> ApiResult<Compiler
     // Source-map locations are URI-like text, not rooted filesystem paths.
     options.map_root = tspath::normalize_slashes(&options.map_root);
     options.source_root = tspath::normalize_slashes(&options.source_root);
+    Ok(options)
+}
+
+/// Go's direct JSON decode into `core.CompilerOptions` (proto.go `CompilerOptionsParams`): path-valued options keep
+/// the client's text, without the resolution `compiler_options_from_raw` adds.
+pub(crate) fn compiler_options_from_json(value: &Value) -> ApiResult<CompilerOptions> {
+    let mut options =
+        gojson::compiler_options_from_go_json(value).map_err(ApiError::invalid_request)?;
+    crate::predecode::exact_compiler_options_ints(value, &mut options);
     Ok(options)
 }

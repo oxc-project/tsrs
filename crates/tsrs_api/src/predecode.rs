@@ -305,7 +305,8 @@ fn check_external_integers(
     lexemes: &FxHashMap<String, String>,
 ) -> Result<(), String> {
     let fields: Vec<(&str, u32)> = match base_type(go_type) {
-        "core.CompilerOptions" => tsrs_tsoptions::gojson::compiler_options_integer_fields(),
+        "core.CompilerOptions" => return check_compiler_options(o, pointer, lexemes),
+        "tsoptions.RawCompilerOptions" => tsrs_tsoptions::gojson::compiler_options_integer_fields(),
         "core.BuildOptions" => tsrs_tsoptions::gojson::BUILD_OPTIONS_INTEGER_FIELDS.to_vec(),
         _ => return Ok(()),
     };
@@ -326,6 +327,150 @@ fn check_external_integers(
         None
     }) {
         return result;
+    }
+    Ok(())
+}
+
+/// The core.CompilerOptions fields (`options_generated.go`) other than the Tristate ones, whose decoder accepts
+/// any JSON value, with their Go types.
+pub static COMPILER_OPTIONS_FIELDS: &[(&str, &str)] = &[
+    ("customConditions", "[]string"),
+    ("declarationDir", "tspath.RootedDirectoryPath"),
+    ("ignoreDeprecations", "string"),
+    ("jsx", "core.JsxEmit"),
+    ("jsxFactory", "string"),
+    ("jsxFragmentFactory", "string"),
+    ("jsxImportSource", "string"),
+    ("lib", "[]string"),
+    ("locale", "string"),
+    ("mapRoot", "tspath.SourceMapLocation"),
+    ("module", "core.ModuleKind"),
+    ("moduleResolution", "core.ModuleResolutionKind"),
+    ("moduleSuffixes", "[]string"),
+    ("moduleDetection", "core.ModuleDetectionKind"),
+    ("newLine", "core.NewLineKind"),
+    ("outDir", "tspath.RootedDirectoryPath"),
+    ("paths", "collections.OrderedMap[string,[]string]"),
+    ("plugins", "[]core.PluginImport"),
+    ("project", "tspath.RootedPath"),
+    ("reactNamespace", "string"),
+    ("rootDir", "tspath.RootedDirectoryPath"),
+    ("rootDirs", "[]tspath.RootedDirectoryPath"),
+    ("sourceRoot", "tspath.SourceMapLocation"),
+    ("target", "core.ScriptTarget"),
+    ("tsBuildInfoFile", "tspath.RootedFilePath"),
+    ("typeRoots", "[]tspath.RootedDirectoryPath"),
+    ("types", "[]string"),
+    ("maxNodeModuleJsDepth", "int"),
+    ("baseUrl", "tspath.RootedDirectoryPath"),
+    ("outFile", "tspath.RootedFilePath"),
+    ("configFilePath", "tspath.RootedFilePath"),
+    ("pathsBasePath", "tspath.RootedDirectoryPath"),
+    ("generateCpuProfile", "tspath.RootedFilePath"),
+    ("generateTrace", "tspath.RootedDirectoryPath"),
+    ("pprofDir", "tspath.RootedDirectoryPath"),
+    ("checkers", "int"),
+];
+
+/// core.CompilerOptions (decoded by `gojson` from the parsed value), as encoding/json/v2 decodes it: members in
+/// document order, unknown names ignored, `null` the zero value, and the first value of the wrong JSON kind, or an
+/// integer that is not plain syntax within the Go type's range, reported with the field's Go type.
+fn check_compiler_options(
+    o: &JsonMap,
+    pointer: &str,
+    lexemes: &FxHashMap<String, String>,
+) -> Result<(), String> {
+    let mismatch = |v: &Value, p: &str, go_type: &str| {
+        Err(format!("cannot unmarshal JSON {} into Go {go_type} within \"{p}\"", json_kind(v)))
+    };
+    let string = |v: &Value, p: &str, go_type: &str| match v {
+        Value::Null | Value::String(_) => Ok(()),
+        _ => mismatch(v, p, go_type),
+    };
+    let strings = |v: &Value, p: &str, go_type: &str| match v {
+        Value::Null => Ok(()),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, item)| string(item, &format!("{p}/{i}"), &go_type[2..])),
+        _ => mismatch(v, p, go_type),
+    };
+    for (name, v) in o {
+        let Some(&(_, go_type)) = COMPILER_OPTIONS_FIELDS.iter().find(|(field, _)| *field == name)
+        else {
+            continue;
+        };
+        let p = format!("{pointer}/{}", token(name));
+        match go_type {
+            "[]string" | "[]tspath.RootedDirectoryPath" => strings(v, &p, go_type)?,
+            "tspath.SourceMapLocation" => {
+                if !matches!(v, Value::Null | Value::String(_)) {
+                    return Err(format!(
+                        "cannot unmarshal JSON {} into Go {go_type} within \"{p}\": JSON value must be string type",
+                        json_kind(v)
+                    ));
+                }
+            }
+            "int"
+            | "core.JsxEmit"
+            | "core.ModuleKind"
+            | "core.ModuleResolutionKind"
+            | "core.ModuleDetectionKind"
+            | "core.NewLineKind"
+            | "core.ScriptTarget" => {
+                let Value::Number(n) = v else {
+                    if matches!(v, Value::Null) {
+                        continue;
+                    }
+                    return mismatch(v, &p, go_type);
+                };
+                let range = if go_type == "int" { IntRange::I64 } else { IntRange::I32 };
+                let lexeme = lexemes.get(&p);
+                if int_ok(v, lexeme.map(String::as_str), range) {
+                    continue;
+                }
+                let text = lexeme.cloned().unwrap_or_else(|| format!("{}", *n as i128));
+                let reason = if text.contains(['.', 'e', 'E']) {
+                    "invalid syntax"
+                } else {
+                    "value out of range"
+                };
+                return Err(format!(
+                    "cannot unmarshal JSON number {text} into Go {go_type} within \"{p}\": {reason}"
+                ));
+            }
+            "collections.OrderedMap[string,[]string]" => match v {
+                Value::Null => {}
+                Value::Object(entries) => {
+                    for (key, value) in entries {
+                        strings(value, &format!("{p}/{}", token(key)), "[]string")?;
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "cannot unmarshal into Go {go_type} within \"{p}\": cannot unmarshal non-object JSON value into Map"
+                    ));
+                }
+            },
+            "[]core.PluginImport" => match v {
+                Value::Null => {}
+                Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        match item {
+                            Value::Null => {}
+                            Value::Object(plugin) => {
+                                if let Some(name) = plugin.get("name") {
+                                    string(name, &format!("{p}/{i}/name"), "string")?;
+                                }
+                            }
+                            _ => return mismatch(item, &format!("{p}/{i}"), "core.PluginImport"),
+                        }
+                    }
+                }
+                _ => return mismatch(v, &p, go_type),
+            },
+            _ => string(v, &p, go_type)?,
+        }
     }
     Ok(())
 }

@@ -883,6 +883,69 @@ fn test_extra_extension_resolution() {
     }
 }
 
+// resolver_test.go TestExtraExtensionTypeReferenceDirectives
+#[test]
+fn test_extra_extension_type_reference_directives() {
+    let fs = vfstest::from_map(
+        [
+            ("/project/file.box", ""),
+            ("/project/shimmed.box", ""),
+            ("/project/shimmed.d.box.ts", ""),
+            ("/project/types/pkg/package.json", r#"{"types":"./index.box"}"#),
+            ("/project/types/pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/package.json", r#"{"types":"./index.box"}"#),
+            ("/project/types/shimmed-pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/index.d.box.ts", ""),
+        ],
+        true,
+    );
+    let host = host(fs, "/project");
+    for (type_roots, name, expected) in [
+        (vec![], "./file.box", ""),
+        (vec![], "./shimmed.box", "/project/shimmed.d.box.ts"),
+        (vec!["/project/types"], "pkg", ""),
+        (vec!["/project/types"], "shimmed-pkg", "/project/types/shimmed-pkg/index.d.box.ts"),
+    ] {
+        let mut options = ResolverOptions::new(
+            host,
+            P::new(CompilerOptions {
+                type_roots: Some(type_roots.into_iter().map(str::to_string).collect()),
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".box".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver.resolve_type_reference_directive(
+            name,
+            "/project/main.ts",
+            ModuleKind::NONE,
+            None,
+        );
+        assert_eq!(result.resolved_file_name, expected, "{name}");
+    }
+}
+
+// resolver_test.go TestExtraExtensionModuleFromTypeRoots
+#[test]
+fn test_extra_extension_module_from_type_roots() {
+    let fs = vfstest::from_map([("/project/types/data.box", "")], true);
+    let mut options = ResolverOptions::new(
+        host(fs, "/project"),
+        P::new(CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            type_roots: Some(vec!["/project/types".to_string()]),
+            ..Default::default()
+        }),
+    );
+    options.extra_extensions = vec![".box".to_string()];
+    let resolver = new_resolver(options);
+    let (result, _) = resolver
+        .resolve_module_name("data.box", "/project/main.ts", ModuleKind::ES_NEXT, None)
+        .unwrap();
+    assert_eq!(result.resolved_file_name, "/project/types/data.box");
+    assert!(result.resolved_using_extra_extensions);
+}
+
 // resolver_test.go TestExtraExtensionModuleSuffixes
 #[test]
 fn test_extra_extension_module_suffixes() {

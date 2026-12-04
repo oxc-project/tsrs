@@ -32,7 +32,7 @@ fn mode_value(m: ResolutionMode) -> Value {
 }
 
 /// Go `newResolvedTypeReferenceDirectiveResponse`.
-fn type_ref_response(r: Option<tsrs_core::P<ResolvedTypeReferenceDirective>>) -> Value {
+pub fn type_ref_response(r: Option<tsrs_core::P<ResolvedTypeReferenceDirective>>) -> Value {
     let Some(r) = r.filter(|r| r.is_resolved()) else {
         return Value::Null;
     };

@@ -93,6 +93,92 @@ fn resolve_module_name_standalone_and_static() {
     assert!(e.contains("not found"), "{e}");
 }
 
+// session_module_resolution_test.go TestResolveTypeReferenceDirectiveRejectsInvalidRequests
+#[test]
+fn resolve_type_reference_directive_rejects_invalid_requests() {
+    let dir = TempDir::new("trd-invalid");
+    let s = session(&dir.dir(), false);
+    let resolver = json::marshal(&call(&s, "createModuleResolver", "{}")).unwrap();
+    let unknown = resolver.parse::<u64>().unwrap() + 1;
+    let name = r#""typeReferenceDirectiveName":"pkg""#;
+    let file = r#""containingFile":"/src/index.ts""#;
+    for (case, params, error) in [
+        (
+            "empty name",
+            format!(r#"{{"resolver":{resolver},"typeReferenceDirectiveName":"",{file}}}"#),
+            "typeReferenceDirectiveName is empty",
+        ),
+        (
+            "missing containing file",
+            format!(r#"{{"resolver":{resolver},{name}}}"#),
+            "containingFile is empty",
+        ),
+        (
+            "invalid mode",
+            format!(r#"{{"resolver":{resolver},{name},{file},"resolutionMode":2}}"#),
+            "invalid resolutionMode AMD",
+        ),
+        (
+            "unknown resolver",
+            format!(r#"{{"resolver":{unknown},{name},{file}}}"#),
+            "module resolver",
+        ),
+        (
+            "unknown snapshot",
+            format!(r#"{{"resolver":{resolver},{name},{file},"snapshot":999}}"#),
+            "snapshot",
+        ),
+        (
+            "unknown in-progress snapshot",
+            format!(r#"{{"resolver":{resolver},{name},{file},"inProgressSnapshot":999}}"#),
+            "in-progress snapshot",
+        ),
+        (
+            "conflicting snapshots",
+            format!(
+                r#"{{"resolver":{resolver},{name},{file},"snapshot":999,"inProgressSnapshot":999}}"#
+            ),
+            "mutually exclusive",
+        ),
+    ] {
+        let e = call_err(&s, "resolveTypeReferenceDirective", &params);
+        assert!(e.contains(error), "{case}: {e}");
+    }
+}
+
+#[test]
+fn resolve_type_reference_directive_from_type_roots() {
+    let dir = TempDir::new("trd");
+    dir.write(
+        "types/pkg/package.json",
+        r#"{"name":"@types/pkg","version":"1.0.0","types":"index.d.ts"}"#,
+    );
+    let index = dir.write("types/pkg/index.d.ts", "export {};");
+    let s = session(&dir.dir(), false);
+    let resolver = call(
+        &s,
+        "createModuleResolver",
+        r#"{"compilerOptions":{"typeRoots":["types"],"traceResolution":true},"moduleResolutions":{"fallback":"unresolved","entries":[]}}"#,
+    );
+    let request = |name: &str| {
+        call(
+            &s,
+            "resolveTypeReferenceDirective",
+            &format!(
+                r#"{{"resolver":{},"typeReferenceDirectiveName":"{name}","containingFile":"src/index.ts"}}"#,
+                json::marshal(&resolver).unwrap()
+            ),
+        )
+    };
+    let r = request("pkg");
+    assert_eq!(str_of(get(&r, "resolvedTypeReferenceDirective.resolvedFileName")), index);
+    assert_eq!(get(&r, "resolvedTypeReferenceDirective.primary"), &Value::Bool(true));
+    assert!(json::marshal(get(&r, "trace")).unwrap().contains("successfully resolved"));
+    let r = request("missing");
+    assert!(matches!(&r, Value::Object(o) if !o.contains_key("resolvedTypeReferenceDirective")));
+    assert!(json::marshal(get(&r, "trace")).unwrap().contains("was not resolved"));
+}
+
 struct FakeConn {
     target: String,
     calls: Mutex<Vec<(String, String)>>,

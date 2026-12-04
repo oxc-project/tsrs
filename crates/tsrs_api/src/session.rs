@@ -580,6 +580,18 @@ impl Session {
                     self.handle_resolve_module_name(p)?
                 }
             }
+            // As resolveModuleName: a standalone resolver and its caches are request-scoped.
+            "resolveTypeReferenceDirective" => {
+                if p.u64("inProgressSnapshot")? == 0 {
+                    scratch(|| self.handle_resolve_type_reference_directive(p))?
+                } else {
+                    self.handle_resolve_type_reference_directive(p)?
+                }
+            }
+            "getEffectiveTypeRoots" => self.handle_get_effective_type_roots(p)?,
+            "getTsBuildInfoEmitOutputFilePath" => {
+                self.handle_get_ts_build_info_emit_output_file_path(p)?
+            }
             "createBuildOrchestrator" => self.handle_create_build_orchestrator(p)?,
             "disposeBuildOrchestrator" => self.handle_dispose_build_orchestrator(p)?,
             "build" => self.handle_build(p, false, false)?,

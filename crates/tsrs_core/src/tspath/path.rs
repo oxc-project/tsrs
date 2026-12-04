@@ -535,6 +535,12 @@ pub fn get_normalized_absolute_path(file_name: &str, current_directory: &str) ->
         // CombinePaths normalizes slashes, so not necessary in other branch
         normalize_slashes(file_name)
     };
+    get_normalized_absolute_path_from_normalized_slashes(file_name)
+}
+
+// path.go:424 `getNormalizedAbsolutePathFromNormalizedSlashes`: the normalization step of
+// `get_normalized_absolute_path`, which leaves any backslash in `file_name` as an ordinary character.
+pub fn get_normalized_absolute_path_from_normalized_slashes(file_name: String) -> String {
     let root_length = get_root_length(&file_name);
 
     if let Some(simple_normalized) = simple_normalize_path(&file_name) {

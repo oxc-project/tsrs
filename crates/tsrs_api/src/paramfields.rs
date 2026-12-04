@@ -331,6 +331,57 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 elem: None,
             },
         ],
+        "resolveTypeReferenceDirective" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "inProgressSnapshot",
+                go_type: "uint64",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "resolver",
+                go_type: "ModuleResolverID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "typeReferenceDirectiveName",
+                go_type: "string",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "containingFile",
+                go_type: "DocumentIdentifier",
+                kind: FieldKind::Doc,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "resolutionMode",
+                go_type: "ResolutionMode",
+                kind: FieldKind::I32,
+                nullable: true,
+                elem: None,
+            },
+        ],
+        "getEffectiveTypeRoots" | "getTsBuildInfoEmitOutputFilePath" => &[FieldSpec {
+            name: "compilerOptions",
+            go_type: "core.CompilerOptions",
+            kind: FieldKind::Object,
+            nullable: false,
+            elem: None,
+        }],
         "parseCommandLine" => &[FieldSpec {
             name: "commandLine",
             go_type: "[]string",
@@ -2336,7 +2387,7 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
             },
             FieldSpec {
                 name: "compilerOptions",
-                go_type: "core.CompilerOptions",
+                go_type: "*tsoptions.RawCompilerOptions",
                 kind: FieldKind::Object,
                 nullable: false,
                 elem: None,
@@ -2745,7 +2796,7 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
             },
             FieldSpec {
                 name: "compilerOptions",
-                go_type: "core.CompilerOptions",
+                go_type: "*tsoptions.RawCompilerOptions",
                 kind: FieldKind::Object,
                 nullable: false,
                 elem: None,
@@ -2865,7 +2916,7 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
         "TranspileOptions" => &[
             FieldSpec {
                 name: "compilerOptions",
-                go_type: "core.CompilerOptions",
+                go_type: "*tsoptions.RawCompilerOptions",
                 kind: FieldKind::Object,
                 nullable: true,
                 elem: None,

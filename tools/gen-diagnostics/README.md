@@ -2,10 +2,10 @@
 
 `crates/tsrs_diagnostics/loc/` contains 13 TypeScript locale handbacks and
 matching runtime gzip archives, copied byte for byte from upstream
-`7d0980895af0e5588d50223634fc07e52a5e53fe` (microsoft/TypeScript#65085), which
-updated both. The catalogs have LF line endings since upstream `ead7bceeb`
-(microsoft/TypeScript#64046). The English diagnostic catalog comes from
-`gen.mjs`.
+`8846c4717d71f861f86b26bf443dd2c0aaa50b0e` (microsoft/TypeScript#65545), the
+last commit that updated them. The catalogs have LF line endings since
+upstream `ead7bceeb` (microsoft/TypeScript#64046). The English diagnostic
+catalog comes from `gen.mjs`.
 
 `import_localization.mjs` mirrors the upstream OneLoc handback importer. Run
 `node tools/gen-diagnostics/import_localization.mjs --source <English JSON> --handback <OneLoc JSON> --out <locale.generated.json>`;

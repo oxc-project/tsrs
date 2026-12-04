@@ -2,8 +2,8 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`68672025cc6f01c845051d9f9b04200b0382942c`; the checked-in codec goldens were last recorded at
-`1b86397ef5651ec53c36e3e60409f8d86c24e004`. The codec produces the reference Go server's bytes for
+`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`; the checked-in codec goldens were last recorded at
+`fb1d462f2e27281217ab2c24fcadeb9c69ed0060`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
 client sends back (`printNode`, `formatNode`-style requests). It does not define a new format.
@@ -20,8 +20,9 @@ Derived from TypeScript (Apache-2.0, Copyright (c) Microsoft Corporation); see t
 | `NodeIndexTable::{node(i), get_index(n)}` | `NodeIndexTable.Nodes[i]`, `GetIndex` |
 | `set_source_file_id`, `set_source_file_lease`, `source_file_hash` | `SetSourceFileID`, `SetSourceFileLease`, `SourceFileHash` |
 | `decode_nodes(&[u8]) -> DecodedNode` (owns a fresh `Region`) | `DecodeNodes` |
+| `decode_nodes_with_callback(&[u8], Option<&mut dyn FnMut(P<Node>, usize)>) -> DecodedNode` (owns a fresh `Region`; the callback runs in it) | `DecodeNodesWithCallback` |
 | `decode_source_file(&[u8]) -> DecodedNode` | `DecodeSourceFile` |
-| `decode_nodes_in_current_region(&[u8], &NodeFactory) -> P<Node>` | `DecodeNodes` into the caller's region |
+| `decode_nodes_in_current_region(&[u8], &NodeFactory, Option<&mut dyn FnMut(P<Node>, usize)>) -> P<Node>` | `DecodeNodesWithCallback` into the caller's region |
 | `PositionMap` (WTF-8 aware UTF-8 ⇄ UTF-16) | `ast.PositionMap` |
 | `node_handle`, `parse_node_handle`, `resolve_node_index` | session.go `nodeHandleFrom`, `resolveNodeHandle` (parsing/index part) |
 
@@ -83,9 +84,10 @@ vp run gen:codec-probe
 
 * Positions on the wire are UTF-16 (the encoder converts; the client reads them as-is). Decoded nodes keep
   the wire positions, as in Go (a decoded SourceFile re-encoded converts them again, as Go does).
-* Synthesized positions: `0xFFFFFFFF` decodes to `-1` (tsrs positions are `i32`; Go keeps `int` 4294967295).
-  Both re-encode to `0xFFFFFFFF` and both printers treat the nodes identically on every tested input; the client
-  reads node `pos` with `getInt32` (-1) and NodeList `pos` with `getUint32` (4294967295) either way.
+* Synthesized positions: `0xFFFFFFFF` decodes to `-1` in both (Go reads positions as `int32` since upstream
+  `fb1d462f2`; tsrs treats every value with the sign bit set as synthesized, as that reading does). Both re-encode to
+  `0xFFFFFFFF` and both printers treat the nodes identically on every tested input; the client reads node and
+  NodeList `pos`/`end` with `getInt32` (-1), and its encoder sends negative positions as they are.
 * The reference Go decoder panics on a non-empty raw child list (`JSDocTypeLiteral`, `SyntaxList`) because it
   indexes a zero-length slice; `decode_nodes` returns `DecodeError::GoDecoderPanic` with Go's message at the
   same point (printNode of any file with `@typedef {Object}` + `@property` fails on both).

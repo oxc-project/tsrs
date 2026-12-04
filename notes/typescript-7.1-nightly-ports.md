@@ -5315,3 +5315,96 @@ pass, as do `tsrs_cli`'s two build-identity tests; and the nightly's JavaScript 
 like the Go server's (19 encodings, 2,687 lines, no mismatch). Checked locally on macOS: the source lint, the script
 check and `git diff --check`. Not run: the packed-package consumer smoke test, for the reason batch 1's pin move
 gives. Gate: `g152-pin-68672025c`; results below.
+
+`g152-pin-68672025c` passed every stage: 13,790 passes in both histories with all twelve pass lists unchanged against
+entry 151's gate, regressions, source lint, generated code, Clippy, workspace 1,719, scenarios 737 of 767 with none
+lost, Fourslash 4,199 with none lost, the SDK copy at `68672025c`, and the Node API suites 1,041 of 1,044 on Go (built
+from ts-ref) and on tsrs. It gated the pin commit after the review fixes below, rebased onto `main`.
+
+### Batch 5 gate table
+
+Entries were ported while earlier gates ran, so their notes point here. Porters built and tested on a Linux arm64
+machine instead of locally. The gates ran on a second Linux arm64 build machine seeded with batch 4's last pass lists;
+its first run, `b5-base-a4a73eee` (batch 4's last commit, compared with `g126-on-main`), reproduced batch 4's results:
+13,785 passes in both histories, workspace 1,685, scenarios 737 of 767, Fourslash 4,180, and Node API 1,041 of 1,044 on
+Go and tsrs. Each later gate builds the commit with the `ci` profile, runs the full conformance suite in Go history and
+fast mode with ts-ref at the entry's upstream commit, and compares all twelve pass lists with the previous passing gate;
+then regressions, source lint, generated code, Clippy, workspace tests and Go's tsc/tsbuild/watch scenarios (737 of 767
+at every gate, none lost), plus Fourslash and the Node API suites where the entry touches them. "Gained" counts entries
+across the twelve lists. Entries without a gate change no Rust, test or generated code; the next gate's suite covers
+their upstream fixtures. After the review fixes below were squashed into entries 134, 137 and 144, the branch was rebased
+onto `main` (batch 4's merge, the same tree as batch 4's last commit), so gate labels name the commits as they were gated.
+
+| Entry | Upstream | Gate | Passes (both histories) | Pass lists | Other stages |
+| --- | --- | --- | ---: | --- | --- |
+| 125 | `318d1c6e1` | `g125-318d1c6e1` | 13,785 | unchanged | Fourslash 4,182 (+2) |
+| 126 | `c99f21251` | `g126-c99f21251` | 13,785 | unchanged | workspace 1,688 |
+| 127 | `d55dd50a4` | `g127-d55dd50a4` | 13,785 | unchanged | workspace 1,690 |
+| 128 | `9a658196e` | `g128-9a658196e` | 13,786 | +8 (`objectShorthandGrammar`) | |
+| 129 | `745e05507` | `g129-745e05507` | 13,787 | +8 (`missingSymbolLibraryDiagnostic`) | |
+| 130 | `9dcc38222` | `g130-9dcc38222` | 13,787 | unchanged (the extended fixture passed before too) | |
+| 131 | `2246758f3` | `g131-2246758f3` | 13,787 | unchanged | Fourslash 4,182 |
+| 132 | `f936cf8e6` | `g132-f936cf8e6` | 13,787 | unchanged | Fourslash 4,184 (+2) |
+| 133 | `43ab5e711` | `g133-43ab5e711` | 13,787 | unchanged | Fourslash 4,186 (+2 tests, 8 results); Node API 1,041/1,044 |
+| 134 | `4f1391ecd` | `g134-4f1391ecd` | 13,787 | unchanged | workspace 1,693; Fourslash 4,186 |
+| 135 | `7d744e3ca` | none (no code) | | | |
+| 136 | `c04e14002` | `g136-c04e14002` | 13,787 | unchanged | workspace 1,697; Fourslash 4,186 |
+| 137 | `006485800` | `g137-006485800`, then `g137-006485800-r2` | 13,787 | unchanged | see below; workspace 1,707; Fourslash 4,186; Node API 1,041/1,044 |
+| 138 | `3f953582b` | `g138-3f953582b`, then `g138-3f953582b-r2` | 13,788 | +8 (`syntheticDefaultImportTypeInference`) | see below |
+| 139 | `bd5148a89` | `g139-bd5148a89` | 13,788 | unchanged (the extended fixture passed before too) | |
+| 140 | `9f6c5a2aa` | `g140-9f6c5a2aa` | 13,788 | unchanged | workspace 1,709; Fourslash 4,186 |
+| 141 | `acd44c388` | `g141-acd44c388` | 13,788 | unchanged | |
+| 142-143 | `2244019f6`, `185530217` | none (no code); entry 143's tests counted at `g144` | | | |
+| 144 | `6bdcb54d2` | `g144-6bdcb54d2` | 13,788 | unchanged | workspace 1,711; Fourslash 4,199 (+13, entry 143's renamed tests) |
+| 145 | `5e32f3249` | `g145-5e32f3249` | 13,788 | unchanged | |
+| 146 | `ef0c06e25` | `g146-ef0c06e25` | 13,790 | +16 (`circularVarianceCachedReliability`, `circularVarianceCachedReliability2`) | |
+| 147 | `29a3cc977` | `g147-29a3cc977` | 13,790 | unchanged | |
+| 148 | `bc541beed` | `g148-bc541beed` | 13,790 | unchanged (the changed lib's fixtures pass before and after) | |
+| 149 | `3772d1ef3` | `g149-3772d1ef3` | 13,790 | unchanged | Fourslash 4,199 |
+| 150 | `e7e1efd3b` | `g150-e7e1efd3b` | 13,790 | unchanged | |
+| 151 | `68672025c` | `g151-68672025c` | 13,790 | unchanged | Fourslash 4,199 |
+| pin, review fixes, on `main` | `68672025c` | `g152-pin-68672025c` | 13,790 | unchanged | workspace 1,719; Fourslash 4,199; Node API 1,041/1,044 |
+
+Node API counts are the same on Go (built from ts-ref) and tsrs at every gate that ran them (3 upstream `todo` tests).
+Two gates failed one stage each, and neither is a compiler difference:
+
+- `g137`: the workspace tests' command-line signal tests. The gate runs its stages from a background shell, where SIGINT
+  is ignored, so every compiler the tests started inherited the ignored signal and, as Go's `ExitWithSignal` does,
+  exited with status 130 after cleanup instead of ending by the signal; one test also raced its own cancellation. Go's
+  test makes the same foreground-shell assumption. The tests now start each child with default signal handling (or
+  with SIGINT ignored where a case asks for it) and run active compilations in a helper process whose file system
+  blocks until the command is cancelled, as Go's do; `g137-006485800-r2` passed every stage.
+- `g138`: gated entry 138 on the first entry 137, so it failed only the same tests; `g138-3f953582b-r2` passed.
+
+### Batch 5 catalog check
+
+Release builds on one AWS m8g.8xlarge, all 22 benchmark catalog projects (`-p <project> --noEmit --incremental false
+--pretty false`), comparing `main` before this batch (batch 4's merge) with entry 151, the last ported commit; the pin
+commit changes only metadata, and the review fixes change cancellation, signal and URI handling, none of which a
+single command-line check reaches. Entry 151 prints byte-identical diagnostics and exit codes to the published Go
+compiler `typescript@7.1.0-dev.20261117.1` on all 22 projects, both in default mode and with `--fast`. Only webpack's
+output changes against `main`: it no longer reports TS5115 for zod, as entry 139 brings over, and now matches Go. No
+project's Types gap to Go moves by more than 0.08 percentage points (Compiler and Compiler-Unions, single-threaded and
+with four checkers, toward Go), and no Instantiations gap moves. Symbols equal Go's on 21 projects; lobehub has 2
+fewer single-threaded and 5 fewer with four checkers, as at batch 4.
+
+Against `main`, entry 151 runs -0.24% instructions (geometric mean; date-fns -2.55% to cal-diy +0.38%) and -0.20% peak
+RSS in default mode, and -0.25% instructions and -0.21% peak RSS with `--fast`. No project is more than 1% slower.
+
+### Batch 5 review
+
+An independent review compared each commit with its Go commit and found the nine checker entries, the evidence-only
+entries and the other ports faithful. Its 3 high, 9 medium and 4 low findings were all in entries 134, 137 and 144, about
+cancellation, shutdown and URI edge cases rather than compiler output. Fixed: a content mapper that never answers no
+longer keeps a command alive after an interrupt, because the mapper host now closes when the command's context is
+cancelled, as in Go (in entry 144, which gave the host its context); API build, clean, emit and transpile requests stop
+when their request is cancelled; a cancelled split check no longer reaches the checker's "previously cancelled"
+assertion; mappers and other child processes start with the signal mask the process started with; Windows Ctrl+C and
+console close cancel the command and exit with status 1 after cleanup, and a Windows API server waiting for its first
+client returns on shutdown (both compile-checked for Windows only); the stdio API stops writing after shutdown; root
+lookups and import prefetching stop at cancellation; file listings and `--explainFiles` stop at the first cancelled
+write, as Go's test checks; a program cancelled after loading is freed; an idle watch ends at its context's deadline;
+diagnostic formatting stops at cancellation; the language server's signal test checks for "context canceled" again;
+and two LSP map keys that decode to the same URI are rejected with Go's duplicate-name error. Two lows stay: Go's
+`GODEBUG=urlstrictcolons=0` opt-out has no counterpart, since tsrs reads no `GODEBUG`; and two LSP URIs that differ only
+by an invalid UTF-8 byte name one file, because tsrs file names are UTF-8 strings (`docs/LSP.md`).

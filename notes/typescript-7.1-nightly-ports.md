@@ -4605,3 +4605,53 @@ tests, warnings-denied Clippy on `tsrs_astnav`, `tsrs_checker` and `tsrs_ls`, th
 compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
 scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate: `g133-43ab5e711`; results in
 the batch 5 gate table at the end of this file.
+
+### 134. `4f1391ecd4` — Normalize document URIs during decoding
+
+Upstream `4f1391ecd473340a01f0341840d6bd4ba04ad8f0` (#64396) makes the protocol types `DocumentUri` and `URI`
+normalize themselves while decoding (`unmarshalURI` in `lsp/lsproto/lsp.go`), as vscode-uri does for
+vscode-languageclient: a value without a scheme gets the `file` scheme, and a file URI's path is rooted and the URI is
+rewritten by Go's `url.URL.String` (`file://` becomes `file:///`, `file:test.ts` and `/test.ts` become
+`file:///test.ts`, `file:///a b.ts` becomes `file:///a%20b.ts`). A value `url.Parse` rejects (a bad escape), or a file
+URI whose path starts with `//` without an authority (`file:////server/share`), is an "invalid URI" decode error, so a
+request carrying one gets InvalidParams; map keys decode the same way. Before, an empty file URI (`file://`) in
+`didOpen` reached the file system and stopped the server. Upstream adds `TestUnmarshalURI`,
+`TestUnmarshalDocumentUriMapKey` and `TestEmptyFileURIDoesNotStopServer`.
+
+tsrs follows in `crates/tsrs_lsproto/src/lsp.rs`: `DocumentUri::from_json`, `URI::from_json` and the `DocumentUri` map
+key call `unmarshal_uri`. That needs Go's `url.Parse` and `URL.String` in full, so tsrs's partial parser for
+`FileName` becomes a port of Go 1.27's net/url parse and String (`parse_url`, `Url`, `escape`, `valid_encoded`,
+`should_escape`, the IP-literal check and the strict colon rule for http and https hosts), holding decoded parts as
+bytes as Go's strings do; `parse_file_url` now uses it. Map-key decoding becomes fallible (`JsonKey::from_key` returns
+a `Result`, `crates/tsrs_lsproto/src/json.rs`), so a bad key is reported at its JSON pointer as json/v2 does, and a
+non-string URI now reports "into Go string", as Go's inner decode does. Two keys that decode to one URI (`/a.ts` and
+`file:///a.ts` in a `WorkspaceEdit`'s `changes`) are rejected, as json/v2 checks the decoded key against the map:
+`jsontext: duplicate object member name "file:///a.ts" within "/changes"` (`JsonError::duplicate_name`), where tsrs
+first kept the last key's edits; three such cases with Go's answers are added to the oracle's edge cases, and
+`normalized_uri_map_keys_that_collide_are_duplicate_names` checks two. The strict colon rule follows Go's default:
+tsrs reads no `GODEBUG`, so Go's `urlstrictcolons=0` opt-out has no counterpart. One approximation: Go's `netip.ParseAddr` is
+done with Rust's address parsers, which accept the same forms; only their error text differs, and `unmarshalURI`
+replaces it with "invalid URI". tsrs's own `DocumentUri::check` stays for URIs the server builds from file names;
+decoded URIs now always pass it. The Go tests are mirrored as `test_unmarshal_uri` and
+`test_unmarshal_document_uri_map_key` (`tsrs_lsproto` `lsp_json_test.rs`) and `test_empty_file_uri_does_not_stop_server`
+(`tsrs_lsp` `server_projectinfo_test.rs`). Two tsrs-only server tests relied on URIs that now decode:
+`bad_client_input_does_not_end_the_session` sent `""`, `not a uri`, `relative/path.ts` and `file://` as URIs the
+server cannot use and now sends three that do not decode (`file:////server/share`, `file:///%zz`, `1abc:x`), and
+`a_bad_root_uri_falls_back_to_the_server_directory` becomes `a_schemeless_root_uri_starts_the_session`, since its
+`not a uri` root now decodes to `file:///not%20a%20uri`. The lsproto oracle (`tests/testdata/oracle.txt`) is
+re-recorded from Go at this commit for its existing inputs: 838 results with URI fields change. Only Go's check step
+was rerun (`tools/oracle/lsproto/run.sh` would also reshuffle the generated inputs), keeping the "unable to" wording
+Go picked when the file was made; `filename.txt` does not change. `docs/LSP.md` names `parse_file_url` for the lossy
+path decoding and notes that `/%FF.ts` and `/%EF%BF%BD.ts` (now also as schemeless URIs) name one file. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: a Go probe of 97 URIs (the test cases plus odd schemes,
+escapes, user info, IP literals, ports, queries and fragments) gives the same decoded value or the same error text from
+Go and tsrs. The `tsrs_lsproto` (40 passed; the two mirrored tests and the oracle fail with the parent's source, while
+the server test also passes there because `check` already dropped the bad `didOpen`), `tsrs_lsp` (76), `tsrs_project`
+(176) and `tsrs_ls` (82) integration tests, warnings-denied Clippy on `tsrs_lsproto` and `tsrs_lsp`, the source lint
+and rustfmt pass. Through `tools/go-fourslash/run.mjs`, the 1095 groups matching
+`Untitled|CallHierarchy|DocumentLink|FindAllRef|Rename|GoToDef|QuickInfo|Hover|Dynamic|WorkspaceSymbol|FileRename`
+give 1012 passed, none failed and 83 skipped. No compiler fixture, scenario baseline or fourslash test changes, so the
+gate should show no pass-list change in either history, the scenario replay or fourslash. Gate: `g134-4f1391ecd`;
+results in the batch 5 gate table at the end of this file.

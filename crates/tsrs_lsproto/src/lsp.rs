@@ -14,7 +14,7 @@ use crate::{CodeActionKind, ErrorCode, Location, MarkupKind, Position, RequestMe
 
 // lsp.go:17
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct DocumentUri(pub String); // !!!
+pub struct DocumentUri(pub String);
 
 impl DocumentUri {
     // lsp.go:19
@@ -83,7 +83,8 @@ impl DocumentUri {
     /// tsrs-only: whether `file_name` can turn this URI into a file name. Go takes any string and panics on one it
     /// cannot: in `FileName` on a string without a scheme ("", "not a uri") or a file URI it cannot parse, and in the
     /// file system on a file URI without a path ("file://"). The server checks the URIs a client sends with this
-    /// before it uses them, so a bad one is an error instead of the end of the session.
+    /// before it uses them, so a bad one is an error instead of the end of the session. Decoding a client's URI
+    /// (`unmarshal_uri`) already gives such values a file scheme and a rooted path, as Go does.
     pub fn check(&self) -> Result<(), String> {
         check_uri(&self.0)
     }
@@ -183,9 +184,50 @@ impl Json for DocumentUri {
         Value::String(self.0.clone())
     }
 
+    // lsp.go:21
     fn from_json(v: &Value) -> Result<Self, JsonError> {
-        crate::json::decode_string(v, Self::GO_TYPE).map(|s| DocumentUri(s.to_string()))
+        unmarshal_uri(v, Self::GO_TYPE).map(DocumentUri)
     }
+}
+
+// lsp.go:30. `go_type` is the receiver's type, which json/v2 names in the error a method returns.
+fn unmarshal_uri(v: &Value, go_type: &str) -> Result<String, JsonError> {
+    let value = crate::json::decode_string(v, "string")?;
+    let invalid = |detail: &str| {
+        JsonError::method(
+            go_type,
+            format!(
+                "invalid URI {}{detail}",
+                tsrs_core::gocompat::quote(value.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go)
+            ),
+        )
+    };
+
+    let Ok(mut parsed) = parse_url(value) else {
+        return Err(invalid(""));
+    };
+    // Match vscode-uri's compatibility behavior, which is used by
+    // vscode-languageclient: schemeless values use the file scheme, and file
+    // URI paths are resolved against the root.
+    if parsed.scheme.is_empty() {
+        parsed.scheme = "file".to_string();
+    }
+    if parsed.scheme == "file" {
+        if !parsed.opaque.is_empty() {
+            parsed.path = std::mem::take(&mut parsed.opaque).into_bytes();
+        }
+        if parsed.path.is_empty() {
+            parsed.path = b"/".to_vec();
+        } else if parsed.path[0] != b'/' {
+            parsed.path.insert(0, b'/');
+        }
+        if parsed.host.is_empty() && parsed.path.starts_with(b"//") {
+            return Err(invalid(": path cannot start with // without an authority"));
+        }
+        return Ok(parsed.string());
+    }
+
+    Ok(value.to_string())
 }
 
 // tsrs-only (`DocumentUri::check`).
@@ -220,8 +262,9 @@ impl JsonKey for DocumentUri {
         &self.0
     }
 
-    fn from_key(s: &str) -> Self {
-        DocumentUri(s.to_string())
+    // json/v2 decodes a map key with the key type's `UnmarshalJSONFrom` (lsp.go:21).
+    fn from_key(s: &str) -> Result<Self, JsonError> {
+        unmarshal_uri(&Value::String(s.to_string()), Self::GO_KEY_TYPE).map(DocumentUri)
     }
 }
 
@@ -233,44 +276,382 @@ impl IsZero for DocumentUri {
 
 // Go `url.Parse` as far as `FileName` uses it: the host and the unescaped path of a `file://` URI.
 fn parse_file_url(raw_url: &str) -> Result<(String, String), String> {
-    let (u, frag) = raw_url.split_once('#').unwrap_or((raw_url, ""));
-    if u.bytes().any(|b| b < b' ' || b == 0x7f) {
-        return Err("net/url: invalid control character in URL".to_string());
-    }
-    // getScheme: "file"
-    let mut rest = &u["file:".len()..];
-    if rest.ends_with('?') && rest.matches('?').count() == 1 {
-        rest = &rest[..rest.len() - 1];
-    } else {
-        rest = rest.split_once('?').map_or(rest, |(r, _)| r);
-    }
-    let mut host = String::new();
-    if let Some(after) = rest.strip_prefix("//") {
-        let (authority, path_rest) = match after.find('/') {
-            Some(i) => (&after[..i], &after[i..]),
-            None => (after, ""),
-        };
-        host = parse_authority(authority)?;
-        rest = path_rest;
-    }
-    let path = unescape(rest, Encoding::Path)?;
-    if !frag.is_empty() {
-        unescape(frag, Encoding::Fragment)?;
-    }
-    Ok((host, path))
+    let parsed = parse_url(raw_url)?;
+    Ok((
+        tsrs_core::utf8::from_utf8_lossy(&parsed.host).into_owned(),
+        tsrs_core::utf8::from_utf8_lossy(&parsed.path).into_owned(),
+    ))
 }
 
-fn parse_authority(authority: &str) -> Result<String, String> {
+// Go net/url `URL`. The decoded parts (host, path, fragment, user info) are bytes, as Go's strings are.
+#[derive(Default)]
+struct Url {
+    scheme: String,
+    opaque: String,
+    user: Option<Userinfo>,
+    host: Vec<u8>,
+    path: Vec<u8>,
+    fragment: Vec<u8>,
+    raw_query: String,
+    raw_path: String,
+    raw_fragment: String,
+    force_query: bool,
+    omit_host: bool,
+}
+
+// Go net/url `Userinfo`; `password` is set when the user info has a `:`.
+struct Userinfo {
+    username: Vec<u8>,
+    password: Option<Vec<u8>>,
+}
+
+impl Userinfo {
+    // Go net/url `Userinfo.String`.
+    fn string(&self) -> Vec<u8> {
+        let mut s = escape(&self.username, Encoding::UserPassword);
+        if let Some(password) = &self.password {
+            s.push(b':');
+            s.extend(escape(password, Encoding::UserPassword));
+        }
+        s
+    }
+}
+
+// Go net/url `getScheme`.
+fn get_scheme(raw_url: &str) -> Result<(&str, &str), String> {
+    for (i, c) in raw_url.bytes().enumerate() {
+        match c {
+            b'a'..=b'z' | b'A'..=b'Z' => {}
+            b'0'..=b'9' | b'+' | b'-' | b'.' => {
+                if i == 0 {
+                    return Ok(("", raw_url));
+                }
+            }
+            b':' => {
+                if i == 0 {
+                    return Err("missing protocol scheme".to_string());
+                }
+                return Ok((&raw_url[..i], &raw_url[i + 1..]));
+            }
+            // we have encountered an invalid character,
+            // so there is no valid scheme
+            _ => return Ok(("", raw_url)),
+        }
+    }
+    Ok(("", raw_url))
+}
+
+// Go net/url `Parse`. The error is the inner one, without the `parse "<url>": ` prefix of Go's `url.Error`.
+fn parse_url(raw_url: &str) -> Result<Url, String> {
+    // Cut off #frag
+    let (u, frag) = raw_url.split_once('#').unwrap_or((raw_url, ""));
+    let mut url = parse(u)?;
+    if frag.is_empty() {
+        return Ok(url);
+    }
+    url.set_fragment(frag)?;
+    Ok(url)
+}
+
+// Go net/url `parse` with viaRequest false.
+fn parse(raw_url: &str) -> Result<Url, String> {
+    if raw_url.bytes().any(|b| b < b' ' || b == 0x7f) {
+        return Err("net/url: invalid control character in URL".to_string());
+    }
+    let mut url = Url::default();
+
+    if raw_url == "*" {
+        url.path = b"*".to_vec();
+        return Ok(url);
+    }
+
+    // Split off possible leading "http:", "mailto:", etc.
+    // Cannot contain escaped characters.
+    let (scheme, mut rest) = get_scheme(raw_url)?;
+    url.scheme = scheme.to_ascii_lowercase();
+
+    if rest.ends_with('?') && rest.matches('?').count() == 1 {
+        url.force_query = true;
+        rest = &rest[..rest.len() - 1];
+    } else if let Some((path, query)) = rest.split_once('?') {
+        rest = path;
+        url.raw_query = query.to_string();
+    }
+
+    if !rest.starts_with('/') {
+        if !url.scheme.is_empty() {
+            // We consider rootless paths per RFC 3986 as opaque.
+            url.opaque = rest.to_string();
+            return Ok(url);
+        }
+
+        // Avoid confusion with malformed schemes, like cache_object:foo/bar.
+        // See golang.org/issue/16822.
+        //
+        // RFC 3986, §3.3:
+        // In addition, a URI reference (Section 4.1) may be a relative-path reference,
+        // in which case the first path segment cannot contain a colon (":") character.
+        let segment = rest.split_once('/').map_or(rest, |(segment, _)| segment);
+        if segment.contains(':') {
+            // First path segment has colon. Not allowed in relative URL.
+            return Err("first path segment in URL cannot contain colon".to_string());
+        }
+    }
+
+    if (!url.scheme.is_empty() || !rest.starts_with("///")) && rest.starts_with("//") {
+        let mut authority = &rest[2..];
+        rest = "";
+        if let Some(i) = authority.find('/') {
+            (authority, rest) = (&authority[..i], &authority[i..]);
+        }
+        (url.user, url.host) = parse_authority(&url.scheme, authority)?;
+    } else if !url.scheme.is_empty() && rest.starts_with('/') {
+        // OmitHost is set to true when rawURL has an empty host (authority).
+        // See golang.org/issue/46059.
+        url.omit_host = true;
+    }
+
+    // Set Path and, optionally, RawPath.
+    // RawPath is a hint of the encoding of Path. We don't want to set it if
+    // the default escaping of Path is equivalent, to help make sure that people
+    // don't rely on it in general.
+    url.set_path(rest)?;
+    Ok(url)
+}
+
+// Go net/url `parseAuthority`.
+fn parse_authority(scheme: &str, authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), String> {
     let i = authority.rfind('@');
     let host = match i {
-        None => parse_host(authority)?,
-        Some(i) => parse_host(&authority[i + 1..])?,
+        None => parse_host(scheme, authority)?,
+        Some(i) => parse_host(scheme, &authority[i + 1..])?,
     };
     let Some(i) = i else {
-        return Ok(host);
+        return Ok((None, host));
     };
     let userinfo = &authority[..i];
-    let valid_userinfo = userinfo.chars().all(|r| {
+    if !valid_userinfo(userinfo) {
+        return Err("net/url: invalid userinfo".to_string());
+    }
+    let user = match userinfo.split_once(':') {
+        None => Userinfo { username: unescape(userinfo, Encoding::UserPassword)?, password: None },
+        Some((username, password)) => Userinfo {
+            username: unescape(username, Encoding::UserPassword)?,
+            password: Some(unescape(password, Encoding::UserPassword)?),
+        },
+    };
+    Ok((Some(user), host))
+}
+
+// Go net/url `parseHost`: host[:port], without user information.
+fn parse_host(scheme: &str, host: &str) -> Result<Vec<u8>, String> {
+    match host.rfind('[') {
+        Some(i) if i > 0 => Err("invalid IP-literal".to_string()),
+        Some(_) => {
+            // Parse an IP-Literal in RFC 3986 and RFC 6874.
+            // E.g., "[fe80::1]", "[fe80::1%25en0]", "[fe80::1]:80".
+            let Some(close) = host.rfind(']') else {
+                return Err("missing ']' in host".to_string());
+            };
+            let colon_port = &host[close + 1..];
+            if !valid_optional_port(colon_port) {
+                return Err(format!("invalid port {} after host", go_quote(colon_port.as_bytes())));
+            }
+            let unescaped_colon_port = unescape(colon_port, Encoding::Host)?;
+            let hostname = &host[1..close];
+            // RFC 6874 defines that %25 (%-encoded percent) introduces
+            // the zone identifier, and the zone identifier can use basically
+            // any %-encoding it likes. That's different from the host, which
+            // can only %-encode non-ASCII bytes.
+            // We do impose some restrictions on the zone, to avoid stupidity
+            // like newlines.
+            let unescaped_hostname = match hostname.find("%25") {
+                Some(zone) => {
+                    let mut host_part = unescape(&hostname[..zone], Encoding::Host)?;
+                    host_part.extend(unescape(&hostname[zone..], Encoding::Zone)?);
+                    host_part
+                }
+                None => unescape(hostname, Encoding::Host)?,
+            };
+            // Per RFC 3986, only a host identified by a valid
+            // IPv6 address can be enclosed by square brackets.
+            // This excludes any IPv4, but notably not IPv4-mapped addresses.
+            if parse_addr_is4(&unescaped_hostname).map_err(|err| format!("invalid host: {err}"))? {
+                return Err("invalid IP-literal".to_string());
+            }
+            let mut out =
+                Vec::with_capacity(unescaped_hostname.len() + unescaped_colon_port.len() + 2);
+            out.push(b'[');
+            out.extend(unescaped_hostname);
+            out.push(b']');
+            out.extend(unescaped_colon_port);
+            Ok(out)
+        }
+        None => {
+            if let Some(mut i) = host.find(':') {
+                let last_colon = host.rfind(':').unwrap_or(i);
+                // RFC 3986 does not allow colons to appear in the host subcomponent.
+                // Go keeps permitting them (comma-separated host lists) except in http and https URLs, where its
+                // default (the `urlstrictcolons` setting) checks the port from the first colon.
+                if last_colon != i && scheme != "http" && scheme != "https" {
+                    i = last_colon;
+                }
+                let colon_port = &host[i..];
+                if !valid_optional_port(colon_port) {
+                    return Err(format!(
+                        "invalid port {} after host",
+                        go_quote(colon_port.as_bytes())
+                    ));
+                }
+            }
+            unescape(host, Encoding::Host)
+        }
+    }
+}
+
+// Go `netip.ParseAddr` as far as `parseHost` uses it: whether the address is IPv4 (else IPv6, with an optional
+// non-empty zone). Rust's address parsers accept the same forms as netip's; the error does not repeat netip's detail.
+fn parse_addr_is4(addr: &[u8]) -> Result<bool, String> {
+    let invalid = || format!("ParseAddr({}): unable to parse IP", go_quote(addr));
+    let s = std::str::from_utf8(addr).map_err(|_| invalid())?;
+    match s.bytes().find(|b| matches!(b, b'.' | b':' | b'%')) {
+        Some(b'.') => s.parse::<std::net::Ipv4Addr>().map(|_| true).map_err(|_| invalid()),
+        Some(b':') => {
+            let ip = match s.split_once('%') {
+                Some((_, "")) => return Err(invalid()),
+                Some((ip, _zone)) => ip,
+                None => s,
+            };
+            ip.parse::<std::net::Ipv6Addr>().map(|_| false).map_err(|_| invalid())
+        }
+        _ => Err(invalid()),
+    }
+}
+
+impl Url {
+    // Go net/url `URL.setPath`.
+    fn set_path(&mut self, p: &str) -> Result<(), String> {
+        let path = unescape(p, Encoding::Path)?;
+        self.raw_path = if escape(&path, Encoding::Path) == p.as_bytes() {
+            // Default encoding is fine.
+            String::new()
+        } else {
+            p.to_string()
+        };
+        self.path = path;
+        Ok(())
+    }
+
+    // Go net/url `URL.EscapedPath`.
+    fn escaped_path(&self) -> Vec<u8> {
+        if !self.raw_path.is_empty()
+            && valid_encoded(&self.raw_path, Encoding::Path)
+            && unescape(&self.raw_path, Encoding::Path).is_ok_and(|p| p == self.path)
+        {
+            return self.raw_path.as_bytes().to_vec();
+        }
+        if self.path == b"*" {
+            return b"*".to_vec(); // don't escape (Issue 11202)
+        }
+        escape(&self.path, Encoding::Path)
+    }
+
+    // Go net/url `URL.setFragment`.
+    fn set_fragment(&mut self, f: &str) -> Result<(), String> {
+        let frag = unescape(f, Encoding::Fragment)?;
+        self.raw_fragment = if escape(&frag, Encoding::Fragment) == f.as_bytes() {
+            // Default encoding is fine.
+            String::new()
+        } else {
+            f.to_string()
+        };
+        self.fragment = frag;
+        Ok(())
+    }
+
+    // Go net/url `URL.EscapedFragment`.
+    fn escaped_fragment(&self) -> Vec<u8> {
+        if !self.raw_fragment.is_empty()
+            && valid_encoded(&self.raw_fragment, Encoding::Fragment)
+            && unescape(&self.raw_fragment, Encoding::Fragment).is_ok_and(|f| f == self.fragment)
+        {
+            return self.raw_fragment.as_bytes().to_vec();
+        }
+        escape(&self.fragment, Encoding::Fragment)
+    }
+
+    // Go net/url `URL.String`.
+    fn string(&self) -> String {
+        let mut buf: Vec<u8> = Vec::new();
+        if !self.scheme.is_empty() {
+            buf.extend(self.scheme.as_bytes());
+            buf.push(b':');
+        }
+        if self.opaque.is_empty() {
+            if !self.scheme.is_empty() || !self.host.is_empty() || self.user.is_some() {
+                if self.omit_host && self.host.is_empty() && self.user.is_none() {
+                    // omit empty host
+                } else {
+                    if !self.host.is_empty() || !self.path.is_empty() || self.user.is_some() {
+                        buf.extend(b"//");
+                    }
+                    if let Some(ui) = &self.user {
+                        buf.extend(ui.string());
+                        buf.push(b'@');
+                    }
+                    if !self.host.is_empty() {
+                        buf.extend(escape(&self.host, Encoding::Host));
+                    }
+                }
+            }
+            let escaped_path = self.escaped_path();
+            let mut path = escaped_path.as_slice();
+            if self.omit_host
+                && self.host.is_empty()
+                && self.user.is_none()
+                && path.starts_with(b"//")
+            {
+                // Escape the first / in a path starting with "//" and no authority
+                // so that re-parsing the URL doesn't turn the path into an authority
+                // (e.g., Path="//host/p" producing "http://host/p").
+                buf.extend(b"%2F");
+                path = &path[1..];
+            }
+            if !path.is_empty() && path[0] != b'/' && !self.host.is_empty() {
+                buf.push(b'/');
+            }
+            if buf.is_empty() {
+                // RFC 3986 §4.2
+                // A path segment that contains a colon character (e.g., "this:that")
+                // cannot be used as the first segment of a relative-path reference, as
+                // it would be mistaken for a scheme name. Such a segment must be
+                // preceded by a dot-segment (e.g., "./this:that") to make a relative-
+                // path reference.
+                let segment = path.split(|&b| b == b'/').next().unwrap_or_default();
+                if segment.contains(&b':') {
+                    buf.extend(b"./");
+                }
+            }
+            buf.extend(path);
+        } else {
+            buf.extend(self.opaque.as_bytes());
+        }
+        if self.force_query || !self.raw_query.is_empty() {
+            buf.push(b'?');
+            buf.extend(self.raw_query.as_bytes());
+        }
+        if !self.fragment.is_empty() {
+            buf.push(b'#');
+            buf.extend(self.escaped_fragment());
+        }
+        // Escaping leaves only ASCII; the raw parts are slices of the parsed string.
+        tsrs_core::utf8::into_string(buf).expect("a URL string is UTF-8")
+    }
+}
+
+// Go net/url `validUserinfo`.
+fn valid_userinfo(s: &str) -> bool {
+    s.chars().all(|r| {
         r.is_ascii_alphanumeric()
             || matches!(
                 r,
@@ -292,22 +673,10 @@ fn parse_authority(authority: &str) -> Result<String, String> {
                     | '%'
                     | '@'
             )
-    });
-    if !valid_userinfo {
-        return Err("net/url: invalid userinfo".to_string());
-    }
-    match userinfo.split_once(':') {
-        None => {
-            unescape(userinfo, Encoding::UserPassword)?;
-        }
-        Some((username, password)) => {
-            unescape(username, Encoding::UserPassword)?;
-            unescape(password, Encoding::UserPassword)?;
-        }
-    }
-    Ok(host)
+    })
 }
 
+// Go net/url `validOptionalPort`.
 fn valid_optional_port(port: &str) -> bool {
     if port.is_empty() {
         return true;
@@ -318,43 +687,22 @@ fn valid_optional_port(port: &str) -> bool {
     port[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
-fn parse_host(host: &str) -> Result<String, String> {
-    match host.rfind('[') {
-        Some(i) if i > 0 => Err("invalid IP-literal".to_string()),
-        Some(_) => {
-            let Some(close) = host.rfind(']') else {
-                return Err("missing ']' in host".to_string());
-            };
-            let colon_port = &host[close + 1..];
-            if !valid_optional_port(colon_port) {
-                return Err(format!("invalid port {} after host", go_quote(colon_port.as_bytes())));
-            }
-            let unescaped_colon_port = unescape(colon_port, Encoding::Host)?;
-            let hostname = &host[1..close];
-            let unescaped_hostname = match hostname.find("%25") {
-                Some(zone) => {
-                    unescape(&hostname[..zone], Encoding::Host)?
-                        + &unescape(&hostname[zone..], Encoding::Zone)?
-                }
-                None => unescape(hostname, Encoding::Host)?,
-            };
-            Ok(format!("[{unescaped_hostname}]{unescaped_colon_port}"))
-        }
-        None => {
-            if let Some(i) = host.rfind(':') {
-                let colon_port = &host[i..];
-                if !valid_optional_port(colon_port) {
-                    return Err(format!(
-                        "invalid port {} after host",
-                        go_quote(colon_port.as_bytes())
-                    ));
-                }
-            }
-            unescape(host, Encoding::Host)
-        }
-    }
+// Go net/url `validEncoded`.
+fn valid_encoded(s: &str, mode: Encoding) -> bool {
+    s.bytes().all(|c| match c {
+        // RFC 3986, Appendix A.
+        // pchar = unreserved / pct-encoded / sub-delims / ":" / "@".
+        // shouldEscape is not quite compliant with the RFC,
+        // so we check the sub-delims ourselves and let
+        // shouldEscape handle the others.
+        // [ and ] are not specified in RFC 3986 but left alone by modern browsers; % is percent encoded, will decode.
+        b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';' | b'=' | b':'
+        | b'@' | b'[' | b']' | b'%' => true,
+        _ => !should_escape(c, mode),
+    })
 }
 
+// Go net/url `encoding`, the modes these URL parts use.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Encoding {
     Path,
@@ -364,9 +712,24 @@ enum Encoding {
     Fragment,
 }
 
-fn should_escape_host(c: u8) -> bool {
-    !(c.is_ascii_alphanumeric()
-        || matches!(
+// Go net/url `shouldEscape` (the rule its generated table encodes).
+fn should_escape(c: u8, mode: Encoding) -> bool {
+    // §2.3 Unreserved characters (alphanum)
+    if c.is_ascii_alphanumeric() {
+        return false;
+    }
+
+    if mode == Encoding::Host || mode == Encoding::Zone {
+        // §3.2.2 Host allows
+        //	sub-delims = "!" / "$" / "&" / "'" / "(" / ")" / "*" / "+" / "," / ";" / "="
+        // as part of reg-name.
+        // We add : because we include :port as part of host.
+        // We add [ ] because we include [ipv6]:port as part of host.
+        // We add < > because they're the only characters left that
+        // we could possibly allow, and Parse will reject them if we
+        // escape them (because hosts can't use %-encoding for
+        // ASCII bytes).
+        if matches!(
             c,
             b'!' | b'$'
                 | b'&'
@@ -384,19 +747,51 @@ fn should_escape_host(c: u8) -> bool {
                 | b'<'
                 | b'>'
                 | b'"'
-                | b'-'
-                | b'_'
-                | b'.'
-                | b'~'
-        ))
+        ) {
+            return false;
+        }
+    }
+
+    match c {
+        // §2.3 Unreserved characters (mark)
+        b'-' | b'_' | b'.' | b'~' => return false,
+        // §2.2 Reserved characters (reserved)
+        b'$' | b'&' | b'+' | b',' | b'/' | b':' | b';' | b'=' | b'?' | b'@' => {
+            // Different sections of the URL allow a few of
+            // the reserved characters to appear unescaped.
+            match mode {
+                // §3.3: this package only manipulates the path as a whole, so only ? is escaped.
+                Encoding::Path => return c == b'?',
+                // §3.2.1: the parsing of userinfo treats ':' as special so we must escape that too.
+                Encoding::UserPassword => return matches!(c, b'@' | b'/' | b'?' | b':'),
+                // §4.1: the grammar allows everything, so escape nothing.
+                Encoding::Fragment => return false,
+                Encoding::Host | Encoding::Zone => {}
+            }
+        }
+        _ => {}
+    }
+
+    // RFC 3986 §2.2 allows not escaping sub-delims. A subset of sub-delims are
+    // included in reserved from RFC 2396 §2.2. The remaining sub-delims do not
+    // need to be escaped. To minimize potential breakage, we apply two restrictions:
+    // (1) we always escape sub-delims outside of the fragment, and (2) we always
+    // escape single quote to avoid breaking callers that had previously assumed that
+    // single quotes would be escaped. See issue #19917.
+    if mode == Encoding::Fragment && matches!(c, b'!' | b'(' | b')' | b'*') {
+        return false;
+    }
+
+    // Everything else must be escaped.
+    true
 }
 
 fn unhex(c: u8) -> u8 {
     (c as char).to_digit(16).unwrap() as u8
 }
 
-// Go net/url `unescape`.
-fn unescape(s: &str, mode: Encoding) -> Result<String, String> {
+// Go net/url `unescape`, returning bytes as Go's string does.
+fn unescape(s: &str, mode: Encoding) -> Result<Vec<u8>, String> {
     let b = s.as_bytes();
     let mut n = 0;
     let mut i = 0;
@@ -416,7 +811,7 @@ fn unescape(s: &str, mode: Encoding) -> Result<String, String> {
                 }
                 if mode == Encoding::Zone {
                     let v = (unhex(b[i + 1]) << 4) | unhex(b[i + 2]);
-                    if &b[i..i + 3] != b"%25" && v != b' ' && should_escape_host(v) {
+                    if &b[i..i + 3] != b"%25" && v != b' ' && should_escape(v, Encoding::Host) {
                         return Err(format!("invalid URL escape {}", go_quote(&b[i..i + 3])));
                     }
                 }
@@ -425,7 +820,7 @@ fn unescape(s: &str, mode: Encoding) -> Result<String, String> {
             c => {
                 if (mode == Encoding::Host || mode == Encoding::Zone)
                     && c < 0x80
-                    && should_escape_host(c)
+                    && should_escape(c, mode)
                 {
                     return Err(format!("invalid character {} in host name", go_quote(&b[i..=i])));
                 }
@@ -434,7 +829,7 @@ fn unescape(s: &str, mode: Encoding) -> Result<String, String> {
         }
     }
     if n == 0 {
-        return Ok(s.to_string());
+        return Ok(b.to_vec());
     }
     let mut t = Vec::with_capacity(b.len() - 2 * n);
     let mut i = 0;
@@ -447,7 +842,21 @@ fn unescape(s: &str, mode: Encoding) -> Result<String, String> {
             i += 1;
         }
     }
-    Ok(tsrs_core::utf8::from_utf8_lossy(&t).into_owned())
+    Ok(t)
+}
+
+// Go net/url `escape`.
+fn escape(s: &[u8], mode: Encoding) -> Vec<u8> {
+    const UPPERHEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut t = Vec::with_capacity(s.len());
+    for &c in s {
+        if should_escape(c, mode) {
+            t.extend([b'%', UPPERHEX[usize::from(c >> 4)], UPPERHEX[usize::from(c & 15)]]);
+        } else {
+            t.push(c);
+        }
+    }
+    t
 }
 
 // Go `strconv.Quote` (as `%q` formats a string or byte slice).
@@ -492,7 +901,7 @@ pub trait HasLocation {
     clippy::upper_case_acronyms,
     reason = "The name matches the upstream Go or protocol vocabulary."
 )]
-pub struct URI(pub String); // !!!
+pub struct URI(pub String);
 
 impl Deref for URI {
     type Target = str;
@@ -515,8 +924,9 @@ impl Json for URI {
         Value::String(self.0.clone())
     }
 
+    // lsp.go:220
     fn from_json(v: &Value) -> Result<Self, JsonError> {
-        crate::json::decode_string(v, Self::GO_TYPE).map(|s| URI(s.to_string()))
+        unmarshal_uri(v, Self::GO_TYPE).map(URI)
     }
 }
 

@@ -103,3 +103,46 @@ fn test_project_info_inferred_project() {
     let path = project_info_config_file_path(&[("/home/projects/index.ts", "export const x = 1;")]);
     assert_eq!(path, "");
 }
+
+// server_projectinfo_test.go:130
+#[test]
+fn test_empty_file_uri_does_not_stop_server() {
+    if !tsrs_vfs::bundled::EMBEDDED {
+        return;
+    }
+
+    let (client, close_client) =
+        init_project_info_client(&[("/home/projects/index.ts", "export const x = 1;")]);
+
+    client.send_notification(
+        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+        lsproto::DidOpenTextDocumentParams {
+            text_document: lsproto::TextDocumentItem {
+                uri: lsproto::DocumentUri::from("file://"),
+                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                version: 1,
+                text: "export const root = true;".to_string(),
+            },
+        },
+    );
+
+    let uri = lsproto::DocumentUri::from("file:///home/projects/index.ts");
+    client.send_notification(
+        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+        lsproto::DidOpenTextDocumentParams {
+            text_document: lsproto::TextDocumentItem {
+                uri: uri.clone(),
+                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                version: 1,
+                text: "export const x = 1;".to_string(),
+            },
+        },
+    );
+
+    let (msg, _) = client.send_request(
+        lsproto::CUSTOM_PROJECT_INFO_INFO,
+        lsproto::ProjectInfoParams { text_document: lsproto::TextDocumentIdentifier { uri } },
+    );
+    assert!(msg.error.is_none(), "valid request failed after empty file URI: {:?}", msg.error);
+    let _ = close_client.close();
+}

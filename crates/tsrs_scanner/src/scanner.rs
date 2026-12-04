@@ -2078,7 +2078,10 @@ impl Scanner {
 
     // Scans a JSX identifier; these differ from normal identifiers in that they allow dashes
     pub fn scan_jsx_identifier(&mut self) -> Kind {
-        if token_is_identifier_or_keyword(self.state.token) {
+        // '#' is not a valid JSX identifier character, so a private identifier is left for the parser to report.
+        if self.state.token != Kind::PrivateIdentifier
+            && token_is_identifier_or_keyword(self.state.token)
+        {
             // An identifier or keyword has already been parsed - check for a `-` or a single instance of `:` and then append it and
             // everything after it to the token
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token

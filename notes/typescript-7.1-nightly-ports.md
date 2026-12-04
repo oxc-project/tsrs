@@ -6033,3 +6033,27 @@ the new Fourslash test passes (it fails without the change, with the error above
 matching `TestCompletionForStringLiteral`, `TestPathCompletions` and `TestCompletionsPaths` pass. The gate should show
 one more Fourslash pass and one more workspace test. Gate: `g172-8c0e7e0a7`, or the next gated entry's; results in
 the batch 6 gate table at the end of this file.
+
+### 173. `551bdf887d` — Report TS1003 for JSX tag and attribute names starting with `#`
+
+Upstream `551bdf887dd2fa5450eda5c4d6d7465e7788dbd5` (#65431) makes a JSX tag or attribute name that starts with `#`
+(`<#a></#a>`, `<div #b />`, `<a:#f />`, `<div j:#k />`) a syntax error, TS1003 "Identifier expected.".
+`ScanJsxIdentifier` (`scanner/scanner.go`) no longer extends a private identifier token into a JSX name, and the
+new `parseJsxIdentifierName` (`parser/parser.go`), used by `parseJsxTagName` and `parseJsxAttributeName` for both
+halves of a namespaced name, reports TS1003 at a private identifier, skips it and returns a missing identifier, as
+`parseRightSideOfDot` already did for `<a.#g />`. Upstream adds the compiler fixture `jsxNamesStartingWithHash`
+(`@jsx: preserve,react`).
+
+tsrs follows in `scan_jsx_identifier` (`crates/tsrs_scanner/src/scanner.rs`), which the formatter's scanner also
+calls, and the new `parse_jsx_identifier_name` with its two callers (`crates/tsrs_parser/src/parser_3.rs`), with Go's
+comments. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both `jsxNamesStartingWithHash` variants pass their errors,
+`.types`, `.symbols` and `.js` baselines in Go history and with `--fast`, and fail all four with the previous scanner
+and parser in both modes. The 603 fixture variants matching JSX, TSX, private names and identifiers, hashbangs and
+namespaced names (case-insensitive) give 581 passed in errors and `.js` and 567 in `.types` and `.symbols`, with no
+failure, crash or timeout, the same in both modes. Through `tools/go-fourslash/run.mjs` the 452 groups matching JSX,
+TSX, formatting, classification and private names give 438 passed, none failed and 14 skipped. The `tsrs_scanner` (12)
+and `tsrs_parser` (12) integration tests and warnings-denied Clippy on both crates pass. The gate should gain both
+`jsxNamesStartingWithHash` variants in every pass list of both histories and lose nothing. Gate: `g173-551bdf887`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

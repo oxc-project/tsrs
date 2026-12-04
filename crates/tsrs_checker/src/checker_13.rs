@@ -1712,11 +1712,17 @@ impl Checker {
     ) -> P<Type> {
         if t.flags().intersects(TypeFlags::Union) {
             let types = t.types();
-            let filtered: SmallVec<[P<Type>; 4]> =
-                types.iter().copied().filter(|&u| f(self, u)).collect();
-            // core.Same(types, filtered): core.Filter returns its input when nothing was removed.
-            if filtered.len() == types.len() {
+            let Some(first_removed) = types.iter().position(|&u| !f(self, u)) else {
                 return t;
+            };
+            // The filtered lists are only needed while constructing the result, which copies them
+            // into a new type if needed, so keep them in scratch storage (Go borrows a temporary type set).
+            let mut filtered: SmallVec<[P<Type>; 4]> =
+                SmallVec::from_slice(&types[..first_removed]);
+            for &u in &types[first_removed + 1..] {
+                if f(self, u) {
+                    filtered.push(u);
+                }
             }
             let origin = t.as_union_type().origin();
             let mut new_origin: Option<P<Type>> = None;
@@ -1770,14 +1776,20 @@ impl Checker {
             return self.filter_type(t, |_, t| t != target_type);
         }
         let types = t.types();
+        if types.len() == 2 {
+            if target_type == types[0] {
+                return types[1];
+            }
+            if target_type == types[1] {
+                return types[0];
+            }
+            return t;
+        }
         if let (i, true) =
             tsrs_core::goslices::binary_search_func(types, &target_type, |&probe, &target| {
                 compare_types(self, Some(probe), Some(target))
             })
         {
-            if types.len() == 2 {
-                return types[1 - i];
-            }
             // Remove the target type from the slice.
             let mut filtered: Vec<P<Type>> = types[..i].to_vec();
             filtered.extend_from_slice(&types[i + 1..]);

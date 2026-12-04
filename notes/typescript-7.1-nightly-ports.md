@@ -5876,3 +5876,47 @@ The `tsrs_transformers` integration tests (3), warnings-denied Clippy on `tsrs_t
 fixture checks pass. The gate should gain the four new `privateAccessorLogicalAssignment` variants in the errors and
 `.js` pass lists of both histories and lose nothing (the nullish fixture passed its old baseline and passes the new
 one). Gate: `g167-e086ad3b8`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 168. `19b6a60f69` — Avoid closure and slice allocations in core helpers and type filtering
+
+Upstream `19b6a60f69ff0c5f853fd8e4530b61edb3d4aa93` (#65041) is a speed change in the Go checker and core helpers with
+no change in output. `core.Filter` and `core.FilterIndex` (`core/core.go`), once they meet the first rejected element,
+look ahead to the next kept one and size the result to an upper bound up front (nothing is allocated when nothing is
+kept), and `core.Deduplicate` sizes its result to the input length less one. In the checker, `filterType`
+(`checker/checker.go`) returns the union unchanged as soon as no constituent is rejected (`slices.IndexFunc`) instead
+of building a filtered list and comparing it, and builds the filtered constituent and origin lists in borrowed
+temporary type sets; `removeType` handles a two-member union by identity before its binary search, returning the other
+member, or the union itself when the target is neither; `containsMissingType` becomes a method instead of a closure
+field; and the `relateVariances` closure of `structuredTypeRelatedToWorker` (`checker/relater.go`) becomes a
+`Relater` method that takes the captured `reportErrors`, `saveErrorState`, `varianceCheckFailed` and
+`originalErrorChain` as parameters and no longer writes the worker's `result`. No test, fixture or baseline changes.
+
+tsrs follows where the mechanics carry over: `tsrs_core::filter` (`crates/tsrs_core/src/core.rs`) looks ahead and
+reserves the same upper bound, with Go's comment, calling the predicate on the same elements in the same order;
+`deduplicate` reserves the input length less one; `filter_type` (`crates/tsrs_checker/src/checker_13.rs`) returns
+early from the position of the first rejected constituent and then copies the prefix and filters the rest, so the
+predicate runs on each constituent once in order as before; and `remove_type` takes Go's two-member shortcut before
+its binary search, so like Go it no longer calls `compare_types` for those unions. tsrs has no pool of temporary type
+sets (entry 88 of `notes/typescript-623-ports.md` measured one and did not keep it), so the filtered lists stay in the
+`SmallVec` scratch storage `filter_type` already used, which `get_union_type_from_sorted_list` copies when it
+publishes a new type, as Go's does. `relate_variances` (`crates/tsrs_checker/src/relater_2.rs`) was already a method
+taking the captured variables as `&mut` parameters, since Rust closures cannot borrow the relater and the checker
+that way; it now takes Go's parameter order and comment and keeps its result local like Go, and the worker's `result`
+is declared without the initial value it no longer needs (Go's zero value is never read). Not applicable: tsrs has no
+`FilterIndex` (Go has no caller outside `core`), and `contains_missing_type` was already a method (a Rust closure
+needs no allocation either way). Types are created in the same order, so no output or counter changes. No deviation
+from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 2,725 fixture variants matching narrowing, unions,
+variance, type guards, control flow, discriminants, optional and nullish types, generics, tuples, mapped and
+conditional types, inference, assignability, intersections, `keyof`, spread and destructuring (case-insensitive) give
+2,608 passed in errors, 2,545 in `.types` and `.symbols` and 2,603 in `.js`, the same in Go history and with `--fast`,
+and every pass, fail, skip and timeout list is byte-identical to that of the runner built without this change. The one
+timeout, `crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1`, is the debug runner's speed (it passes every
+baseline in both modes with a 200 s limit). On two real projects (vite's `packages/vite` and vitest's
+`packages/vitest`) the diagnostics and the Symbols, Types and Instantiations counts are identical before and after
+with `--singleThreaded` and with the default four checkers; with `--fast` they vary between runs of the same binary
+(work stealing), before and after alike. The `tsrs_core` (163) and `tsrs_checker` (25) integration tests,
+warnings-denied Clippy on both crates, the source lint and rustfmt pass. With no output change, the gate should show
+no pass-list change. Gate: `g168-19b6a60f6`, or the next gated entry's; results in the batch 6 gate table at the end of
+this file.

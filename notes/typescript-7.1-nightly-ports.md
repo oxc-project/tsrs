@@ -4486,3 +4486,21 @@ Validation, on the dev box with `ts-ref` at this commit: `objectShorthandGrammar
 since the removed call had no effect. The `tsrs_checker` integration tests (25 passed), warnings-denied Clippy on
 `tsrs_checker` and rustfmt pass. The gate should gain `objectShorthandGrammar` in every pass list of both histories and
 lose nothing. Gate: `g128-9a658196e`; results in the batch 5 gate table at the end of this file.
+
+### 129. `745e055078` — Suggest the ES2015 library for missing Symbol references
+
+Upstream `745e055078a01c99186a3340e96682ac3f658dba` (#65473) fixes a typo in `getCannotFindNameDiagnosticForName`
+(`checker/checker.go`): the list of ES2015-and-later globals had `"ast.Symbol"` where it meant `"Symbol"`, so an
+unresolved `Symbol` got the plain "Cannot find name" error (TS2304, or TS18004 in a shorthand property) instead of
+TS2583, which suggests changing the `lib` option to `es2015` or later. Upstream adds the compiler fixture
+`missingSymbolLibraryDiagnostic.ts` (`@noLib` with `Symbol` used as a call, a shorthand property and a type).
+
+tsrs had the same typo and fixes it the same way in `get_cannot_find_name_diagnostic_for_name`
+(`crates/tsrs_checker/src/checker_07.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `missingSymbolLibraryDiagnostic` passes its errors, `.types`,
+`.symbols` and `.js` baselines in Go history and in fast mode (it has no source maps); with the typo put back its errors
+baseline fails with TS2304 and TS18004 in place of the three TS2583 errors. The `tsrs_checker` integration tests (25
+passed), warnings-denied Clippy on `tsrs_checker` and rustfmt pass. Upstream changes no other baseline, so the gate
+should gain `missingSymbolLibraryDiagnostic` in every pass list of both histories and lose nothing. Gate:
+`g129-745e05507`; results in the batch 5 gate table at the end of this file.

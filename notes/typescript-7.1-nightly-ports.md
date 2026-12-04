@@ -5512,3 +5512,25 @@ separate, so nothing applies. The upstream `tsc/` tree (`53ce812f45fe`) and `pac
 (`b6a76f766e03`) are identical before and after the commit, so no compiler, SDK, fixture or generated input changes.
 This is an evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream
 tree. The published pin is unchanged.
+
+### 157. `be7b4fec65` — Preserve JSON-RPC error details in string formatting
+
+Upstream `be7b4fec65ab12fddc4d3dcf1ff8c6421501b74d` (#65500) makes a JSON-RPC error's text (`ResponseError.String`
+and `Error`, `jsonrpc/jsonrpc.go`) include its data: `[code]: message`, a newline and the data's JSON when the error
+has data that encodes. Before, the inverted check left the data out whenever it encoded and printed `[]` after the
+message when it did not; now an error without data, or with data that cannot be encoded, prints `[code]: message`.
+Upstream adds `TestResponseErrorString` (`lsp/lsproto/jsonrpc_test.go`). No fixture or baseline changes.
+
+tsrs has two ports of `jsonrpc.go`, both follow: `ResponseError::string` in `crates/tsrs_ipc/src/jsonrpc/jsonrpc.rs`
+(the content mapper and other IPC connections) and in `crates/tsrs_lsproto/src/jsonrpc/jsonrpc.rs` (the language
+server). The API transport's `ResponseError` has no data (the API server never sets it, and errors it receives are
+reported as `ipc: remote error [code]: message`, as in Go), so it is unchanged. The Go test is mirrored as
+`test_response_error_string` in `tsrs_lsproto`'s `lsproto_jsonrpc_test.rs`, without Go's nil-receiver case (a Rust
+`ResponseError` is never nil) and with a non-finite number standing in for Go's unencodable channel. `tsrs_ipc`'s
+`response_error_string`, which pinned Go's old `[]` output, now expects Go's new text and checks Go's data case too.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ipc` (34) and `tsrs_lsproto` (42) tests pass, and
+warnings-denied Clippy on both crates passes. No fixture, scenario or Fourslash test changes, so the gate should show
+no pass-list change. Gate: `g157-be7b4fec6`, or the next gated entry's; results in the batch 6 gate table at the end
+of this file.

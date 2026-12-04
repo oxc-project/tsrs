@@ -101,9 +101,10 @@ pub struct ResponseError {
 impl ResponseError {
     // jsonrpc.go:104
     fn string(&self) -> String {
-        if json::marshal(self.data.as_ref().unwrap_or(&Value::Null)).is_err() {
-            // Go prints the nil []byte json.Marshal returned with its error.
-            return format!("[{}]: {}\n[]", self.code, self.message);
+        if let Ok(data) = json::marshal(self.data.as_ref().unwrap_or(&Value::Null))
+            && self.data.is_some()
+        {
+            return format!("[{}]: {}\n{}", self.code, self.message, data);
         }
         format!("[{}]: {}", self.code, self.message)
     }

@@ -142,16 +142,36 @@ fn request_and_response_messages_marshal_like_the_protocol() {
     assert!(jsonrpc::marshal_request_message(None, "m", Some(&Value::Number(f64::NAN))).is_err());
 }
 
+// Also the cases of Go's TestResponseErrorString (lsp/lsproto/jsonrpc_test.go), which tests this same function.
 #[test]
 fn response_error_string() {
     let err = ResponseError { code: -32603, message: "boom".to_string(), data: None };
     assert_eq!(err.to_string(), "[-32603]: boom");
+    // Data json cannot encode is left out.
     let err = ResponseError {
         code: -32603,
         message: "boom".to_string(),
         data: Some(Value::Number(f64::NAN)),
     };
-    assert_eq!(err.to_string(), "[-32603]: boom\n[]");
+    assert_eq!(err.to_string(), "[-32603]: boom");
+    let mut details = json::JsonMap::new();
+    details.extend([(
+        "details".to_string(),
+        Value::Array(vec![
+            Value::String(r#"expected "name""#.to_string()),
+            Value::String("line\nbreak".to_string()),
+        ]),
+    )]);
+    let err = ResponseError {
+        code: jsonrpc::CODE_INVALID_PARAMS,
+        message: "invalid params".to_string(),
+        data: Some(Value::Object(details)),
+    };
+    assert_eq!(
+        err.to_string(),
+        "[-32602]: invalid params\n".to_string()
+            + r#"{"details":["expected \"name\"","line\nbreak"]}"#
+    );
 }
 
 // Decoding: kinds, null and empty ids, unknown and differently cased members ignored, null for absent, and

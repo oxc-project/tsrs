@@ -1,8 +1,10 @@
 // lsp/lsproto/jsonrpc_test.go (named after src/lsproto_jsonrpc.rs). BenchmarkMarshalCompletionResponse is a benchmark,
 // not a test, and is not ported.
 
-use tsrs_lsproto::json::{Json, marshal};
-use tsrs_lsproto::jsonrpc::{ResponseError, new_id_int, new_id_string};
+use tsrs_lsproto::json::{Json, Value, marshal};
+use tsrs_lsproto::jsonrpc::{
+    CODE_INTERNAL_ERROR, CODE_INVALID_PARAMS, ResponseError, new_id_int, new_id_string,
+};
 use tsrs_lsproto::lsp_generated::*;
 use tsrs_lsproto::{Message, RequestMessage, ResponseMessage};
 
@@ -69,5 +71,50 @@ fn test_marshal_message() {
         let actual = marshal(&wrapped).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(expected, go_expected);
+    }
+}
+
+// jsonrpc_test.go:39
+// Go's "nil receiver" case has no counterpart: a Rust `ResponseError` is never nil. Its "unmarshalable data" (a
+// channel) becomes a non-finite number, the value tsrs's encoder cannot marshal.
+#[test]
+fn test_response_error_string() {
+    let mut details = tsrs_core::json::JsonMap::new();
+    details.extend([(
+        "details".to_string(),
+        Value::Array(vec![
+            Value::String(r#"expected "name""#.to_string()),
+            Value::String("line\nbreak".to_string()),
+        ]),
+    )]);
+    let tests = [
+        (
+            "JSON details",
+            ResponseError {
+                code: CODE_INVALID_PARAMS,
+                message: "invalid params".to_string(),
+                data: Some(Value::Object(details)),
+            },
+            "[-32602]: invalid params\n".to_string()
+                + r#"{"details":["expected \"name\"","line\nbreak"]}"#,
+        ),
+        (
+            "nil data",
+            ResponseError { code: CODE_INTERNAL_ERROR, message: "failed".to_string(), data: None },
+            "[-32603]: failed".to_string(),
+        ),
+        (
+            "unmarshalable data",
+            ResponseError {
+                code: CODE_INTERNAL_ERROR,
+                message: "failed".to_string(),
+                data: Some(Value::Number(f64::NAN)),
+            },
+            "[-32603]: failed".to_string(),
+        ),
+    ];
+    for (name, err, want) in tests {
+        assert_eq!(err.string(), want, "{name}");
+        assert_eq!(err.to_string(), want, "{name}");
     }
 }

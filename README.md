@@ -36,14 +36,11 @@ runtime differences and unsupported features.
 
 ## Versioning
 
-Versions identify the supported TypeScript release and an unpadded tsrs revision. For TypeScript `7.1.0-beta`,
-`7.1.0-beta.tsrs1` is the first tsrs release and `7.1.0-beta.tsrs2` is the next fix. Stable TypeScript `7.1.0`
-uses `7.1.0-tsrs1`.
-
-SemVer compares `tsrsN` as text, so `tsrs10` sorts before `tsrs9`; further sequential revisions require a new
-TypeScript version. These versions are tsrs prereleases, including those targeting stable TypeScript, and publish
-to npm's `next` tag (`pnpm add -D tsrs@next`). The compiler's TypeScript
-compatibility version and exact source commit remain available separately in `tsrs --version` and npm metadata.
+tsrs versions follow the pinned TypeScript release. While TypeScript is in prerelease, a release adds a tsrs
+counter to TypeScript's version and channel: `7.1.0-rc.1`, then `7.1.0-rc.2`. Once TypeScript is stable, tsrs counts
+its own patch releases: `7.1.0`, then `7.1.1` for a tsrs fix, so the patch need not match TypeScript's. Releases
+publish to npm's `latest` tag. The compiler's TypeScript compatibility version and exact source commit remain
+available separately in `tsrs --version` and npm metadata.
 See [versioning and releases](https://github.com/oxc-project/tsrs/blob/main/docs/RELEASING_CRATES.md#versioning)
 for nightly versions and release ordering.
 

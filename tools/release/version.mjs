@@ -42,32 +42,60 @@ export function distTag(version) {
     return "latest";
 }
 
+// tsrs versions follow the pinned TypeScript release. While TypeScript is in prerelease, tsrs releases are
+// <TypeScript X.Y.Z>-<channel>.<N> with tsrs's own counter N (7.1.0-rc.1, 7.1.0-rc.2). Nightlies use "alpha" before
+// that version's beta and "dev" after it, so versions sort in release order (TypeScript's own "dev" sorts after
+// "beta"). Once TypeScript is stable, tsrs releases are X.Y.P with tsrs's own patch number: 7.1.0, then 7.1.1 for a
+// tsrs fix, so P need not match TypeScript's patch. The exact pin stays in npm metadata and `tsrs --version`.
+function channels(typescriptVersion) {
+    const label = parseVersion(typescriptVersion).prerelease[0];
+    if (label === undefined) return [];
+    if (label === "dev") return ["alpha", "dev"];
+    if (label === "beta" || label === "rc") return [label];
+    throw new Error(`Unsupported TypeScript prerelease channel in ${typescriptVersion}`);
+}
+
 export function validateReleaseVersion(version, typescriptVersion) {
     const release = parseVersion(version);
     const upstream = parseVersion(typescriptVersion);
-    const prefix = [...upstream.prerelease];
-    // TypeScript's dev label sorts after beta; alpha preserves chronological channel order.
-    if (prefix[0] === "dev") prefix[0] = "alpha";
-    const revision = /^tsrs([1-9]\d*)$/.exec(release.prerelease.at(-1) ?? "");
-    const expected = `${upstream.core.join(".")}-${[...prefix, "tsrs1"].join(".")}`;
-    if (release.core.some((part, index) => part !== upstream.core[index])
-        || release.prerelease.slice(0, -1).join(".") !== prefix.join(".") || !revision) {
-        throw new Error(`${version} must follow ${expected} for TypeScript ${typescriptVersion}, with an unpadded positive tsrs revision`);
+    const labels = channels(typescriptVersion);
+    if (!labels.length) {
+        if (release.prerelease.length || release.core[0] !== upstream.core[0] || release.core[1] !== upstream.core[1]) {
+            throw new Error(`${version} must be ${upstream.core.slice(0, 2).join(".")}.<patch> for TypeScript ${typescriptVersion}`);
+        }
+        return;
     }
-    return { counter: BigInt(revision[1]) };
+    const [label, counter, ...rest] = release.prerelease;
+    if (release.core.some((part, index) => part !== upstream.core[index]) || !labels.includes(label)
+        || !/^[1-9]\d*$/.test(counter ?? "") || rest.length) {
+        throw new Error(`${version} must be ${upstream.core.join(".")}-${labels.join("|")}.<N> for TypeScript ${typescriptVersion}`);
+    }
+}
+
+// The only version allowed after `current` for this TypeScript pin.
+export function nextVersion(current, typescriptVersion) {
+    const previous = parseVersion(current);
+    const upstream = parseVersion(typescriptVersion);
+    const [major, minor] = upstream.core;
+    if (!upstream.prerelease.length) {
+        if (previous.core[0] !== major || previous.core[1] !== minor) return `${major}.${minor}.0`;
+        // The first stable release drops the prerelease (7.1.0-rc.2 -> 7.1.0); later ones bump tsrs's patch.
+        return previous.prerelease.length ? previous.core.join(".") : `${major}.${minor}.${previous.core[2] + 1n}`;
+    }
+    const core = upstream.core.join(".");
+    const sameCore = previous.core.every((part, index) => part === upstream.core[index]);
+    let label = channels(typescriptVersion)[0];
+    if (label === "alpha" && sameCore && compareVersions(current, `${core}-beta`) >= 0) label = "dev";
+    const [previousLabel, previousCounter, ...rest] = previous.prerelease;
+    const continues = sameCore && previousLabel === label && /^[1-9]\d*$/.test(previousCounter ?? "") && !rest.length;
+    return `${core}-${label}.${continues ? BigInt(previousCounter) + 1n : 1n}`;
 }
 
 export function validateNextVersion(current, requested, typescriptVersion) {
-    const next = validateReleaseVersion(requested, typescriptVersion);
+    validateReleaseVersion(requested, typescriptVersion);
+    const expected = nextVersion(current, typescriptVersion);
+    if (requested !== expected) throw new Error(`Expected ${expected} after ${current} for TypeScript ${typescriptVersion}`);
     if (compareVersions(requested, current) <= 0) throw new Error(`${requested} must be newer than ${current}`);
-    let previous;
-    try {
-        previous = validateReleaseVersion(current, typescriptVersion);
-    } catch {
-        // A new upstream version or migration from 0.x starts a fresh revision.
-    }
-    const expected = previous ? previous.counter + 1n : 1n;
-    if (next.counter !== expected) throw new Error(`Expected tsrs counter ${expected} for TypeScript ${typescriptVersion}`);
 }
 
 // Reading the pin does not require an aligned version: upstream sync prepares the pin before a release bump.

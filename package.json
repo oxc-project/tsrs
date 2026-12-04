@@ -12,7 +12,7 @@
     "lint:source": "node tools/lint/source.mjs",
     "lint:rust": "cargo clippy --all-targets --config 'build.warnings=\"deny\"'",
     "check:scripts": "node tools/check-scripts.mjs",
-    "test:tooling": "node --test tools/gen-diagnostics/test_*.mjs tools/go-fourslash/test_*.mjs tools/repo-conformance/test_*.mjs",
+    "test:tooling": "node --test tools/gen-diagnostics/test_*.mjs tools/go-fourslash/test_*.mjs tools/release/test_*.mjs tools/repo-conformance/test_*.mjs",
     "test:bench": "node --test bench/bench.test.mjs",
     "test:regressions": "bash tools/regressions.sh",
     "test:contentmapper": "bash tools/contentmapper-e2e.sh",

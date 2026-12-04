@@ -1,5 +1,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
+#[cfg(all(target_os = "linux", not(feature = "system-alloc")))]
+use std::time::{Duration, Instant};
 
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_lint::protocol;
@@ -87,4 +89,35 @@ fn lint_mode_writes_the_same_frames_as_the_linter() {
     assert_eq!(status, 1);
     assert_eq!(frame_types(&frames), [protocol::MessageType::Error as u8]);
     assert_eq!(compare("", &[]), (1, Vec::new()));
+}
+
+// On Linux the linter restarts itself with `MIMALLOC_ALLOW_THP=1` before it reads its input, as the same process, so
+// the parent that piped the payload in keeps waiting on the right process.
+#[test]
+#[cfg(all(target_os = "linux", not(feature = "system-alloc")))]
+fn lint_mode_restarts_with_a_huge_page_heap() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs"))
+        .args(["--lint", "headless"])
+        .env_remove("MIMALLOC_ALLOW_THP")
+        .env_remove("TSRS_LINT_HUGE_PAGES")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let environ = format!("/proc/{}/environ", child.id());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let restarted = loop {
+        let vars = std::fs::read(&environ).unwrap_or_default();
+        if vars.split(|&byte| byte == 0).any(|var| var == b"MIMALLOC_ALLOW_THP=1") {
+            break true;
+        }
+        if Instant::now() > deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert!(restarted, "tsrs --lint did not restart with MIMALLOC_ALLOW_THP=1");
 }

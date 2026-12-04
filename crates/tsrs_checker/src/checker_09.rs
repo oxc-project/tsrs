@@ -3489,6 +3489,14 @@ impl Checker {
             index_infos = self.instantiate_index_infos(resolved.declared_index_infos.get(), m);
         }
         let base_types = self.get_base_types(source);
+        // Declared members are available while the base types are instantiated,
+        // as their type arguments can refer back to this type.
+        self.resolving_object_type_stack.push(ResolvingObjectType {
+            t,
+            mapper,
+            base_types: &[],
+            resolved_members: None,
+        });
         let mut instantiated_base_types = base_types;
         let this_argument = type_arguments.last().copied();
         if !base_types.is_empty() && this_argument.is_some() {
@@ -3503,12 +3511,7 @@ impl Checker {
             }
             instantiated_base_types = alloc_vec(instantiated);
         }
-        self.resolving_object_type_stack.push(ResolvingObjectType {
-            t,
-            mapper,
-            base_types: instantiated_base_types,
-            resolved_members: None,
-        });
+        self.resolving_object_type_stack.last_mut().unwrap().base_types = instantiated_base_types;
         // Member layout must be computed before inherited signatures, which may circularly depend on it
         let layout = self.get_member_layout(t, instantiated_base_types);
         for &instantiated_base_type in instantiated_base_types {

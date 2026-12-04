@@ -4863,3 +4863,38 @@ Symbols 51540 → 51538, Types −4 (Go 31457 → 31453, tsrs 31194 → 31190) a
 Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass. The gate should gain
 `compiler/syntheticDefaultImportTypeInference` in the pass, types, symbols and JS lists of both histories, and show no
 other change. Gate: `g138-3f953582b`; results in the batch 5 gate table at the end of this file.
+
+### 139. `bd5148a891` — Read declared members while instantiating base types
+
+Upstream `bd5148a891fb61b06ff29f79b68a368cdbb54e8b` (#65479) lets a class or interface's own declared members be read
+while its base types are instantiated, not only while its member layout is computed: `resolveObjectTypeMembers` pushes
+the type and its mapper on `resolvingObjectTypeStack` before instantiating the base types and stores the instantiated
+base types in that entry afterwards. A base type's type argument that refers back to the type being resolved (a
+zod-like schema whose `_zod` member's `input` is read through `T[number]["_zod"]["input"]`) then finds the declared
+member instead of resolving the type again, so the TS5115 circularity error ("Instantiations of the following types
+appear infinitely circular") goes away. Upstream extends the fixture `circularDeclaredPropertyAccess.ts` with that
+case (namespace `BaseTypeArguments`).
+
+tsrs follows in `resolve_object_type_members` (`crates/tsrs_checker/src/checker_09.rs`): the `ResolvingObjectType`
+entry is pushed with empty base types before the base types are instantiated, and its `base_types` is set afterwards,
+as in Go. While the base types are instantiated, `get_declared_property_of_resolving_type` answers only from the
+declared members (the entry's base types are still empty, as Go's are nil), and what it answers is remembered in the
+entry and put into the layout's slots by `propagate_resolved_declared_members` once the layout exists, as for the
+lookups made while the layout is computed (entry 56). Since batch 1 both modes run upstream's member layouts, so the
+change runs the same with `--fast`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `circularDeclaredPropertyAccess` passes every baseline in Go
+history and with `--fast`; the parent commit's tsrs and Go's `tsc` built at the parent both report TS5115 at (41,31),
+and both stop at this commit. The 1034 fixture variants of entry 138's slice give the same 947 passed and 87 skipped,
+and the 392 matching
+`memberlayout|lazyinherited|recursive|heritage|interfaceextend|classextend|extendsclause|derivedclass|derivedinterface|thistype|indexedaccess|zod`
+(case-insensitive) give 374 passed and 18 skipped, with no failure, crash or timeout in either mode. With
+`--extendedDiagnostics` over the 1177 materialized variants matching both slices' names, Go's `tsc` built at this
+commit and at its parent changes counts only in `circularDeclaredPropertyAccess`, and tsrs's default mode changes it
+by the same amounts: Symbols 55865 → 55842, Types −3 (Go 35102 → 35099, tsrs 34837 → 34834) and Instantiations 34540
+→ 34166; with `--fast --singleThreaded` Symbols −23, Types −3 and Instantiations −374 as well. Symbols and
+Instantiations equal Go's in all 1177 variants (among them the largest, `recursiveConditionalTypes` and
+`complexRecursiveCollections`, unchanged), and no variant's Types gap to Go moves. Warnings-denied Clippy and the tests
+of `tsrs_checker`, the source lint and rustfmt pass. The gate should show no pass-list change: the fixture keeps its
+name and passed before as the shorter upstream version. Gate: `g139-bd5148a89`; results in the batch 5 gate table at
+the end of this file.

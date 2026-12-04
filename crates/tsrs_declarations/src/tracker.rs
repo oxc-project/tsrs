@@ -272,9 +272,8 @@ impl SymbolTrackerImpl {
             // The checker should issue errors on unresolvable names, skip the declaration emit error for using a private/unreachable name for those
         } else if symbol_accessibility_result.accessibility != SymbolAccessibility::NotResolved {
             // Report error
-            let get_symbol_accessibility_diagnostic =
-                self.state.get_symbol_accessibility_diagnostic.borrow().clone();
-            let error_info = get_symbol_accessibility_diagnostic(symbol_accessibility_result);
+            let diagnostic_context = self.state.diagnostic_context.borrow().clone();
+            let error_info = diagnostic_context.get_diagnostic(symbol_accessibility_result);
             if let Some(info) = error_info {
                 let mut diag_node = symbol_accessibility_result.error_node;
                 if diag_node.is_none() {

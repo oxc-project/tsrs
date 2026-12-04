@@ -43,10 +43,8 @@ pub fn new_declaration_transformer(
     let state = P::new(SymbolTrackerSharedState {
         late_marked_statements: RefCell::new(Vec::new()),
         diagnostics: RefCell::new(Vec::new()),
-        // Go's zero value is a nil func (calling it panics); throwDiagnostic panics the same way.
-        get_symbol_accessibility_diagnostic: RefCell::new(Rc::new(
-            |r: &SymbolAccessibilityResult| Some(throw_diagnostic(r)),
-        )),
+        // Go's zero value has no node and no custom func, so getDiagnostic calls throwDiagnostic.
+        diagnostic_context: RefCell::new(SymbolAccessibilityDiagnosticContext::default()),
         error_name_node: Cell::new(None),
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
@@ -285,7 +283,9 @@ impl DeclarationTransformer {
 }
 
 // transform.go:276
-fn throw_diagnostic(result: &SymbolAccessibilityResult) -> P<SymbolAccessibilityDiagnostic> {
+pub(crate) fn throw_diagnostic(
+    result: &SymbolAccessibilityResult,
+) -> P<SymbolAccessibilityDiagnostic> {
     let _ = result;
     panic!("Diagnostic emitted without context")
 }
@@ -302,8 +302,8 @@ impl DeclarationTransformer {
         self.needs_scope_fix_marker.set(false);
         self.result_has_scope_marker.set(false);
         self.enclosing_declaration.set(Some(node.as_node()));
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-            Rc::new(|r: &SymbolAccessibilityResult| Some(throw_diagnostic(r)));
+        *self.state.diagnostic_context.borrow_mut() =
+            SymbolAccessibilityDiagnosticContext::default();
         self.result_has_external_module_indicator.set(false);
         self.suppress_new_diagnostic_contexts.set(false);
         *self.state.late_marked_statements.borrow_mut() = Vec::new();
@@ -627,34 +627,38 @@ impl DeclarationTransformer {
         result
     }
 
-    // transform.go:551
-    pub(crate) fn setup_diagnostic_context(&self, input: P<Node>) -> (bool, Box<dyn FnMut() + '_>) {
+    // transform.go:553
+    pub(crate) fn setup_diagnostic_context(
+        &self,
+        input: P<Node>,
+    ) -> (bool, SavedDiagnosticContext) {
         let can_produce_diagnostic = can_produce_diagnostics(input);
-        let old_within_object_literal_type = self.suppress_new_diagnostic_contexts.get();
+        let saved = SavedDiagnosticContext {
+            diagnostic_context: self.state.diagnostic_context.borrow().clone(),
+            error_name_node: self.state.error_name_node.get(),
+            suppress_new_diagnostic_contexts: self.suppress_new_diagnostic_contexts.get(),
+        };
         let should_enter_suppress_new_diagnostics_context_context =
             (input.kind() == Kind::TypeLiteral || input.kind() == Kind::MappedType)
                 && !(input.parent().unwrap().kind() == Kind::TypeAliasDeclaration
                     || input.parent().unwrap().kind() == Kind::JSTypeAliasDeclaration);
 
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
         if can_produce_diagnostic && !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node(input);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(input);
         }
-        let old_name = self.state.error_name_node.get();
 
         if should_enter_suppress_new_diagnostics_context_context {
             self.suppress_new_diagnostic_contexts.set(true);
         }
 
-        (
-            can_produce_diagnostic,
-            Box::new(move || {
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = Rc::clone(&old_diag);
-                self.state.error_name_node.set(old_name);
-                self.suppress_new_diagnostic_contexts.set(old_within_object_literal_type);
-            }),
-        )
+        (can_produce_diagnostic, saved)
+    }
+
+    // transform.go:573
+    pub(crate) fn restore_diagnostic_context(&self, saved: SavedDiagnosticContext) {
+        *self.state.diagnostic_context.borrow_mut() = saved.diagnostic_context;
+        self.state.error_name_node.set(saved.error_name_node);
+        self.suppress_new_diagnostic_contexts.set(saved.suppress_new_diagnostic_contexts);
     }
 
     // transform.go:573
@@ -718,8 +722,7 @@ impl DeclarationTransformer {
             self.enclosing_declaration.set(Some(input));
         }
 
-        let (can_produce_diagnostic, mut cleanup_diagnostic_context) =
-            self.setup_diagnostic_context(input);
+        let (can_produce_diagnostic, saved_diag) = self.setup_diagnostic_context(input);
 
         let result: Option<P<Node>> = match input.kind() {
             Kind::MappedType => Some(self.transform_mapped_type_node(input)),
@@ -783,24 +786,23 @@ impl DeclarationTransformer {
         }
 
         self.enclosing_declaration.set(previous_enclosing_declaration);
-        // Go's deferred cleanupDiagnosticContext().
-        cleanup_diagnostic_context();
+        // Go's deferred restoreDiagnosticContext(savedDiag).
+        self.restore_diagnostic_context(saved_diag);
         result
     }
 
     // transform.go:708
     pub(crate) fn check_name(&self, node: P<Node>) {
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
+        let old_diag = self.state.diagnostic_context.borrow().clone();
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node_name(node);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node_name(node);
         }
         self.state.error_name_node.set(node.name());
         assert!(ast::has_dynamic_name(node)); // Should only be called with dynamic names
         let entity_name = node.name().unwrap().expression().unwrap();
         self.check_entity_name_visibility(entity_name, self.enclosing_declaration.get());
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
         }
         self.state.error_name_node.set(None);
     }
@@ -1489,15 +1491,15 @@ impl DeclarationTransformer {
             return export_assignment;
         }
 
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-            Rc::new(move |_: &SymbolAccessibilityResult| {
+        *self.state.diagnostic_context.borrow_mut() =
+            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult| {
                 Some(P::new(SymbolAccessibilityDiagnostic {
                     diagnostic_message:
                         &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                     error_node: Some(input),
                     type_name: None,
                 }))
-            });
+            }));
         self.tracker.push_error_fallback_node(Some(assignment));
 
         // Check if the expression is a class expression - emit as a class declaration + export assignment

@@ -5143,3 +5143,34 @@ variants matching `declarationEmit|isolatedDeclaration|globalThis|destructur|bin
 `tsrs_checker`, the source lint and rustfmt pass. The fixture kept its name and passed before as the shorter upstream
 version, so the gate should show no pass-list change. Gate: `g149-3772d1ef3`; results in the batch 5 gate table at
 the end of this file.
+
+### 150. `e7e1efd3bc` — Create declaration emit accessibility diagnostic closures lazily
+
+Upstream `e7e1efd3bc387b38c6dad3c7b36b4d901b45e14d` (#65026) is a speed change in the declaration transformer with
+no change in output. Every declaration, parameter, type parameter and inferred type it emitted built a selector
+closure (`createGetSymbolAccessibilityDiagnosticForNode` or `...ForNodeName`) up front, in case a private-name error
+had to be reported; such errors are rare. The shared state now holds a small value, `symbolAccessibilityDiagnosticContext`
+(`diagnostics.go`: a node, a for-node-name flag or a custom function), and its `getDiagnostic` builds the selector only
+when the symbol tracker reports an accessibility error (`tracker.go`); with neither node nor custom function it panics
+as `throwDiagnostic` did. `setupDiagnosticContext` (`transform.go`) returns a `savedDiagnosticContext` value that
+`restoreDiagnosticContext` puts back, instead of a cleanup closure, and the export-assignment, CommonJS export and
+class `extends` sites wrap their custom functions with `customDiagnosticContext`. No test, fixture or baseline changes.
+
+tsrs follows in `tsrs_declarations`: `SymbolAccessibilityDiagnosticContext` and `SavedDiagnosticContext`
+(`types.rs`) replace the `get_symbol_accessibility_diagnostic` field (an `Rc<dyn Fn>` allocated at each site) of the
+shared state; `diagnostic_context_for_node`, `diagnostic_context_for_node_name`, `custom_diagnostic_context` and
+`get_diagnostic` are in `diagnostics_.rs`; `setup_diagnostic_context` returns the saved value and the new
+`restore_diagnostic_context` restores it (`transform_1.rs`, callers in `transform_3.rs`), and every other save and
+restore site (`check_name`, `ensure_type`, `transform_top_level_declaration`, `build_class_members`,
+`ensure_type_params`, `ensure_parameter`, the import-equals check) switches to the context value, as in Go. Go's value
+copy becomes a `Clone` that copies a node handle and, for the custom contexts only, an `Rc`. `ensure_type_params` now
+starts from the empty context as Go's zero value does, instead of an `Option`. The tracker clones the context before
+calling `get_diagnostic`, as it cloned the function before. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 1323 fixture variants matching
+`declarationEmit|privacy|isolatedDeclaration|declFile|declarationMap|jsDeclarations|expando|exportAssignment|exportDefault|importEquals|computedPropertyNames`
+(case-insensitive) give 1098 passed and 225 skipped, with no failure, crash or timeout in any baseline, in Go history
+and with `--fast`; against the runner built at entry 146 (the transformer before this change) the pass lists differ
+only by entry 149's `declarationEmitGlobalThisPreserved` JS pass. The `tsrs_compiler` integration tests (60), warnings-denied Clippy on
+`tsrs_declarations` (which has no tests of its own), the source lint and rustfmt pass. With no output change, the gate
+should show no pass-list change. Gate: `g150-e7e1efd3b`; results in the batch 5 gate table at the end of this file.

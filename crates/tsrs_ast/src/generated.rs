@@ -3569,21 +3569,23 @@ impl JSDocTypedefTag {
 
 pub struct JSDocSignature {
     declaration_base: DeclarationBase,
-    pub function_like_base: FunctionLikeBase,
+    pub type_parameters: Option<P<NodeList>>,
+    pub parameters: P<NodeList>,
+    pub type_: Option<P<Node>>,
 }
 
 impl JSDocSignature {
     #[inline]
     pub fn type_parameters(&self) -> Option<P<NodeList>> {
-        self.function_like_base.type_parameters.get()
+        self.type_parameters
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
-        self.function_like_base.parameters.get()
+    pub fn parameters(&self) -> P<NodeList> {
+        self.parameters
     }
     #[inline]
     pub fn type_(&self) -> Option<P<Node>> {
-        self.function_like_base.type_.get()
+        self.type_
     }
 }
 
@@ -8665,10 +8667,6 @@ impl Node {
                 NodeAlloc<ConstructorTypeNode>,
                 data.function_like_base.locals_container_base
             );
-            offsets[NodeDataTag::JSDocSignature as usize] = std::mem::offset_of!(
-                NodeAlloc<JSDocSignature>,
-                data.function_like_base.locals_container_base
-            );
             offsets[NodeDataTag::SourceFile as usize] =
                 std::mem::offset_of!(NodeAlloc<SourceFile>, data.locals_container_base);
             offsets[NodeDataTag::ModuleDeclaration as usize] =
@@ -8717,8 +8715,6 @@ impl Node {
                 std::mem::offset_of!(NodeAlloc<FunctionTypeNode>, data.function_like_base);
             offsets[NodeDataTag::ConstructorTypeNode as usize] =
                 std::mem::offset_of!(NodeAlloc<ConstructorTypeNode>, data.function_like_base);
-            offsets[NodeDataTag::JSDocSignature as usize] =
-                std::mem::offset_of!(NodeAlloc<JSDocSignature>, data.function_like_base);
             offsets
         };
         let offset = OFFSETS[self.data_tag() as usize];
@@ -14119,23 +14115,16 @@ impl NodeFactory {
     pub fn new_jsdoc_signature(
         &self,
         type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
+        parameters: P<NodeList>,
         type_node: Option<P<Node>>,
     ) -> P<Node> {
         self.new_node(
             Kind::JSDocSignature,
             JSDocSignature {
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
-                function_like_base: FunctionLikeBase {
-                    locals_container_base: LocalsContainerBase {
-                        locals: OwnedCell::new(None),
-                        next_container: OwnedCell::new(None),
-                    },
-                    type_parameters: OwnedCell::new(type_parameters),
-                    parameters: OwnedCell::new(parameters),
-                    type_: OwnedCell::new(type_node),
-                    full_signature: OwnedCell::new(None),
-                },
+                type_parameters,
+                parameters,
+                type_: type_node,
             },
         )
     }
@@ -14144,7 +14133,7 @@ impl NodeFactory {
         &self,
         node: P<Node>,
         type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
+        parameters: P<NodeList>,
         type_node: Option<P<Node>>,
     ) -> P<Node> {
         let data = node.as_jsdoc_signature();
@@ -19035,7 +19024,7 @@ impl JSDocTypedefTag {
 impl JSDocSignature {
     fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, self.type_parameters())
-            || visit_node_list(v, self.parameters())
+            || visit_node_list(v, Some(self.parameters()))
             || visit(v, self.type_())
     }
 }
@@ -19043,8 +19032,7 @@ impl JSDocSignature {
 impl JSDocSignature {
     fn visit_each_child(&self, node: P<Node>, v: &mut NodeVisitor) -> P<Node> {
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
-        let parameters_ =
-            required_nilable_child(self.parameters(), v.visit_nodes_hooked(self.parameters()));
+        let parameters_ = required_child(v.visit_nodes_hooked(Some(self.parameters())));
         let type_node_ = v.visit_node_hooked(self.type_());
         v.factory.update_jsdoc_signature(node, type_parameters_, parameters_, type_node_)
     }

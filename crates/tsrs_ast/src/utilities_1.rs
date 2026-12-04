@@ -749,7 +749,6 @@ pub fn is_function_like_kind(kind: Kind) -> bool {
     match kind {
         Kind::MethodSignature
         | Kind::CallSignature
-        | Kind::JSDocSignature
         | Kind::ConstructSignature
         | Kind::IndexSignature
         | Kind::FunctionType

@@ -230,7 +230,9 @@ impl Parser {
             signature.function_like_data().unwrap().type_parameters.set(type_parameters);
         }
         let mut parameters: Vec<P<Node>> = Vec::new();
-        for (pi, &param) in js_signature.parameters().iter().enumerate() {
+        for (pi, &param) in
+            js_signature.as_jsdoc_signature().parameters().nodes().iter().enumerate()
+        {
             let parameter;
             if param.kind() == Kind::JSDocThisTag {
                 let this_tag = param.as_jsdoc_this_tag();
@@ -312,12 +314,11 @@ impl Parser {
             parameters.push(parameter);
             self.reparse_jsdoc_comment(parameter, param);
         }
-        let parameter_list_loc =
-            js_signature.as_jsdoc_signature().function_like_base.parameters.get().unwrap().loc();
+        let parameter_list_loc = js_signature.as_jsdoc_signature().parameters().loc();
         let parameter_list = self.new_node_list(parameter_list_loc, &parameters);
         signature.function_like_data().unwrap().parameters.set(Some(parameter_list));
 
-        if let Some(return_tag) = js_signature.type_node()
+        if let Some(return_tag) = js_signature.as_jsdoc_signature().type_()
             && let Some(type_expression) = return_tag.type_expression()
         {
             let t = self.add_deep_clone_reparse(type_expression.type_node());

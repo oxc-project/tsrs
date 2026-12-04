@@ -1407,7 +1407,7 @@ impl Parser {
         if return_tag.is_none() {
             self.rewind(state);
         }
-        let node = self.factory.new_jsdoc_signature(None, Some(parameters), return_tag);
+        let node = self.factory.new_jsdoc_signature(None, parameters, return_tag);
         self.finish_node(node, start)
     }
 

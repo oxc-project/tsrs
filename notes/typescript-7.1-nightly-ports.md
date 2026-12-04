@@ -5582,3 +5582,47 @@ with no failure, crash or timeout in either mode, and through `tools/go-fourslas
 Warnings-denied Clippy on `tsrs_scanner` passes. No upstream fixture or baseline changes, so the gate should show no
 pass-list change. Gate: `g159-aaca0a466`, or the next gated entry's; results in the batch 6 gate table at the end
 of this file.
+
+### 160. `10eae76e23` — Fix JSDoc node types
+
+Upstream `10eae76e2336079679a31f94fca8774334e04e76` (#65499) corrects two AST node shapes in its schema
+(`tools/scripts/tsc/ast.json`) and everything generated from it. `JSDocSignature`, the type expression of a
+`@callback` or `@overload` tag, no longer embeds `FunctionLikeBase`: it has its own `TypeParameters` (a list of
+`JSDocTemplateTag`), `Parameters` (a required list of `JSDocParameterTag` and `JSDocThisTag`) and `Type` (a
+`JSDocReturnTag`), since those are the tags, not declarations. So it is no longer a function-like node or a locals
+container: `IsFunctionLikeKind` (`ast/utilities.go`) drops it, it leaves the generated `FunctionLikeData` and
+`LocalsContainerData` dispatch tables (`ast_generated.go`), the factory takes the new types, and
+`reparseJSDocSignature` (`parser/reparser.go`) reads the three fields directly instead of going through the
+function-like `Parameters()` and `Type()` accessors. And the `ModuleBody` alias gains `Identifier`, since the last name
+of a JSDoc namespace path (`@typedef {string} Outer.Inner.Value`) is one. The SDK's generated AST types, factory,
+guards and visitor follow, its generator parenthesizes a union element type of a raw list (`schema.ts`,
+`generate-ts-ast.ts`), and `test/sync/ast.test.ts` gains two tests for these shapes. No compiler output changes.
+
+tsrs follows: `tools/gen-ast/gen-ast.ts` regenerates `crates/tsrs_ast/src/generated.rs` from the new schema (the
+`JSDocSignature` struct with the three fields, its accessors, factory, child visitors, and both dispatch tables without
+it), and its declaration policy row for `JSDocSignature` keeps only the `symbol` accessors it hides, because the
+function-like ones it also hid are no longer generated. `tools/gen-ast/schema.ts`, the copy of upstream's
+`schema.ts`, takes the `formatTypeScript` change (TypeScript output, which tsrs does not generate) and still differs
+from upstream only in how it finds the checkout root. `is_function_like_kind` (`crates/tsrs_ast/src/utilities_1.rs`)
+drops `JSDocSignature`; `parse_jsdoc_signature` (`crates/tsrs_parser/src/jsdoc.rs`) passes the required parameter
+list; `reparse_jsdoc_signature` (`reparser.rs`) reads the parameters, their list's position and the return tag from
+the node's fields; and the `JSDocSignature` case of `nodecopy.rs` passes the node's own type parameters and
+parameters, as Go's `nodecopy.go` does (it would otherwise reach the function-like accessors, which now panic on this
+kind in both). The checker's `can_have_locals` keeps `JSDocSignature`, as Go's does. The API codec generator and the
+AST oracle's field tables produce the same output as before (the wire format does not change), and the SDK copy is
+re-synced to this commit (`npm/tsrs/UPSTREAM.json` and five files, with the two new tests). No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 910 fixture variants matching
+`jsdoc|callback|overload|typedef|template` (case-insensitive) give 868 passed and 41 skipped in errors and `.js` and
+861 passed in `.types` and `.symbols`, in Go history and with `--fast`, with no failure or crash; the one timeout in
+both modes, `templateLiteralTypeExcessiveLength`, is the debug runner's speed (it passes every baseline in 44 s with a
+longer limit). Upstream's Node API suites at this commit (`run-upstream.mjs --suite all --source-commit`, Linux dev
+box, no trace) pass 1,043 of 1,046 tests with 3 todo on both the source-built Go oracle and a dev build of tsrs,
+including the two new AST tests. Through `tools/go-fourslash/run.mjs` the 345 groups matching JSDoc, callback,
+overload and typedef tests give 311 passed, none failed and 34 skipped. The `tsrs_ast` (36), `tsrs_parser` (12) and
+`tsrs_api_codec` (18) integration tests, warnings-denied Clippy on those crates and `tsrs_checker`, the parser's
+examples, `tools/gen-check.sh` (8 generators up to date), `sync-upstream.mjs --check` (205 files), the source lint and
+rustfmt pass. No compiler fixture or baseline changes, so the gate should show no pass-list change, and with
+`--node-api` the SDK copy at this commit and the two new tests passing on both binaries. Gate: `g160-10eae76e2`, or
+the next gated entry's; results in the batch 6 gate table at the end of this file.

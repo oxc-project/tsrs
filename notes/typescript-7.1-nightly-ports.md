@@ -6679,10 +6679,10 @@ Go's `t` is a per-thread test context (its name, as `t.Name()` gives it, and the
 variant as a harness error). `tsrs_compiler` gets `ProgramOptions::assign_checkers` and
 `CheckerPoolImpl::new_with_assignment`. tsrs-only: an explicit assignment turns fast mode's work stealing off, so files
 stay where it puts them, and so does the new `ProgramOptions::work_stealing` (on by default), which the runner turns
-off for the programs of a test with a check order (below); nothing else sets either, and a program without them counts
-and assigns checkers as before. The concurrent skips also apply under `tsrs-test --checkers` (its programs check in
-parallel), which keeps stealing for check order variants. tsrs's baseline comparison already failed a test whose
-baseline would be deleted, so nothing changes there. The Go oracle `tools/oracle/testrunner` gets the same varying
+off for the programs of two tests (below); nothing else sets either, and a program without them counts and assigns
+checkers as before. The concurrent skips also apply under `tsrs-test --checkers N` when N is more than 1 (its programs
+check in parallel; `--checkers 1` runs the three tests, as Go's single-checker configuration does). tsrs's baseline
+comparison already failed a test whose baseline would be deleted, so nothing changes there. The Go oracle `tools/oracle/testrunner` gets the same varying
 option (it does not build at this upstream, as before), and `docs/DEBUGGING.md` describes the option, the fuzzing and
 the runner's work stealing switch. The published pin is unchanged.
 
@@ -6690,10 +6690,16 @@ The `.js` baselines of `exportAssignmentNestedVisibilityQueryOrder` and `jsdocLi
 `editorfirst` are the first with a "differs from original emit in noCheck emit" section, which Go writes with
 `baseline.DiffText`: github.com/peter-evans/patience over `stringutil.SplitLines` of both texts, in its
 `UnifiedDiffTextWithOptions` format. tsrs's `diff_text` (`baseline.rs`) splits the texts with
-`tsrs_core::stringutil::split_lines` and prints that format (lines joined with "\n" and no final newline, an empty
-context line without its leading space, both counts in every hunk header); `similar`'s patience algorithm stands in
-for the diff itself. The two differ in general (Go's library recurses into the gaps between unique lines and falls back
-to all deletions, then all insertions, where `similar` runs Myers), but both baselines' hunks are Go's.
+`tsrs_core::stringutil::split_lines` and diffs them with that library's algorithm (v0.3.0, as `tsc/go.mod` pins it),
+implemented in Rust: common first and last lines are equal, the lines unique to both texts are matched by their
+longest common subsequence (the library's table walk and tie-breaking), the gaps between them are diffed the same way,
+and a gap with no such match is all deletions, then all insertions; then the library's hunks (3 lines of context before
+and after, its start-line rules) and format (lines joined with "\n" and no final newline, an empty context line
+without its leading space, both counts in every hunk header). `similar`'s patience diff, used before, runs Myers in an
+unanchored gap and kept repeated lines as context there. On 30,001 generated text pairs (random lines from a small
+alphabet, and edits of padded texts so that hunks split) the output equals Go's `baseline.DiffText` byte for byte, and
+`baseline_test` checks the review's example (`a();`, `x();`, `x();`, `b();` against `c();`, `x();`, `x();`, `d();`:
+four deletions, then four insertions).
 
 The `isolated` order also exposed an older difference in `tsrs_compiler`. Go's `GetDeclarationDiagnostics` for all files
 queues one work group task per file, and a single-threaded work group runs the last queued task first, so Go emits the
@@ -6727,22 +6733,47 @@ Fast mode (`TSRS_FAST=1 TS_TEST_PROGRAM_SINGLE_THREADED=false TSRS_HISTORY=canon
 three tests. With work stealing, five variants passed in some runs and failed in others (14 runs of the 135 files):
 `checkOrderAwaitedCycle` (`default`, `typesfirst`), `clonedTypeParameterUnionOrder(checkorder=default)`,
 `bigintArbirtraryIdentifier(checkorder=typesfirst)` and `checkOrderEmitBeforeCheck(checkorder=default)`. Go has no
-stealing: its runner checks each program on the checkers its assignment gives the files. tsrs-only, the runner
-therefore makes the programs of a test with a check order without stealing (`compile.rs` `work_stealing`), with fast
-mode's locality placement, program order and canonical history; other tests, `tsrs-test --checkers` (the scheduling
-sweep, whose fixtures have no check order), the CLI and the language server keep it.
+stealing: its runner checks each program on the checkers its assignment gives the files.
 
-The flaps show a limitation of fast mode that this does not fix: stealing does not know which checker a file has
-already been used on. The `typesfirst` queries, or the post-emit program's emit, run on a file's assigned checker
-before the type-check pass, which may then check the file on another checker that has not seen them.
-`bigintArbirtraryIdentifier`'s pre- and post-emit programs then disagree ("Pre-emit (17) and post-emit (16) diagnostic
-counts do not match", 13 of 14 runs), and `checkOrderEmitBeforeCheck`'s TS2615 moves to (9,13), where a fresh checker
-reports it (the `isolated` baseline; once in about 30 runs). In the other three, stealing sometimes put `a.ts` and
-`b.ts`, which the locality placement splits, on one checker.
+Two of the flaps were a fast mode defect: stealing did not know which checker had already worked on a file. The
+`typesfirst` queries, or the post-emit program's emit, ran on a file's assigned checker before the type-check pass,
+which could then check the file on another checker that had not seen them. `bigintArbirtraryIdentifier`'s pre- and
+post-emit programs then disagreed ("Pre-emit (17) and post-emit (16) diagnostic counts do not match"), and
+`checkOrderEmitBeforeCheck`'s TS2615 moved to (9,13), where a fresh checker reports it. tsrs-only, the checker pool now
+records, per program file, whether its checker has worked on it: a query through `get_checker_for_file` and every
+checker group pass (emit, declaration diagnostics, the type-check pass itself) set the flag (`PoolState::touched`, one
+atomic store per file, no per-node work). A stealing pass then makes each checker's queue its own up to its last such
+file, keeping the queue's order, so thieves take only what follows (`pin_touched`, through the queue's existing pinned
+prefix), and does not split such a declaration file (`plan_splits`). The command line asks no checker about a file
+before its type-check pass: with `pin_touched` instrumented, `--fast` checks of vite's `src/node` (558 files) and
+`src/client` (277) and of vitest's package (1,432), with and without emit and declarations, each ran one stealing pass
+and pinned nothing, so the CLI's scheduling is unchanged; `tsc -b`, watch mode and the linter never steal. A client of
+the API that asks for types before all semantic diagnostics now gets them checked where Go checks them.
 
-With the switch, 16 fast runs of the 95 files with `@checkOrder` give the same pass and fail lists (211 of 230 error
-baselines pass, 8 fail, 11 skipped), as do two parallel and two single-threaded runs in Go history. Fast mode misses,
-in every run:
+With that, the runner keeps stealing for check order tests, as on the command line, except for the two tests whose
+results depend on which files share a checker (`compile.rs` `NO_WORK_STEALING_TESTS`): `checkOrderAwaitedCycle` and
+`clonedTypeParameterUnionOrder`. In their `default` order nothing asks a checker about `a.ts` or `b.ts` before the
+type-check pass, so stealing may move one of them onto the other's checker; with the pinning and stealing for every
+test, 13 fast runs of the 95 files with `@checkOrder` varied only in `checkOrderAwaitedCycle(checkorder=default)`
+(errors, 8 of 13 passed) and `clonedTypeParameterUnionOrder(checkorder=default)` (`.types`, 8 of 13), while without the
+pinning `bigintArbirtraryIdentifier(checkorder=typesfirst)` and `checkOrderAwaitedCycle(checkorder=typesfirst)` also
+varied (1 of 7 passed). The other orders of the two tests touch every file first and were stable, but the switch is
+per test file, like upstream's concurrent skips. Without stealing they keep the locality placement, which splits `a.ts`
+and `b.ts`, and fail the same way in every run (below). `tsrs-test --checkers` keeps stealing for every test.
+
+The integration tests `check_order_stealing_test` run `bigintArbirtraryIdentifier(checkorder=typesfirst)` and
+`checkOrderEmitBeforeCheckStealing` (`testdata/check-order-stealing`: `checkOrderEmitBeforeCheck` as the last of five
+files of one import group, so that it sits at the back of a queue; its error, `.types`, `.symbols` and `.js` baselines
+are Go's, recorded with Go's runner, which reports the TS2615 at the use of `x.type`) in fast mode with stealing, one
+run per core at once in each of three rounds, each round in a process of its own, and require Go's baselines in every
+run. Run alone, neither fixture flaps; under that load, without the pinning, 9 to 16 of each round's 32 runs differed
+from Go on the 32-core dev box (23 to 47 of 64 at two runs per core), and with it every run of ten repeats passed. Each
+round's process peaks at about 0.9 GB there, about 28 MB per core.
+
+With the switch on these two tests, 14 fast runs of the 95 files with `@checkOrder` give the same pass and fail lists,
+the same as before this change, when every check order test ran without stealing (212 of 230 error baselines pass,
+7 fail, 11 skipped; `excessivelyLargeTupleSpread(checkorder=typesfirst)` passes since entry 158), and Go history gives
+the same lists before and after it (230 of 230 single-threaded; 219, 11 skipped, in two parallel runs). Fast mode misses, in every run:
 
 - `circularBaseTypesCheckOrder` (four orders; errors, types and symbols). Canonical history enters a cycle of base
   types at its member declared first (docs/STATUS.md, #177; notes/fix-history-dependent-diagnostics.md), which gives
@@ -6754,7 +6785,19 @@ in every run:
   different checkers, so each reports TS1062 where Go reports it once, where a checker first awaits the cycle, and the
   union's members are made in another order. These are assignment-dependent results (docs/DEBUGGING.md, "Checker
   assignment"; notes/open-history-dependence.md); with Go's assignment they pass.
-- `excessivelyLargeTupleSpread(checkorder=typesfirst)`, as in Go history (entry 158).
+- `excessivelyLargeTupleSpread(checkorder=typesfirst)` before entry 158, as in Go history.
+
+The check order fuzzing made up to two programs per seed and per minimization step and kept them all: tsrs leaks a
+program's `Program` and its checkers unless they are freed. A trial program now puts its checkers in regions of their
+own (`ProgramOptions::checker_regions`, as watch mode and `tsc -b` do) and is freed once its results, owned strings,
+are copied out (`FuzzProgram`, `free_unshared_program`); the program whose nodes a seed's queries name lives until the
+seed's last trial. The test files' trees are reparsed for each trial and stay (the library files come from the runner's
+cache, shared by every program, so the trees are not given regions). With `TS_CHECK_ORDER_FUZZ=100`,
+`bigintArbirtraryIdentifier(checkorder=default)` peaked at 529 MB before and 92 MB after (83 MB and 52 MB with 10),
+and `aliasUsageInArray` at 153 MB and 54 MB; `TS_CHECK_ORDER_FUZZ=4` over the 135 files peaked at 3.6 GB before and
+368 MB after, with every test's result and first difference unchanged (202 pass, 70 with fuzzing reports), as with
+parallel programs in Go history (30 files) and with `TS_CHECK_ORDER_FUZZ_LS=1` (8 files), and again with
+`TSRS_ARENA_POISON=1`, which poisons the freed regions.
 
 The first two items are fast mode's designed behaviour, so `testdata/fast-baselines` records what fast mode prints
 for them (7 error, 5 `.types` and 4 `.symbols` baselines, the same in five runs) and `tsrs-test` compares with those
@@ -6765,8 +6808,13 @@ The 40 new fixtures without the option (43 variants) pass in both modes. The fuz
 (`TS_CHECK_ORDER_FUZZ=4`, also with `TS_CHECK_ORDER_FUZZ_LS=1`): Go and tsrs report the same seeds, checker
 assignments, minimized queries and differences, and the ported random source gives Go's numbers. At the side lane's
 upstream base, 3,062 variants (`[a-c]` in both suites, all baselines) keep the gate's pass lists exactly, in Go
-history and in fast mode. The `tsrs_testrunner` (12) and `tsrs_compiler` (61) tests, warnings-denied Clippy on both
-crates, `cargo check --workspace --all-targets`, the source lint and rustfmt pass. The gate should lose only the
+history and in fast mode. With the pinning, the two stealing exceptions, the fuzzing's freed programs and the patience
+diff (`ts-ref` at entry 192), 5,257 variants (`[a-c]` in both suites plus the declaration, JSDoc, `allowJs`/`checkJs`
+and CommonJS fixtures, all baselines) keep every pass list exactly in Go history, single-threaded and in parallel, and
+in fast mode (two runs before and two after), and `tsrs-test --checkers 1` runs the three concurrently skipped
+tests (11 variants, all baselines pass) while `--checkers 2` still skips them. The `tsrs_testrunner` (15) and
+`tsrs_compiler` (62) tests, warnings-denied Clippy on both crates, `cargo check --workspace --all-targets`, the source
+lint and rustfmt pass. The gate should lose only the
 plain ids of the 25 files that now vary by order and gain their variants and the new fixtures, minus the misses above.
 Gate: `g190-c71814e7d`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
 

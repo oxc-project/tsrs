@@ -32,6 +32,8 @@ use crate::tsbaseline;
 thread_local! {
     // harnessutil sourceFileCache: parsed library files are shared across the tests a worker runs.
     static SOURCE_FILE_CACHE: RefCell<FxHashMap<(String, String, bool, bool, String), P<SourceFile>>> = RefCell::new(FxHashMap::default());
+    // Whether the programs of the test this thread runs may steal work (`work_stealing`), set by `run`.
+    static WORK_STEALING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 // cachedCompilerHost
@@ -338,7 +340,7 @@ fn compile_files_ex(
         compiler::new_compiler_host(current_directory, fs, &bundled::lib_path(), None, None, None);
     let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
     if let Some(recorder) = recorder {
-        let stealing = work_stealing(harness_options);
+        let stealing = work_stealing();
         let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
             &host,
             config,
@@ -386,18 +388,21 @@ fn create_program_like(
     config: P<ParsedCommandLine>,
     work_stealing: bool,
 ) -> &'static dyn compiler::ProgramLike {
-    create_program_with_checkers(host, config, None, work_stealing)
+    create_program_with_checkers(host, config, None, work_stealing, false)
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers): an `incremental` program is wrapped in `incremental.NewProgram`
-// like Go's.
+// like Go's. tsrs-only: `checker_regions` puts each checker in a region of its own, which freeing the program gives
+// back (`ProgramOptions::checker_regions`; the check order fuzzing frees each trial's program).
 pub(crate) fn create_program_with_checkers(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     work_stealing: bool,
+    checker_regions: bool,
 ) -> &'static dyn compiler::ProgramLike {
-    let program = create_program(Arc::clone(&host), config, assign_checkers, work_stealing);
+    let program =
+        create_program(Arc::clone(&host), config, assign_checkers, work_stealing, checker_regions);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
             inner: tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
@@ -422,6 +427,7 @@ fn create_program(
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     work_stealing: bool,
+    checker_regions: bool,
 ) -> &'static compiler::Program {
     let mut opts = compiler::ProgramOptions::new(config, host);
     if program_is_single_threaded() {
@@ -429,6 +435,7 @@ fn create_program(
     }
     opts.assign_checkers = assign_checkers;
     opts.work_stealing = work_stealing;
+    opts.checker_regions = checker_regions;
     compiler::new_program(&compiler::Context::default(), opts)
         .expect("a program without cancellation is always created")
 }
@@ -439,8 +446,8 @@ fn compile_files_with_host(
     harness_options: &HarnessOptions,
     tsconfig: Option<P<ParsedCommandLine>>,
 ) -> CompilationResult {
-    let stealing = work_stealing(harness_options);
-    let program = create_program(Arc::clone(&host), config, None, stealing);
+    let stealing = work_stealing();
+    let program = create_program(Arc::clone(&host), config, None, stealing, false);
     let harness_options = harness_options.clone();
     let ctx = &compiler::Context::default();
     let mut errors = Vec::new();
@@ -453,7 +460,9 @@ fn compile_files_with_host(
         config,
         &program,
         &harness_options.check_order,
-        &move |host, config| Box::leak(Box::new(create_program(host, config, None, stealing))),
+        &move |host, config| {
+            Box::leak(Box::new(create_program(host, config, None, stealing, false)))
+        },
     ));
     if harness_options.capture_suggestions {
         errors.extend(program.get_suggestion_diagnostics(ctx, None));
@@ -678,11 +687,13 @@ fn make_editor_requests(
 // compiler_runner.go runSingleConfigTest: the skips, then the test with the errors it reports (Go `t.Error`).
 pub(crate) fn run(item: &TestItem, table: &OptionTable) -> Outcome {
     let basename = tspath::get_base_file_name(&item.path);
-    if !program_is_single_threaded()
+    if programs_have_several_checkers()
         && let Some(msg) = compiler_runner::concurrent_skipped_test(&basename)
     {
         return Outcome::Skip(format!("Skipping in concurrent mode: {msg}"));
     }
+    WORK_STEALING
+        .set(no_work_stealing_reason(&basename).is_none() || crate::test_checkers().is_some());
     // compiler_runner.go runTest: the subtest's name.
     let test_name =
         if item.config.is_empty() { basename } else { format!("{basename} {}", item.config) };
@@ -984,19 +995,50 @@ fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>)
     }
 }
 
-// tsrs-only: the programs of a test with a check order are made without fast mode's work stealing
-// (`ProgramOptions::work_stealing`; Go has none), so their files stay on the checkers the assignment gives them, in its
-// order. Stealing could check a file on another checker than the one its order's queries or emit just ran on, or put
-// files that the assignment splits on one checker, and the variant's result would change from run to run. The
-// scheduling sweep (`tsrs-test --checkers`) keeps stealing.
-fn work_stealing(harness_options: &HarnessOptions) -> bool {
-    harness_options.check_order.is_empty() || crate::test_checkers().is_some()
+// tsrs-only: fast mode's work stealing (`ProgramOptions::work_stealing`; Go has none) stays on in the programs of every
+// test, as on the command line, except in these, whose results depend on which files share a checker. Fast mode's
+// locality placement puts their a.ts and b.ts on different checkers: each then reports checkOrderAwaitedCycle's
+// circularity (TS1062) where Go's one checker reports it once, and clonedTypeParameterUnionOrder's union is made in
+// another order (notes/open-history-dependence.md). With the `default` check order nothing has asked a checker about
+// either file before the type-check pass, so stealing may move one of them to the other's checker, and the result
+// changed from run to run; without stealing it is the placement's in every run (notes/typescript-7.1-nightly-ports.md,
+// entry 190). The other orders, and every test whose queries or emit run before checking, keep stealing: a file its
+// checker has worked on stays there (checkerpool.rs `pin_touched`). The scheduling sweep (`tsrs-test --checkers`)
+// keeps stealing for these too.
+const NO_WORK_STEALING_TESTS: [(&str, &str); 2] = [
+    (
+        "checkOrderAwaitedCycle.ts",
+        "Where the awaited cycle is reported depends on whether a.ts and b.ts share a checker.",
+    ),
+    (
+        "clonedTypeParameterUnionOrder.ts",
+        "The order of the union's members depends on whether a.ts and b.ts share a checker.",
+    ),
+];
+
+// Why the programs of the test file `basename` are made without work stealing, if they are.
+pub fn no_work_stealing_reason(basename: &str) -> Option<&'static str> {
+    NO_WORK_STEALING_TESTS.iter().find(|(name, _)| *name == basename).map(|&(_, msg)| msg)
+}
+
+// Whether the programs of the test this thread runs may steal work (NO_WORK_STEALING_TESTS).
+fn work_stealing() -> bool {
+    WORK_STEALING.get()
 }
 
 // Whether the harness's programs are single-threaded (Go testutil.TestProgramIsSingleThreaded); tsrs-only: the
 // scheduling sweep's `--checkers` override makes them parallel.
 fn program_is_single_threaded() -> bool {
     crate::test_checkers().is_none() && test_program_is_single_threaded()
+}
+
+// Whether the harness's programs check on several checkers, which the concurrent skips (compiler_runner.go
+// runSingleConfigTest) are about: Go's parallel programs have four; tsrs-only, `--checkers` sets the count.
+fn programs_have_several_checkers() -> bool {
+    match crate::test_checkers() {
+        Some(count) => count > 1,
+        None => !test_program_is_single_threaded(),
+    }
 }
 
 // Go testutil.TestProgramIsSingleThreaded: programs stay single-threaded unless

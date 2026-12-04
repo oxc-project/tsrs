@@ -50,6 +50,9 @@ understand, read both versions and the Go source; do not blindly take one side.
   the order in which the harness queries the checker, as upstream's harness does. `TS_CHECK_ORDER_FUZZ=<n>` runs
   upstream's check order fuzzing on each test without one (`TS_CHECK_ORDER_FUZZ_SEED=<s>` runs one seed,
   `TS_CHECK_ORDER_FUZZ_LS=1` adds language service requests); a result that changes fails the test with Go's report.
+  Each trial's program is freed once its results are copied out (its checkers live in regions of their own), so a
+  test's memory stays about flat however many trials it runs; the test files' trees are reparsed per trial and stay.
+  The noCheck emit section of a `.js` baseline is diffed with upstream's patience diff (`baseline.rs` `diff_text`).
 - Classes: `pass` = baseline byte-identical; `codes` = same (file, line, col, code) set but message text differs;
   `fail` = different diagnostics; `crash`; `timeout`.
 - **No regressions**: before each push, compare `pass.txt` against the list from before your change
@@ -115,15 +118,21 @@ order. The scheduling gate checks output stability; this does not remove the kno
 Work stealing can change assignment and visit order between identical fast-mode invocations, exposing those
 cases; [the sequelize investigation](../notes/open-history-dependence.md#2-sequelize-a-circular-property-type-entered-from-different-places)
 records output variants under stealing. This is separate from varying checker counts or file order in default mode.
-`tsrs-test` makes the programs of a test with `@checkOrder` without work stealing (tsrs-only
-`ProgramOptions::work_stealing`; the CLI, the language server and other tests keep it): their files keep the locality
-placement and program order, so each check order variant gives the same result in every fast-mode run. Stealing does
-not know which checker a file has already been used on: when an order's queries or emit run on a file's assigned
-checker before the type-check pass, the pass may check the file on another checker, which does not see them (a
-limitation of fast mode these tests expose, not fixed). The variants that still fail in fast mode do so in every run
-(notes/typescript-7.1-nightly-ports.md, entry 190).
-`tsrs-test --checkers N` sets each test program's checker count and enables parallel programs; it keeps work stealing
-for check order variants too.
+A file its checker has already worked on is not stolen: once a type query (`get_type_checker_for_file`), emit,
+declaration diagnostics or an earlier pass has run a file on its checker, that checker's queue is its own up to its
+last such file, and thieves take only what follows (checkerpool.rs `pin_touched`). Go checks every file on its
+assigned checker, so queries or emit before the type-check pass see the same checker state as the check; a thief would
+check the file on a checker that has not seen them. The command line checks before anything asks a checker about a
+file, so nothing is pinned there. `tsrs-test` keeps stealing in the programs of check order tests, with two exceptions
+(`compile.rs` `NO_WORK_STEALING_TESTS`, tsrs-only `ProgramOptions::work_stealing`): `checkOrderAwaitedCycle` and
+`clonedTypeParameterUnionOrder`, whose `default` order variants depend on whether `a.ts` and `b.ts` share a checker.
+Nothing touches either file before that variant's type-check pass, so stealing put them together in some runs and not
+in others; without stealing they keep the locality placement, which splits them, and fail the same way in every run
+(notes/typescript-7.1-nightly-ports.md, entry 190). The `check_order_stealing_test` integration tests run
+`bigintArbirtraryIdentifier(checkorder=typesfirst)` and a variant of `checkOrderEmitBeforeCheck`
+(`testdata/check-order-stealing`, Go's baselines) under load with stealing on, as the conformance runs schedule them.
+`tsrs-test --checkers N` sets each test program's checker count and enables parallel programs, with work stealing for
+every test; the concurrent skips of upstream's runner apply when N is more than 1.
 With work stealing enabled, each checker begins the type-check pass with the files of its queue whose static
 weight exceeds 1/200 of an average checker's share, heaviest first, then the rest in program order (notes/perf-checker-64.md,
 notes/perf-heavy-first-threshold.md); `TSRS_HEAVY_SHARE_DIVISOR=<n>` changes the divisor for experiments.

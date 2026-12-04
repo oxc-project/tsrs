@@ -67,11 +67,11 @@ pub struct ItemResult {
     pub expected: Option<String>,
     pub actual: Option<String>,
     // `.types` / `.symbols` (only when requested with --baselines).
-    types: Option<ExtraResult>,
-    symbols: Option<ExtraResult>,
-    js: Option<ExtraResult>,
-    jsmap: Option<ExtraResult>,
-    sourcemap: Option<ExtraResult>,
+    pub types: Option<ExtraResult>,
+    pub symbols: Option<ExtraResult>,
+    pub js: Option<ExtraResult>,
+    pub jsmap: Option<ExtraResult>,
+    pub sourcemap: Option<ExtraResult>,
 }
 
 pub struct ExtraResult {

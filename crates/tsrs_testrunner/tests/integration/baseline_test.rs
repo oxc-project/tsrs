@@ -14,3 +14,14 @@ fn keys_and_classes() {
     assert_eq!(classify(Some(NO_CONTENT), NO_CONTENT), Class::Codes);
     assert_eq!(classify(None, act), Class::Fail);
 }
+
+/// Go's `DiffText` (github.com/peter-evans/patience): with no line unique to both texts and no common first or last
+/// line, the gap is all deletions, then all insertions, even where lines repeat in both (a Myers diff would keep the
+/// two `x();` lines as context).
+#[test]
+fn diff_text_deletes_then_inserts_an_unanchored_gap() {
+    assert_eq!(
+        diff_text("old.js", "new.js", "a();\nx();\nx();\nb();\n", "c();\nx();\nx();\nd();\n"),
+        "--- old.js\n+++ new.js\n@@ -1,4 +1,4 @@\n-a();\n-x();\n-x();\n-b();\n+c();\n+x();\n+x();\n+d();"
+    );
+}

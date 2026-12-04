@@ -487,6 +487,9 @@ pub struct PoolState {
     // The checker that runs each program file: the static assignment until stealing moves a file to the checker that
     // checks it, so later passes over the file (declaration diagnostics, emit) use the checker that has its state.
     owners: Vec<std::sync::atomic::AtomicU32>,
+    // Whether the checker in `owners` has done work on each program file: answered a query for it (get_checker_for_file)
+    // or run it in a pass. Stealing leaves such a file to that checker (`pin_touched`).
+    touched: Vec<std::sync::atomic::AtomicBool>,
     // The static assignment `owners` started from, for a program that reuses this one (`inherited_associations`).
     pub associations: Vec<usize>,
     // Estimated work per program file (checked_file_weights), what stealing balances.
@@ -892,8 +895,9 @@ impl CheckerPoolImpl {
     // checkerpool.go:351
     pub(crate) fn get_checker_for_file_exclusive(&self, file: P<SourceFile>) -> CheckerHandle {
         let state = self.create_checkers();
-        let idx = state.owner_of(file).expect("a file of the program");
-        CheckerHandle::locked(state.checkers[idx].0.lock().unwrap())
+        let i = *state.file_indices.get(&file).expect("a file of the program");
+        state.touch(i);
+        CheckerHandle::locked(state.checkers[state.owner_at(i)].0.lock().unwrap())
     }
 
     // checkerpool.go:362
@@ -982,6 +986,9 @@ impl CheckerPoolImpl {
                 files.iter().enumerate().map(|(i, &f)| (f, i)).collect();
             let owners =
                 associations.iter().map(|&c| std::sync::atomic::AtomicU32::new(c as u32)).collect();
+            let touched = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+                .take(associations.len())
+                .collect();
             let associations_for_reuse = associations;
             let weights =
                 if self.checker_count > 1 { checked_file_weights(program) } else { Vec::new() };
@@ -990,6 +997,7 @@ impl CheckerPoolImpl {
                 checkers,
                 file_indices,
                 owners,
+                touched,
                 associations: associations_for_reuse,
                 weights,
                 deep,
@@ -1125,10 +1133,17 @@ impl CheckerPoolImpl {
             index_of[i as usize]
                 .map_or(1, |fi| state.weights.get(fi).copied().unwrap_or(1).max(0) as u64)
         };
+        let touched = |i: u32| {
+            index_of.get(i as usize).copied().flatten().is_some_and(|fi| {
+                // Relaxed: set by earlier passes and queries, which this pass's caller saw end; a stale read only lets
+                // a file be stolen or split.
+                state.touched[fi].load(std::sync::atomic::Ordering::Relaxed)
+            })
+        };
         // Positions from `files.len()` on are the queued pieces of split files (`piece_items`).
         let split = match split_ctx {
             Some(_) if steal && splitcheck::split_config().enabled => {
-                plan_splits(self.program, files, &mut positions, &active, file_weight)
+                plan_splits(self.program, files, &mut positions, &active, file_weight, touched)
             }
             _ => SplitPlan::default(),
         };
@@ -1186,6 +1201,7 @@ impl CheckerPoolImpl {
                     p.extend(rest);
                 }
             }
+            pin_touched(&positions, &mut pinned, touched);
         }
         // The shared-graph seed starts with the type-check pass, after the leaf files are classified
         // (`fileregions::classify`): as for every checker, the leaf guard (`Checker::is_unreadable_check_leaf`) then
@@ -1291,6 +1307,9 @@ impl CheckerPoolImpl {
                     }
                 }
                 cb(&mut guard, i, file);
+                if let Some(fi) = index_of[i] {
+                    state.touch(fi);
+                }
                 if ctx.is_canceled() {
                     break;
                 }
@@ -1407,18 +1426,32 @@ impl CheckerPoolImpl {
 }
 
 impl PoolState {
-    // The checker that runs `file` now (see `owners`).
-    fn owner_of(&self, file: P<SourceFile>) -> Option<usize> {
-        // Written by stealing inside a work group, read after it joined.
-        self.file_indices
-            .get(&file)
-            .map(|&i| self.owners[i].load(std::sync::atomic::Ordering::Relaxed) as usize)
-    }
-
     // The checker that ran program file `i` (the static assignment unless the file was stolen).
     fn owner_at(&self, i: usize) -> usize {
-        // See owner_of.
+        // Written by stealing inside a work group, read after it joined.
         self.owners[i].load(std::sync::atomic::Ordering::Relaxed) as usize
+    }
+
+    // Program file `i`'s checker (`owner_at`) has done work on it (see `touched`).
+    fn touch(&self, i: usize) {
+        // Relaxed: read at the start of a later pass (`pin_touched`), after this work joined or returned.
+        self.touched[i].store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// tsrs-only: a file its checker has already done work on stays with that checker. Go checks every file on the checker
+// its assignment gives it, so a query, emit or declaration diagnostics there come before that checker checks the file.
+// A thief would check the file on a checker that has not seen that work: with the `typesfirst` check order
+// bigintArbirtraryIdentifier's pre- and post-emit programs then reported 17 and 16 diagnostics, and checking after
+// emit moved checkOrderEmitBeforeCheck's TS2615 to where a fresh checker reports it (notes/typescript-7.1-nightly-ports.md,
+// entry 190). Each queue's positions up to its last touched file are therefore its owner's (`FileQueue::pinned`); the
+// queue keeps its order, and thieves take only from after them. The command line checks before anything else asks a
+// checker about a file, so nothing is pinned there.
+pub fn pin_touched(positions: &[Vec<u32>], pinned: &mut [usize], touched: impl Fn(u32) -> bool) {
+    for (p, pinned) in positions.iter().zip(pinned) {
+        if let Some(last) = p.iter().rposition(|&i| touched(i)) {
+            *pinned = (*pinned).max(last + 1);
+        }
     }
 }
 
@@ -1497,14 +1530,16 @@ impl SplitPlan {
 // Chooses the declaration files to check in pieces and queues each piece at another checker. A checked declaration
 // file that weighs at least `min_share_percent` of an average checker's share is cut into pieces of about 1/divisor of
 // a share (with `force:<k>`, every checked declaration file into k pieces); a file that would be one piece is not
-// split. Each queued piece goes to the active checker, other than the file's owner, with the least work in heavy items
-// so far, so the pieces start at once on different checkers.
+// split, nor is a file its checker has done work on (`touched`, pin_touched). Each queued piece goes to the active
+// checker, other than the file's owner, with the least work in heavy items so far, so the pieces start at once on
+// different checkers.
 fn plan_splits(
     program: &Program,
     files: &[P<SourceFile>],
     positions: &mut [Vec<u32>],
     active: &[usize],
     weight: impl Fn(u32) -> u64,
+    touched: impl Fn(u32) -> bool,
 ) -> SplitPlan {
     let config = splitcheck::split_config();
     let mut plan = SplitPlan::default();
@@ -1532,6 +1567,7 @@ fn plan_splits(
             if !file.is_declaration_file()
                 || w == 0
                 || (config.force.is_none() && w * 100 < share * min_share)
+                || touched(i)
             {
                 continue;
             }

@@ -1313,6 +1313,21 @@ impl<T: Copy + Eq + std::hash::Hash> CheckerOrderedSet<T> {
         true
     }
 
+    // replace preserves order. The caller must ensure newValue is not already in the set.
+    // utilities.go:1028
+    pub(crate) fn replace(&mut self, old_value: T, new_value: T) -> bool {
+        if !self.contains(old_value) {
+            return false;
+        }
+        let index = self.values.iter().position(|&v| v == old_value).unwrap();
+        self.values[index] = new_value;
+        if let Some(values_by_key) = &mut self.values_by_key {
+            values_by_key.remove(&old_value);
+            values_by_key.insert(new_value);
+        }
+        true
+    }
+
     #[cold]
     #[inline(never)]
     fn materialize_map(&mut self) {

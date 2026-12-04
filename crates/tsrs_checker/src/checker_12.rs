@@ -3022,6 +3022,19 @@ pub(crate) fn get_boolean_literal_value(t: P<Type>) -> bool {
 }
 
 impl Checker {
+    // Look up the plain literal that contains this enum member without creating a new type.
+    // checker.go:26383
+    pub(crate) fn get_matching_non_enum_literal(&self, t: P<Type>) -> Option<P<Type>> {
+        if t.flags().intersects(TypeFlags::EnumLiteral) {
+            if t.flags().intersects(TypeFlags::StringLiteral) {
+                return self.string_literal_types.get(get_string_literal_value(t));
+            } else if t.flags().intersects(TypeFlags::NumberLiteral) {
+                return self.number_literal_types.get(&get_number_literal_value(t)).copied();
+            }
+        }
+        None
+    }
+
     // checker.go:25832
     fn get_enum_literal_type(
         &mut self,

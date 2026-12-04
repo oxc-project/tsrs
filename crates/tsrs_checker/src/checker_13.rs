@@ -1159,13 +1159,31 @@ impl Checker {
                     includes |= TypeFlags::IncludesMissingType;
                     t = self.undefined_type;
                 }
-                if type_set.insert(t)
-                    && t.flags().intersects(TypeFlags::Unit)
-                    && includes.intersects(TypeFlags::Unit)
+                // Go `if !typeSet.contains(t) { ...; typeSet.add(t) }`; outside the unit case that is one `insert`.
+                if !(t.flags().intersects(TypeFlags::Unit) && includes.intersects(TypeFlags::Unit))
                 {
+                    type_set.insert(t);
+                } else if !type_set.contains(t) {
+                    // An enum member is a subtype of the plain literal with the same value.
+                    if flags.intersects(TypeFlags::EnumLiteral) {
+                        if let Some(literal) = self.get_matching_non_enum_literal(t)
+                            && type_set.replace(literal, t)
+                        {
+                            return includes | flags & TypeFlags::IncludesMask;
+                        }
+                    } else if flags.intersects(TypeFlags::StringOrNumberLiteral)
+                        && includes.intersects(TypeFlags::EnumLiteral)
+                    {
+                        for &existing in &type_set.values {
+                            if self.get_matching_non_enum_literal(existing) == Some(t) {
+                                return includes;
+                            }
+                        }
+                    }
                     // We have seen two distinct unit types which means we should reduce to an
                     // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                     includes |= TypeFlags::NonPrimitive;
+                    type_set.add(t);
                 }
             }
             includes |= flags & TypeFlags::IncludesMask;
@@ -1316,11 +1334,11 @@ impl Checker {
     /// tsrs-only: the `result` list of `intersect_unions_of_primitive_types` without a binary search per member into
     /// `checked`, `result` and every union. Requires `compare_types` to be a total order: then `contains_type` finds
     /// exactly the identical type, so whether union `i` contains a type is bit `i` of a per-type mask, and Go's loop
-    /// keeps a member iff its mask, or'ed with the mask of the type `each_union_contains` also accepts for it, has every
-    /// bit. Each union adds its new kept members in its own (sorted) order, so merging those runs gives the list Go's
-    /// sorted inserts build. Go's loop keeps only `missingType` when both it and `undefinedType` qualify, relying on them
-    /// sorting first; None (run Go's loop) for more than 64 unions or when another undefined, any or unknown type
-    /// could sort before them.
+    /// keeps a member iff its mask, or'ed with the masks of the types `each_union_contains` also accepts for it (the
+    /// primitive containing a literal, an enum member's plain literal), has every bit. Each union adds its new kept
+    /// members in its own (sorted) order, so merging those runs gives the list Go's sorted inserts build. Go's loop
+    /// keeps only `missingType` when both it and `undefinedType` qualify, relying on them sorting first; None (run Go's
+    /// loop) for more than 64 unions or when another undefined, any or unknown type could sort before them.
     fn intersect_primitive_unions_by_membership(
         &mut self,
         union_types: &[P<Type>],
@@ -1363,6 +1381,7 @@ impl Checker {
                     mask(self.missing_type)
                 } else {
                     self.primitive_containing_literal(t, true /*matchSymbol*/).map_or(0, mask)
+                        | self.get_matching_non_enum_literal(t).map_or(0, mask)
                 };
                 if m | also == all {
                     result.push(t);
@@ -1388,12 +1407,15 @@ impl Checker {
     }
 
     // Check that the given type has a match in every union. A given type is matched by
-    // an identical type, and a literal type is additionally matched by its corresponding
-    // primitive type, and missingType is matched by undefinedType (and vice versa).
-    // checker.go:26866
+    // an identical type, a literal type by its corresponding primitive type, an enum member
+    // by its plain literal, and missingType by undefinedType (and vice versa).
+    // checker.go:27423
     fn each_union_contains(&mut self, union_types: &[P<Type>], t: P<Type>) -> bool {
+        let literal = self.get_matching_non_enum_literal(t);
         for &u in union_types {
-            if !self.union_contains_type(u, t, true /*matchSymbol*/) {
+            if !self.union_contains_type(u, t, true /*matchSymbol*/)
+                && literal.is_none_or(|literal| !contains_type(self, u.types(), literal))
+            {
                 return false;
             }
         }
@@ -1460,11 +1482,8 @@ impl Checker {
             if let Some(fixed) = self.intersect_literal_types(&others) {
                 for &s in types[j].types() {
                     let t = if s.flags().intersects(TypeFlags::Literal) {
-                        if self.get_regular_type_of_literal_type(s) == fixed {
-                            fixed
-                        } else {
-                            self.never_type
-                        }
+                        let regular = self.get_regular_type_of_literal_type(s);
+                        self.intersect_regular_literal_types(fixed, regular)
                     } else {
                         constituents[j] = s;
                         self.get_intersection_type_ex(&constituents, flags, AliasArg::None)
@@ -1504,8 +1523,9 @@ impl Checker {
     }
 
     /// tsrs-only: `get_intersection_type_ex` of literal types, which creates and caches nothing: their common regular
-    /// type, or never for two distinct ones (distinct unit types). None when one is not a literal type. A literal
-    /// crossed with a union of thousands of literals spent most of its time building one-element type sets.
+    /// type, an enum member when the others are its plain literal, or never for two distinct ones (distinct unit
+    /// types). None when one is not a literal type. A literal crossed with a union of thousands of literals spent most
+    /// of its time building one-element type sets.
     fn intersect_literal_types(&mut self, types: &[P<Type>]) -> Option<P<Type>> {
         let mut common = None;
         for &t in types {
@@ -1513,13 +1533,29 @@ impl Checker {
                 return None;
             }
             let regular = self.get_regular_type_of_literal_type(t);
-            if common.is_some_and(|c| c != regular) {
-                common = Some(self.never_type);
-            } else if common.is_none() {
-                common = Some(regular);
-            }
+            common = Some(match common {
+                None => regular,
+                Some(c) => self.intersect_regular_literal_types(c, regular),
+            });
         }
         common
+    }
+
+    /// tsrs-only: what `add_type_to_intersection` reduces the regular literal types `a` (or never) and `b` to: `a`
+    /// when they are the same type or `a` is never, the enum member when one is an enum member and the other its plain
+    /// literal (in either order), and never otherwise.
+    fn intersect_regular_literal_types(&self, a: P<Type>, b: P<Type>) -> P<Type> {
+        if a == b || a == self.never_type {
+            return a;
+        }
+        let a_is_member = a.flags().intersects(TypeFlags::EnumLiteral);
+        if a_is_member != b.flags().intersects(TypeFlags::EnumLiteral) {
+            let (member, plain) = if a_is_member { (a, b) } else { (b, a) };
+            if self.get_matching_non_enum_literal(member) == Some(plain) {
+                return member;
+            }
+        }
+        self.never_type
     }
 }
 

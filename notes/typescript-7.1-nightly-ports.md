@@ -7828,3 +7828,34 @@ and `cargo fmt --check` pass, and the Go Fourslash tests matching project, solut
 references, declaration map, go to definition and implementation (921: 908 pass, 13 upstream skips) pass. The gate
 should run Fourslash. Gate: `g216-3713de033`, or the next gated entry's; results in the batch 7 gate table at the end
 of this file.
+
+### 217. `298282deda` — Reduce an enum member intersected with its plain literal to the member
+
+Upstream `298282dedae70ac94c5b9c769bd4dde0089f4349` (#65658) makes `Enum.A & "a"` (with `A = "a"`) the enum member
+`Enum.A` instead of `never`, since an enum member is a subtype of the plain literal with the same value: `A.One & 1`,
+`A & 1`, `"2" & A.Two` and `A & (0 | "2")` keep the matching member, while `A & (0 | "2")` still rejects `A.One`.
+`addTypeToIntersection` (`checker/checker.go`), on meeting a second unit type, replaces a plain literal already in
+the set by an enum member of the same value, or drops a plain literal whose enum member is already there, before
+falling back to the empty intersection; `eachUnionContains`, which intersects unions of primitive types, also
+accepts a union that contains the member's plain literal. The new `getMatchingNonEnumLiteral` looks the plain literal
+up in the literal type tables without creating one, and `orderedSet` gains an order-preserving `replace`. Upstream
+adds the compiler fixture `enumLiteralIntersections.ts`.
+
+tsrs follows in `add_type_to_intersection` and `each_union_contains` (`crates/tsrs_checker/src/checker_13.rs`),
+`get_matching_non_enum_literal` (`checker_12.rs`) and `CheckerOrderedSet::replace` (`utilities.rs`).
+`add_type_to_intersection` keeps its single `insert` when the new type and the set are not both units, and runs Go's
+`contains`/`add` sequence otherwise. Two tsrs-only shortcuts that reproduce Go's results without building type sets
+now reproduce the new rule as well: `intersect_literal_types`, used for cross-product intersections of literals,
+reduces a member and its plain literal to the member (new helper `intersect_regular_literal_types`), and
+`intersect_primitive_unions_by_membership` also accepts a member whose plain literal is in every remaining union.
+Without the second, `A & (0 | "2")` still came out `never`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `enumLiteralIntersections` passes its errors, `.types` and
+`.symbols` baselines in Go history and in fast mode, and fails its errors and `.types` baselines in both modes
+without the change. The 1,586 variants matching `enum`, `intersection`, `literal`, `narrow`, `discriminant`, `union`,
+`keyof` or `template` (case-insensitive) pass every baseline they have in both modes (in one parallel run
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1` hit the 60-second limit in fast mode; alone it passes
+in both modes and takes as long at the previous commit), and the 25 `tsrs_checker` integration tests and
+warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `enumLiteralIntersections` in both histories and
+lose nothing. Gate: `g217-298282ded`, or the next gated entry's; results in the batch 7 gate table at the end of this
+file.

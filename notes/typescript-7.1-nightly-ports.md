@@ -6650,3 +6650,122 @@ texts, probed from Go's host at that commit; it fails before the change (`1.0` i
 --all-targets` of their dependents, `tools/gen-check.sh` (9 generators up to date) and the source lint. No
 compiler fixture or baseline changes, so the gate should show no conformance pass-list change. Gate:
 `g189-95a2462ee`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 190. `c71814e7d5` — Add order dependence tests
+
+Upstream `c71814e7d5e8cdf4cac71297fcde36e189864f62` (#65291) adds check order tests to its compiler test runner. The
+harness option `@checkOrder` (`default`, `reverse`, `isolated`, `typesfirst`, `editorfirst`) may vary like a compiler
+option (`compilerTestVaryBy`), so a test lists several and gets one baseline per order, named
+`<test>(checkorder=<order>)`. It changes how the pre- and post-emit programs are checked and emitted
+(`getCheckerDiagnostics`, `emitInOrder`): per file in reverse, each file in a fresh program, after asking every
+expression and name for its type, symbol, contextual type and signature innermost and last first (`queryNodes`), or
+after an editor's signature help, inlay hints and hovers (`makeEditorRequests`). `TS_CHECK_ORDER_FUZZ=n` (with
+`TS_CHECK_ORDER_FUZZ_SEED` and `TS_CHECK_ORDER_FUZZ_LS`) runs each test without the option n more times in fresh
+programs that first answer random queries, on random checker assignments, and fails it with a minimized list of the
+queries that change a result (`checkorderfuzz.go`, `checkorderfuzz_ls.go`); for those assignments the compiler gets
+`ProgramFactories.AssignCheckers` and `newCheckerPoolWithAssignment`, which nothing else sets. Three tests are skipped
+when programs check on several checkers, and a test whose baseline would be deleted now fails (`baseline.go`). Upstream
+adds 110 fixtures, gives 25 existing ones the option (their baselines become order variants: 4 renamed, the rest new
+files beside the old ones) and adds 818 baseline files. No compiler behavior changes.
+
+tsrs follows in `crates/tsrs_testrunner`: the `checkOrder` option and Go's list of orders (`options.rs`), the
+harness options as a fallback when splitting variant values and `checkorder` in the varying set (`harnessutil.rs`,
+`options.rs`), the concurrent skips (`compiler_runner.rs`), `get_checker_diagnostics`, `emit_in_order`, `query_nodes`,
+`make_editor_requests` and `create_program_with_checkers` (`compile.rs`, used by both programs of the emit harness in
+`emit_harness.rs` and by the type-check-only mode), and the new `checkorderfuzz.rs` and `checkorderfuzz_ls.rs`, which
+run the language service over the program, as Go does (the runner now depends on `tsrs_ls` and `tsrs_lsproto`). Go's
+`math/rand/v2` PCG source and `hash/fnv` are ported for the fuzzing so a seed means the same queries as in Go, and
+Go's `t` is a per-thread test context (its name, as `t.Name()` gives it, and the errors it reports, which fail the
+variant as a harness error). `tsrs_compiler` gets `ProgramOptions::assign_checkers` and
+`CheckerPoolImpl::new_with_assignment`. tsrs-only: an explicit assignment turns fast mode's work stealing off, so files
+stay where it puts them, and so does the new `ProgramOptions::work_stealing` (on by default), which the runner turns
+off for the programs of a test with a check order (below); nothing else sets either, and a program without them counts
+and assigns checkers as before. The concurrent skips also apply under `tsrs-test --checkers` (its programs check in
+parallel), which keeps stealing for check order variants. tsrs's baseline comparison already failed a test whose
+baseline would be deleted, so nothing changes there. The Go oracle `tools/oracle/testrunner` gets the same varying
+option (it does not build at this upstream, as before), and `docs/DEBUGGING.md` describes the option, the fuzzing and
+the runner's work stealing switch. The published pin is unchanged.
+
+The `.js` baselines of `exportAssignmentNestedVisibilityQueryOrder` and `jsdocLinkImportElisionQueryOrder` with
+`editorfirst` are the first with a "differs from original emit in noCheck emit" section, which Go writes with
+`baseline.DiffText`: github.com/peter-evans/patience over `stringutil.SplitLines` of both texts, in its
+`UnifiedDiffTextWithOptions` format. tsrs's `diff_text` (`baseline.rs`) splits the texts with
+`tsrs_core::stringutil::split_lines` and prints that format (lines joined with "\n" and no final newline, an empty
+context line without its leading space, both counts in every hunk header); `similar`'s patience algorithm stands in
+for the diff itself. The two differ in general (Go's library recurses into the gaps between unique lines and falls back
+to all deletions, then all insertions, where `similar` runs Myers), but both baselines' hunks are Go's.
+
+The `isolated` order also exposed an older difference in `tsrs_compiler`. Go's `GetDeclarationDiagnostics` for all files
+queues one work group task per file, and a single-threaded work group runs the last queued task first, so Go emits the
+declarations of the last file first; tsrs's `Program::get_declaration_diagnostics` went through the files in program
+order. With `isolated`, the post-emit program is checked only by its declaration diagnostics, so that order decides
+where the checker enters the cycle of `checkOrderSpreadCycle`: Go enters it at `/ia.js` and gives `pa` its full type,
+tsrs entered it at `/xb.js` and gave `pa: any` in `/ia.js` and `/ma.js` (Go's harness, made to ask for the files'
+declaration diagnostics one by one in program order, writes tsrs's old `.types` byte for byte). tsrs now goes through
+the files last first, also within each checker's group in parallel programs, as its emit already does
+(`program_emit.rs`), so a program with one checker gives the same diagnostics either way; and
+`collect_diagnostics_from_files` runs a sequential pass last first, like Go's work group (the external pool's
+declaration diagnostics use it; syntactic and bind diagnostics, its other callers, read per-file results in any order).
+
+Validation, on the dev box with `ts-ref` at this commit: the 95 test files with `@checkOrder` (230 variants) give, in Go
+history, 229 of 230 error baselines, 229 of 230 types and symbols and all 230 JavaScript baselines, the same in three
+runs (six variants of `relationComplexityError`, `relationComplexitySharedCheckOrder` and
+`instantiationCountSharedCheckOrder` need 25 to 38 s in a debug build). The misses:
+`excessivelyLargeTupleSpread(checkorder=typesfirst)` reports TS2800 without a location, which entry 158 removes; and the
+`.types` and `.symbols` of `checkOrderSpreadCycle(checkorder=isolated)`, which the declaration diagnostics order (above)
+fixes. That change was checked with all batch 6 entries joined (`ts-ref` at entry 192), before and after: all 230
+variants then pass every baseline single-threaded in Go history (before it, all but that variant's `.types` and
+`.symbols`); in parallel Go history (219 variants, 11 skipped) and in fast mode the pass lists are unchanged, in two
+runs; 5,239 variants (`[a-c]` in both suites plus the declaration, JSDoc, `allowJs`/`checkJs` and CommonJS fixtures, all
+baselines) keep their pass lists in all three settings apart from that gain, as do 767 replayed tsc, tsbuild and watch
+scenarios of an older Go dump; the `tsrs_compiler` (61), `tsrs_incremental` (32) and `tsrs_testrunner` (12) tests and
+warnings-denied Clippy on `tsrs_compiler` pass. With `TS_TEST_PROGRAM_SINGLE_THREADED=false` Go's runner skips the three
+tests and checks every other program on four checkers with its fixed assignment; so does tsrs in Go history, where eight
+such runs of the 135 files this commit adds or changes miss only `excessivelyLargeTupleSpread`.
+
+Fast mode (`TSRS_FAST=1 TS_TEST_PROGRAM_SINGLE_THREADED=false TSRS_HISTORY=canonical`) skips the 11 variants of the
+three tests. With work stealing, five variants passed in some runs and failed in others (14 runs of the 135 files):
+`checkOrderAwaitedCycle` (`default`, `typesfirst`), `clonedTypeParameterUnionOrder(checkorder=default)`,
+`bigintArbirtraryIdentifier(checkorder=typesfirst)` and `checkOrderEmitBeforeCheck(checkorder=default)`. Go has no
+stealing: its runner checks each program on the checkers its assignment gives the files. tsrs-only, the runner
+therefore makes the programs of a test with a check order without stealing (`compile.rs` `work_stealing`), with fast
+mode's locality placement, program order and canonical history; other tests, `tsrs-test --checkers` (the scheduling
+sweep, whose fixtures have no check order), the CLI and the language server keep it.
+
+The flaps show a limitation of fast mode that this does not fix: stealing does not know which checker a file has
+already been used on. The `typesfirst` queries, or the post-emit program's emit, run on a file's assigned checker
+before the type-check pass, which may then check the file on another checker that has not seen them.
+`bigintArbirtraryIdentifier`'s pre- and post-emit programs then disagree ("Pre-emit (17) and post-emit (16) diagnostic
+counts do not match", 13 of 14 runs), and `checkOrderEmitBeforeCheck`'s TS2615 moves to (9,13), where a fresh checker
+reports it (the `isolated` baseline; once in about 30 runs). In the other three, stealing sometimes put `a.ts` and
+`b.ts`, which the locality placement splits, on one checker.
+
+With the switch, 16 fast runs of the 95 files with `@checkOrder` give the same pass and fail lists (211 of 230 error
+baselines pass, 8 fail, 11 skipped), as do two parallel and two single-threaded runs in Go history. Fast mode misses,
+in every run:
+
+- `circularBaseTypesCheckOrder` (four orders; errors, types and symbols). Canonical history enters a cycle of base
+  types at its member declared first (docs/STATUS.md, #177; notes/fix-history-dependent-diagnostics.md), which gives
+  what the fixture's comment describes (`Base` has none, the others keep theirs, so no TS2339); Go enters it where the
+  order first asks, and its baselines differ between orders. It also fails single-threaded and passes with
+  `TSRS_CHECKER_ASSIGNMENT=go`.
+- `checkOrderAwaitedCycle` (`default`, `reverse`, `typesfirst`; errors) and
+  `clonedTypeParameterUnionOrder(checkorder=default)` (`.types`). The locality placement puts `a.ts` and `b.ts` on
+  different checkers, so each reports TS1062 where Go reports it once, where a checker first awaits the cycle, and the
+  union's members are made in another order. These are assignment-dependent results (docs/DEBUGGING.md, "Checker
+  assignment"; notes/open-history-dependence.md); with Go's assignment they pass.
+- `excessivelyLargeTupleSpread(checkorder=typesfirst)`, as in Go history (entry 158).
+
+The first two items are fast mode's designed behaviour, so `testdata/fast-baselines` records what fast mode prints
+for them (7 error, 5 `.types` and 4 `.symbols` baselines, the same in five runs) and `tsrs-test` compares with those
+in fast mode's default configuration only (`tsrs_determinism conformance --mode default`, CI's `default` run);
+single-threaded, `--checkers`, a named assignment and Go history still compare with tsgo's baselines.
+
+The 40 new fixtures without the option (43 variants) pass in both modes. The fuzzing matches Go's on eight tests
+(`TS_CHECK_ORDER_FUZZ=4`, also with `TS_CHECK_ORDER_FUZZ_LS=1`): Go and tsrs report the same seeds, checker
+assignments, minimized queries and differences, and the ported random source gives Go's numbers. At the side lane's
+upstream base, 3,062 variants (`[a-c]` in both suites, all baselines) keep the gate's pass lists exactly, in Go
+history and in fast mode. The `tsrs_testrunner` (12) and `tsrs_compiler` (61) tests, warnings-denied Clippy on both
+crates, `cargo check --workspace --all-targets`, the source lint and rustfmt pass. The gate should lose only the
+plain ids of the 25 files that now vary by order and gain their variants and the new fixtures, minus the misses above.
+Gate: `g190-c71814e7d`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

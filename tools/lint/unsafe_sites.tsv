@@ -465,8 +465,9 @@ crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::create_release	block	log
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::get_persistent_checker	block	logic	the persistent checker is held (`persistentHeld`, one semaphore slot) until `release` runs; the	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_project/src/memregions.rs	ProgramOwner::drop	block	ownership	the last project value referring to the program is being dropped: no snapshot, language service or	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_project/src/memregions.rs	ProgramOwner::new	block	ownership	`base` is freed after the last program owner holding it freed its program.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_testrunner/src/compile.rs	create_program_like	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
-crates/tsrs_testrunner/src/compile.rs	create_program_like	leak	ownership	#2	keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	compile_files_with_host	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	create_program_with_checkers	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_testrunner/src/compile.rs	create_program_with_checkers	leak	ownership	#2	keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_testrunner/src/options.rs	new_option	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_testrunner/src/types_dump.rs	run	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
 crates/tsrs_vfs/src/internal/internal.rs	decode_bytes	block	logic	simdutf8 validated every byte, and s has not been modified since validation.	keep	from_utf8_unchecked after validation, or deliberate WTF-8

@@ -9,13 +9,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{Diagnostic, SourceFile, SourceFileParseOptions};
+use tsrs_ast::{
+    self as ast, Diagnostic, Kind, Node, NodeFlags, SourceFile, SourceFileParseOptions,
+};
 use tsrs_compiler::{self as compiler, CompilerHost};
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P, ScriptKind, Tristate};
 use tsrs_tsoptions::{self as tsoptions, ParsedCommandLine};
 use tsrs_vfs::{FS, bundled::embed as bundled, vfstest};
 
+use crate::checkorderfuzz::{self, FuzzQueryKind};
+use crate::checkorderfuzz_ls;
 use crate::compiler_runner::{self, Outcome, TestItem};
 use crate::diagnosticwriter::{Diag, FileLike};
 use crate::harnessutil::{
@@ -334,29 +338,34 @@ fn compile_files_ex(
         compiler::new_compiler_host(current_directory, fs, &bundled::lib_path(), None, None, None);
     let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
     if let Some(recorder) = recorder {
+        let stealing = work_stealing(harness_options);
         let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
-            Arc::clone(&host),
+            &host,
             config,
             harness_options,
-            &|host, config| create_program_like(host, config),
+            &move |host, config| create_program_like(host, config, stealing),
         );
         let options = program.options().get();
         let emit =
             crate::emit_harness::new_emit_outputs(&recorder, program, options, &*host, emit_result);
-        return CompilationResult {
+        let result = CompilationResult {
             diagnostics,
             options,
             program,
             harness_options: harness_options.clone(),
-            host,
+            host: Arc::clone(&host),
             tsconfig,
             emit: Some(emit),
         };
+        checkorderfuzz::fuzz_check_order(&host, config, harness_options);
+        return result;
     }
-    compile_files_with_host(host, config, harness_options, tsconfig)
+    let result = compile_files_with_host(Arc::clone(&host), config, harness_options, tsconfig);
+    checkorderfuzz::fuzz_check_order(&host, config, harness_options);
+    result
 }
 
-// harnessutil.go:953 testBuildInfoReader: reads the build info as if this compiler had written it.
+// harnessutil.go:1131 testBuildInfoReader: reads the build info as if this compiler had written it.
 struct TestBuildInfoReader {
     inner: Box<dyn tsrs_incremental::BuildInfoReader>,
 }
@@ -370,13 +379,25 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
     }
 }
 
-// harnessutil.go:970 (createProgram), used by the emit harness (`--baselines js`): an `incremental` program is
-// wrapped in `incremental.NewProgram` like Go's. The default mode (no emit baselines) keeps the plain program below.
+// harnessutil.go:1148 (createProgram), used by the emit harness (`--baselines js`). The default mode (no emit
+// baselines) keeps the plain program below.
 fn create_program_like(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
+    work_stealing: bool,
 ) -> &'static dyn compiler::ProgramLike {
-    let program = create_program(Arc::clone(&host), config);
+    create_program_with_checkers(host, config, None, work_stealing)
+}
+
+// harnessutil.go:1153 (createProgramWithCheckers): an `incremental` program is wrapped in `incremental.NewProgram`
+// like Go's.
+pub(crate) fn create_program_with_checkers(
+    host: Arc<dyn CompilerHost>,
+    config: P<ParsedCommandLine>,
+    assign_checkers: Option<compiler::AssignCheckers>,
+    work_stealing: bool,
+) -> &'static dyn compiler::ProgramLike {
+    let program = create_program(Arc::clone(&host), config, assign_checkers, work_stealing);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
             inner: tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
@@ -394,15 +415,20 @@ fn create_program_like(
     Box::leak(Box::new(program))
 }
 
-// harnessutil.go:970 (createProgram) without the incremental wrapper: the default (type-check only) mode.
+// harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper: the default (type-check only)
+// mode.
 fn create_program(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
+    assign_checkers: Option<compiler::AssignCheckers>,
+    work_stealing: bool,
 ) -> &'static compiler::Program {
     let mut opts = compiler::ProgramOptions::new(config, host);
-    if crate::test_checkers().is_none() && test_program_is_single_threaded() {
+    if program_is_single_threaded() {
         opts.single_threaded = Tristate::True;
     }
+    opts.assign_checkers = assign_checkers;
+    opts.work_stealing = work_stealing;
     compiler::new_program(&compiler::Context::default(), opts)
         .expect("a program without cancellation is always created")
 }
@@ -413,15 +439,22 @@ fn compile_files_with_host(
     harness_options: &HarnessOptions,
     tsconfig: Option<P<ParsedCommandLine>>,
 ) -> CompilationResult {
-    let program = create_program(Arc::clone(&host), config);
+    let stealing = work_stealing(harness_options);
+    let program = create_program(Arc::clone(&host), config, None, stealing);
     let harness_options = harness_options.clone();
     let ctx = &compiler::Context::default();
     let mut errors = Vec::new();
     errors.extend(program.get_config_file_parsing_diagnostics());
     errors.extend(program.get_program_diagnostics());
     errors.extend(program.get_syntactic_diagnostics(ctx, None));
-    errors.extend(program.get_semantic_diagnostics(ctx, None));
-    errors.extend(program.get_global_diagnostics(ctx));
+    errors.extend(get_checker_diagnostics(
+        ctx,
+        &host,
+        config,
+        &program,
+        &harness_options.check_order,
+        &move |host, config| Box::leak(Box::new(create_program(host, config, None, stealing))),
+    ));
     if harness_options.capture_suggestions {
         errors.extend(program.get_suggestion_diagnostics(ctx, None));
     }
@@ -440,8 +473,227 @@ fn compile_files_with_host(
     }
 }
 
-// newCompilerTest + verifyDiagnostics
+// How the harness makes a program: createProgram (an `incremental` program is wrapped in the emit harness, see
+// `create_program_like`).
+pub(crate) type CreateProgram =
+    dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> &'static dyn compiler::ProgramLike;
+
+// harnessutil.go:740
+// getCheckerDiagnostics returns the semantic and global diagnostics of
+// program, querying the checker in the given order.
+pub(crate) fn get_checker_diagnostics(
+    ctx: &compiler::Context,
+    host: &Arc<dyn CompilerHost>,
+    config: P<ParsedCommandLine>,
+    program: &dyn compiler::ProgramLike,
+    order: &str,
+    create_program: &CreateProgram,
+) -> Vec<P<Diagnostic>> {
+    let mut files = Vec::new();
+    files.extend(
+        program
+            .get_source_files()
+            .iter()
+            .copied()
+            .filter(|&file| !program.program().skip_type_checking(file, false)),
+    );
+    let mut result = Vec::new();
+    match order {
+        "" | "default" => {
+            result.extend(program.get_semantic_diagnostics(ctx, None));
+            result.extend(program.get_global_diagnostics(ctx));
+        }
+        "reverse" => {
+            for &file in files.iter().rev() {
+                result.extend(program.get_semantic_diagnostics(ctx, Some(file)));
+            }
+            result.extend(program.get_global_diagnostics(ctx));
+        }
+        "isolated" => {
+            for file in &files {
+                let isolated = create_program(Arc::clone(host), config);
+                let isolated_file = isolated.get_source_file(file.file_name());
+                result.extend(isolated.get_semantic_diagnostics(ctx, isolated_file));
+                result.extend(isolated.get_global_diagnostics(ctx));
+            }
+        }
+        "typesfirst" => {
+            for &file in files.iter().rev() {
+                let mut c = program.program().get_type_checker_for_file(ctx, file);
+                query_nodes(&mut c, file);
+            }
+            result.extend(program.get_semantic_diagnostics(ctx, None));
+            result.extend(program.get_global_diagnostics(ctx));
+        }
+        "editorfirst" => {
+            make_editor_requests(ctx, program, &files);
+            result.extend(program.get_semantic_diagnostics(ctx, None));
+            result.extend(program.get_global_diagnostics(ctx));
+        }
+        _ => panic!("unknown check order {order}"),
+    }
+    compiler::sort_and_deduplicate_diagnostics(&result)
+}
+
+// harnessutil.go:785
+// emitInOrder emits program, querying the checker in the given order: each
+// file emitted separately, in reverse or in a program of its own, or after
+// querying every node of every file in reverse.
+pub(crate) fn emit_in_order(
+    ctx: &compiler::Context,
+    host: &Arc<dyn CompilerHost>,
+    config: P<ParsedCommandLine>,
+    program: &dyn compiler::ProgramLike,
+    order: &str,
+    create_program: &CreateProgram,
+) -> compiler::EmitResult {
+    let options = program.options();
+    // Go `Emit` returns nil only on cancellation.
+    if order.is_empty()
+        || order == "default"
+        || !options.out_file.is_empty()
+        || options.no_emit_on_error.is_true()
+    {
+        // Emitting files separately would change what a bundle or an emit
+        // blocked by errors contains.
+        return program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
+    }
+    let files = program.get_source_files();
+    if order == "typesfirst" {
+        for &file in files.iter().rev() {
+            if program.program().skip_type_checking(file, false) {
+                continue;
+            }
+            let mut c = program.program().get_type_checker_for_file(ctx, file);
+            query_nodes(&mut c, file);
+        }
+        return program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
+    }
+    if order == "editorfirst" {
+        let mut checked = Vec::new();
+        checked.extend(
+            files
+                .iter()
+                .copied()
+                .filter(|&file| !program.program().skip_type_checking(file, false)),
+        );
+        make_editor_requests(ctx, program, &checked);
+        return program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
+    }
+    let mut result = compiler::EmitResult::default();
+    let mut emit_file = |p: &dyn compiler::ProgramLike, file: P<SourceFile>| {
+        let r = p
+            .emit(
+                ctx,
+                compiler::EmitOptions {
+                    target_source_files: Some(vec![file]),
+                    ..Default::default()
+                },
+            )
+            .unwrap_or_default();
+        result.emit_skipped = result.emit_skipped || r.emit_skipped;
+        result.diagnostics.extend(r.diagnostics);
+        result.emitted_files.extend(r.emitted_files);
+        result.source_maps.extend(r.source_maps);
+    };
+    match order {
+        "reverse" => {
+            for &file in files.iter().rev() {
+                emit_file(program, file);
+            }
+        }
+        "isolated" => {
+            for file in files {
+                let isolated = create_program(Arc::clone(host), config);
+                let isolated_file = isolated
+                    .get_source_file(file.file_name())
+                    .expect("a program over the same files has the file");
+                emit_file(isolated, isolated_file);
+            }
+        }
+        _ => panic!("unknown check order {order}"),
+    }
+    result.diagnostics = compiler::sort_and_deduplicate_diagnostics(&result.diagnostics);
+    result
+}
+
+// harnessutil.go:835
+fn query_nodes(c: &mut tsrs_checker::Checker, file: P<SourceFile>) {
+    fn visit(n: P<Node>, nodes: &mut Vec<P<Node>>) -> bool {
+        if !n.flags().intersects(NodeFlags::Reparsed) {
+            nodes.push(n);
+        }
+        n.for_each_child(&mut |child| visit(child, nodes));
+        false
+    }
+
+    let mut nodes = Vec::new();
+    file.as_node().for_each_child(&mut |n| visit(n, &mut nodes));
+    for &n in nodes.iter().rev() {
+        if ast::is_expression_node(n) || n.kind() == Kind::Identifier || ast::is_declaration_name(n)
+        {
+            for kind in checkorderfuzz::fuzz_basic_query_kinds(n) {
+                checkorderfuzz::fuzz_query_result(c, n, kind);
+            }
+        }
+    }
+}
+
+// harnessutil.go:858
+// makeEditorRequests asks for signature help at every argument of each of
+// files, its inlay hints, then hover over every name, innermost and last
+// first.
+fn make_editor_requests(
+    ctx: &compiler::Context,
+    program: &dyn compiler::ProgramLike,
+    files: &[P<SourceFile>],
+) {
+    let lang = checkorderfuzz_ls::fuzz_language_service(program.program());
+    for &file in files.iter().rev() {
+        let mut nodes = checkorderfuzz::fuzz_nodes(file);
+        nodes.retain(|n| !ast::position_is_synthesized(n.pos()));
+        for &n in nodes.iter().rev() {
+            if let Some(parent) = n.parent()
+                && ast::is_call_or_new_expression(parent)
+                && Some(n) != parent.expression()
+            {
+                checkorderfuzz_ls::fuzz_ls_result(
+                    ctx,
+                    &lang,
+                    file,
+                    Some(n),
+                    FuzzQueryKind::SignatureHelp,
+                );
+            }
+        }
+        checkorderfuzz_ls::fuzz_ls_result(ctx, &lang, file, None, FuzzQueryKind::InlayHints);
+        for &n in nodes.iter().rev() {
+            if ast::is_identifier(n) {
+                checkorderfuzz_ls::fuzz_ls_result(ctx, &lang, file, Some(n), FuzzQueryKind::Hover);
+            }
+        }
+    }
+}
+
+// compiler_runner.go runSingleConfigTest: the skips, then the test with the errors it reports (Go `t.Error`).
 pub(crate) fn run(item: &TestItem, table: &OptionTable) -> Outcome {
+    let basename = tspath::get_base_file_name(&item.path);
+    if !program_is_single_threaded()
+        && let Some(msg) = compiler_runner::concurrent_skipped_test(&basename)
+    {
+        return Outcome::Skip(format!("Skipping in concurrent mode: {msg}"));
+    }
+    // compiler_runner.go runTest: the subtest's name.
+    let test_name =
+        if item.config.is_empty() { basename } else { format!("{basename} {}", item.config) };
+    checkorderfuzz::begin_test(test_name);
+    let outcome = run_single_config_test(item, table);
+    let errors = checkorderfuzz::end_test();
+    if errors.is_empty() { outcome } else { Outcome::Error(errors.join("\n")) }
+}
+
+// newCompilerTest + verifyDiagnostics
+fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
     let content = compiler_runner::read_test_file(&item.path);
     let named_configuration =
         match compiler_runner::find_configuration(&content, table, &item.config) {
@@ -732,9 +984,24 @@ fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>)
     }
 }
 
+// tsrs-only: the programs of a test with a check order are made without fast mode's work stealing
+// (`ProgramOptions::work_stealing`; Go has none), so their files stay on the checkers the assignment gives them, in its
+// order. Stealing could check a file on another checker than the one its order's queries or emit just ran on, or put
+// files that the assignment splits on one checker, and the variant's result would change from run to run. The
+// scheduling sweep (`tsrs-test --checkers`) keeps stealing.
+fn work_stealing(harness_options: &HarnessOptions) -> bool {
+    harness_options.check_order.is_empty() || crate::test_checkers().is_some()
+}
+
+// Whether the harness's programs are single-threaded (Go testutil.TestProgramIsSingleThreaded); tsrs-only: the
+// scheduling sweep's `--checkers` override makes them parallel.
+fn program_is_single_threaded() -> bool {
+    crate::test_checkers().is_none() && test_program_is_single_threaded()
+}
+
 // Go testutil.TestProgramIsSingleThreaded: programs stay single-threaded unless
 // TS_TEST_PROGRAM_SINGLE_THREADED says otherwise (Go also goes multi-threaded under the race detector).
-fn test_program_is_single_threaded() -> bool {
+pub(crate) fn test_program_is_single_threaded() -> bool {
     static SINGLE_THREADED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SINGLE_THREADED.get_or_init(|| match std::env::var("TS_TEST_PROGRAM_SINGLE_THREADED") {
         Ok(v) => parse_go_bool(&v).unwrap_or(true),

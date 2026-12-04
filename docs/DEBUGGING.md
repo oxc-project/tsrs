@@ -46,6 +46,10 @@ understand, read both versions and the Go source; do not blindly take one side.
   `target/test-results/{pass,codes,fail,crash,timeout}.txt`; `summary.json` has the first difference per test.
 - One test / a cluster: `tsrs-test run --filter <substring|regex>`, `tsrs-test show <suite/name>` (expected vs actual),
   `tsrs-test crashes --top 20` (panics grouped by location).
+- Check order: a test's `@checkOrder` option (`default`, `reverse`, `isolated`, `typesfirst`, `editorfirst`) varies
+  the order in which the harness queries the checker, as upstream's harness does. `TS_CHECK_ORDER_FUZZ=<n>` runs
+  upstream's check order fuzzing on each test without one (`TS_CHECK_ORDER_FUZZ_SEED=<s>` runs one seed,
+  `TS_CHECK_ORDER_FUZZ_LS=1` adds language service requests); a result that changes fails the test with Go's report.
 - Classes: `pass` = baseline byte-identical; `codes` = same (file, line, col, code) set but message text differs;
   `fail` = different diagnostics; `crash`; `timeout`.
 - **No regressions**: before each push, compare `pass.txt` against the list from before your change
@@ -111,7 +115,15 @@ order. The scheduling gate checks output stability; this does not remove the kno
 Work stealing can change assignment and visit order between identical fast-mode invocations, exposing those
 cases; [the sequelize investigation](../notes/open-history-dependence.md#2-sequelize-a-circular-property-type-entered-from-different-places)
 records output variants under stealing. This is separate from varying checker counts or file order in default mode.
-`tsrs-test --checkers N` sets each test program's checker count and enables parallel programs.
+`tsrs-test` makes the programs of a test with `@checkOrder` without work stealing (tsrs-only
+`ProgramOptions::work_stealing`; the CLI, the language server and other tests keep it): their files keep the locality
+placement and program order, so each check order variant gives the same result in every fast-mode run. Stealing does
+not know which checker a file has already been used on: when an order's queries or emit run on a file's assigned
+checker before the type-check pass, the pass may check the file on another checker, which does not see them (a
+limitation of fast mode these tests expose, not fixed). The variants that still fail in fast mode do so in every run
+(notes/typescript-7.1-nightly-ports.md, entry 190).
+`tsrs-test --checkers N` sets each test program's checker count and enables parallel programs; it keeps work stealing
+for check order variants too.
 With work stealing enabled, each checker begins the type-check pass with the files of its queue whose static
 weight exceeds 1/200 of an average checker's share, heaviest first, then the rest in program order (notes/perf-checker-64.md,
 notes/perf-heavy-first-threshold.md); `TSRS_HEAVY_SHARE_DIVISOR=<n>` changes the divisor for experiments.

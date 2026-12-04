@@ -48,6 +48,9 @@ pub type CreateModuleResolver =
 // Go `ProgramFactories.CreateCheckerPool func(*Program) CheckerPool`.
 pub type CreateCheckerPool = Arc<dyn Fn(&'static Program) -> Box<dyn CheckerPool> + Send + Sync>;
 
+// Go `ProgramFactories.AssignCheckers func(files []*ast.SourceFile) []int`.
+pub type AssignCheckers = Arc<dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync>;
+
 // Go `ProgramOptions` (= ProgramConfig + ProgramHosts + ProgramFactories, flattened; tracing is not ported).
 pub struct ProgramOptions {
     pub(crate) config: P<ParsedCommandLine>,
@@ -61,6 +64,9 @@ pub struct ProgramOptions {
     pub(crate) host: Arc<dyn CompilerHost>,
     pub create_checker_pool: Option<CreateCheckerPool>,
     pub create_module_resolver: Option<CreateModuleResolver>,
+    // AssignCheckers, for testing, returns the index of the checker for each
+    // file of the program, in place of the usual checker count and assignment.
+    pub assign_checkers: Option<AssignCheckers>,
     /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
     /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
     pub leaf_files: crate::fileregions::LeafMode,
@@ -91,6 +97,10 @@ pub struct ProgramOptions {
     /// checker count comes from the cores and its size (checkerpool.rs `fast_build_checkers`) instead of the machine
     /// alone.
     pub build_checkers: bool,
+    /// tsrs-only: whether fast mode's type-check pass may move files between checkers (checkerpool.rs
+    /// `stealing_enabled`). The test runner turns it off for the programs of a test with a check order; nothing else
+    /// does.
+    pub work_stealing: bool,
 }
 
 impl ProgramOptions {
@@ -105,6 +115,7 @@ impl ProgramOptions {
             host,
             create_checker_pool: None,
             create_module_resolver: None,
+            assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             checker_recycling: false,
             canonical_diagnostics: true,
@@ -113,6 +124,7 @@ impl ProgramOptions {
             regions: None,
             min_parallel_round_files: 2,
             build_checkers: false,
+            work_stealing: true,
         }
     }
 
@@ -133,6 +145,7 @@ impl ProgramOptions {
             host,
             create_checker_pool,
             create_module_resolver,
+            assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             checker_recycling: false,
             canonical_diagnostics: true,
@@ -141,6 +154,7 @@ impl ProgramOptions {
             regions: config.regions.map(|_| Arc::default()),
             min_parallel_round_files: 2,
             build_checkers: false,
+            work_stealing: true,
         }
     }
 
@@ -268,6 +282,8 @@ pub struct Program {
     pub(crate) checker_diagnostic_regions: bool,
     // tsrs-only: `ProgramOptions::build_checkers`.
     pub(crate) build_checkers: bool,
+    // tsrs-only: `ProgramOptions::work_stealing`.
+    pub(crate) work_stealing: bool,
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
     // (parented to the full build's versions), to the ones made for this program's versions
     // (`replace_synthetic_imports`).
@@ -589,6 +605,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         checker_regions: opts.checker_regions,
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
         build_checkers: opts.build_checkers,
+        work_stealing: opts.work_stealing,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
         own_region: None,
@@ -609,7 +626,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         unsafe { free_unshared_program(p) };
         return Err(err);
     }
-    p.init_checker_pool(opts.create_checker_pool, None);
+    p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
     Ok(p)
 }
 
@@ -742,6 +759,7 @@ impl Program {
             );
             opts.canonical_diagnostics = self.canonical_diagnostics;
             opts.build_checkers = self.build_checkers;
+            opts.work_stealing = self.work_stealing;
             (new_program(ctx, opts), new_file, false)
         }
     }
@@ -872,6 +890,7 @@ impl Program {
             checker_regions: self.checker_regions,
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
+            work_stealing: self.work_stealing,
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
             reused_from: std::ptr::from_ref(self) as usize,
             own_region,
@@ -899,7 +918,7 @@ impl Program {
         };
         result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
         let result: &'static Program = Box::leak(Box::new(result));
-        result.init_checker_pool(create_checker_pool, self.compiler_checker_pool());
+        result.init_checker_pool(create_checker_pool, None, self.compiler_checker_pool());
         (Some(result), new_file, true)
     }
 
@@ -921,6 +940,7 @@ impl Program {
     fn init_checker_pool(
         &'static self,
         create: Option<CreateCheckerPool>,
+        assign: Option<&AssignCheckers>,
         previous: Option<&CheckerPoolImpl>,
     ) {
         assert!(
@@ -930,7 +950,11 @@ impl Program {
 
         let pool = match create {
             Some(create) => ProgramCheckerPool::External(create(self)),
-            None => ProgramCheckerPool::Compiler(CheckerPoolImpl::new(self, previous)),
+            None => ProgramCheckerPool::Compiler(CheckerPoolImpl::new_with_assignment(
+                self,
+                previous,
+                assign.map(|assign| &**assign),
+            )),
         };
         assert!(self.checker_pool.set(pool).is_ok(), "checker pool initialized twice");
     }
@@ -1395,7 +1419,11 @@ impl Program {
         let collect =
             |f: P<SourceFile>| if ctx.is_canceled() { Vec::new() } else { collect(ctx, f) };
         if !concurrent || self.single_threaded() {
-            source_files.iter().map(|&f| collect(f)).collect()
+            // Go's single-threaded work group runs the queued files last first.
+            let mut diagnostics: Vec<Vec<P<Diagnostic>>> =
+                source_files.iter().rev().map(|&f| collect(f)).collect();
+            diagnostics.reverse();
+            diagnostics
         } else {
             worker_pool().install(|| source_files.par_iter().map(|&f| collect(f)).collect())
         }
@@ -2766,9 +2794,12 @@ impl Program {
     }
 
     // program.go:1475. Go's `collectDiagnostics(ctx, sourceFile, true /*concurrent*/, p.getDeclarationDiagnosticsForFile)`
-    // runs one task per file, each taking the file's checker from the pool; with the built-in pool the files run
-    // grouped by checker on the checker threads (in file order within a checker), like the other checker-backed
-    // diagnostics. With an external pool each file takes its checker from the pool, as in Go.
+    // runs one task per file, each taking the file's checker from the pool; a single-threaded program runs them last
+    // file first (its work group pops the last queued task), which decides what the emit resolver resolves first when
+    // nothing has checked the files yet. With the built-in pool the files run grouped by checker on the checker
+    // threads, last first within a checker in both modes, as emit does (program_emit.rs), so a program with one
+    // checker gives the same diagnostics whether or not it is single-threaded. With an external pool each file takes
+    // its checker from the pool, as in Go.
     pub fn get_declaration_diagnostics(
         &'static self,
         ctx: &Context,
@@ -2777,14 +2808,16 @@ impl Program {
         let result = match (source_file, self.compiler_checker_pool()) {
             (Some(file), _) => self.get_declaration_diagnostics_for_file(ctx, None, file),
             (None, Some(pool)) => {
+                let last_first: Vec<P<SourceFile>> = self.files.iter().rev().copied().collect();
+                let count = last_first.len();
                 let diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
                     self.files.iter().map(|_| Mutex::new(Vec::new())).collect();
                 pool.for_each_checker_group_do(
                     ctx,
-                    self.files,
+                    &last_first,
                     self.single_threaded(),
-                    |c, file_index, file| {
-                        *diagnostics[file_index].lock().unwrap() =
+                    |c, index, file| {
+                        *diagnostics[count - 1 - index].lock().unwrap() =
                             self.get_declaration_diagnostics_for_file(ctx, Some(c), file);
                     },
                 );

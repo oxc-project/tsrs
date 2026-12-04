@@ -1357,6 +1357,7 @@ dependencies = [
  "tsrs_api_transport",
  "tsrs_compiler",
  "tsrs_contentmapper",
+ "tsrs_contentmappertest",
  "tsrs_core",
  "tsrs_diagnostics",
  "tsrs_fswatch",

@@ -45,6 +45,7 @@ fn test_marshal_message() {
             id: Some(new_id_string("ts1")),
             method: WORKSPACE_CONFIGURATION_INFO.method,
             params: Some(ConfigurationParams::default().to_json()),
+            ..Default::default()
         }),
         Inner::Request(RequestMessage {
             id: None,
@@ -52,6 +53,7 @@ fn test_marshal_message() {
             params: Some(
                 LogMessageParams { type_: MessageType::INFO, message: text.to_string() }.to_json(),
             ),
+            ..Default::default()
         }),
     ];
     // Go's json.Marshal of each inner message, recorded from Go at this commit (not part of the Go test, which only

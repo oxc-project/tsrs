@@ -293,6 +293,25 @@ impl LSPClient {
         (resp, result)
     }
 
+    // `send_request` with params given as JSON text, sent as a raw json.Value is: numbers keep their literals
+    // (`RequestMessage::params_lexemes`).
+    pub fn send_raw_request(&self, method: lsproto::Method, params: &str) -> ResponseMessage {
+        let params = tsrs_core::json::unmarshal_with_lexemes(params).expect("params are not JSON");
+        let id = i32::try_from(self.next_id()).expect("LSP test request ID exceeds protocol i32");
+        let req_id =
+            lsproto::new_id(&lsproto::IntegerOrString { integer: Some(id), ..Default::default() });
+        let req = RequestMessage {
+            id: Some(req_id.clone()),
+            method,
+            params: Some(params.value),
+            params_lexemes: params.lexemes,
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.pending_requests.lock().unwrap().insert(req_id, tx);
+        self.write_msg(&req.message());
+        rx.recv_timeout(Duration::from_secs(120)).expect("Request cancelled: no response")
+    }
+
     // lspclient.go:316
     // SendNotification sends a typed notification.
     pub fn send_notification<Params: Json>(

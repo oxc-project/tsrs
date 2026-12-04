@@ -1082,7 +1082,12 @@ impl<Params: Json, Resp: Json> RequestInfo<Params, Resp> {
         reason = "Go stores params in the message; senders hand over params built for it"
     )]
     pub fn new_request_message(&self, id: Option<ID>, params: Params) -> RequestMessage {
-        RequestMessage { id, method: self.method, params: Some(params.to_json()) }
+        RequestMessage {
+            id,
+            method: self.method,
+            params: Some(params.to_json()),
+            ..Default::default()
+        }
     }
 }
 
@@ -1113,7 +1118,12 @@ impl<Params: Json> NotificationInfo<Params> {
         reason = "Go stores params in the message; senders hand over params built for it"
     )]
     pub fn new_notification_message(&self, params: Params) -> RequestMessage {
-        RequestMessage { id: None, method: self.method, params: Some(params.to_json()) }
+        RequestMessage {
+            id: None,
+            method: self.method,
+            params: Some(params.to_json()),
+            ..Default::default()
+        }
     }
 }
 

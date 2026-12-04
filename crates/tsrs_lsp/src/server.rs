@@ -168,7 +168,7 @@ impl<R: Read + Send> Reader for LspReader<R> {
             Err(err) => return (None, Some(err)),
         };
 
-        match lsproto::unmarshal::<Message>(&data) {
+        match lsproto::unmarshal_message(&data) {
             Ok(req) => (Some(req), None),
             Err(err) => {
                 let err = Error::from(err);
@@ -218,7 +218,8 @@ impl<W: Write + Send> Writer for LspWriter<W> {
         if exceeds_max_depth(&value) {
             return Err(message_marshal_error("jsontext: exceeded max depth"));
         }
-        let data = tsrs_core::json::marshal(&value).map_err(|err| message_marshal_error(&err))?;
+        let data = tsrs_core::json::marshal_with_lexemes(&value, &msg.number_lexemes())
+            .map_err(|err| message_marshal_error(&err))?;
         self.w.write(data.as_bytes())
     }
 }
@@ -1663,7 +1664,9 @@ impl Server {
             };
             let do_async_work = match result {
                 Err(err) => {
-                    if let Some(resp) = content_mapper_fallback_response(req.method, &err) {
+                    if let Some(resp) =
+                        content_mapper_fallback_response(req.method, req.params.as_ref(), &err)
+                    {
                         if !self.logger.is_tracing() {
                             self.logger.info(&format!(
                                 "handled method '{}'{} in {}",
@@ -1672,9 +1675,16 @@ impl Server {
                                 go_duration_string(start.elapsed())
                             ));
                         }
+                        // The resolve fallback's result is Go's raw params json.Value, numbers as the client wrote them.
+                        let result_lexemes = if req.method == Method::COMPLETION_ITEM_RESOLVE {
+                            req.params_lexemes.clone()
+                        } else {
+                            FxHashMap::default()
+                        };
                         self.send_response(ResponseMessage {
                             id: req.id.clone(),
-                            result: Some(resp),
+                            result: resp,
+                            result_lexemes,
                             ..Default::default()
                         })?;
                         return Ok(None);
@@ -3658,17 +3668,25 @@ fn user_facing_request_failed_error(message: impl Into<String>) -> Error {
     }
 }
 
-// server.go:1198
+// server.go:1252
 // contentMapperFallbackResponse returns an empty response for requests made for
 // unknown file types not handled by any content mapper. This typically serves a
 // short window in time between when the server has unregistered content mapper
 // extensions and when the client has stopped sending requests for those file types.
-fn content_mapper_fallback_response(method: Method, err: &Error) -> Option<lsproto::Value> {
+#[expect(
+    clippy::option_option,
+    reason = "Go returns (any, bool): a handled request can have a nil result, which the response omits."
+)]
+fn content_mapper_fallback_response(
+    method: Method,
+    params: Option<&lsproto::Value>,
+    err: &Error,
+) -> Option<Option<lsproto::Value>> {
     if !project::is_err_no_project_for_unknown_script_kind(err) {
         return None;
     }
     match method {
-        Method::TEXT_DOCUMENT_DIAGNOSTIC => Some(
+        Method::TEXT_DOCUMENT_DIAGNOSTIC => Some(Some(
             lsproto::DocumentDiagnosticResponse {
                 full_document_diagnostic_report: Some(
                     lsproto::RelatedFullDocumentDiagnosticReport {
@@ -3679,7 +3697,8 @@ fn content_mapper_fallback_response(method: Method, err: &Error) -> Option<lspro
                 ..Default::default()
             }
             .to_json(),
-        ),
+        )),
+        Method::COMPLETION_ITEM_RESOLVE => Some(params.cloned()),
         Method::TEXT_DOCUMENT_HOVER
         | Method::TEXT_DOCUMENT_SIGNATURE_HELP
         | Method::TEXT_DOCUMENT_DEFINITION
@@ -3688,7 +3707,23 @@ fn content_mapper_fallback_response(method: Method, err: &Error) -> Option<lspro
         | Method::TEXT_DOCUMENT_REFERENCES
         | Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT
         | Method::TEXT_DOCUMENT_COMPLETION
-        | Method::TEXT_DOCUMENT_RENAME => Some(lsproto::Null.to_json()),
+        | Method::TEXT_DOCUMENT_RENAME
+        | Method::TEXT_DOCUMENT_CODE_ACTION
+        | Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+        | Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE
+        | Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL
+        | Method::TEXT_DOCUMENT_FOLDING_RANGE
+        | Method::TEXT_DOCUMENT_SELECTION_RANGE
+        | Method::TEXT_DOCUMENT_INLAY_HINT
+        | Method::TEXT_DOCUMENT_CODE_LENS
+        | Method::TEXT_DOCUMENT_FORMATTING
+        | Method::TEXT_DOCUMENT_RANGE_FORMATTING
+        | Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING
+        | Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE
+        | Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY
+        | Method::TEXT_DOCUMENT_PREPARE_RENAME
+        | Method::CALL_HIERARCHY_INCOMING_CALLS
+        | Method::CALL_HIERARCHY_OUTGOING_CALLS => Some(Some(lsproto::Null.to_json())),
         _ => None,
     }
 }

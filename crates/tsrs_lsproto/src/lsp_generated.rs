@@ -24537,18 +24537,20 @@ impl Method {
     // A request to resolve the incoming calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
+    pub const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
     // A request to resolve the outgoing calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
+    pub const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method = Method("textDocument/semanticTokens/full");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method =
+        Method("textDocument/semanticTokens/full");
     // Since: 3.16.0
     const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA: Method =
         Method("textDocument/semanticTokens/full/delta");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method = Method("textDocument/semanticTokens/range");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method =
+        Method("textDocument/semanticTokens/range");
     // Since: 3.16.0
     const WORKSPACE_SEMANTIC_TOKENS_REFRESH: Method = Method("workspace/semanticTokens/refresh");
     // A request to show a document. This request might open an
@@ -24691,7 +24693,7 @@ impl Method {
     // Request to resolve additional information for a given completion item.The request's
     // parameter is of type CompletionItem the response
     // is of type CompletionItem or a Thenable that resolves to such.
-    const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
+    pub const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
     // Request to request hover information at a given text document position. The request's
     // parameter is of type TextDocumentPosition the response is of
     // type Hover or a Thenable that resolves to such.
@@ -24766,7 +24768,7 @@ impl Method {
     // A request to test and perform the setup necessary for a rename.
     //
     // Since: 3.16 - support for default behavior
-    const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
+    pub const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
     // A request send from the client to the server to execute a command. The request might return
     // a workspace edit which the client will apply to the workspace.
     const WORKSPACE_EXECUTE_COMMAND: Method = Method("workspace/executeCommand");

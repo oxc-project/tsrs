@@ -31,6 +31,9 @@ tsrs_api_transport.workspace = true
 tsrs_fswatch.workspace = true
 rustc-hash.workspace = true
 
+[dev-dependencies]
+tsrs_contentmappertest.workspace = true
+
 [lib]
 test = false
 doctest = false

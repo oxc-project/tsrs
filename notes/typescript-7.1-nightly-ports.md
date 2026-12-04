@@ -6181,3 +6181,47 @@ declaration, isolated declarations and type annotation tests give 739 passed, no
 pass. Every changed fixture and the scenario passed their old baselines before and pass the new ones now, so the gate
 should show no pass-list change in either history or in tsctests. Gate: `g177-f52bfa70b`, or the next gated entry's;
 results in the batch 6 gate table at the end of this file.
+
+### 178. `26d0ee81ab` — Add missing content-mapper LSP fallbacks
+
+Upstream `26d0ee81abeed2c5b30d7bcd48da4272de4cb984` (#65557) widens the language server's answers for documents whose
+content mapper has gone (the short window after the server unregisters a mapper's extensions and before the editor
+stops asking about those files). Such a request fails with `ErrNoProjectForUnknownScriptKind`, and
+`contentMapperFallbackResponse` (`lsp/server.go`) turned that into an empty answer only for diagnostics, hover,
+signature help, definitions, references, highlights, completion and rename. It now also answers null for code
+actions, semantic tokens (full and range), document symbols, folding and selection ranges, inlay hints, code lenses,
+formatting (document, range and on type), linked editing, call hierarchy (prepare, incoming and outgoing) and prepare
+rename, and echoes the item back for `completionItem/resolve`, for which it takes the request's params. Upstream
+extends `TestSetContentMapperContributionsBeforeDidOpen` (`lsp/server_contentmapper_test.go`) with all these requests,
+a stale completion item and a stale code lens, whose resolve still fails with `ContentModified`. No fixture or
+baseline changes.
+
+tsrs follows in `content_mapper_fallback_response` (`crates/tsrs_lsp/src/server.rs`), which now takes the request's
+raw params like Go's `req.Params`; it returns `Option<Option<Value>>` for Go's `(any, bool)`, so a handled request with
+no params would omit the result as in Go (the params decoder rejects such a request first). Six `Method` constants
+the server now names become public: `tools/gen-lsproto/generate.mts` drops them from its list of narrowed names and
+`lsp_generated.rs` is regenerated. tsrs's `server_contentmapper_test.rs` had ported only the registration checks of
+the Go test, because it did not spawn a mapper; with the in-process test mappers of `tsrs_contentmappertest` (now a
+dev-dependency of `tsrs_lsp`, which exports `COMPONENT_MAPPER` as Go exports `ComponentMapper`) it now ports the
+whole test as of this commit: every registration Go expects, opening and hovering the mapped document, removing the
+mapper from the config, the fallback answers and the unregistrations. Requests whose params structs have private
+fields here are sent as the JSON Go's structs marshal to. Go echoes the resolve request's params as the raw json.Value
+it read, so the client's numbers come back as written (`9007199254740993` stays exact, `1.0` stays `1.0`), where
+re-encoding the parsed value would round or respell them: the language server's reader now keeps the literal of every
+number in a message's params or result that is not a plain integer of at most 15 digits
+(`lsproto::unmarshal_message` over `tsrs_core::json::unmarshal_with_lexemes`, by JSON pointer), and the writer puts
+them back for the resolve echo (`ResponseMessage::result_lexemes`, `json::marshal_with_lexemes`). The ported test also
+sends such a stale item as raw JSON through the wire protocol and checks the response text against Go's answer.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the ported test passes and fails without the server change
+(code actions answer "no project for unknown script kind"); the other 75 `tsrs_lsp` tests, the `tsrs_lsproto` (42) and
+`tsrs_contentmappertest` tests pass; warnings-denied Clippy on the three crates, the generator's name check, the
+regenerated `lsp_generated.rs` and the source lint pass. The kept literals were added after review and checked on the
+batch's last commit (`ts-ref` at `f5a247c0c`): the raw resolve request fails without them (the echo keeps no literal for
+`opaque`, which would be written as `9007199254740992`) and passes with them, a new `tsrs_core` JSON test checks the
+kept literals, their pointers and the re-encoding, and the `tsrs_lsp` (76), `tsrs_core` (165) and `tsrs_lsproto` (42)
+tests, the 998 Go fourslash groups matching `Completion` (887 passed, 111 skipped, none failed), warnings-denied Clippy
+on these crates and `tsrs_core`, and the source lint pass. No fixture or Fourslash test changes, so the gate should show
+no pass-list change. Gate: `g178-26d0ee81a`, or the next gated entry's; results in the batch 6 gate table at the end of
+this file.

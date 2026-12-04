@@ -14,7 +14,8 @@ use crate::testutil_test::{
 use tsrs_fswatch::debounce::Debounce;
 use tsrs_fswatch::event::{Event, EventKind};
 use tsrs_fswatch::kqueue::{
-    DirEntry, EntriesID, KqueueBackend, KqueueIdentity, KqueueSubscription, new_kqueue_backend,
+    DirEntry, EntriesID, KQUEUE_VNODE_FFLAGS, KqueueBackend, KqueueIdentity, KqueueSubscription,
+    new_kqueue_backend,
 };
 use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::{
@@ -501,17 +502,22 @@ fn kqueue_replacement_watch_before_parent_dispatch() {
         let root_fd = kqueue_test_descriptor(&root, lower.as_raw_fd())?;
         let child_fd = kqueue_test_descriptor(&child, lower.as_raw_fd())?;
 
-        // Hold actual kernel delivery while the public API subscribes to the
-        // replacement. No backend subscription bookkeeping is modified.
+        // Pause kernel event delivery while the public API subscribes to the
+        // replacement. On macOS, EV_DISABLE and EV_ENABLE also set the watch's
+        // event mask, so both pass the backend's full mask.
         let kq = impl_.kq.load(Ordering::SeqCst);
-        let mut changes =
-            [root_fd, child_fd].map(|fd| set_kevent(fd, libc::EVFILT_VNODE, libc::EV_DISABLE));
+        let mut changes = [root_fd, child_fd].map(|fd| {
+            let mut change = set_kevent(fd, libc::EVFILT_VNODE, libc::EV_DISABLE);
+            change.fflags = KQUEUE_VNODE_FFLAGS;
+            change
+        });
         kevent(kq, &changes)?;
         let old_child_dir = new_tmp_dir(t);
         rename(&child, &format!("{old_child_dir}/old-child"))?;
         mkdir(&child)?;
         let (child_rec, _) = subscribe_for(t, &child, w)?;
         changes[0] = set_kevent(root_fd, libc::EVFILT_VNODE, libc::EV_ENABLE);
+        changes[0].fflags = KQUEUE_VNODE_FFLAGS;
         kevent(kq, &changes[..1])?;
         let barrier = format!("{root}/barrier");
         write(&barrier, "")?;

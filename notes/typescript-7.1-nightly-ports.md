@@ -6287,3 +6287,25 @@ warnings-denied Clippy on those crates, `tools/gen-check.sh` (8 generators up to
 the errors, `.types` and `.symbols` lists of both histories and `TestCodeFixMissingTypeAnnotationOnQualifiedObjectSpread`
 in Fourslash, and lose nothing; Node API unchanged. Gate: `g179-f47609967`, or the next gated entry's; results in the
 batch 6 gate table at the end of this file.
+
+### 180. `6e2fde4a73` — Fix kqueue file watcher test failing on macOS
+
+Upstream `6e2fde4a73aab0120608c2bf61922df76dff8b70` (#65569) fixes `TestKqueueReplacementWatchBeforeParentDispatch`
+(`fswatch/kqueue_test.go`, added by entry 153) on macOS. The test pauses the kernel's events for two watched
+directories with `EV_DISABLE` and resumes one with `EV_ENABLE`; on macOS those calls also set the watch's event mask,
+so passing no flags left the directories watching for nothing. The test now passes the backend's full mask, which
+`kqueue.go` names `kqueueVnodeFflags` and `openEntryLocked` now uses. The watcher's behavior is unchanged. No fixture or
+baseline changes.
+
+tsrs follows in `crates/tsrs_fswatch/src/kqueue.rs`: its private `VNODE_FFLAGS` becomes `KQUEUE_VNODE_FFLAGS`, at
+Go's place after `new_kqueue_identity` with Go's comment, and public, since the mirrored test in
+`tests/integration/kqueue_test.rs` (outside the crate, where Go's is in the package) sets it on both changes as Go's
+does now. No deviation from Go. The published pin is unchanged.
+
+Validation, on the Linux dev box with `ts-ref` at this commit: the `tsrs_fswatch` tests pass (42; inotify, since the
+kqueue module and its tests are built only for macOS and the BSDs); warnings-denied Clippy with `--all-targets` passes
+on `tsrs_fswatch` for Linux and for `aarch64-apple-darwin`, so the kqueue backend and the changed test compile and
+lint clean on macOS; the source lint passes. The changed test was not run (no macOS machine), and a FreeBSD check
+stops earlier, in `tsrs_core` (`libc::MAP_NORESERVE` is missing there), as before this change. No fixture, scenario
+or Fourslash test changes, so the gate should show no pass-list change. Gate: `g180-6e2fde4a7`, or the next gated
+entry's; results in the batch 6 gate table at the end of this file.

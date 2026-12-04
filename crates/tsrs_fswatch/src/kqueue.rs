@@ -114,13 +114,6 @@ pub fn close_fd(fd: i32) {
     unsafe { libc::close(fd) };
 }
 
-const VNODE_FFLAGS: u32 = libc::NOTE_DELETE
-    | libc::NOTE_WRITE
-    | libc::NOTE_EXTEND
-    | libc::NOTE_ATTRIB
-    | libc::NOTE_RENAME
-    | libc::NOTE_REVOKE;
-
 fn new_kevent(fd: i32, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
     // SAFETY: `kevent` is a plain C struct; all-zero is a valid value.
     let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
@@ -162,6 +155,14 @@ pub struct KqueueIdentity {
 pub fn new_kqueue_identity(device: u64, inode: u64) -> KqueueIdentity {
     KqueueIdentity { device, inode }
 }
+
+// kqueueVnodeFflags lists the file and directory changes each watch reports.
+pub const KQUEUE_VNODE_FFLAGS: u32 = libc::NOTE_DELETE
+    | libc::NOTE_WRITE
+    | libc::NOTE_EXTEND
+    | libc::NOTE_ATTRIB
+    | libc::NOTE_RENAME
+    | libc::NOTE_REVOKE;
 
 pub type EntriesID = u64;
 
@@ -464,7 +465,7 @@ impl KqueueBackend {
             fd,
             libc::EVFILT_VNODE,
             libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
-            VNODE_FFLAGS,
+            KQUEUE_VNODE_FFLAGS,
         );
         if let Err(err) = kevent_register(self.kq.load(Ordering::SeqCst), &ev) {
             close_fd(fd);

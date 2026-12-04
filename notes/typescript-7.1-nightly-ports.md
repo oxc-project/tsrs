@@ -8263,3 +8263,28 @@ non-conditional type, an unknown handle) gives byte-identical answers on both se
 existing type data. No compiler fixture or baseline changes, so the gate should show no conformance or Fourslash
 pass-list change. Gate: `g233-c4c1873e1`, or the next gated entry's; results in the batch 7 gate table at the end of
 this file.
+
+### 234. `0fe802e560` — Fast-reject string and template literals against template literal targets
+
+Upstream `0fe802e5606c297c031c92a3f20b4f4499a84b48` (#65734) speeds up relating a string literal or template literal
+type to a template literal type that it cannot match. `isRelatedToEx` (`checker/relater.go`) now asks the new
+`isDefinitelyNotRelatedToTemplateLiteral` first, for every relation but identity, and fails at once, reporting the
+error with the normalized source, when the text spans already rule a match out: a string literal that is shorter than
+the target's first and last spans together, lacks them as prefix and suffix, or lacks the non-empty middle spans in
+order; or, outside the comparable relation, a template literal whose first and last spans do not start and end with
+the target's and whose placeholders are all concrete primitives (under the comparable relation it uses the existing
+`templateLiteralTypesDefinitelyUnrelated`). Such sources previously went through normalization, the relation cache
+and template literal inference before failing, so diagnostics are unchanged and the Types and Instantiations counts
+fall where those paths created types. Upstream adds the compiler fixture `templateLiteralFastReject.ts`.
+
+tsrs follows in `is_related_to_ex` (`crates/tsrs_checker/src/relater_2.rs`) and the new
+`is_definitely_not_related_to_template_literal` (`relater_1.rs`). Go's byte-wise `strings` functions become `str`
+prefix, suffix and substring searches, which also work on byte offsets; the slices fall on the boundaries of the
+matched spans. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `templateLiteralFastReject` passes every baseline in Go
+history and in fast mode, as it did without the change (the fast path changes no output). The 1,167 variants matching
+`template`, `literal`, `string`, `relat`, `assignab` or `comparab` (case-insensitive) pass every baseline they have in
+both modes, and the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate
+should gain `templateLiteralFastReject` in both histories and lose nothing. Gate: `g234-0fe802e56`, or the next gated
+entry's; results in the batch 7 gate table at the end of this file.

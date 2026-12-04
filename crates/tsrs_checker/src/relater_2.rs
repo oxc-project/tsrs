@@ -178,6 +178,27 @@ impl Relater {
             }
             return Ternary::FALSE;
         }
+        if original_target.flags().intersects(TypeFlags::TemplateLiteral)
+            && self.rel() != c.identity_relation
+            && c.is_definitely_not_related_to_template_literal(
+                original_source,
+                original_target.as_template_literal_type(),
+                self.rel(),
+            )
+        {
+            if report_errors {
+                let source = c.get_normalized_type(original_source, false /*writing*/);
+                self.report_error_results(
+                    c,
+                    original_source,
+                    original_target,
+                    source,
+                    original_target,
+                    head_message,
+                );
+            }
+            return Ternary::FALSE;
+        }
         // Normalize the source and target types: Turn fresh literal types into regular literal types,
         // turn deferred type references into regular type references, simplify indexed access and
         // conditional types, and resolve substitution types to either the substitution (on the source

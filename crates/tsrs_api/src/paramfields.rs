@@ -808,7 +808,10 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getExportSpecifierLocalTargetSymbol"
         | "getJsxIntrinsicTagNamesAt"
         | "isImplementationOfOverload"
-        | "getPropertySymbolOfDestructuringAssignment" => &[
+        | "getPropertySymbolOfDestructuringAssignment"
+        | "isOptionalParameter"
+        | "getTypeOfAssignmentPattern"
+        | "getSymbolsOfParameterPropertyDeclaration" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -895,7 +898,8 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getExportsOfModule"
         | "getJsDocTags"
         | "getDocumentationComment"
-        | "isReadonlySymbol" => &[
+        | "isReadonlySymbol"
+        | "getRootSymbols" => &[
             FieldSpec {
                 name: "snapshot",
                 go_type: "SnapshotID",
@@ -1135,6 +1139,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
             },
         ],
         "getTypeParametersOfSignature"
+        | "getTypeArgumentsForResolvedSignature"
         | "getParametersOfSignature"
         | "getThisParameterOfSignature"
         | "getTargetOfSignature"
@@ -1157,6 +1162,36 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 name: "objectId",
                 go_type: "SignatureID",
                 kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+        ],
+        "isValidPropertyAccess" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "location",
+                go_type: "NodeHandle",
+                kind: FieldKind::Str,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "propertyName",
+                go_type: "string",
+                kind: FieldKind::Str,
                 nullable: false,
                 elem: None,
             },

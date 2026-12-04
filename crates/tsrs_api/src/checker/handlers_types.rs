@@ -9,7 +9,10 @@ use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use super::host::{CheckerError, CheckerErrorKind, CheckerHost, CheckerResponse, CheckerResult};
-use super::json::obj;
+use super::json::{
+    EXPECTED_ASSIGNMENT_PATTERN, EXPECTED_PARAMETER_DECLARATION, EXPECTED_PARAMETER_PROPERTY,
+    EXPECTED_PROPERTY_ACCESS, obj,
+};
 use super::params::Params;
 use super::setup::{Setup, SnapshotCtx, touching_property_name_at_utf16};
 
@@ -654,6 +657,102 @@ pub fn signature_parameter_at(
         ParameterAt::TypeParameter => s.c().get_type_parameter_at_position(sig, index),
     };
     s.type_response(t)
+}
+
+/// Go `handleIsOptionalParameter`.
+pub fn is_optional_parameter(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    if !tsrs_ast::is_parameter_declaration(node) {
+        return Err(CheckerError::invalid(EXPECTED_PARAMETER_DECLARATION));
+    }
+    Ok(Value::Bool(s.c().is_optional_parameter_exported(node)))
+}
+
+/// Go `handleGetRootSymbols`.
+pub fn get_root_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
+    let roots = s.c().get_root_symbols(symbol);
+    s.symbols_response(&roots)
+}
+
+/// Go `handleGetTypeArgumentsForResolvedSignature`.
+pub fn get_type_arguments_for_resolved_signature(
+    host: &dyn CheckerHost,
+    p: &Params,
+) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let signature = s.resolve_signature(p.u64("objectId")?)?;
+    let types = s.c().get_type_arguments_for_resolved_signature(signature);
+    s.types_response(&types)
+}
+
+/// Go `handleGetTypeOfAssignmentPattern`.
+pub fn get_type_of_assignment_pattern(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    if !is_supported_assignment_pattern(node) {
+        return Err(CheckerError::invalid(EXPECTED_ASSIGNMENT_PATTERN));
+    }
+    let t = s.c().get_type_of_assignment_pattern_exported(node);
+    s.opt_type_response(t)
+}
+
+/// Go `isSupportedAssignmentPattern` (session.go).
+fn is_supported_assignment_pattern(node: P<tsrs_ast::Node>) -> bool {
+    if !tsrs_ast::is_assignment_pattern(node) {
+        return false;
+    }
+    let parent = node.parent().unwrap();
+    match parent.kind() {
+        Kind::BinaryExpression => {
+            let binary = parent.as_binary_expression();
+            binary.operator_token().kind() == Kind::EqualsToken && binary.left() == node
+        }
+        Kind::ForOfStatement => parent.initializer() == Some(node),
+        Kind::PropertyAssignment => {
+            parent.initializer() == Some(node)
+                && is_supported_assignment_pattern(parent.parent().unwrap())
+        }
+        Kind::ArrayLiteralExpression => is_supported_assignment_pattern(parent),
+        _ => false,
+    }
+}
+
+/// Go `handleGetSymbolsOfParameterPropertyDeclaration`.
+pub fn get_symbols_of_parameter_property_declaration(
+    host: &dyn CheckerHost,
+    p: &Params,
+) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    // Go passes `node.Parent`, which only a source file lacks; a source file is no parameter property either.
+    if !node
+        .parent()
+        .is_some_and(|parent| tsrs_ast::is_parameter_property_declaration(node, parent))
+        || !tsrs_ast::is_identifier(node.name().unwrap())
+    {
+        return Err(CheckerError::invalid(EXPECTED_PARAMETER_PROPERTY));
+    }
+    let (parameter, property) =
+        s.c().get_symbols_of_parameter_property_declaration(node, node.name().unwrap().text());
+    let mut o = obj();
+    o.set("parameter", s.opt_symbol_response(Some(parameter))?);
+    o.set("property", s.opt_symbol_response(Some(property))?);
+    Ok(o.build())
+}
+
+/// Go `handleIsValidPropertyAccess`.
+pub fn is_valid_property_access(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let node = s.resolve_node(p.string("location")?)?;
+    match node.kind() {
+        Kind::PropertyAccessExpression | Kind::QualifiedName | Kind::ImportType => Ok(Value::Bool(
+            s.c().is_valid_property_access_exported(node, p.string("propertyName")?),
+        )),
+        _ => Err(CheckerError::invalid(EXPECTED_PROPERTY_ACCESS)),
+    }
 }
 
 pub fn get_type_predicate_of_signature(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {

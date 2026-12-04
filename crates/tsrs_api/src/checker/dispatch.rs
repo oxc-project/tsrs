@@ -118,12 +118,21 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         }
 
         "getTypeParametersOfSignature" => ty::get_type_parameters_of_signature(h, p),
+        "getTypeArgumentsForResolvedSignature" => {
+            ty::get_type_arguments_for_resolved_signature(h, p)
+        }
         "getParametersOfSignature" => ty::signature_property(h, p, SignatureProperty::Parameters),
         "getThisParameterOfSignature" => {
             ty::signature_property(h, p, SignatureProperty::ThisParameter)
         }
         "getTargetOfSignature" => ty::signature_property(h, p, SignatureProperty::Target),
 
+        "isOptionalParameter" => ty::is_optional_parameter(h, p),
+        "getTypeOfAssignmentPattern" => ty::get_type_of_assignment_pattern(h, p),
+        "isValidPropertyAccess" => ty::is_valid_property_access(h, p),
+        "getSymbolsOfParameterPropertyDeclaration" => {
+            ty::get_symbols_of_parameter_property_declaration(h, p)
+        }
         "getContextualType" => ty::node_type_op(h, p, NodeTypeOp::Contextual),
         "getContextualTypeForArgument" => ty::get_contextual_type_for_argument(h, p),
         "getAwaitedType" => ty::type_op(h, p, "type", TypeOp::Awaited),
@@ -190,6 +199,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getImmediateAliasedSymbol" => sym::alias_query(h, p, AliasQuery::ImmediateAliased),
         "getTargetSymbol" => sym::alias_query(h, p, AliasQuery::Target),
         "getMergedSymbol" => sym::alias_query(h, p, AliasQuery::Merged),
+        "getRootSymbols" => ty::get_root_symbols(h, p),
         "getSymbolOfNode" => sym::get_symbol_of_node(h, p, false),
         "getSymbolOfDeclarationForChecker" => sym::get_symbol_of_node(h, p, true),
         "getParentOfSymbolForChecker" => sym::alias_query(h, p, AliasQuery::Parent),
@@ -279,9 +289,14 @@ const CHECKER_METHODS: &[&str] = &[
     "getNameTypeOfMappedType",
     "getTemplateTypeOfMappedType",
     "getTypeParametersOfSignature",
+    "getTypeArgumentsForResolvedSignature",
     "getParametersOfSignature",
     "getThisParameterOfSignature",
     "getTargetOfSignature",
+    "isOptionalParameter",
+    "getTypeOfAssignmentPattern",
+    "isValidPropertyAccess",
+    "getSymbolsOfParameterPropertyDeclaration",
     "getContextualType",
     "getContextualTypeForArgument",
     "getAwaitedType",
@@ -341,6 +356,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getImmediateAliasedSymbol",
     "getTargetSymbol",
     "getMergedSymbol",
+    "getRootSymbols",
     "getSymbolOfNode",
     "getSymbolOfDeclarationForChecker",
     "getParentOfSymbolForChecker",

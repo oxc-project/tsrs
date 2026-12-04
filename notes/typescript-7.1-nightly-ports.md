@@ -6949,3 +6949,48 @@ included. `tools/gen-check.sh` (9 generators up to date) and `sync-upstream.mjs 
 fixture or baseline changes, so the gate should show no conformance pass-list change, and with `--node-api` (entries
 193-195) the 22 new tests passing on both binaries. Gate: `g195-c8a00cbd2`; results in the batch 6 gate table at the
 end of this file.
+
+### 196. `f5a247c0ca` — Checker query APIs
+
+Upstream `f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e` (#65589) gives JavaScript API clients six more checker queries:
+`getRootSymbols` (the declared symbols behind a union, intersection or mapped property), `getTypeArgumentsForResolvedSignature`
+(the type arguments a resolved signature was instantiated with, `[]` for one that was not, also as
+`Signature.getTypeArguments()`), `getTypeOfAssignmentPattern` (the source type of an object or array literal that is a
+destructuring assignment target), `getSymbolsOfParameterPropertyDeclaration` (a constructor parameter property's
+parameter and property symbols), `isValidPropertyAccess` and `isOptionalParameter`. Go adds the `proto.go` constants,
+unmarshalers, `IsValidPropertyAccessParams` and `ParameterPropertySymbolsResponse`, the `session.go` handlers with
+`isSupportedAssignmentPattern` (a pattern must be the left side of an `=` assignment or a for-of initializer, directly
+or nested in such a pattern), invalid-request errors for a node of the wrong kind, and in `services.go`
+`IsOptionalParameter`, `GetTypeArgumentsForResolvedSignature` (the signature's mapper applied to its target's type
+parameters) and an exported `GetTypeOfAssignmentPattern`. The SDK gains the methods and 16 sync and async API tests plus
+generator parity cases.
+
+tsrs follows it. `tsrs_checker`'s `services.rs` gets `is_optional_parameter_exported`,
+`get_type_arguments_for_resolved_signature` and `get_type_of_assignment_pattern_exported`; the internal
+`get_type_of_assignment_pattern`, which an earlier tsrs change had made public for the API's
+`getPropertySymbolOfDestructuringAssignment` handler, is crate-visible again and that handler calls the new wrapper.
+These are new entry points only (the type argument instantiation happens only for an API request), so type creation,
+caching and order in compiles are unchanged. In `tsrs_api`, the six handlers and `is_supported_assignment_pattern`
+follow Go's order in `handlers_types.rs` after `signature_parameter_at` (Go's `handleGetTypeParameterAtPosition`);
+`dispatch.rs`, `methods.rs` (205 methods, the six checker-owned and `Partial`), `PARAMS_TYPES`, `paramfields.rs` and
+the coverage table (the rows `Tested`) follow `proto.go` at this commit, as for entry 193. Go's new errors are
+`ErrInvalidRequest`s that handlers return after the params decoded; core's dispatch used to report every checker
+invalid request except one (`invalid number literal value`) as a params unmarshal error (`failed to unmarshal
+*api.<Type>: json: ...`), so `checker/json.rs` now lists these handler errors (`is_handler_invalid_request`) and
+`session.rs` reports them as Go does. No deviation from Go. The SDK copy is synced (213 files; no tsrs patch touched).
+`docs/NODE_API.md`'s matrix has the six rows (205 methods, checker 146) and `docs/COMPATIBILITY.md`'s Node API row
+names the queries. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: upstream adds no Go test. The new
+`crates/tsrs_api/tests/integration/checker_query_test.rs` runs upstream's eight sync API tests through a real session
+(nodes named by request handles from the codec's node index table) plus Go's invalid-request answers, and passes with
+the other 175 `tsrs_api` integration tests; the `tsrs_checker` tests (25), warnings-denied Clippy on both crates,
+`tools/gen-check.sh` (9 generators up to date), the source lint and `sync-upstream.mjs --check` pass. Upstream's Node
+API suites at this commit (`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,101 of 1,104 tests with 3
+todo on both the Go oracle built at this commit and a dev build of tsrs, including the 16 new ones. A scratch probe
+through the pinned sync client ran 6,367 cases on both servers: the six queries on every node of a 40-line file
+(isValidPropertyAccess with 11 names; root symbols of every node's symbol; type arguments of every call's resolved
+signature and of unresolved signatures), plus bad handles; every answer is the same, and Go panics on none of them.
+Nothing the language service runs changes, so the gate's Fourslash run should match the previous one; no compiler
+fixture or baseline changes, so no conformance pass-list change; with `--node-api`, the 16 new tests passing on both
+binaries. Gate: `g196-f5a247c0c`; results in the batch 6 gate table at the end of this file.

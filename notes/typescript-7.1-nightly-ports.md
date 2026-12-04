@@ -6375,3 +6375,26 @@ tests, `tools/gen-check.sh` (8 generators up to date) and `sync-upstream.mjs --c
 fixture or baseline changes, so the gate should show no conformance pass-list change, and with `--node-api` the new
 test passing on both binaries. Gate: `g182-9c4ad5cbc`, or the next gated entry's; results in the batch 6 gate table
 at the end of this file.
+
+### 183. `c30d3f9ff0` — Fix incorrect last bytes sent API timing data from nested requests
+
+Upstream `c30d3f9ff0807083a0d68f68ecf1caf22edec904` (#65449) fixes the JavaScript sync client's request timing: when a
+callback (such as a file system read the server asks the client for) sends a nested request while the client waits
+for a response, the nested request overwrote the outer request's bytes sent, so `getTimingInfo` recorded the nested
+size for both. `SyncRpcChannel` (`packages/typescript/src/api/syncChannel.ts`) now records the outer request's
+payload size again when its response arrives. Upstream adds the client test `test/sync/timing.test.ts`. No Go code
+changes.
+
+The SDK copy is synced with `sync-upstream.mjs` (no tsrs patch touched); the new test file is not one of the test
+files the sync script copies into the npm package (its list is curated), and upstream's Node API runner runs it from
+`ts-ref`. tsrs's API server keeps only Go's server-side timing (`crates/tsrs_api_transport/src/timing.rs`, a port of
+`ipc/timing.go`: request counts and processing times, no byte counts), which this commit does not touch, so nothing
+in Rust has this bookkeeping to fix. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: upstream's Node API suites (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,047 of 1,050 tests in 22 files with 3 todo on both the source-built Go oracle and a
+dev build of tsrs, including the new timing test, which issues a nested request from a file system callback. The
+`tsrs_api_transport` tests (38, including the pinned Node clients' round trip against the example server) and
+`sync-upstream.mjs --check` (205 files) pass. No compiler fixture or baseline changes, so the gate should show no
+conformance pass-list change, and with `--node-api` one more test file passing on both binaries. Gate:
+`g183-c30d3f9ff`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

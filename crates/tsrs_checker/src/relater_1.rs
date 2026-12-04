@@ -1463,7 +1463,7 @@ impl Checker {
             let resolved = self.resolve_structured_type_members(t);
             let result = resolved.signatures().is_empty()
                 && resolved.index_infos().is_empty()
-                && !self.get_layout_properties_of_type(t).is_empty()
+                && self.get_property_count_of_type(t) != 0
                 && self
                     .get_layout_properties_of_type(t)
                     .iter()

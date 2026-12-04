@@ -5174,3 +5174,51 @@ and with `--fast`; against the runner built at entry 146 (the transformer before
 only by entry 149's `declarationEmitGlobalThisPreserved` JS pass. The `tsrs_compiler` integration tests (60), warnings-denied Clippy on
 `tsrs_declarations` (which has no tests of its own), the source lint and rustfmt pass. With no output change, the gate
 should show no pass-list change. Gate: `g150-e7e1efd3b`; results in the batch 5 gate table at the end of this file.
+
+### 151. `68672025cc` — Optimize `getPropertiesOfUnionOrIntersectionType`
+
+Upstream `68672025cc6f01c845051d9f9b04200b0382942c` (#65529) changes which constituent lists a union's properties.
+Since a property of a union must exist in every constituent, `getPropertiesOfUnionOrIntersectionType`
+(`checker/checker.go`) walked the constituents only up to the first one without an index signature; it now first
+picks, among the constituents without an index signature, the one with the fewest properties (stopping at the first
+with none), and lists only that one's properties, in its order, through `getPropertyOfUnionOrIntersectionType`. The
+count comes from the new `getPropertyCountOfType`, which reads the reduced apparent type's lazy member layout size
+(`layout.members.Len()`) when it has one and the property list length otherwise, so counting a class or interface
+member does not resolve its members' types. `isStringIndexSignatureOnlyTypeWorker` (`checker.go`) and `isWeakType`
+(`relater.go`) use the count instead of the layout property list's length. Errors and baselines do not change; fewer
+union properties and types are created when the first constituent is not the smallest.
+
+tsrs follows: `get_property_count_of_type` (`crates/tsrs_checker/src/checker_09.rs`, next to
+`get_layout_properties_of_type`), the representative search in `get_properties_of_union_or_intersection_type` with
+Go's order of `get_index_infos_of_type` and count calls, its strict `<` and its early stop at zero, and the two
+predicates (`is_string_index_signature_only_type_worker` in `checker_13.rs`, `is_weak_type` in `relater_1.rs`, whose
+tsrs-only memo is unchanged). Since batch 1 both modes run upstream's member layouts, so the lazy-layout branch runs
+the same with `--fast`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 1122 fixture variants matching
+`union|discriminat|weak|indexSignature|excessProperty|intersection|narrowing|keyof|mappedType|spread|typeGuard|controlFlow|literalType|conditionalType|objectRest|optionalPropert`
+(case-insensitive) give 1092 passed and 30 skipped in Go history with no failure, crash or timeout, and the same with
+`--fast` except one timeout in the debug-build runner (below); entry 138's slice still gives 949 passed and 87 skipped
+in both modes. With `--extendedDiagnostics` over the same 1122 materialized variants (leaving out
+`jsEmitIntersectionProperty`, an `--incremental` case whose repeated runs reused the build info), Go's `tsc` built at
+this commit and at its parent changes counts in 1049 of the 1121, mostly through the lib's unions (typically Symbols
+−84 and Types −8), and tsrs's default mode changes Symbols and Instantiations by exactly Go's amounts in all 1121
+(Symbols −99550 and Instantiations −243 in total, e.g. `unionAndIntersectionInference3` Symbols 58638 → 58430);
+Symbols and Instantiations still equal Go's in all but the same two variants as before
+(`contextualTypeFunctionObjectPropertyIntersection` and `excessPropertyChecksWithNestedIntersections`, unchanged).
+Types fall by Go's amount in 1101 variants; in the other 20 the Types gap to Go narrows in 14 (by up to 34, e.g.
+`objectRestSpread` Go 5560 → 5478, tsrs 5521 → 5473) and widens by one to three types in 6 (`weakType` Go 29856 →
+29851, tsrs 29590 → 29582), at most 0.01 points; in total Types fall by 9583 in Go and 9303 in tsrs. With
+`--fast --singleThreaded` 1049 variants move as well, by smaller amounts where fast mode creates fewer symbols and
+types to begin with (Symbols −91725, Types −8524, Instantiations −244 in total; only `mappedTypeRecursiveInference2`'s
+Instantiations change differs from Go's, −66 against −65). Go is about 5% slower on the cross-product union fixture
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1` (check time 4.08 → 4.29 s single-threaded), where every
+constituent's properties are now counted, and tsrs adds about the same absolute time (`ci` profile 1.03 → 1.18 s);
+the debug-build runner takes 51 → 60 s on it, hence the one timeout above, while the gate's `ci` build is far below
+its limit. Through `tools/go-fourslash/run.mjs` (Go tests at the published pin, which this commit does not change),
+the 1240 completion, quick info, signature help and hover groups give 1088 passed, none failed and 152 skipped, and the
+149 groups matching `Union|Destructur|BindingPattern|GlobalThis|Weak|IndexSignature` (case-insensitive, covering
+entry 149's node-builder change too) give 139 passed, none failed and 10 skipped. Warnings-denied Clippy and the tests
+of `tsrs_checker`, the source lint and rustfmt pass. Upstream changes no fixture or baseline, so the gate should show
+no pass-list change. Gate: `g151-68672025c`; results in the batch 5
+gate table at the end of this file.

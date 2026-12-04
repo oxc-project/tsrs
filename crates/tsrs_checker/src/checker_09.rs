@@ -2766,6 +2766,15 @@ impl Checker {
         layout.layout_properties.get().unwrap()
     }
 
+    // checker.go:19402
+    pub(crate) fn get_property_count_of_type(&mut self, t: P<Type>) -> usize {
+        let t = self.get_reduced_apparent_type(t);
+        if let Some(lazy) = self.get_lazy_state_of_type(t) {
+            return lazy.layout.members.len();
+        }
+        self.get_properties_of_type(t).len()
+    }
+
     // checker.go:19322
     pub(crate) fn get_lazy_state_of_type(&mut self, t: P<Type>) -> Option<P<LazyState>> {
         if t.flags().intersects(TypeFlags::Object) {
@@ -2784,10 +2793,32 @@ impl Checker {
         if d.resolved_properties().is_none() {
             let mut checked: FxHashSet<&'static str> = FxHashSet::default();
             let mut props: Vec<P<Symbol>> = Vec::new();
-            for &current in d.types.get() {
+            let mut types = d.types.get();
+            if t.flags().intersects(TypeFlags::Union) {
+                // Find the constituent type of the union with the fewest properties and no index signature. This type
+                // will be used as the representative for checking properties of the union, as all properties must be
+                // present in all constituent types.
+                let mut smallest_type: Option<&'static P<Type>> = None;
+                let mut smallest_property_count = 0;
+                for current in d.types.get() {
+                    if self.get_index_infos_of_type(*current).is_empty() {
+                        let count = self.get_property_count_of_type(*current);
+                        if smallest_type.is_none() || count < smallest_property_count {
+                            smallest_type = Some(current);
+                            smallest_property_count = count;
+                            if count == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some(smallest_type) = smallest_type {
+                    types = std::slice::from_ref(smallest_type);
+                }
+            }
+            for &current in types {
                 props.extend(self.get_properties_of_type(current).iter().filter_map(|&prop| {
                     if checked.insert(prop.name()) {
-
                         self.get_property_of_union_or_intersection_type(
                             t,
                             prop.name(),
@@ -2797,13 +2828,6 @@ impl Checker {
                         None
                     }
                 }));
-                // The properties of a union type are those that are present in all constituent types, so
-                // we only need to check the properties of the first type without index signature
-                if t.flags().intersects(TypeFlags::Union)
-                    && self.get_index_infos_of_type(current).is_empty()
-                {
-                    break;
-                }
             }
             d.set_resolved_properties(Some(alloc_vec(props)));
         }

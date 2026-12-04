@@ -3556,7 +3556,7 @@ impl Checker {
         t.flags().intersects(TypeFlags::Object)
             && !t.object_flags().intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Reference)
             && !self.is_generic_mapped_type(t)
-            && self.get_layout_properties_of_type(t).is_empty()
+            && self.get_property_count_of_type(t) == 0
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;

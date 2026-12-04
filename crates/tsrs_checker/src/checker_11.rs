@@ -2152,6 +2152,7 @@ impl Checker {
     // checker.go:22949
     pub(crate) fn get_homomorphic_type_variable(&mut self, t: P<Type>) -> Option<P<Type>> {
         let constraint_type = self.get_constraint_type_from_mapped_type(t);
+        let constraint_type = self.get_actual_type_variable(constraint_type).unwrap();
         if constraint_type.flags().intersects(TypeFlags::Index) {
             let type_variable = self
                 .get_actual_type_variable(constraint_type.as_index_type().target().unwrap())

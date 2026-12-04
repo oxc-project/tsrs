@@ -7907,3 +7907,23 @@ tsrs has its own `AGENTS.md` and `CONTRIBUTING.md`, which do not follow upstream
 upstream `tsc/` tree (`6d5cb6e9cc69`) and `packages/typescript/` tree (`35028a2f8e7d`) are identical before and after
 the commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets
 no gate of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.
+
+### 220. `eebb8dc407` — Treat mapped types over substituted `keyof T` constraints as homomorphic
+
+Upstream `eebb8dc407b2301905a3c12a84a244beb4ba6898` (#63905) fixes mapped types like `{ [K in keyof T]: ... }` that
+sit in the true branch of a conditional type which already tested `keyof T` (`keyof T extends infer CommonKeys ?
+...`, or `keyof T extends PropertyKey ? ...`; issue #63132). There the constraint `keyof T` is a substitution type,
+so `getHomomorphicTypeVariable` (`checker/checker.go`) did not see the `keyof` and the mapped type was not homomorphic:
+it did not distribute over a union `T` and mapped primitives such as `number` instead of returning them.
+`getHomomorphicTypeVariable` now takes the actual type variable of the constraint first. Upstream adds the compiler
+fixtures `mappedTypeHomomorphismWithPriorKeyofTChecks1.ts` and `mappedTypeNotMistakenlyHomomorphic2.ts`.
+
+tsrs follows in `get_homomorphic_type_variable` (`crates/tsrs_checker/src/checker_11.rs`), which all six callers use,
+as in Go. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both new fixtures pass every baseline they have in Go history
+and in fast mode, and both fail their `.types` baselines in both modes without the change. The 636 variants matching
+`mapped`, `homomorph`, `keyof`, `substitution`, `conditional` or `infer` (case-insensitive) pass every baseline they
+have in both modes, and the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The
+gate should gain both fixtures in both histories and lose nothing. Gate: `g220-eebb8dc40`, or the next gated entry's;
+results in the batch 7 gate table at the end of this file.

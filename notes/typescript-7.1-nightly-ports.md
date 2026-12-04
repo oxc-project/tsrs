@@ -4547,3 +4547,26 @@ warnings-denied Clippy on `tsrs_ls` and rustfmt pass, and through `tools/go-four
 fixture, fourslash test or baseline changes, so the gate (with `--fourslash`) should show no pass-list change in either
 history, the scenario replay or fourslash. Gate: `g131-2246758f3`; results in the batch 5 gate table at the end of
 this file.
+
+### 132. `f936cf8e6b` — Fix the `default` modifier lookup in `getAdjustedLocationForDeclaration`
+
+Upstream `f936cf8e6ba729cd9961d7c35e64cf427850d3ea` (#65472) fixes the predicate that finds the `default` modifier of
+an unnamed class or function declaration in `getAdjustedLocationForDeclaration` (`ls/utilities.go`): it tested the
+declaration's kind instead of the modifier's, so it never matched and the declaration had no adjusted location. Now
+find-all-references on the `export`, `default`, `class`, `async` or `function` keyword of `export default class {}` or
+`export default async function () {}` finds the `default` modifier and the default import's uses in other files, as
+it already did from the import. Upstream adds the Go fourslash tests `TestFindAllRefsForDefaultExport_anonymousClass`
+and `TestFindAllRefsForDefaultExport_anonymousFunction` with their baselines.
+
+tsrs had the same predicate (`find(|_| node.kind() == Kind::DefaultKeyword)`) and fixes it the same way in
+`get_adjusted_location_for_declaration` (`crates/tsrs_ls/src/utilities.rs`). No deviation from Go. The Go fourslash
+tests run from `ts-ref`, so nothing is copied. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit and the Go fourslash tests extracted at this commit (a
+separate runner work directory and the pin commit swapped in the box's scratch checkout only): through
+`tools/go-fourslash/run.mjs`, the two new tests pass and both fail with the old predicate (their baselines differ),
+and the 701 groups matching `FindAllRef|FindReferences|ReferencesFor|GetOccurrences|Rename|DocumentHighlight` give 696
+passed, none failed and 5 skipped. The `tsrs_ls` integration tests (82 passed), warnings-denied Clippy on `tsrs_ls` and
+rustfmt pass. No compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either
+history or the scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate:
+`g132-f936cf8e6`; results in the batch 5 gate table at the end of this file.

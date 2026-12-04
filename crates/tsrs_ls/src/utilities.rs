@@ -950,7 +950,10 @@ pub fn get_adjusted_location_for_declaration(
         Kind::ClassDeclaration | Kind::FunctionDeclaration => {
             // for class and function declarations, use the `default` modifier
             // when the declaration is unnamed.
-            node.modifier_nodes().iter().copied().find(|_| node.kind() == Kind::DefaultKeyword)
+            node.modifier_nodes()
+                .iter()
+                .copied()
+                .find(|modifier| modifier.kind() == Kind::DefaultKeyword)
         }
         Kind::ClassExpression => {
             // for class expressions, use the `class` keyword when the class is unnamed

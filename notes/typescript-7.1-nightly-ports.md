@@ -7243,3 +7243,17 @@ trial's program alive, `--checkers 1` skips three fixtures, and the noCheck diff
 differently from Go. Not changed: Czech messages stay unused because tsrs ignores `--locale`, as documented before
 this batch (185); a decoded API node keeps one synthetic position, so -3 re-encodes as -1 (181); and kqueue's removal
 pass stays quadratic in the number of affected watches (153).
+
+## Batch 7: `7.1.0-dev.20261120.1` → `7.1.0-dev.20261202.1`
+
+### 197. `779cf755f7` — Use the built-in Actions token for three workflows
+
+Upstream `779cf755f75a43e4ad4916fea56cb474e1f46db6` (#65604) drops the Azure sign-in and the GitHub App token minted
+through Key Vault from three GitHub Actions workflows (`close-issues.yml`, the comment-posting job of `pr-build.yml`
+and `tag-vscode-typescript.yml`) and gives each the built-in `github.token` with the job permissions it needs instead
+(`issues: write`; `issues: write` and `pull-requests: write`; `contents: write`). Only those three workflow files
+change. tsrs has no copy of these workflows (its own workflows mint no Azure or Key Vault tokens), so nothing
+applies. The upstream `tsc/` tree (`2044bb5c90ac`) and `packages/typescript/` tree (`f23bbf9c6b15`) are identical
+before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry
+and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The published pin is
+unchanged.

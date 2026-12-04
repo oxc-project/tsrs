@@ -8146,3 +8146,23 @@ replayed by the tsctests harness, all fail as before because tsrs writes no trac
 matches Go's apart from that warning line and the missing trace files. The gate's scenario replay should list the new
 scenario among the failures and lose no pass. Gate: `g228-4306a0248`, or the next gated entry's; results in the batch
 7 gate table at the end of this file.
+
+### 229. `9382f4f26d` — Match document highlights by file path
+
+Upstream `9382f4f26dfe397f7b93c68c937971729b021e4a` (#65681) makes `textDocument/documentHighlight` return highlights
+when the client's URI for the file is spelled differently from the one the server builds, such as
+`file:///C:/Project/main.ts` (drive letter case) or `file:///Project/%6Dain.ts` (an escaped character).
+`ProvideDocumentHighlights` (`ls/documenthighlights.go`) keeps the highlights of the requested file out of the
+multi-document result, and compared URIs as strings, so such a request returned an empty list. It now compares the
+URIs' path keys under the language service's case sensitivity. Upstream adds the Go test
+`TestDocumentHighlightsWithEquivalentFileURIs` (`lsp/server_documenthighlight_test.go`).
+
+tsrs follows in `provide_document_highlights` (`crates/tsrs_ls/src/documenthighlights.rs`), comparing
+`DocumentUri::path` with the language service's `use_case_sensitive_file_names`, tsrs's form of Go's
+`DocumentUri.PathKey`. The Go test is ported as `server_documenthighlight_test.rs` in `tsrs_lsp`'s integration tests.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box: the new test passes, and fails without the change. The `tsrs_lsp` (77) and `tsrs_ls` (85)
+tests, warnings-denied Clippy on both crates and `cargo fmt --check` pass, as do the 156 Go Fourslash tests matching
+highlight and occurrence. The gate should run Fourslash. Gate: `g229-9382f4f26`, or the next gated entry's; results in
+the batch 7 gate table at the end of this file.

@@ -146,7 +146,10 @@ fn convert_binding_element_to_object_assignment_element(
     let f = &emit_context.get().factory;
     let e = element.as_binding_element();
     if e.dot_dot_dot_token().is_some() {
-        let spread = f.new_spread_assignment(element.name().unwrap());
+        let spread = f.new_spread_assignment(convert_binding_name_to_assignment_element_target(
+            emit_context,
+            element.name().unwrap(),
+        ));
         emit_context.set_original(spread, element);
         emit_context.assign_comment_and_source_map_ranges(spread, element);
         return spread;

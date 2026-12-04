@@ -6457,3 +6457,30 @@ current diagnostics), and the two importer unit tests and the 7 `tsrs_diagnostic
 160) that this branch has not ported yet. Upstream changes no compiler input, fixture or baseline, so the gate should
 show identical pass lists in both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code
 stage. Gate: `g185-8846c4717`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 186. `f8ee3a2254` — Convert patterns in object rest bindings to assignment targets
+
+Upstream `f8ee3a2254f0e41295c5fa030cf1d998d1ef2651` (#65493) stops emit from crashing on an exported destructuring
+whose object rest element is itself a pattern, such as `export const {...{object}} = source;` under CommonJS (a parse
+error, TS1003, that still emits). The module transformer turns the exported declaration into an assignment, and
+`convertBindingElementToObjectAssignmentElement` (`transformers/utilities.go`) kept the rest element's name as is, so a
+binding pattern ended up inside a spread assignment, which the printer cannot print. It now converts the name with
+`convertBindingNameToAssignmentElementTarget`, as the property and array cases already did, and emits
+`({ ...{ object: exports.object } } = source);`. An identifier name is returned unchanged, so valid code emits as
+before. Upstream adds the fixture `commonjsExportNestedRestBinding` (targets ES2018 and ESNext; errors, types,
+symbols and JavaScript baselines).
+
+tsrs follows in `convert_binding_element_to_object_assignment_element`
+(`crates/tsrs_transformers/src/utilities.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both variants of the new fixture pass all their baselines in
+Go history and in fast mode (source-map baselines are skipped, as the fixture has no source maps); before the change
+they crashed ("unexpected Expression: ObjectBindingPattern" in the printer). On 710 variants matching destructuring,
+rest, spread and CommonJS export fixtures, run before and after the change in both modes with all baselines, the only
+difference is the new fixture moving from crash to pass; the five failures in both runs
+(`objectBindingPatternDefaultMissingElements` and `inferredRestTypeFixedOnce`, entry 166;
+`variadicTupleSpreadIntersection`, entry 175; `excessivelyLargeTupleSpread(checkorder=typesfirst)`, entry 158;
+`checkOrderSpreadCycle(checkorder=isolated)`, see entry 190) come from upstream fixture changes this lane does not
+carry. The `tsrs_transformers` tests and warnings-denied Clippy on the crate pass. The gate should gain the new
+fixture's two variants in both histories. Gate: `g186-f8ee3a225`, or the next gated entry's; results in the batch 6
+gate table at the end of this file.

@@ -6010,3 +6010,26 @@ modes, `templateLiteralTypeExcessiveLength`, is the debug runner's speed. The 98
 (`tools/regressions.sh`), the `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass.
 No upstream fixture or baseline changes, so the gate should show no pass-list change and no new crash. Gate:
 `g171-f4164425c`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 172. `8c0e7e0a7d` — Fix crash in path completions for URLs with a query or fragment
+
+Upstream `8c0e7e0a7d0b9fce100c0d1d9890fff1820910e6` (#65342) stops path completions from crashing inside a module
+specifier such as `"https://example.com/a?b/c"`: resolving the typed text as a directory asserted that the result was
+not a URL with a query or fragment. The new `RootedDirectoryPath.TryResolveDirectory` (`tspath/rooted_path.go`)
+returns false where `ResolveDirectory` would panic, and `getCompletionEntriesForDirectoryFragment`
+(`ls/string_completions.go`) returns the completions gathered so far when it does. Upstream adds
+`TestTryResolveDirectoryRejectsURLQueryOrFragment` and the Fourslash test
+`TestCompletionForStringLiteralUrlQueryOrFragmentNoCrash`.
+
+tsrs adds `tspath::try_resolve_directory` (`crates/tsrs_core/src/tspath/rooted_path.rs`; the resolution itself is
+`resolve_file`, which stands for Go's `ResolveDirectory`) and uses it in `crates/tsrs_ls/src/string_completions.rs`.
+tsrs's own path functions do not port Go's assertions, but the request still failed: the Fourslash test's Go file
+system rejected `directoryExists` for `https://example.com/a?b`. The Go unit test is mirrored in
+`tests/integration/tspath/typed_paths_test.rs`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the mirrored test and the other 36 `tspath` tests pass;
+warnings-denied Clippy on `tsrs_core` and `tsrs_ls` passes. With the pin moved to this commit in the box's copy only,
+the new Fourslash test passes (it fails without the change, with the error above), and the 101 runnable tests
+matching `TestCompletionForStringLiteral`, `TestPathCompletions` and `TestCompletionsPaths` pass. The gate should show
+one more Fourslash pass and one more workspace test. Gate: `g172-8c0e7e0a7`, or the next gated entry's; results in
+the batch 6 gate table at the end of this file.

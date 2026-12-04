@@ -1626,8 +1626,11 @@ impl LanguageService {
 
         fragment = tspath::ensure_trailing_directory_separator(&fragment);
 
-        // Go: scriptDirectory.ResolveDirectory(fragment)
-        let base_directory = tspath::resolve_file(script_directory, &fragment);
+        let Some(base_directory) = tspath::try_resolve_directory(script_directory, &fragment)
+        else {
+            // A URL with a query or fragment (e.g. "https://example.com/a?b/") can't name a directory.
+            return;
+        };
         if !module_specifier_is_relative {
             // Check for a version redirect.
             let package_json_directory =

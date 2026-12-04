@@ -60,6 +60,19 @@ pub fn resolve_relative_file(directory: &str, path: &str) -> String {
     append_path_to_directory(directory, path)
 }
 
+// rooted_path.go:811 `RootedDirectoryPath.TryResolveDirectory`: `resolve_file`, or `None` where Go's `ResolveDirectory`
+// would panic because `path` resolves to a URL with a query or fragment.
+pub fn try_resolve_directory(directory: &str, path: &str) -> Option<String> {
+    if has_rooted_url_suffix(path)
+        || (get_encoded_root_length(path) == EncodedRootLength::Relative
+            && has_url_root(directory)
+            && path.contains(['?', '#']))
+    {
+        return None;
+    }
+    Some(resolve_file(directory, path))
+}
+
 // rooted_path.go:886
 fn append_path_to_directory(directory: &str, path: &str) -> String {
     if has_trailing_directory_separator(directory) {

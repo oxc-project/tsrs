@@ -246,6 +246,11 @@ impl Checker {
                 if related == RelationComparisonResult::None { "miss" } else { "hit" },
             );
             if related != RelationComparisonResult::None {
+                // Propagate the reliability flags recorded with the cached result so that variance measurement
+                // doesn't lose `Unmeasurable`/`Unreliable` when a probe is answered from the cache.
+                self.reliability_flags |= related
+                    & (RelationComparisonResult::ReportsUnmeasurable
+                        | RelationComparisonResult::ReportsUnreliable);
                 return related.intersects(RelationComparisonResult::Succeeded);
             }
         }

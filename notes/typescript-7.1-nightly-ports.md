@@ -5051,3 +5051,29 @@ integration tests, warnings-denied Clippy on both crates, the source lint and ru
 conformance fixtures matching `declarationEmit|projectReference|outDir|composite` have no failure, crash or timeout
 in any baseline. With no behavior change, the gate should show no pass-list change. Gate: `g145-5e32f3249`; results in
 the batch 5 gate table at the end of this file.
+
+### 146. `ef0c06e25a` — Preserve reliability flags for cached relations during variance measurement
+
+Upstream `ef0c06e25aa9265d3e1d69b1282b0c6528426161` (#65030) makes `isTypeRelatedTo` (`checker/relater.go`) add the
+`ReportsUnmeasurable` and `ReportsUnreliable` flags recorded with a cached object-to-object relation result to the
+checker's `reliabilityFlags` when it answers from the cache, as `recursiveTypeRelatedTo` already did. When variance
+measurement restarted after a circularity, its marker-type probes were answered from the cache without those flags,
+so a type parameter was measured as plain invariant with no structural fallback, and assignments between
+instantiations of such types were wrongly rejected with TS2322 (microsoft/TypeScript#64995, #64891). Upstream adds
+the fixtures `circularVarianceCachedReliability.ts` and `circularVarianceCachedReliability2.ts`.
+
+tsrs follows in `is_type_related_to` (`crates/tsrs_checker/src/relater_1.rs`), at the same point and with Go's mask.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both new fixtures pass every baseline in Go history and with
+`--fast`; tsrs at the parent and Go's `tsc` built at the parent each report the one wrong TS2322 in both, and neither
+does at this commit. Entry 138's slice of fixture variants now gives 949 passed (the two new ones) and 87 skipped, with
+no failure, crash or timeout in either mode. With `--extendedDiagnostics` over the 364 materialized variants matching
+`variance|circular|recursive|conditionaltype|mappedtype` (case-insensitive), Go's `tsc` built at this commit and at
+its parent changes counts only in `circularVarianceCachedReliability`, and tsrs's default mode changes it by the same
+amounts: Symbols 55812 → 55823, Types +32 (Go 34977 → 35009, tsrs 34709 → 34741) and Instantiations 34150 → 34245;
+with `--fast --singleThreaded` Symbols +10, Types +29 and Instantiations +77. Symbols and Instantiations equal Go's in
+all 364 variants, and no variant's Types gap to Go moves. Warnings-denied Clippy and the tests of `tsrs_checker`, the
+source lint and rustfmt pass. The gate should gain `compiler/circularVarianceCachedReliability` and
+`compiler/circularVarianceCachedReliability2` in the pass, types, symbols and JS lists of both histories, and show no
+other change. Gate: `g146-ef0c06e25`; results in the batch 5 gate table at the end of this file.

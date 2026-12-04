@@ -6057,3 +6057,27 @@ TSX, formatting, classification and private names give 438 passed, none failed a
 and `tsrs_parser` (12) integration tests and warnings-denied Clippy on both crates pass. The gate should gain both
 `jsxNamesStartingWithHash` variants in every pass list of both histories and lose nothing. Gate: `g173-551bdf887`, or
 the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 174. `01f4108270` — Disallow `timeZone` option in `Temporal.ZonedDateTime.prototype.toLocaleString`
+
+Upstream `01f410827027608195568488a30b72f66550954b` (#65434) declares `Temporal.ZonedDateTime.toLocaleString` in
+`lib.esnext.temporal.d.ts` with a new options interface, `ZonedDateTimeToLocaleStringOptions`, which extends
+`Omit<Intl.DateTimeFormatOptions, "timeZone">`, since a zoned date-time always formats in its own time zone. Passing
+`{ timeZone: ... }` in an object literal now reports TS2353 ("Object literal may only specify known properties, and
+'timeZone' does not exist in type 'Omit<DateTimeFormatOptions, "timeZone">'."); other Temporal types keep accepting the
+option. The `temporal` compiler fixture gains that error and the new type in its `.types` baseline, and upstream adds
+the compiler fixture `temporalZonedDateTimeToLocaleStringTimeZone`.
+
+tsrs regenerates its bundled libs with `tools/gen-libs/gen.mjs`, which copies the changed file into
+`crates/tsrs_vfs/libs/`; the generated registry (`libs_generated.rs`, `embed_generated.rs`) is unchanged after
+rustfmt. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `temporal` and `temporalZonedDateTimeToLocaleStringTimeZone`
+pass their errors, `.types`, `.symbols` and `.js` baselines in Go history and with `--fast`, and both fail their errors
+and `.types` baselines with the previous lib in both modes. The 446 fixture variants matching Temporal, `Intl`,
+`toLocaleString`, `esnext`, `DateTimeFormat`, `doYouNeedToChangeYourTargetLibrary` and `Omit` (case-insensitive) give
+375 passed in errors, 208 in `.types` and `.symbols` and 374 in `.js`, with no failure, crash or timeout, the same in
+both modes. `tools/gen-check.sh` reports the generated code up to date (8 generators), and the `tsrs_vfs` tests (96)
+pass. The gate should gain `temporalZonedDateTimeToLocaleStringTimeZone` in every pass list of both histories and
+lose nothing (`temporal` passed its old baselines and passes the new ones). Gate: `g174-01f410827`, or the next gated
+entry's; results in the batch 6 gate table at the end of this file.

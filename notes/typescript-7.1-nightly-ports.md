@@ -8127,3 +8127,22 @@ change in both modes with all baselines, the only difference is that baseline mo
 failure in both runs is entry 212's new upstream fixture `enumComputedPropertyDeclarationEmit` (types), which another
 branch ports. Warnings-denied Clippy on `tsrs_declarations` (which has no integration tests) and `cargo fmt --check`
 pass. Gate: `g227-bf1728565`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 228. `4306a02488` — Limit --generateTrace display text to anonymous and literal types
+
+Upstream `4306a0248870761f5be72820b836696ed9ba458c` (#65685) makes Go's `--generateTrace` types file print display
+text only for anonymous object types and literal types, as TypeScript does, instead of also for unions,
+intersections and template literal types: printing a type resolves parts of it that checking never needed and creates
+new types, which on real code built from deferred conditional types exhausted memory. Only the `Display` method of
+the traced type adapter (`checker/tracer.go`) changes; the five existing `generateTrace` scenario baselines lose
+those display texts, and `TestGenerateTrace` gains the scenario "generateTrace computes display text only for
+anonymous and literal types". tsrs does not port tracing (`--generateTrace` warns "Failed to start tracing" and
+type-checks as without the flag; `docs/COMPATIBILITY.md`, `crates/tsrs_cli/tests/integration/generate_trace.rs`), so
+nothing applies, and no tsrs test records Go's trace output. No Rust, test or generated code changes. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: Go's six `generateTrace` scenarios, dumped at this commit and
+replayed by the tsctests harness, all fail as before because tsrs writes no trace; in the new one the compiler output
+matches Go's apart from that warning line and the missing trace files. The gate's scenario replay should list the new
+scenario among the failures and lose no pass. Gate: `g228-4306a0248`, or the next gated entry's; results in the batch
+7 gate table at the end of this file.

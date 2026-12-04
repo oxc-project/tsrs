@@ -819,9 +819,13 @@ impl Parser {
     }
 
     pub(crate) fn create_missing_identifier(&mut self) -> P<Node> {
-        let node = self.new_identifier("");
         let pos = self.node_pos();
-        self.finish_node(node, pos)
+        self.create_missing_identifier_at(pos)
+    }
+
+    pub(crate) fn create_missing_identifier_at(&mut self, pos: u32) -> P<Node> {
+        let node = self.new_identifier("");
+        self.finish_node_with_end(node, pos, pos)
     }
 
     pub(crate) fn parse_private_identifier(&mut self) -> P<Node> {

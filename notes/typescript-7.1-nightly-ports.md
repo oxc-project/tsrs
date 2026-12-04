@@ -8330,3 +8330,30 @@ the change. The 401 variants matching `instanceof`, `narrow`, `guard`, `predicat
 (case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker` integration tests and
 warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `unionInstanceofClass` in both histories and lose
 nothing. Gate: `g236-648048e91`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 237. `a2287367ff` — Fix language service crash on super type arguments before a template literal
+
+Upstream `a2287367ffd18bd8931e94d4d2be06414da73cc8` (#65699) stops the language service from crashing on invalid code
+such as ``super<number, string, T> `hello world`;`` (document highlights and find all references on `T` panicked
+with "did not expect PropertyAccessExpression to have Identifier in its trivia"). `parseSuperExpression`
+(`parser/parser.go`) parsed the type arguments, reported TS2754 and then dropped them, so the parsed `T` lived
+outside the tree, inside the range of the recovered `super.` access. When a template follows `super<...>`, the
+parser now reports only TS1034 at the template, ends the recovered property access at `super` with a missing
+identifier at the `<` (the new `createMissingIdentifierAt`, which `createMissingIdentifier` now calls), and parses a
+tagged template that carries the type arguments (`parseTaggedTemplateRest`), so every node is in the tree with
+non-overlapping ranges. Without a template, `super<...>` still reports TS2754 as before. Upstream extends the fixture
+`taggedTemplatesWithTypeArguments2` (errors, types, symbols and JavaScript baselines change) and adds the Go Fourslash
+test `TestSuperTaggedTemplateTypeArgumentsNoCrash` with two baselines.
+
+tsrs follows in `parse_super_expression` (`crates/tsrs_parser/src/parser_3.rs`) and `create_missing_identifier` with
+the new `create_missing_identifier_at` (`parser_2.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the changed fixture passes all its baselines in Go history and
+in fast mode; before the change its errors, types and symbols baselines failed. On 1,564 variants matching super,
+template, tagged, type argument and parser fixtures, run before and after the change in both modes with all baselines,
+the only difference is that fixture moving from fail to pass, with no failure in either run. The new Fourslash test,
+run with the box copy's Cargo pin moved to this commit, passes, and fails without the change with Go's crash; the 392
+pinned Fourslash tests matching template, super, tagged, parse, highlight and find all references pass (22 upstream
+skips). The `tsrs_parser` tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. The gate should run
+Fourslash. Gate: `g237-a2287367f`, or the next gated entry's; results in the batch 7 gate table at the end of this
+file.

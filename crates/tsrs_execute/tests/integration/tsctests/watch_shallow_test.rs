@@ -1,0 +1,624 @@
+// watch_shallow_test.go: the tests that drive a `--watch` event by event (`SendEvents`, then `DoCycle`) rather than
+// through the scenario runner, which also sends an event for each parent directory of a changed file. Go's scenario
+// tables in that file are replayed from the dump like every other scenario. The last two tests are tsrs's own.
+
+use rustc_hash::FxHashMap;
+use tsrs_core::CompilerOptions;
+use tsrs_execute::tsc::{self, System};
+use tsrs_fswatch::{Event, EventKind};
+use tsrs_vfs::FS;
+
+use super::sys::TestSys;
+use super::watch_test::LIB;
+use super::{Scenario, ScenarioFile, execute_command, new_test_sys};
+
+struct Watch {
+    sys: &'static TestSys,
+    watcher: Box<dyn tsc::Watcher>,
+}
+
+// Go `newTestSys(&tscInput{cwd, files}, false)`; it writes every default library, of which these tests need the one
+// for the default target.
+fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
+    let lib = format!(
+        "/home/src/tslibs/TS/Lib/{}",
+        tsrs_tsoptions::get_default_lib_file_name(&CompilerOptions::default())
+    );
+    let mut scenario_files: Vec<ScenarioFile> = files
+        .iter()
+        .map(|(path, content)| ScenarioFile {
+            path: (*path).to_string(),
+            content: (*content).to_string(),
+            symlink: String::new(),
+        })
+        .collect();
+    scenario_files.push(ScenarioFile {
+        path: lib.clone(),
+        content: LIB.to_string(),
+        symlink: String::new(),
+    });
+    new_test_sys(&Scenario {
+        baseline: String::new(),
+        args: Vec::new(),
+        cwd: cwd.to_string(),
+        env: FxHashMap::default(),
+        output_is_tty: None,
+        ignore_case: false,
+        windows_style_root: String::new(),
+        files: scenario_files,
+        default_libs: vec![lib],
+        edits: Vec::new(),
+        signature_job: false,
+    })
+}
+
+// Go `execute.CommandLine(ctx, sys, args, sys)`: the exit status line and the watcher, if any.
+fn command_line(sys: &'static TestSys, args: &[&str]) -> (String, Option<Box<dyn tsc::Watcher>>) {
+    let mut baseline = String::new();
+    let args: Vec<String> = args.iter().map(std::string::ToString::to_string).collect();
+    let watcher = execute_command(sys, &mut baseline, &args);
+    let status = baseline.lines().last().unwrap_or_default().to_string();
+    (status, watcher)
+}
+
+impl Watch {
+    fn start(sys: &'static TestSys) -> Watch {
+        Watch { sys, watcher: command_line(sys, &["--watch"]).1.expect("a watcher") }
+    }
+
+    fn new(cwd: &str, files: &[(&str, &str)]) -> Watch {
+        Watch::start(new_sys(cwd, files))
+    }
+
+    // Go's `result.Watcher.(*execute.Watcher)`.
+    fn concrete(&self) -> &tsrs_execute::watcher::Watcher {
+        let watcher: &dyn std::any::Any = &*self.watcher;
+        watcher.downcast_ref().expect("the --watch watcher")
+    }
+
+    fn full_builds(&self) -> usize {
+        self.concrete().full_builds()
+    }
+
+    fn builds(&self) -> usize {
+        self.concrete().full_builds() + self.concrete().fast_path_builds()
+    }
+
+    fn send(&mut self, events: &[(EventKind, &str)]) {
+        let events: Vec<Event> =
+            events.iter().map(|(kind, path)| Event::new(*kind, *path)).collect();
+        self.sys.mock_watch_backend.get().unwrap().send_events(&events);
+        self.watcher.do_cycle(&tsrs_compiler::Context::default());
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        self.sys.fs_from_file_map().write_file(path, content).unwrap();
+    }
+
+    fn remove(&self, path: &str) {
+        self.sys.fs_from_file_map().remove(path).unwrap();
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.sys.fs_from_file_map().file_exists(path)
+    }
+
+    fn read(&self, path: &str) -> String {
+        self.sys.fs_from_file_map().read_file(path).unwrap_or_else(|| panic!("{path} exists"))
+    }
+
+    fn mod_time(&self, path: &str) -> Option<std::time::SystemTime> {
+        System::fs(self.sys).stat(path)?.mod_time()
+    }
+
+    fn output(&self) -> String {
+        self.sys.get_output(false)
+    }
+
+    // Asserts that the events start no build and no compilation.
+    fn expect_ignored(&mut self, events: &[(EventKind, &str)], what: &str) {
+        let builds = self.builds();
+        self.sys.clear_output();
+        self.send(events);
+        assert_eq!(self.builds(), builds, "unexpected rebuild for {what}");
+        assert!(
+            !self.output().contains("File change detected"),
+            "unexpected compilation for {what}\n{}",
+            self.output()
+        );
+    }
+}
+
+const UPDATE: EventKind = EventKind::UPDATE;
+const DELETE: EventKind = EventKind::DELETE;
+
+// watch_shallow_test.go:15
+#[test]
+fn watch_wildcard_filters_files() {
+    for allow_js in [false, true] {
+        let config = format!(
+            r#"{{"compilerOptions":{{"allowJs":{allow_js},"declaration":true,"sourceMap":true,"outDir":"out","noLib":true}},"include":["**/*"]}}"#
+        );
+        let mut w = Watch::new(
+            "/app",
+            &[("/app/tsconfig.json", &config), ("/app/index.ts", "export const x = 1;")],
+        );
+        for name in ["index.js", "index.d.ts", "index.js.map"] {
+            assert!(w.exists(&format!("/app/out/{name}")), "allowJs={allow_js}: {name}");
+        }
+        for path in
+            ["/app/build.log", "/app/out/index.js", "/app/out/index.d.ts", "/app/out/index.js.map"]
+        {
+            w.write(path, "unrelated");
+            w.expect_ignored(&[(UPDATE, path)], &format!("allowJs={allow_js}: {path} (update)"));
+            w.remove(path);
+            w.expect_ignored(&[(DELETE, path)], &format!("allowJs={allow_js}: {path} (delete)"));
+        }
+        if !allow_js {
+            w.write("/app/unrelated.js", "const unrelated = 1;");
+            w.expect_ignored(&[(UPDATE, "/app/unrelated.js")], "/app/unrelated.js (update)");
+        }
+
+        let extension = if allow_js { ".js" } else { ".ts" };
+        let path = format!("/app/new{extension}");
+        w.write(&path, "export const added = 2;");
+        w.send(&[(UPDATE, path.as_str())]);
+        assert!(w.read("/app/out/new.js").contains("added = 2"), "allowJs={allow_js}");
+
+        w.write("/app/index.ts", "export const x = 3;");
+        w.send(&[(UPDATE, "/app/index.ts")]);
+        assert!(w.read("/app/out/index.js").contains("x = 3"), "allowJs={allow_js}");
+    }
+}
+
+// watch_shallow_test.go:74
+#[test]
+fn watch_wildcard_directory_events() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"outDir":"out","noLib":true,"listFiles":true},"include":["**/*"]}"#,
+            ),
+            ("/app/index.ts", "export const x = 1;"),
+        ],
+    );
+
+    // Deliver only the directory event, as when a populated directory is moved into the project.
+    w.write("/app/generated.log/added.ts", "export const added = 2;");
+    w.send(&[(UPDATE, "/app/generated.log")]);
+    assert!(w.read("/app/out/generated.log/added.js").contains("added = 2"));
+    assert!(w.output().contains("/app/generated.log/added.ts"), "{}", w.output());
+
+    w.remove("/app/generated.log/added.ts");
+    w.remove("/app/generated.log");
+    let builds = w.full_builds();
+    w.sys.clear_output();
+    w.send(&[(DELETE, "/app/generated.log")]);
+    assert_eq!(w.full_builds(), builds + 1);
+    assert!(
+        !w.output().contains("/app/generated.log/added.ts"),
+        "the removed directory's source must no longer belong to the program\n{}",
+        w.output()
+    );
+}
+
+// watch_shallow_test.go:104
+#[test]
+fn watch_wildcard_filters_same_directory_outputs() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"allowJs":true,"declaration":true},"include":["**/*"]}"#,
+            ),
+            ("/app/index.ts", "export const value = 1;"),
+        ],
+    );
+    for path in ["/app/index.js", "/app/index.d.ts"] {
+        assert!(w.exists(path), "{path}");
+        for kind in [UPDATE, DELETE] {
+            if kind == DELETE {
+                w.remove(path);
+            }
+            w.expect_ignored(&[(kind, path)], &format!("{path} ({kind})"));
+        }
+    }
+}
+
+// watch_shallow_test.go:135
+#[test]
+fn watch_wildcard_unwritten_declaration_is_input() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{
+                "compilerOptions":{"declaration":true,"declarationDir":"types","rootDir":"src","noEmitOnError":true,"listFiles":true},
+                "include":["src","types"],"exclude":[]
+            }"#,
+            ),
+            ("/app/src/a.ts", r#"export const value: number = "error";"#),
+            ("/app/types/keep.txt", ""),
+        ],
+    );
+    assert!(w.output().contains("TS2322"), "{}", w.output());
+    assert!(!w.exists("/app/types/a.d.ts"));
+
+    w.write("/app/types/a.d.ts", "declare const suppliedExternally: true;");
+    w.sys.clear_output();
+    let builds = w.full_builds();
+    w.send(&[(UPDATE, "/app/types/a.d.ts")]);
+    assert_eq!(
+        w.full_builds(),
+        builds + 1,
+        "an unwritten potential output must be accepted as a new input"
+    );
+    assert!(w.output().contains("/app/types/a.d.ts"), "{}", w.output());
+}
+
+// watch_shallow_test.go:162
+#[test]
+fn watch_wildcard_tracks_first_fast_path_outputs() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"allowJs":true,"declaration":true,"noEmitOnError":true},"include":["**/*"]}"#,
+            ),
+            ("/app/index.ts", r#"export const value: number = "error";"#),
+        ],
+    );
+    assert!(w.output().contains("TS2322"), "{}", w.output());
+    assert!(!w.exists("/app/index.js"));
+    assert!(!w.exists("/app/index.d.ts"));
+
+    w.write("/app/index.ts", "export const value: number = 2;");
+    w.send(&[(UPDATE, "/app/index.ts")]);
+    assert_eq!(w.concrete().fast_path_builds(), 1);
+    assert!(w.read("/app/index.js").contains("value = 2"));
+    assert!(w.read("/app/index.d.ts").contains("value: number"));
+    for path in ["/app/index.js", "/app/index.d.ts"] {
+        w.expect_ignored(&[(UPDATE, path)], path);
+    }
+}
+
+// watch_shallow_test.go:193
+#[test]
+fn watch_wildcard_retires_removed_source_outputs() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true,"emitDeclarationOnly":true,"listFiles":true},"include":["**/*"]}"#,
+            ),
+            ("/app/a.ts", "export const a = 1;"),
+            ("/app/b.ts", "export const b = 2;"),
+        ],
+    );
+    assert!(w.exists("/app/a.d.ts"));
+    let b_mod_time = w.mod_time("/app/b.d.ts");
+
+    w.remove("/app/a.ts");
+    w.remove("/app/a.d.ts");
+    w.sys.clear_output();
+    w.send(&[(DELETE, "/app/a.ts"), (DELETE, "/app/a.d.ts")]);
+    assert!(!w.output().contains("/app/a.ts"), "{}", w.output());
+    assert_eq!(
+        w.mod_time("/app/b.d.ts"),
+        b_mod_time,
+        "unchanged declarations must not be rewritten"
+    );
+
+    w.expect_ignored(
+        &[(UPDATE, "/app/b.d.ts")],
+        "a skipped but still active output must remain ignored",
+    );
+
+    w.write("/app/a.d.ts", "declare const suppliedExternally: true;");
+    w.sys.clear_output();
+    let builds = w.full_builds();
+    w.send(&[(UPDATE, "/app/a.d.ts")]);
+    assert_eq!(
+        w.full_builds(),
+        builds + 1,
+        "an old output must become discoverable after its source is removed"
+    );
+    assert!(w.output().contains("/app/a.d.ts"), "{}", w.output());
+}
+
+// watch_shallow_test.go:235
+#[test]
+fn watch_wildcard_retires_reconfigured_outputs() {
+    for (name, options) in [
+        ("moved declaration directory", r#""declarationDir":"next""#),
+        ("disabled emission", r#""declarationDir":"types","noEmit":true"#),
+    ] {
+        let config = |options: &str| {
+            format!(
+                r#"{{"compilerOptions":{{"declaration":true,"emitDeclarationOnly":true,"rootDir":"src","listFiles":true,{options}}},"include":["src","types"],"exclude":[]}}"#
+            )
+        };
+        let mut w = Watch::new(
+            "/app",
+            &[
+                ("/app/tsconfig.json", &config(r#""declarationDir":"types""#)),
+                ("/app/src/a.ts", "export const a = 1;"),
+            ],
+        );
+        assert!(w.exists("/app/types/a.d.ts"), "{name}");
+
+        w.remove("/app/types/a.d.ts");
+        w.write("/app/tsconfig.json", &config(options));
+        w.send(&[(UPDATE, "/app/tsconfig.json")]);
+
+        w.write("/app/types/a.d.ts", "declare const suppliedExternally: true;");
+        w.sys.clear_output();
+        let builds = w.full_builds();
+        w.send(&[(UPDATE, "/app/types/a.d.ts")]);
+        assert_eq!(
+            w.full_builds(),
+            builds + 1,
+            "{name}: a retired output must become discoverable after reconfiguration"
+        );
+        assert!(w.output().contains("/app/types/a.d.ts"), "{name}\n{}", w.output());
+    }
+}
+
+// watch_shallow_test.go:276
+#[test]
+fn watch_replaced_directory_mixed_update() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            ("/app/tsconfig.json", r#"{"compilerOptions":{"outDir":"out"},"include":["**/*"]}"#),
+            ("/app/main.ts", r#"import { value } from "./lib/value"; export const main = value;"#),
+            ("/app/lib/value.ts", "export const value = 1;"),
+        ],
+    );
+    let mod_time = w.mod_time("/app/lib/value.ts").unwrap();
+    w.remove("/app/lib/value.ts");
+    w.remove("/app/lib");
+    w.write("/app/lib/value.ts", "export const value = 2;");
+    System::fs(w.sys).chtimes("/app/lib/value.ts", mod_time, mod_time).unwrap();
+    w.write(
+        "/app/main.ts",
+        r#"import { value } from "./lib/value"; export const updated = value;"#,
+    );
+    let builds = w.full_builds();
+    w.send(&[(UPDATE, "/app/lib"), (UPDATE, "/app/main.ts")]);
+    assert!(
+        w.read("/app/out/lib/value.js").contains("value = 2"),
+        "replacing a directory with preserved timestamps must invalidate its cached sources"
+    );
+    assert_eq!(w.full_builds(), builds + 1);
+}
+
+// watch_shallow_test.go:305
+#[test]
+fn watch_directory_replaced_by_file() {
+    for directory in ["lib", "lib.ts"] {
+        for (roots, roots_config) in
+            [("wildcard", r#""include":["**/*"]"#), ("explicit", r#""files":["main.ts"]"#)]
+        {
+            for mixed in [false, true] {
+                let name = format!("{directory}/{roots}/mixed={mixed}");
+                let source = format!("/app/{directory}/nested/value.ts");
+                let main = format!(
+                    r#"import {{ value }} from "./{directory}/nested/value"; export const main = value;"#
+                );
+                let config = format!(
+                    r#"{{"compilerOptions":{{"outDir":"out","listFiles":true}},{roots_config}}}"#
+                );
+                let package_json = format!("/app/{directory}/nested/package.json");
+                let mut w = Watch::new(
+                    "/app",
+                    &[
+                        ("/app/tsconfig.json", &config),
+                        ("/app/main.ts", &main),
+                        (source.as_str(), "export const value = 1;"),
+                        (package_json.as_str(), r#"{"type":"commonjs"}"#),
+                    ],
+                );
+                assert!(w.output().contains(&source), "{name}\n{}", w.output());
+                assert!(w.output().contains("Found 0 errors"), "{name}\n{}", w.output());
+
+                w.remove(&source);
+                w.remove(&package_json);
+                w.remove(&format!("/app/{directory}/nested"));
+                w.remove(&format!("/app/{directory}"));
+                w.write(&format!("/app/{directory}"), "export const replacement = 2;");
+                let directory_path = format!("/app/{directory}");
+                let mut events = vec![(UPDATE, directory_path.as_str())];
+                if mixed {
+                    w.write("/app/main.ts", &format!("{main}\nexport const updated = true;"));
+                    events.push((UPDATE, "/app/main.ts"));
+                }
+                w.sys.clear_output();
+                w.send(&events);
+                assert!(
+                    w.output().contains("TS2307"),
+                    "{name}: replacing an imported directory with a file must invalidate module resolution\n{}",
+                    w.output()
+                );
+                assert!(
+                    !w.output().contains(&source),
+                    "{name}: the removed directory's source must no longer belong to the program\n{}",
+                    w.output()
+                );
+                if directory == "lib.ts" && roots == "wildcard" {
+                    assert!(
+                        w.output().contains("/app/lib.ts\n"),
+                        "{name}: the replacement source file must be discovered\n{}",
+                        w.output()
+                    );
+                }
+            }
+        }
+    }
+}
+
+// watch_shallow_test.go:361
+#[test]
+fn watch_excluded_build_directory_events() {
+    for exclude in ["build", "build/**", "build/**/*"] {
+        let config = format!(
+            r#"{{
+                "compilerOptions":{{"incremental":true,"outDir":"out","tsBuildInfoFile":"./build/tsconfig.tsbuildinfo"}},
+                "include":["**/*"],"exclude":["{exclude}","out"]
+            }}"#
+        );
+        let mut w = Watch::new(
+            "/app",
+            &[("/app/tsconfig.json", &config), ("/app/main.ts", "export const main = 1;")],
+        );
+        assert!(w.exists("/app/build/tsconfig.tsbuildinfo"), "{exclude}");
+        w.expect_ignored(
+            &[(UPDATE, "/app/build"), (UPDATE, "/app/build/tsconfig.tsbuildinfo")],
+            &format!("exclude {exclude}: the build directory"),
+        );
+
+        w.write("/app/build-other/new.ts", "export const added = 2;");
+        w.send(&[(UPDATE, "/app/build-other")]);
+        assert!(w.read("/app/out/build-other/new.js").contains("added = 2"), "{exclude}");
+    }
+}
+
+// watch_shallow_test.go:397
+#[test]
+fn watch_excluded_directory_keeps_imported_dependencies() {
+    let mut w = Watch::new(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{
+                "compilerOptions":{"incremental":true,"outDir":"out","tsBuildInfoFile":"./build/tsconfig.tsbuildinfo"},
+                "include":["**/*"],"exclude":["build","out"]
+            }"#,
+            ),
+            ("/app/main.ts", r#"export { value } from "./build/dependency";"#),
+            ("/app/build/dependency.ts", "export const value = 1;"),
+        ],
+    );
+    w.write("/app/build/dependency.ts", "export const value = 2;");
+    w.send(&[(UPDATE, "/app/build"), (UPDATE, "/app/build/tsconfig.tsbuildinfo")]);
+    assert!(w.read("/app/out/build/dependency.js").contains("value = 2"));
+}
+
+// watch_shallow_test.go:421
+#[test]
+fn watch_restored_declaration_output_events() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true,"emitDeclarationOnly":true}}"#,
+            ),
+            ("/app/main.ts", "export const main = 1;"),
+        ],
+    );
+    let (status, _) = command_line(sys, &[]);
+    assert_eq!(status, "ExitStatus:: Success");
+    let fs = System::fs(sys);
+    let mod_time = fs.stat("/app/main.d.ts").and_then(|s| s.mod_time());
+    assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
+    let mut w = Watch::start(sys);
+    assert_eq!(
+        w.mod_time("/app/main.d.ts"),
+        mod_time,
+        "restart must skip unchanged declaration writes"
+    );
+
+    w.expect_ignored(&[(UPDATE, "/app/main.d.ts")], "the restored declaration output");
+}
+
+// watch_shallow_test.go:446
+#[test]
+fn watch_restored_unwritten_declaration_is_input() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{
+                "compilerOptions":{"composite":true,"noEmitOnError":true,"rootDir":"src","declarationDir":"types","listFiles":true},
+                "include":["src","types"],"exclude":[]
+            }"#,
+            ),
+            ("/app/src/a.ts", r#"export const value: number = "error";"#),
+            ("/app/types/keep.txt", ""),
+        ],
+    );
+    let (status, _) = command_line(sys, &[]);
+    assert_eq!(status, "ExitStatus:: DiagnosticsPresent_OutputsSkipped");
+    assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
+    assert!(!sys.fs_from_file_map().file_exists("/app/types/a.d.ts"));
+    let mut w = Watch::start(sys);
+
+    w.write("/app/types/a.d.ts", "declare const suppliedExternally: true;");
+    w.sys.clear_output();
+    let builds = w.full_builds();
+    w.send(&[(UPDATE, "/app/types/a.d.ts")]);
+    assert_eq!(w.full_builds(), builds + 1);
+    assert!(w.output().contains("/app/types/a.d.ts"), "{}", w.output());
+}
+
+// tsrs's own, in the style of Go's tests above. An edit that keeps the file's modification time (a tool that preserves
+// timestamps, or a file system that rounds them) still reaches the program: Go evicts the parsed file of every event of
+// a file the build read and reads it again, so its error is reported, and undoing the edit clears it.
+#[test]
+fn watch_same_timestamp_edit() {
+    let mut w = Watch::new(
+        "/app",
+        &[("/app/tsconfig.json", r#"{"files":["a.ts"]}"#), ("/app/a.ts", "let n: number = 1;")],
+    );
+    assert!(w.output().contains("Found 0 errors"), "{}", w.output());
+    let mod_time = w.mod_time("/app/a.ts").unwrap();
+    for (content, status) in [
+        (r#"let n: number = "x";"#, "Found 1 error. Watching for file changes."),
+        ("let n: number = 1;", "Found 0 errors. Watching for file changes."),
+    ] {
+        w.write("/app/a.ts", content);
+        System::fs(w.sys).chtimes("/app/a.ts", mod_time, mod_time).unwrap();
+        assert_eq!(w.mod_time("/app/a.ts"), Some(mod_time));
+        w.sys.clear_output();
+        w.send(&[(UPDATE, "/app/a.ts")]);
+        let output = w.output();
+        assert!(output.contains("File change detected"), "{content}\n{output}");
+        assert!(output.contains(status), "{content}\n{output}");
+        assert_eq!(
+            output.contains("TS2322"),
+            status.starts_with("Found 1 error"),
+            "{content}\n{output}"
+        );
+    }
+}
+
+// tsrs's own. Go's directory rule (`filterRelevantChanges`) keeps the event of a new directory under a watch that the
+// build did not see and the config does not exclude, even when no wildcard can match it: the cycle reports that an
+// incremental compilation starts, builds the program again and finds nothing new.
+#[test]
+fn watch_new_unmatched_directory_starts_a_cycle() {
+    let mut w = Watch::new(
+        "/app",
+        &[("/app/tsconfig.json", r#"{"files":["a.ts"]}"#), ("/app/a.ts", "export const a = 1;")],
+    );
+    w.write("/app/unused/notes.txt", "notes");
+    let builds = w.full_builds();
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/unused")]);
+    assert_eq!(w.full_builds(), builds + 1);
+    let output = w.output();
+    assert!(
+        output.contains("File change detected. Starting incremental compilation..."),
+        "{output}"
+    );
+    assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+}

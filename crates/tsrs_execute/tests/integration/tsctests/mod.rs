@@ -17,6 +17,7 @@ mod mockwatch;
 mod readablebuildinfo;
 mod showconfig_test;
 mod sys;
+mod watch_shallow_test;
 mod watch_test;
 
 use std::fmt::Write as _;

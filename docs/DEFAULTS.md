@@ -94,7 +94,7 @@ The tsrs-only flags are described in [Performance options](USAGE.md#performance-
 | FSEvents streams | A stream can watch multiple roots | Gives up to 256 roots their own streams; additional roots share streams. Uses a `USER_INITIATED` dispatch queue |
 | When to watch a parent recursively | At least 10 watches under the parent | At least 10 distinct children of the parent with watches |
 | kqueue descriptor limit | Raised by the Go runtime | Raised by tsrs, which reports when it isn't enough |
-| Events that start a rebuild | Every relevant event | Skips the build's own outputs and files whose modification time didn't change; rescans files changed during the first build; watches directories reached through symlinks; rebuilds on case-only renames |
+| Events that start a rebuild | Every relevant event; `--watch` skips the files its builds wrote | `-b --watch` also skips files whose modification time didn't change, and new directories that no project's wildcards match, that lead to no directory it watches, outside `node_modules` (`--watch` runs a cycle for both, as tsgo does); rescans files changed during the first build; watches directories reached through symlinks; rebuilds on case-only renames |
 | Parsed files in `-b --watch` | Reparsed every cycle | Reused when the text is unchanged |
 | Backend override | none | `TSRS_WATCH_BACKEND=kqueue` uses the macOS fallback |
 

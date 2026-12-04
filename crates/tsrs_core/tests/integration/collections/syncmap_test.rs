@@ -91,6 +91,24 @@ fn range_callbacks_can_mutate_the_map() {
 }
 
 #[test]
+fn retain_keeps_the_entries_the_callback_accepts() {
+    let m = SyncMap::default();
+    for i in 0..10_000_u64 {
+        m.store(i, i * 2);
+    }
+    let mut visited = 0;
+    m.retain(|key, value| {
+        assert_eq!(*value, key * 2);
+        visited += 1;
+        key % 3 == 0
+    });
+    assert_eq!(visited, 10_000);
+    assert_eq!(m.size(), 3334);
+    assert!((0..10_000).all(|i| m.load(&i) == (i % 3 == 0).then_some(i * 2)));
+    SyncMap::<u64, u64>::default().retain(|_, _| unreachable!("an empty map has no entries"));
+}
+
+#[test]
 fn empty_maps_and_clones_remain_independent() {
     let m = SyncMap::<u64, u64>::default();
     assert_eq!(m.load(&1), None);

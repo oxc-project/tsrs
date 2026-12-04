@@ -5643,3 +5643,67 @@ only in these four Go files, and `packages/typescript/` (`beee38c7c7b4`) not at 
 no Rust, test or generated code changes. The published pin is unchanged. Gate: `g161-aacfe8541`, queued on this
 commit for the main lane's entries since batch 5's merge (152, 154 to 156 and 158 to 161); results in the batch 6
 gate table at the end of this file.
+
+### 162. `3898ae1001` — Prevent emitted files from retriggering native watch builds
+
+Upstream `3898ae1001a2b3c813158e3a675c8694d7f4d30b` (#65475) stops `tsc --watch` from rebuilding for files its own
+builds wrote, and from missing changes behind a directory event. The watcher (`execute/watcher.go`) now records each
+file it writes (`emittedFiles`, output to source, through an emit `WriteFile` hook; on the first build also the
+declaration outputs that restored build info says were emitted, through the new incremental
+`ForEachEmittedDeclarationFile`) and drops them again when their source goes or stops emitting there
+(`pruneEmittedFiles`). `isRelevantChange` becomes `filterRelevantChanges`, which keeps only the relevant events: a
+file the build read or a content mapper watches; a directory under a watch that the build saw or the config does not
+exclude (the new `ParsedCommandLine.IsExcludedDirectory`, which matches excluded directories themselves); or a new
+file with a supported extension that the config may match and the watch did not write. A path that was a directory
+the build saw (`seenDirectories`, every ancestor of a seen file) still counts as a directory after it is deleted or
+replaced by a file (`isDirectoryChange`); such a change, or a deleted directory, forces a full build, and evicts the
+cached files below it. No fixture or baseline changes; upstream adds 13 tests to `watch_shallow_test.go` and
+`TestContentMapperWatchNewUppercaseExtension`.
+
+tsrs follows in `crates/tsrs_execute/src/watcher.rs` (`filter_relevant_changes`, `is_directory_change`,
+`seen_directories`, `emitted_files`, `prune_emitted_files`, the `write_file` hook in `compile_and_emit`, the
+first-build pass and the directory eviction), `crates/tsrs_incremental/src/program.rs`
+(`for_each_emitted_declaration_file`) and `crates/tsrs_tsoptions/src/parsedcommandline.rs` (`is_excluded_directory`),
+and ports Go's `FastPathBuilds`/`FullBuilds`; `tsc::Watcher` gets `Any` as its supertrait so tests can reach them, as
+Go's tests type-assert the watcher. Upstream's mechanism replaces two tsrs-only ones: `drop_own_output_events` (which
+dropped events for every output the config could produce, plus their parent directories) and the narrowing of Go's
+old `PossiblyMatchesDirectoryName` test to directories; keeping them would contradict Go's new tests (an output
+never written is a new input; a seen directory's event rebuilds even when an output event comes with it). For Go
+parity, `--watch` also drops the two tsrs-only filters that remained: events of files whose modification time had not
+changed since they were parsed (`drop_unchanged_file_events`), and, of the directories Go's rule keeps that the build
+did not see, those neither matched by the config's wildcards nor in a `node_modules` (`directory_change_matters`). The
+first hid an edit that keeps the file's time (a tool that preserves timestamps, a file system that rounds them),
+since Go evicts the parsed file of every event of a file the build read and reads it again; the second left out the
+cycle, and its status line, that Go runs for a new directory under a watch that the config does not exclude. So
+`--watch` now runs a cycle with unchanged diagnostics for a metadata-only change (chmod, which FSEvents reports) and
+for such a directory, and on macOS can run one more for a file saved during the first build, whose late FSEvents event
+follows the cycle that the rescan of such files already ran. `-b --watch` keeps both filters: its orchestrator is not
+part of this change, and it also reuses a parsed file whose modification time is unchanged, so an edit that keeps the
+time can be missed there. `prune_emitted_files` deletes entries as it ranges, as Go does, through a new
+`SyncMap::retain` that filters each shard under its write lock, instead of first copying every output/source pair.
+The tsrs-only `the_watch_ignores_its_own_outputs` now sends the outputs' events itself: the scenario runner also sends
+an event for each parent directory of a changed file, and the project directory is one the build saw, so in Go and now
+in tsrs it starts a cycle. `docs/DEFAULTS.md` says that tsgo's `--watch` now skips the files it wrote too, and that
+only `-b --watch` keeps the two filters; `notes/watch-macos.md` marks the macOS fixes `--watch` no longer has. The 14
+Go tests are mirrored in the new `tsctests/watch_shallow_test.rs` and in `watch_test.rs`. Two tsrs tests at the end of
+`watch_shallow_test.rs` send only file and directory events: an edit that keeps the file's time reports TS2322 and
+undoing it clears it, and a new directory under the watch of a `files` config starts a full build with the "File
+change detected" status; both fail while the filters are in place. `SyncMap::retain` has a `tsrs_core` test. The
+macOS-only `watch_macos.rs` tests that asserted the removed filters now expect Go's cycle in `--watch`, with a fresh
+build's diagnostics (`a_metadata_change_reports_what_a_fresh_build_does`,
+`a_new_directory_beside_the_project_starts_a_cycle_in_watch`); they were not run (no macOS runner), but the CLI on
+Linux watches the project's parent in the same case and runs one cycle with no errors for the new directory beside
+the project. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 14 mirrored tests and the rest of `tsrs_execute`'s
+integration tests (40), and the `tsrs_tsoptions` (86) and `tsrs_incremental` (32) tests pass; warnings-denied Clippy on
+the three crates, the source lint and rustfmt pass. Go's `tsc` and `tscWatch` scenario tables, dumped from this commit
+(767 scenarios in all), replay with the same 375 passes and 27 failures (help, `--init`, locale, generateTrace and the
+other known gaps) with and without this change. The removal of the two filters and the in-place pruning were checked
+with `ts-ref` at the batch end (`f5a247c0c`; none of this entry's Go files change after it): `tsrs_execute`'s 42
+integration tests, `tsrs_core`'s 165 and `tsrs_tsoptions`'s 86, the CLI's Linux watch and termination tests (5),
+warnings-denied Clippy on `tsrs_core` and `tsrs_execute`, the source lint and rustfmt pass, and all 767 scenarios of
+the `tsc`, `tsbuild` and watch tables replay with the same 737 passes and 30 failures (375 and 27 in `tsc` and
+`tscWatch`) before and after them. No fixture, baseline or Fourslash test changes, so the gate should show no
+pass-list change and 17 more workspace tests. Gate: `g162-3898ae100`, or the next gated entry's; results in the
+batch 6 gate table at the end of this file.

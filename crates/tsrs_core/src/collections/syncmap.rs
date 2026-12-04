@@ -144,6 +144,14 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
         entries.iter().all(|(k, v)| f(k, v));
     }
 
+    /// Keeps the entries for which `f` returns true (Go's `Range` that deletes the visited key), without copying the
+    /// map. Each shard stays write-locked while `f` runs on its entries, so `f` must not use the map.
+    pub fn retain(&self, mut f: impl FnMut(&K, &V) -> bool) {
+        for shard in self.initialized_shards() {
+            shard.write().unwrap().retain(|(k, v)| f(k, v));
+        }
+    }
+
     // Size returns the approximate number of items in the map.
     pub fn size(&self) -> usize {
         self.initialized_shards().map(|s| s.read().unwrap().len()).sum()

@@ -53,6 +53,11 @@ it (debounce, cycle start, status line) adds under 1 ms.
 | `-b --watch` repeat edit 578 ms, detected 121 ms | wildcard reload every cycle, 10k realpaths per cycle, every file reread | skip the reload for edits, cache realpaths, reuse files by mtime | `watchcheck.mjs`, `savepatterns.mjs`, tsctests |
 | A batch to 284 callbacks took 133-301 ms under the locks (stalled new watches 49 ms) | per-callback snapshot and case-folded rebase of every event | index by parent directory, outside the locks | `watcher_test.rs` (differential) |
 
+Since entry 162 of `typescript-7.1-nightly-ports.md`, `--watch` follows Go in three of these rows: Go's record of the
+files a build wrote replaces the own-outputs fix, and chmod, a late setup write and a new directory beside the project
+run a cycle again (with unchanged diagnostics), as dropping them could hide an edit that keeps the file's time or
+leave out a cycle Go reports. `-b --watch` keeps the last two fixes.
+
 ## Evaluated and rejected (do not redo)
 
 - `F_SETLEASE` read lease as a "someone has it open for writing" probe: EPERM for an unprivileged process.

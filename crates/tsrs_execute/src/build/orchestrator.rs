@@ -1153,11 +1153,10 @@ impl Orchestrator {
     }
 
     // tsrs-only: an update event for a parsed file whose modification time is still the one it was read at changes
-    // nothing (as in watcher.rs `drop_unchanged_file_events`): chmod, and the event of a save that the first cycle
-    // already took from `queue_files_changed_since` (a save just after the first report: the queued cycle read it,
-    // and its event, which arrives ~12 ms later, ran a second cycle). The cache is shared by every task, so its time
-    // only says that some task read the file then: the event is dropped only when every task that has the file has
-    // the version the cache holds (`read_by_every_task`).
+    // nothing: chmod, and the event of a save that the first cycle already took from `queue_files_changed_since` (a
+    // save just after the first report: the queued cycle read it, and its event, which arrives ~12 ms later, ran a
+    // second cycle). The cache is shared by every task, so its time only says that some task read the file then: the
+    // event is dropped only when every task that has the file has the version the cache holds (`read_by_every_task`).
     fn drop_unchanged_file_events(
         &self,
         changed_paths: &mut FxHashMap<String, tsrs_fswatch::EventKind>,

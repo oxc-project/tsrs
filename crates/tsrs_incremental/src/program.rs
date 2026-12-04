@@ -338,7 +338,33 @@ impl Program {
         self.program.unwrap()
     }
 
-    // program.go:124
+    // program.go:120
+    pub fn for_each_emitted_declaration_file(&self, action: &mut dyn FnMut(&str, P<SourceFile>)) {
+        self.panic_if_no_program("ForEachEmittedDeclarationFile");
+        let options = self.snapshot.options();
+        if options.no_emit.is_true() {
+            return;
+        }
+        let program = self.p();
+        self.snapshot.emit_signatures.range(|path, _| {
+            if let Some(source_file) = program.get_source_file_by_path(path)
+                && program.source_file_may_be_emitted(source_file, false)
+            {
+                let output = tsrs_tsoptions::outputpaths::get_output_paths_for(
+                    source_file,
+                    &options,
+                    program,
+                    tsrs_tsoptions::outputpaths::ForceEmitPaths::default(),
+                );
+                if !output.declaration_file_path().is_empty() {
+                    action(output.declaration_file_path(), source_file);
+                }
+            }
+            true
+        });
+    }
+
+    // program.go:141
     pub fn has_changed_dts_file(&self) -> bool {
         self.snapshot.has_changed_dts_file.get()
     }

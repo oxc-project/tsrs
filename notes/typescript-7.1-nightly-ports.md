@@ -8166,3 +8166,27 @@ Validation, on the dev box: the new test passes, and fails without the change. T
 tests, warnings-denied Clippy on both crates and `cargo fmt --check` pass, as do the 156 Go Fourslash tests matching
 highlight and occurrence. The gate should run Fourslash. Gate: `g229-9382f4f26`, or the next gated entry's; results in
 the batch 7 gate table at the end of this file.
+
+### 230. `7355d6de17` — Fix declaration emit crash on inaccessible heritage types
+
+Upstream `7355d6de17ef34cce8a42deb2efc3ea426baa1c3` (#64952) stops declaration emit from crashing ("Diagnostic emitted
+without context") when a class's `implements` or an interface's `extends` clause names a type that cannot be named in
+the declaration file, such as an interface declared under a label. A type reference directly inside a heritage clause
+of a class declaration or interface now opens a diagnostic context, as an `ExpressionWithTypeArguments` already did:
+`canProduceDiagnostics` (`transformers/declarations/util.go`) accepts it and `createGetSymbolAccessibilityDiagnosticForNode`
+(`diagnostics.go`) gives it the heritage clause's selector, while class expressions keep their enclosing context. That
+selector also reports TS4082 ("Default export of the module has or is using private name") instead of TS4019, whose
+message names the class, for the `implements` clause of an unnamed class. Upstream adds the fixture
+`declarationEmitInaccessibleHeritageType` (errors, types, symbols and JavaScript baselines).
+
+tsrs follows in `can_produce_diagnostics` (`crates/tsrs_declarations/src/util.rs`) and
+`create_get_symbol_accessibility_diagnostic_for_node` (`crates/tsrs_declarations/src/diagnostics_.rs`). No deviation
+from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes all its baselines in Go history and in
+fast mode; before the change it crashed like Go. On 1,149 variants matching declaration emit, heritage, `implements`,
+`extends`, private name, inaccessible, visibility, label, declaration file, isolated declarations and default export
+fixtures, run before and after the change in both modes with all baselines, the only difference is the new fixture
+moving from crash to pass; the one failure in both runs is entry 212's `enumComputedPropertyDeclarationEmit` (see
+entry 227). Warnings-denied Clippy on `tsrs_declarations` and `cargo fmt --check` pass. Gate: `g230-7355d6de1`, or the
+next gated entry's; results in the batch 7 gate table at the end of this file.

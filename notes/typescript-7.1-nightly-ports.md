@@ -5815,3 +5815,34 @@ encoder golden test fails before the re-recording) integration tests, warnings-d
 --source-commit`, no trace) pass 1,043 of 1,046 tests with 3 todo on both the source-built Go oracle and a dev build of
 tsrs. The gate should gain the two new fixtures in every pass list they have in both histories and lose nothing.
 Gate: `g165-0f7a53788`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 166. `e1ae04d264` — Revert "Align object binding defaults with arrays"
+
+Upstream `e1ae04d264bf5256cc4818a7d2aae123693e8f7f` (#65556) reverts an earlier change to `padObjectLiteralType`
+(`checker/checker.go`), which builds the type of an object binding pattern's default (`({ required, optional = false }
+= {}) => ...`) by adding the pattern's names that the default's type lacks as optional properties. The reverted
+change padded every element but a rest element and resolved each added property's type with errors reported, as
+`padTupleType` does for array patterns; after the revert only elements with an initializer are padded and their types
+are resolved without reporting errors. So `required` above no longer gets an implicit-any error of its own (TS7031)
+but the property-does-not-exist error TS2339 on the default's type `{ optional?: boolean | undefined; }`, and
+`wrap(({ cancelable } = {}) => {})` (`inferredRestTypeFixedOnce`) has no error again. Upstream deletes that fixture's
+errors baseline and extends `objectBindingPatternDefaultMissingElements` with contextually typed and nested defaults,
+JSDoc-typed functions and an unchecked JS file, recording the reverted behavior.
+
+The reverted change predates this catch-up and upstream's grafted history in `ts-ref` (which starts at `b85298b6a`):
+tsrs ported `padObjectLiteralType` with it when the checker was first ported, so there is no separate tsrs commit,
+notes entry, fixture or test of it to revert. tsrs reverts the same code in `pad_object_literal_type`
+(`crates/tsrs_checker/src/checker_08.rs`): only elements with an initializer whose name the type lacks are padded, and
+`get_type_from_binding_element` is called with `reportErrors` false. The result matches Go's function after the revert.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `objectBindingPatternDefaultMissingElements` and
+`inferredRestTypeFixedOnce` pass every baseline they have in Go history and with `--fast`; with the previous checker
+both fail their errors baselines (the TS7031 errors above) and `objectBindingPatternDefaultMissingElements` its
+`.types`. The 2,219 fixture variants matching binding, destructuring, default, initializer, optional, contextual,
+parameter, tuple and rest (case-insensitive) give 1,981 passed and 238 skipped in errors, 1,870 passed in `.types` and
+`.symbols` and 1,972 passed in `.js`, with no failure, crash or timeout, the same in both modes. The `tsrs_checker`
+integration tests (25), warnings-denied Clippy on `tsrs_checker` and the 98 regression fixture checks
+(`tools/regressions.sh`) pass. Both fixtures passed their old baselines before and pass the new ones now, so the gate
+should show no pass-list change in either history. Gate: `g166-e1ae04d26`, or the next gated entry's; results in the
+batch 6 gate table at the end of this file.

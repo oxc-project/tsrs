@@ -160,16 +160,16 @@ pub fn first_hunk(diff: &str) -> String {
     out
 }
 
-// baseline.go:31 (DiffText). Go diffs `stringutil.SplitLines` of both texts with github.com/peter-evans/patience and
-// formats it with `UnifiedDiffTextWithOptions` (3 lines of context). `similar`'s patience algorithm stands in for the
-// diff; the output below is that library's format: lines joined with "\n" and no trailing newline, an empty context
-// line written without its leading space, and every hunk header with both counts.
-pub(crate) fn diff_text(old_name: &str, new_name: &str, expected: &str, actual: &str) -> String {
+// baseline.go:31 (DiffText). Go diffs `stringutil.SplitLines` of both texts with github.com/peter-evans/patience
+// (v0.3.0, the version tsc/go.mod pins) and formats the result with its `UnifiedDiffTextWithOptions` (3 lines of
+// context before and after a change). `patience_diff`, `make_hunks` and the formatting below follow that library, so
+// the hunks are Go's: the patience algorithm anchors on the lines that are unique in both texts, and a gap with no
+// such anchor and no common first or last line is all deletions, then all insertions.
+pub fn diff_text(old_name: &str, new_name: &str, expected: &str, actual: &str) -> String {
     let old_lines = tsrs_core::stringutil::split_lines(expected);
     let new_lines = tsrs_core::stringutil::split_lines(actual);
-    let diff = similar::TextDiff::configure()
-        .algorithm(similar::Algorithm::Patience)
-        .diff_slices(&old_lines, &new_lines);
+    let mut diffs = Vec::new();
+    patience_diff(&old_lines, &new_lines, &mut diffs);
     let mut lines = Vec::new();
     if !old_name.is_empty() {
         lines.push(format!("--- {old_name}"));
@@ -177,34 +177,232 @@ pub(crate) fn diff_text(old_name: &str, new_name: &str, expected: &str, actual: 
     if !new_name.is_empty() {
         lines.push(format!("+++ {new_name}"));
     }
-    for group in diff.grouped_ops(3) {
-        let (Some(first), Some(last)) = (group.first(), group.last()) else {
-            continue;
-        };
-        // Go's makeHunks returns no hunks when every line is equal (texts that differ only in line ends).
-        if group.iter().all(|op| op.tag() == similar::DiffTag::Equal) {
-            continue;
-        }
-        let old_start = first.old_range().start;
-        let old_len = last.old_range().end - old_start;
-        let new_start = first.new_range().start;
-        let new_len = last.new_range().end - new_start;
+    for hunk in make_hunks(&diffs, 3, 3) {
         lines.push(format!(
-            "@@ -{},{old_len} +{},{new_len} @@",
-            if old_len > 0 { old_start + 1 } else { 0 },
-            if new_len > 0 { new_start + 1 } else { 0 },
+            "@@ -{},{} +{},{} @@",
+            hunk.src_start, hunk.src_lines, hunk.dst_start, hunk.dst_lines
         ));
-        for op in &group {
-            for change in diff.iter_changes(op) {
-                let text = change.value();
-                lines.push(match change.tag() {
-                    similar::ChangeTag::Equal if text.is_empty() => String::new(),
-                    similar::ChangeTag::Equal => format!(" {text}"),
-                    similar::ChangeTag::Delete => format!("-{text}"),
-                    similar::ChangeTag::Insert => format!("+{text}"),
-                });
-            }
+        for line in &hunk.diffs {
+            lines.push(match line.kind {
+                DiffKind::Equal if line.text.is_empty() => String::new(),
+                DiffKind::Equal => format!(" {}", line.text),
+                DiffKind::Delete => format!("-{}", line.text),
+                DiffKind::Insert => format!("+{}", line.text),
+            });
         }
     }
     lines.join("\n")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffKind {
+    Delete,
+    Insert,
+    Equal,
+}
+
+#[derive(Clone, Copy)]
+struct DiffLine<'a> {
+    text: &'a str,
+    kind: DiffKind,
+}
+
+fn push_lines<'a>(out: &mut Vec<DiffLine<'a>>, lines: &[&'a str], kind: DiffKind) {
+    out.extend(lines.iter().map(|&text| DiffLine { text, kind }));
+}
+
+// patience.Diff: the common first lines, then the common last lines, are equal; otherwise the lines that occur once in
+// each text are matched by their longest common subsequence and the gaps between them are diffed the same way.
+// Without such a match everything is deleted, then inserted.
+fn patience_diff<'a>(a: &[&'a str], b: &[&'a str], out: &mut Vec<DiffLine<'a>>) {
+    if a.is_empty() || b.is_empty() {
+        push_lines(out, a, DiffKind::Delete);
+        push_lines(out, b, DiffKind::Insert);
+        return;
+    }
+    let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    if head > 0 {
+        push_lines(out, &a[..head], DiffKind::Equal);
+        patience_diff(&a[head..], &b[head..], out);
+        return;
+    }
+    let tail = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    if tail > 0 {
+        patience_diff(&a[..a.len() - tail], &b[..b.len() - tail], out);
+        push_lines(out, &a[a.len() - tail..], DiffKind::Equal);
+        return;
+    }
+    let (unique_a, indices_a) = unique_lines(a);
+    let (unique_b, indices_b) = unique_lines(b);
+    let anchors = longest_common_subsequence(&unique_a, &unique_b);
+    if anchors.is_empty() {
+        push_lines(out, a, DiffKind::Delete);
+        push_lines(out, b, DiffKind::Insert);
+        return;
+    }
+    let (mut gap_a, mut gap_b) = (0, 0);
+    for (x, y) in anchors {
+        let (i, j) = (indices_a[x], indices_b[y]);
+        patience_diff(&a[gap_a..i], &b[gap_b..j], out);
+        out.push(DiffLine { text: a[i], kind: DiffKind::Equal });
+        (gap_a, gap_b) = (i + 1, j + 1);
+    }
+    patience_diff(&a[gap_a..], &b[gap_b..], out);
+}
+
+// patience.uniqueElements: the lines that occur once, in order, with their indices.
+fn unique_lines<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<usize>) {
+    let mut counts: rustc_hash::FxHashMap<&str, usize> = rustc_hash::FxHashMap::default();
+    for &line in lines {
+        *counts.entry(line).or_default() += 1;
+    }
+    lines
+        .iter()
+        .enumerate()
+        .filter(|&(_, line)| counts[line] == 1)
+        .map(|(i, &line)| (line, i))
+        .unzip()
+}
+
+// patience.LCS: index pairs of a longest common subsequence, from the usual length table, walked back from the end;
+// on a tie between dropping a line of `a` or of `b`, a line of `b` is dropped.
+fn longest_common_subsequence(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+    let width = b.len() + 1;
+    let mut table = vec![0u32; (a.len() + 1) * width];
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            table[i * width + j] = if a[i - 1] == b[j - 1] {
+                table[(i - 1) * width + j - 1] + 1
+            } else {
+                table[(i - 1) * width + j].max(table[i * width + j - 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (a.len(), b.len());
+    let mut pairs = Vec::with_capacity(table[i * width + j] as usize);
+    while i > 0 && j > 0 {
+        if a[i - 1] == b[j - 1] {
+            pairs.push((i - 1, j - 1));
+            i -= 1;
+            j -= 1;
+        } else if table[(i - 1) * width + j] > table[i * width + j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    pairs.reverse();
+    pairs
+}
+
+// patience.Hunk: a hunk of the diff, with its 1-based first line and line count in each text (a start stays 0 when the
+// hunk has no line of that text).
+#[derive(Default)]
+struct Hunk<'a> {
+    diffs: Vec<DiffLine<'a>>,
+    src_start: usize,
+    src_lines: usize,
+    dst_start: usize,
+    dst_lines: usize,
+}
+
+// patience.makeHunks: the diff in blocks of equal and of changed lines; a changed block joins the current hunk, and an
+// equal block joins it whole if it is at most `pre + post` lines (`post` for the last block), else its first `post`
+// lines end the hunk and its last `pre` lines start the next one. No hunks when nothing changed.
+fn make_hunks<'a>(diffs: &[DiffLine<'a>], pre: usize, post: usize) -> Vec<Hunk<'a>> {
+    fn update<'a>(hunks: &mut Vec<Hunk<'a>>, block: Hunk<'a>, last: bool, pre: usize, post: usize) {
+        let len = block.diffs.len();
+        if block.diffs[0].kind != DiffKind::Equal {
+            match hunks.last_mut() {
+                Some(hunk) => {
+                    hunk.diffs.extend(block.diffs);
+                    hunk.src_lines += block.src_lines;
+                    hunk.dst_lines += block.dst_lines;
+                }
+                None => hunks.push(block),
+            }
+            return;
+        }
+        let tail_hunk = |context: usize| Hunk {
+            diffs: block.diffs[len - context..].to_vec(),
+            src_start: len - context + block.src_start,
+            src_lines: context,
+            dst_start: len - context + block.dst_start,
+            dst_lines: context,
+        };
+        let Some(current) = hunks.len().checked_sub(1) else {
+            hunks.push(tail_hunk(pre.min(len)));
+            return;
+        };
+        let max_non_context = if last { post } else { pre + post };
+        let hunk = &mut hunks[current];
+        if len <= max_non_context {
+            hunk.diffs.extend_from_slice(&block.diffs);
+            hunk.src_lines += len;
+            hunk.dst_lines += len;
+        } else {
+            hunk.diffs.extend_from_slice(&block.diffs[..post]);
+            hunk.src_lines += post;
+            hunk.dst_lines += post;
+            if !last {
+                let next = tail_hunk(pre);
+                hunks.push(next);
+            }
+        }
+        let hunk = &mut hunks[current];
+        if hunk.src_start == 0 {
+            hunk.src_start = block.src_start;
+        }
+        if hunk.dst_start == 0 {
+            hunk.dst_start = block.dst_start;
+        }
+    }
+
+    let mut hunks = Vec::new();
+    if diffs.is_empty() {
+        return hunks;
+    }
+    let mut block = Hunk::default();
+    let mut modified_lines = 0;
+    let (mut src_line, mut dst_line) = (0, 0);
+    for &line in diffs {
+        if block.diffs.is_empty()
+            || block.diffs[0].kind == line.kind
+            || (block.diffs[0].kind != DiffKind::Equal && line.kind != DiffKind::Equal)
+        {
+            block.diffs.push(line);
+        } else {
+            update(&mut hunks, std::mem::take(&mut block), false, pre, post);
+            block.diffs.push(line);
+        }
+        match line.kind {
+            DiffKind::Delete => {
+                src_line += 1;
+                block.src_lines += 1;
+                modified_lines += 1;
+            }
+            DiffKind::Insert => {
+                dst_line += 1;
+                block.dst_lines += 1;
+                modified_lines += 1;
+            }
+            DiffKind::Equal => {
+                src_line += 1;
+                dst_line += 1;
+                block.src_lines += 1;
+                block.dst_lines += 1;
+            }
+        }
+        if block.src_start == 0 && line.kind != DiffKind::Insert {
+            block.src_start = src_line;
+        }
+        if block.dst_start == 0 && line.kind != DiffKind::Delete {
+            block.dst_start = dst_line;
+        }
+    }
+    update(&mut hunks, block, true, pre, post);
+    if modified_lines == 0 {
+        hunks.clear();
+    }
+    hunks
 }

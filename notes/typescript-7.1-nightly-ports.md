@@ -5959,3 +5959,32 @@ integration tests, warnings-denied Clippy on those crates, `tools/gen-check.sh` 
 `decoratorMissingClassExpression` in every pass list it has and `decoratorOnArrowFunction` and
 `decoratorOnFunctionExpression` in the lists where their baselines changed, in both histories, and lose nothing.
 Gate: `g169-62b4f963d`, or the next gated entry's; results in the batch 6 gate table at the end of this file.
+
+### 170. `838ee5de25` — Bound printing of deferred array and tuple references by their node
+
+Upstream `838ee5de25cbbf2e2a5028f322b78e32688fc119` (#65544) fixes unbounded type printing of recursive types that
+expand through arrays or tuples. `visitAndTransformType` (`checker/nodebuilderimpl.go`) picks the identity it uses to
+bound nesting; arrays and tuples got none, so that finite nesting such as `number[][][]` is not cut off by the shared
+`Array` symbol or tuple target, but that also exempted deferred array and tuple references, through which a recursive
+type like `type G<T> = T extends unknown ? (T | G<[T]>)[] : never` nests without end. The switch now tests a
+deferred type reference (keyed by its node) and a conditional type (keyed by its root's node) before the array and
+tuple case, so such references are bounded by their node like other deferred references, and finite array nesting
+keeps no identity. Upstream extends the compiler fixture `recursiveContainerDeclarationSerialization` with that type
+(`expanding.ts`, under `@noErrorTruncation`): its declaration emit reports TS7056, and the TS2322 message prints a
+bounded type.
+
+tsrs follows in `visit_and_transform_type` (`crates/tsrs_checker/src/nodebuilderimpl_2.rs`), with the same order and
+Go's comments. Before the change tsrs recursed on the new case until its stack overflowed. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `recursiveContainerDeclarationSerialization` passes its
+errors, `.types`, `.symbols` and `.js` baselines in Go history and with `--fast`, and crashes with a stack overflow
+with the previous node builder in both modes. The 1,355 fixture variants matching declaration emit, recursive,
+cyclic and circular types, tuples, arrays, truncation, deferred types, `declFile` and isolated declarations
+(case-insensitive) give 1,248 passed in errors and `.js` and 1,213 in `.types` and `.symbols`, with no failure or
+crash, the same in both modes; the one timeout, `hugeDeclarationOutputGetsTruncatedWithError`, is the debug runner's
+speed (it passes every baseline in both modes with a 300 s limit). Through `tools/go-fourslash/run.mjs` the 659 groups
+matching quick info, hover, recursive, circular, tuple, inlay hint and signature help tests give 575 passed, none
+failed and 84 skipped. The `tsrs_checker` integration tests (25) and warnings-denied Clippy on `tsrs_checker` pass. The
+gate should gain `recursiveContainerDeclarationSerialization` in every pass list of both histories and lose nothing.
+Gate: `g170-838ee5de2`, or the next gated entry's; results in the batch 6 gate table at the end of this file.

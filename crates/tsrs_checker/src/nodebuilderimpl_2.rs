@@ -2317,32 +2317,35 @@ impl NodeBuilderImpl {
         let is_constructor_object = t.object_flags().intersects(ObjectFlags::Anonymous)
             && t.symbol().is_some()
             && t.symbol().unwrap().flags().intersects(SymbolFlags::Class);
-        let id: Option<CompositeSymbolIdentity> = if is_array_or_tuple {
-            // Do not bound finite container nesting by the shared Array symbol or tuple origin.
-            None
-        } else if t.object_flags().intersects(ObjectFlags::Reference)
-            && t.as_type_reference().node.get().is_some()
-        {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: SymbolId(0),
-                node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
-            })
-        } else if t.flags().intersects(TypeFlags::Conditional) {
-            Some(CompositeSymbolIdentity {
-                is_constructor_node: false,
-                symbol_id: SymbolId(0),
-                node_id: ast::get_node_id(
-                    t.as_conditional_type().root.get().unwrap().node.get().unwrap(),
-                ),
-            })
-        } else {
-            t.symbol().map(|symbol| CompositeSymbolIdentity {
-                is_constructor_node: is_constructor_object,
-                symbol_id: ast::get_symbol_id(symbol),
-                node_id: NodeId(0),
-            })
-        };
+        let id: Option<CompositeSymbolIdentity> =
+            if t.object_flags().intersects(ObjectFlags::Reference)
+                && t.as_type_reference().node.get().is_some()
+            {
+                // A deferred reference, array and tuple ones included, nests through its
+                // node, which is how a recursive type nests without end.
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: SymbolId(0),
+                    node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
+                })
+            } else if t.flags().intersects(TypeFlags::Conditional) {
+                Some(CompositeSymbolIdentity {
+                    is_constructor_node: false,
+                    symbol_id: SymbolId(0),
+                    node_id: ast::get_node_id(
+                        t.as_conditional_type().root.get().unwrap().node.get().unwrap(),
+                    ),
+                })
+            } else if is_array_or_tuple {
+                // Do not bound finite container nesting by the shared Array symbol or tuple origin.
+                None
+            } else {
+                t.symbol().map(|symbol| CompositeSymbolIdentity {
+                    is_constructor_node: is_constructor_object,
+                    symbol_id: ast::get_symbol_id(symbol),
+                    node_id: NodeId(0),
+                })
+            };
         // Since instantiations of the same anonymous type have the same symbol, tracking symbols instead
         // of types allows us to catch circular references to instantiations of the same anonymous type
 

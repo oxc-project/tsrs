@@ -246,6 +246,11 @@ impl Checker {
                 if related == RelationComparisonResult::None { "miss" } else { "hit" },
             );
             if related != RelationComparisonResult::None {
+                // Propagate the reliability flags recorded with the cached result so that variance measurement
+                // doesn't lose `Unmeasurable`/`Unreliable` when a probe is answered from the cache.
+                self.reliability_flags |= related
+                    & (RelationComparisonResult::ReportsUnmeasurable
+                        | RelationComparisonResult::ReportsUnreliable);
                 return related.intersects(RelationComparisonResult::Succeeded);
             }
         }
@@ -1458,7 +1463,7 @@ impl Checker {
             let resolved = self.resolve_structured_type_members(t);
             let result = resolved.signatures().is_empty()
                 && resolved.index_infos().is_empty()
-                && !self.get_layout_properties_of_type(t).is_empty()
+                && self.get_property_count_of_type(t) != 0
                 && self
                     .get_layout_properties_of_type(t)
                     .iter()

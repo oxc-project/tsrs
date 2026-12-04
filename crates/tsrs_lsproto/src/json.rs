@@ -34,6 +34,8 @@ pub struct SemanticError {
     // The pointer is relative to a value Go decoded with a fresh `json.Unmarshal` (a buffered union arm,
     // a replayed field); json/v2 keeps such a pointer as is instead of prefixing the outer position.
     pub(crate) sealed: bool,
+    // jsontext's duplicate-name `SyntacticError`: `err` holds the name as written, `pointer` its object.
+    duplicate_name: bool,
 }
 
 impl std::ops::Deref for JsonError {
@@ -94,6 +96,12 @@ impl JsonError {
         SemanticError { err: err.into(), plain: true, ..Default::default() }.into()
     }
 
+    // json/v2: a map key that decodes to a key already in the map (`newDuplicateNameError`). It is a
+    // `jsontext.SyntacticError`, which unmarshal methods pass on unchanged.
+    fn duplicate_name(name: &str) -> JsonError {
+        SemanticError { err: name.to_string(), duplicate_name: true, ..Default::default() }.into()
+    }
+
     #[must_use]
     pub(crate) fn within(mut self, token: &str) -> JsonError {
         if !self.plain && !self.sealed {
@@ -131,6 +139,16 @@ impl fmt::Display for JsonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.plain {
             return f.write_str(&self.err);
+        }
+        let quote =
+            |s: &str| tsrs_core::gocompat::quote(s.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go);
+        if self.duplicate_name {
+            let mut s = format!("jsontext: duplicate object member name {}", quote(&self.err));
+            if !self.pointer.is_empty() {
+                s.push_str(" within ");
+                s.push_str(&quote(&self.json_pointer()));
+            }
+            return f.write_str(&s);
         }
         let mut s = String::from("json: cannot unmarshal");
         match self.json_kind {
@@ -523,11 +541,11 @@ impl Json for [u32; 2] {
     }
 }
 
-// Map keys: Go string kinds.
+// Map keys: Go string kinds. json/v2 decodes a key with the key type's own unmarshal method when it has one.
 pub trait JsonKey: Sized + Hash + Eq {
     const GO_KEY_TYPE: &'static str;
     fn key_string(&self) -> &str;
-    fn from_key(s: &str) -> Self;
+    fn from_key(s: &str) -> Result<Self, JsonError>;
 }
 
 impl JsonKey for String {
@@ -537,8 +555,8 @@ impl JsonKey for String {
         self
     }
 
-    fn from_key(s: &str) -> Self {
-        s.to_string()
+    fn from_key(s: &str) -> Result<Self, JsonError> {
+        Ok(s.to_string())
     }
 }
 
@@ -569,7 +587,12 @@ impl<K: JsonKey, V: Json> Json for OrderedMap<K, V> {
                 let mut out = OrderedMap::default();
                 out.reserve(members.len());
                 out = members.into_iter().try_fold(out, |mut out, (k, item)| {
-                    out.insert(K::from_key(k), V::from_json(item).map_err(|e| e.within(k))?);
+                    let key = K::from_key(k).map_err(|e| e.within(k))?;
+                    // Distinct names can decode to one key (normalized URIs).
+                    if out.contains_key(&key) {
+                        return Err(JsonError::duplicate_name(k));
+                    }
+                    out.insert(key, V::from_json(item).map_err(|e| e.within(k))?);
                     Ok::<_, JsonError>(out)
                 })?;
                 Ok(out)

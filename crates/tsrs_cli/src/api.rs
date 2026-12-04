@@ -7,6 +7,7 @@ use tsrs_api::adapter::{ClientConnAdapter, SessionHandler};
 use tsrs_api::{Session, SessionOptions};
 use tsrs_api_transport as transport;
 use tsrs_api_transport::{CallbackConfig, CallbackFs};
+use tsrs_core::context::Context;
 use tsrs_vfs::{FS, bundled, osvfs};
 
 use crate::lsp::FlagSet;
@@ -91,7 +92,7 @@ pub fn new_api_session(flags: &ApiFlags) -> Result<(Arc<Session>, Arc<CallbackFs
 }
 
 /// `tsrs --api` (Go `runAPI` + `StdioServer.Run`). stdout carries only protocol bytes.
-pub fn run_api(args: &[String]) -> i32 {
+pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let Ok(flags) = parse_api_flags(args) else {
         return 2;
     };
@@ -101,9 +102,9 @@ pub fn run_api(args: &[String]) -> i32 {
     }
     let mut options = transport::ServeOptions::new(flags.is_async);
     options.collect_timing = flags.timing;
-    // notifyContext(ctx, os.Interrupt, syscall.SIGTERM) cancels the server's context; serve takes it as a token.
+    // `s.Run(ctx)`: the transport takes the context as a token.
     let shutdown = options.shutdown.clone();
-    crate::signals::on_interrupt(move || shutdown.cancel());
+    let _cancel = ctx.after_func(move || shutdown.cancel());
     let pipe = (!flags.pipe_path.is_empty()).then(|| std::path::PathBuf::from(&flags.pipe_path));
     let result = transport::serve(pipe.as_deref(), options, |caller| {
         let (session, callback_fs) = new_api_session(&flags).expect("callbacks validated above");

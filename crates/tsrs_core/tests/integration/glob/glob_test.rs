@@ -23,7 +23,41 @@ fn test_parse_errors() {
 }
 
 #[test]
+fn test_string() {
+    for pattern in ["[0-9]", "[!0-9]", "example.[!α-ω]"] {
+        assert_eq!(parse(pattern).unwrap().string(), pattern);
+    }
+}
+
+#[test]
 fn test_match() {
+    for (pattern, input, want) in [
+        ("[!0-9]", "a", true),
+        ("[!0-9]", "0", false),
+        ("[!0-9]", "5", false),
+        ("[!0-9]", "9", false),
+        ("[!0-9]", "/", false),
+        ("[!0-9]", "", false),
+        ("[!α-ω]", "a", true),
+        ("[!α-ω]", "β", false),
+        ("a/*/c", "a/b/c", true),
+        ("*/c", "b/c", true),
+        ("a/*/c", "a/b//c", true),
+        ("a/*/c", "a/b/d/c", false),
+        ("*/c", "bc", false),
+        ("*b/c", "abbb/c", true),
+        ("*b/c", "abbb/d", false),
+        ("a/", "a", false),
+        ("a/", "a/", true),
+        ("a/", "a///", true),
+        ("*/", "b/", true),
+    ] {
+        assert_eq!(matches(pattern, input), want, "Match({input:?}) on {pattern:?}");
+    }
+}
+
+#[test]
+fn test_match_spec_examples() {
     // `**/*.{ts,js}` matches all TypeScript and JavaScript files
     assert!(matches("**/*.{ts,js}", "a.ts"));
     assert!(matches("**/*.{ts,js}", "src/deep/a.js"));

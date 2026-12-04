@@ -1438,7 +1438,18 @@ impl Checker {
         }
         self.new_anonymous_type(anonymous_symbol, Some(member_table), &[], &[], &[])
     }
+}
 
+// is_module_wrapper_symbol reports whether symbol is that of the object type
+// wrapping a module for a synthetic default import, which has the module's
+// declarations. A module is never within the scope of a type parameter.
+// checker.go:16211
+pub(crate) fn is_module_wrapper_symbol(symbol: P<Symbol>) -> bool {
+    let d = symbol.declarations()[0];
+    ast::is_source_file(d) || ast::is_module_declaration(d)
+}
+
+impl Checker {
     // checker.go:16044
     fn clone_type_as_module_type(
         &mut self,

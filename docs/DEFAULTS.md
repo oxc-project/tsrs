@@ -1,8 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`056d69edb807`](https://github.com/microsoft/TypeScript/tree/056d69edb807d4cd4351059f084a7f191c6aea0f/tsc)
-(`typescript@7.1.0-dev.20261113.1`). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`68672025cc6f`](https://github.com/microsoft/TypeScript/tree/68672025cc6f01c845051d9f9b04200b0382942c/tsc)
+(`typescript@7.1.0-dev.20261117.1`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -58,7 +58,6 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | `--diagnostics`, `--extendedDiagnostics` output | Compiler statistics | Adds subphase timings, program-load counts and lazy-member counters. Filesystem-call, lazy-list and lazy member table counters have been removed |
 | Uncaught panic during CLI compilation | Exit status 2 with a Go stack trace | The compilation thread's panic maps to exit status 5; unflushed output can be lost. Panics before that thread starts, in LSP or in API mode have different handling |
 | Stdout | Unbuffered | Buffered, flushed at exit and on watch status lines, so stdout and stderr can interleave differently |
-| Ctrl-C, SIGTERM (Unix) | Caught; a non-incremental run finishes | Default action: the process stops at once. `--lsp` and `--api` catch them as tsgo does |
 | Stack size | Growing goroutine stacks; `TS_GO_DEBUG_STACK_LIMIT` overrides the runtime maximum | Fixed stack reservations: 512 MiB for compilation, checker and API threads, 256 MiB for parse workers; no equivalent override |
 | Concurrent filesystem calls | Separate limits of 128 blocking calls, 128 reads and 32 writes | No separate filesystem semaphore; worker concurrency still limits the calls in flight |
 | Default lib location | Embedded source builds; npm builds require libs beside the executable | The same build-time choice since 0.17.0 (`noembed` for npm), plus the `TSRS_LIB_PATH` override. npm binaries have no embedded fallback |
@@ -213,7 +212,7 @@ library files matched. Probes with source-built binaries on macOS covered help, 
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
 behavior, runtime scheduling and the remaining server/API details were checked in source. The current
-source pin is `056d69edb807` (`7.1.0-dev.20261113.1`); its broader conformance evidence is in the
+source pin is `68672025cc6f` (`7.1.0-dev.20261117.1`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
 [beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

@@ -8,8 +8,8 @@ use tsrs_vfs::{FS, bundled, osvfs};
 
 use crate::platform;
 
-// lsp.go:20
-pub fn run_lsp(args: &[String]) -> i32 {
+// lsp.go:18
+pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
     let mut flag = FlagSet::new("lsp");
     flag.bool("stdio", "use stdio for communication");
     flag.string("pprofDir", "Generate pprof CPU/memory profiles to the given directory.");
@@ -43,7 +43,7 @@ pub fn run_lsp(args: &[String]) -> i32 {
         Err(err) => panic!("{}", err),
     };
 
-    let (ctx, stop) = platform::notify_context(&Context::background());
+    let (ctx, stop) = ctx.with_cancel();
 
     let s = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
         in_: tsrs_lsp::to_reader(std::io::stdin()),

@@ -172,6 +172,7 @@ mod emit {
     };
     use tsrs_tsoptions::outputpaths::{self, OutputPaths};
 
+    use crate::checkerpool::Context;
     use crate::emithost::EmitHost;
     use crate::program_emit::{
         EmitPhase, EmitResult, EmitTimes, SourceMapEmitResult, WriteFile, WriteFileData,
@@ -201,6 +202,8 @@ mod emit {
         pub(crate) emit_result: EmitResult,
         pub(crate) collect_map_data: bool,
         pub(crate) force_emit: bool,
+        // Go's Emit wraps WriteFile to fail once ctx is cancelled (program.go:2097).
+        pub(crate) ctx: &'a Context,
         pub(crate) write_file: Option<WriteFile<'a>>,
         pub(crate) times: &'a EmitTimes,
         pub(crate) pending_js: Option<PendingPrint>,
@@ -644,6 +647,9 @@ mod emit {
             text: &str,
             data: &mut WriteFileData,
         ) -> Result<(), String> {
+            if let Some(err) = self.ctx.err() {
+                return Err(err.to_string());
+            }
             let _permit = self.times.write_permit();
             self.times.time(EmitPhase::Write, || {
                 if let Some(write_file) = self.write_file {

@@ -69,6 +69,7 @@ pub fn spawn_process(
     }
     let mut cmd = Command::new(program);
     cmd.args(&command[1..]);
+    tsrs_core::sigmask::restore_in_child(&mut cmd);
     if !dir.is_empty() {
         cmd.current_dir(dir);
     }

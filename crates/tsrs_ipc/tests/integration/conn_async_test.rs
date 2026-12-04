@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tsrs_core::context::Context;
 use tsrs_core::json::{self, Value};
 
 use tsrs_ipc::error::eof;
@@ -154,7 +155,7 @@ fn spawn_call(
     let conn = Arc::clone(conn);
     let method = method.to_string();
     thread::spawn(move || {
-        let _ = done.send(conn.call(&method, params.as_ref()));
+        let _ = done.send(conn.call(&Context::background(), &method, params.as_ref()));
     });
     result
 }
@@ -282,7 +283,9 @@ fn test_async_conn_call_after_read_loop_failure_returns_immediately() {
     let err = run_done.recv_timeout(PATIENCE).unwrap().unwrap_err();
     assert!(err.to_string().contains("invalid header"), "{err}");
 
-    let err = conn.call_with_timeout("transform", None, Duration::from_secs(1)).unwrap_err();
+    let (ctx, cancel) = Context::background().with_timeout(Duration::from_secs(1));
+    let err = conn.call(&ctx, "transform", None).unwrap_err();
+    cancel.call();
     assert!(err.is(ErrorTag::ConnClosed), "expected ErrConnClosed, got {err}");
     assert!(!err.is(ErrorTag::DeadlineExceeded), "call waited for its context deadline: {err}");
     assert_eq!(err.to_string(), "ipc: connection closed\njsonrpc: invalid header: \"oops\\n\"");
@@ -448,7 +451,7 @@ fn concurrent_calls_each_get_their_own_response() {
         thread::spawn(move || {
             if (0..100).any(|i| {
                 let params = value(&format!(r#"{{"fileName":"/f{t}_{i}.vue","n":{i}}}"#));
-                let result = conn.call("echo", Some(&params));
+                let result = conn.call(&Context::background(), "echo", Some(&params));
                 if result != Ok(Some(params.clone())) {
                     let _ = done.send(Err(format!("{params:?} got {result:?}")));
                     return true;
@@ -555,9 +558,9 @@ fn eof_fails_every_pending_call() {
 
     let start = Instant::now();
     assert!(call(&host.conn, "echo", None).unwrap_err().is(ErrorTag::ConnClosed));
-    assert!(
-        host.conn.call_with_timeout("echo", None, PATIENCE).unwrap_err().is(ErrorTag::ConnClosed)
-    );
+    let (ctx, cancel) = Context::background().with_timeout(PATIENCE);
+    assert!(host.conn.call(&ctx, "echo", None).unwrap_err().is(ErrorTag::ConnClosed));
+    cancel.call();
     assert!(host.conn.notify("log", None).unwrap_err().is(ErrorTag::ConnClosed));
     assert!(start.elapsed() < PATIENCE);
 
@@ -588,7 +591,7 @@ fn close_unblocks_the_read_loop() {
 // The bounded wait for the initialize request: the call gives up with context.DeadlineExceeded, the late response
 // is dropped, and the connection keeps working.
 #[test]
-fn call_with_timeout_gives_up_with_deadline_exceeded() {
+fn a_call_past_its_deadline_gives_up_with_deadline_exceeded() {
     let (host, mapper, mapper_handler, started, _) = connect();
     let timeout = Duration::from_millis(50);
     let start = Instant::now();
@@ -596,7 +599,9 @@ fn call_with_timeout_gives_up_with_deadline_exceeded() {
     {
         let conn = Arc::clone(&host.conn);
         thread::spawn(move || {
-            let _ = done.send(conn.call_with_timeout("wait", None, timeout));
+            let (ctx, cancel) = Context::background().with_timeout(timeout);
+            let _ = done.send(conn.call(&ctx, "wait", None));
+            cancel.call();
         });
     }
     let err = timed_out.recv_timeout(PATIENCE).expect("the call did not time out").unwrap_err();
@@ -609,15 +614,35 @@ fn call_with_timeout_gives_up_with_deadline_exceeded() {
     mapper_handler.release.open();
     let next = Value::String("next".to_string());
     assert_eq!(call(&host.conn, "echo", Some(next.clone())).unwrap(), Some(next.clone()));
-    assert_eq!(
-        host.conn.call_with_timeout("echo", Some(&next), PATIENCE).unwrap(),
-        Some(next.clone())
-    );
-    // A timeout too large for a deadline is no deadline.
-    assert_eq!(
-        host.conn.call_with_timeout("echo", Some(&next), Duration::MAX).unwrap(),
-        Some(next)
-    );
+    let (ctx, cancel) = Context::background().with_timeout(PATIENCE);
+    assert_eq!(host.conn.call(&ctx, "echo", Some(&next)).unwrap(), Some(next));
+    cancel.call();
+    shut_down(&host, &mapper);
+}
+
+// Canceling a call's context (the content mapper host's Close) ends the wait with context.Canceled; the late
+// response is dropped, and the connection keeps working.
+#[test]
+fn a_canceled_call_stops_waiting_with_context_canceled() {
+    let (host, mapper, mapper_handler, started, _) = connect();
+    let (ctx, cancel) = Context::background().with_cancel();
+    let (done, canceled) = mpsc::channel();
+    {
+        let conn = Arc::clone(&host.conn);
+        thread::spawn(move || {
+            let _ = done.send(conn.call(&ctx, "wait", None));
+        });
+    }
+    started.recv_timeout(PATIENCE).unwrap();
+    cancel.call();
+    let err = canceled.recv_timeout(PATIENCE).expect("the call did not stop").unwrap_err();
+    assert!(err.is(ErrorTag::Canceled), "{err}");
+    assert!(!err.is(ErrorTag::ConnClosed));
+    assert_eq!(err.to_string(), "context canceled");
+
+    mapper_handler.release.open();
+    let next = Value::String("next".to_string());
+    assert_eq!(call(&host.conn, "echo", Some(next.clone())).unwrap(), Some(next));
     shut_down(&host, &mapper);
 }
 

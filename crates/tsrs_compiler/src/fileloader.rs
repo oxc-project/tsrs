@@ -10,6 +10,7 @@ use tsrs_contentmapper::{
     self as contentmapper, DiagnosticDirectiveErrorKind, InitializeErrorKind, Mapper,
     ProjectErrorKind, TransformErrorKind,
 };
+use tsrs_core::context::ContextError;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{
     CompilerOptions, ModuleKind, ModuleResolutionKind, P, ResolutionMode, ScriptKind, TextRange,
@@ -23,6 +24,7 @@ use tsrs_module::{
 use tsrs_spanmap::MappingErrorKind;
 use tsrs_tsoptions as tsoptions;
 
+use crate::checkerpool::Context;
 use crate::file_include::{
     AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, SyntheticImportKind,
 };
@@ -167,6 +169,7 @@ pub struct JsxRuntimeImportSpecifier {
 // fileloader.go:337 (Go runs it on the loader before creating the resolver; it only needs the options and the host,
 // and returns the builder the loader keeps)
 fn add_project_reference_tasks(
+    ctx: &Context,
     opts: &ProgramConfig,
     host: &Arc<dyn CompilerHost>,
     _single_threaded: bool,
@@ -185,25 +188,26 @@ fn add_project_reference_tasks(
 
     let mut parser = ProjectReferenceParser::new(&**host);
     let mut root_tasks = parser.create_project_reference_parse_tasks(project_references);
-    parser.parse(&mut root_tasks, &mut mapper);
+    parser.parse(ctx, &mut root_tasks, &mut mapper);
     let mapper: &'static ProjectReferenceFileMapper = Box::leak(Box::new(mapper));
     ProjectReferenceFileMapperBuilder { mapper, host: mapper.resolution_host(resolution_host) }
 }
 
 pub(crate) fn process_all_program_files(
+    ctx: &Context,
     opts: &ProgramOptions,
     single_threaded: bool,
-) -> (ProcessedFiles, P<module::ResolutionData>, Option<String>) {
+) -> Result<(ProcessedFiles, P<module::ResolutionData>, Option<String>), ContextError> {
     // The mapper (with its resolution hosts) is leaked for the program to own (`SharedProgramData`). If loading
     // unwinds (a panic while loading, e.g. the module resolver's `Unexpected moduleResolution`, which the API turns
-    // into an error), no program will own it: free it then. Declared before the resolver and loader, so it is
-    // dropped after them.
-    struct FreeMapperOnUnwind(&'static ProjectReferenceFileMapper);
+    // into an error) or is cancelled, no program will own it: free it then. Declared before the resolver and loader,
+    // so it is dropped after them.
+    struct FreeMapperOnUnwind(&'static ProjectReferenceFileMapper, std::cell::Cell<bool>);
     impl Drop for FreeMapperOnUnwind {
         fn drop(&mut self) {
-            if std::thread::panicking() {
-                // SAFETY: loading unwound, so no program was created from this mapper; the resolver and loader that
-                // referred to it were dropped first.
+            if std::thread::panicking() || self.1.get() {
+                // SAFETY: loading unwound or was cancelled, so no program was created from this mapper; the resolver
+                // and loader that referred to it were dropped first.
                 unsafe {
                     crate::program::free_project_reference_file_mapper(
                         std::ptr::from_ref::<ProjectReferenceFileMapper>(self.0).cast_mut(),
@@ -227,8 +231,12 @@ pub(crate) fn process_all_program_files(
     let max_node_module_js_depth = compiler_options.max_node_module_js_depth.unwrap_or(0);
     let host = Arc::clone(&opts.host);
     let project_references =
-        add_project_reference_tasks(&opts.program_config(), &host, single_threaded);
-    let _free_mapper_on_unwind = FreeMapperOnUnwind(project_references.mapper);
+        add_project_reference_tasks(ctx, &opts.program_config(), &host, single_threaded);
+    let free_mapper = FreeMapperOnUnwind(project_references.mapper, std::cell::Cell::new(false));
+    if let Some(err) = ctx.err() {
+        free_mapper.1.set(true);
+        return Err(err);
+    }
     let resolver_options = module::ResolverOptions {
         host: project_references.host,
         compiler_options,
@@ -276,9 +284,13 @@ pub(crate) fn process_all_program_files(
         module_resolution_error: None,
     };
     let roots_start = tsrs_core::phases::Timer::new(compiler_options.diagnostics_enabled());
-    // The lookups (a file_exists per root file) are independent; tasks are still created in root order.
+    // The lookups (a file_exists per root file) are independent; tasks are still created in root order. Go stops
+    // before the next root once the context is cancelled; a lookup then gives None and the tasks stop there.
     let curr_dir = host.get_current_directory().to_string();
     let lookup = |(index, root_file): (usize, &String)| {
+        if ctx.is_canceled() {
+            return None;
+        }
         let _regions = crate::programregions::enter(opts.regions.as_deref());
         let abs_path = tspath::get_normalized_absolute_path(root_file, &curr_dir);
         let looked_up = source_file_from_reference(
@@ -296,18 +308,24 @@ pub(crate) fn process_all_program_files(
             host.get_current_directory(),
             host.fs().use_case_sensitive_file_names(),
         );
-        (abs_path, looked_up, path)
+        Some((abs_path, looked_up, path))
     };
-    let looked_up: Vec<(String, (String, Option<SourceFileFromReferenceDiagnostic>), Path)> =
-        if single_threaded || root_files.len() < opts.min_parallel_round_files {
-            root_files.iter().enumerate().map(lookup).collect()
-        } else {
-            use rayon::prelude::*;
-            crate::program::worker_pool()
-                .install(|| root_files.par_iter().enumerate().map(lookup).collect())
+    let looked_up: Vec<
+        Option<(String, (String, Option<SourceFileFromReferenceDiagnostic>), Path)>,
+    > = if single_threaded || root_files.len() < opts.min_parallel_round_files {
+        root_files.iter().enumerate().map(lookup).collect()
+    } else {
+        use rayon::prelude::*;
+        crate::program::worker_pool()
+            .install(|| root_files.par_iter().enumerate().map(lookup).collect())
+    };
+    for (index, looked_up) in looked_up.into_iter().enumerate() {
+        let Some((abs_path, (resolved_file, diagnostic), path)) = looked_up else {
+            break;
         };
-    for (index, (abs_path, (resolved_file, diagnostic), path)) in looked_up.into_iter().enumerate()
-    {
+        if ctx.is_canceled() {
+            break;
+        }
         let mut reason = FileIncludeReason::new(FileIncludeKind::RootFile);
         reason.index = index;
         loader.add_root_file_task_with(
@@ -349,15 +367,23 @@ pub(crate) fn process_all_program_files(
         compiler_options.diagnostics_enabled(),
         "Program: file graph (parse + resolve)",
         || {
-            FilesParser::parse(&mut loader, &root_tasks);
+            FilesParser::parse(ctx, &mut loader, &root_tasks);
         },
     );
+    if let Some(err) = ctx.err() {
+        free_mapper.1.set(true);
+        return Err(err);
+    }
 
     let processed = tsrs_core::phases::time(
         compiler_options.diagnostics_enabled(),
         "Program: collect files",
-        || FilesParser::get_processed_files(&mut loader),
+        || FilesParser::get_processed_files(ctx, &mut loader),
     );
+    let Some(processed) = processed else {
+        free_mapper.1.set(true);
+        return Err(ctx.err().unwrap_or(ContextError::Canceled));
+    };
     let resolution_data = loader.resolver.get_resolution_data();
     let module_resolution_error = loader.module_resolution_error.take();
     // tsrs-only: the loader's tasks and maps and the resolver's caches (heap only; nothing the program refers to) are
@@ -366,7 +392,7 @@ pub(crate) fn process_all_program_files(
         let FileLoader { tasks, files_parser, resolver, .. } = loader;
         std::thread::spawn(move || drop((tasks, files_parser, resolver)));
     }
-    (processed, resolution_data, module_resolution_error)
+    Ok((processed, resolution_data, module_resolution_error))
 }
 
 impl FileLoader {
@@ -447,6 +473,7 @@ impl FileLoader {
 
     pub(crate) fn resolve_automatic_type_directives(
         &self,
+        ctx: &Context,
         containing_file_name: &str,
     ) -> (
         Vec<ResolvedRef>,
@@ -464,6 +491,9 @@ impl FileLoader {
             self.host.fs(),
         );
         for name in automatic_type_directive_names {
+            if ctx.is_canceled() {
+                break;
+            }
             // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
             // Under bundler module resolution, this also triggers the "import" condition to be used.
             let resolution_mode = ModuleKind::NONE;
@@ -555,8 +585,11 @@ impl FileLoader {
         )
     }
 
-    // fileloader.go:415
-    pub(crate) fn parse_source_file(&self, t: TaskId) -> Option<P<SourceFile>> {
+    // fileloader.go:426
+    pub(crate) fn parse_source_file(&self, ctx: &Context, t: TaskId) -> Option<P<SourceFile>> {
+        if ctx.is_canceled() {
+            return None;
+        }
         let is_root = self.tasks[t].include_reason.is_some_and(|r| r.is_root_file());
         crate::fileregions::parse_task(is_root, || {
             self.source_file_parser().parse_source_file(self.parse_options_for_task(t))
@@ -1219,11 +1252,17 @@ fn tripleslash_reference_lookup(
     (normalized_file_name, looked_up)
 }
 
+// None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
+// resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
 pub(crate) fn prefetch_resolutions(
+    cancel: &Context,
     ctx: &PrefetchContext,
     file: P<SourceFile>,
     meta: &SourceFileMetaData,
-) -> PrefetchedResolutions {
+) -> Option<PrefetchedResolutions> {
+    if cancel.is_canceled() {
+        return None;
+    }
     let (opts, resolver, project_references) = (ctx.opts, ctx.resolver, ctx.project_references);
     let compiler_options = opts.config.compiler_options().unwrap();
     let (redirect, file_name) =
@@ -1264,6 +1303,9 @@ pub(crate) fn prefetch_resolutions(
         for (import_index, entry) in
             imports_of_file.iter().copied().chain(augmentations).enumerate()
         {
+            if cancel.is_canceled() {
+                return None;
+            }
             let module_name = entry.text();
             if module_name.is_empty() || entry.parent().is_some_and(ast::is_source_phase_import) {
                 imports.push(None);
@@ -1339,13 +1381,13 @@ pub(crate) fn prefetch_resolutions(
             imports.push(Some(PrefetchedImport { resolution, mode, prepared }));
         }
     }
-    PrefetchedResolutions {
+    Some(PrefetchedResolutions {
         referenced_files,
         imports,
         type_references,
         reason_path,
         resolutions_in_file,
-    }
+    })
 }
 
 // The sub task for a resolved import (what `add_sub_task_normalized` builds), from the tasks known before the round.
@@ -1443,7 +1485,7 @@ impl FileLoader {
         })
     }
 
-    pub(crate) fn resolve_type_reference_directives(&mut self, t: TaskId) {
+    pub(crate) fn resolve_type_reference_directives(&mut self, ctx: &Context, t: TaskId) {
         let file = self.tasks[t].file.unwrap();
         let type_reference_directives = file.type_reference_directives.get();
         if type_reference_directives.is_empty() {
@@ -1460,6 +1502,9 @@ impl FileLoader {
         let mut type_resolutions_in_file = ModeAwareCache::default();
         let mut type_resolutions_trace = Vec::new();
         for (index, ref_) in type_reference_directives.iter().enumerate() {
+            if ctx.is_canceled() {
+                break;
+            }
             let (redirect, file_name) =
                 self.project_references.get_redirect_for_resolution(file.file_name(), file.path());
             let redirect =
@@ -1521,7 +1566,7 @@ impl FileLoader {
         data.type_resolutions_trace = type_resolutions_trace;
     }
 
-    pub(crate) fn resolve_imports_and_module_augmentations(&mut self, t: TaskId) {
+    pub(crate) fn resolve_imports_and_module_augmentations(&mut self, ctx: &Context, t: TaskId) {
         let file = self.tasks[t].file.unwrap();
 
         let imports = file.imports();
@@ -1616,6 +1661,9 @@ impl FileLoader {
             };
 
             for (index, &entry) in module_names.iter().enumerate() {
+                if ctx.is_canceled() {
+                    break;
+                }
                 let prefetched_resolution = match prefetched.as_mut() {
                     Some(prefetched) if index >= imports_start => {
                         prefetched[index - imports_start].take()

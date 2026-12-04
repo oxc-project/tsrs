@@ -250,7 +250,7 @@ fn content_mapper_watch_lifecycle() {
                 path: config_file_name.clone(),
                 deleted: false,
             }]);
-            watcher.do_cycle();
+            watcher.do_cycle(&tsrs_compiler::Context::default());
         };
 
         edit_config(&config(Some("mapper-b")));
@@ -760,5 +760,68 @@ fn clone_op(op: &ScenarioOp) -> ScenarioOp {
         path: op.path.clone(),
         content: op.content.clone(),
         target: op.target.clone(),
+    }
+}
+
+// watcher_race_test.go TestWatchCycleStopsWithCancelledContext: a cycle with a cancelled context builds nothing and
+// writes nothing, and the next cycle builds the change.
+#[test]
+fn watch_cycle_stops_with_cancelled_context() {
+    const PROJECT: &str = "/home/src/workspaces/project";
+    for build in [false, true] {
+        let args: Vec<String> = if build { &["--build", "--watch"][..] } else { &["--watch"][..] }
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.clone(),
+            cwd: PROJECT.to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case: false,
+            windows_style_root: String::new(),
+            files: vec![
+                file(
+                    &format!("{PROJECT}/tsconfig.json"),
+                    r#"{"compilerOptions":{"composite":true,"outDir":"out"}}"#,
+                ),
+                file(&format!("{PROJECT}/a.ts"), "export const a = 1;"),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        let out = format!("{PROJECT}/out/a.js");
+        let output = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out)
+            .expect("the first build emits");
+        apply_ops(
+            sys,
+            &[ScenarioOp {
+                op: "write".to_string(),
+                path: format!("{PROJECT}/a.ts"),
+                content: "export const a = 2;".to_string(),
+                target: String::new(),
+            }],
+        );
+        sys.mock_watch_backend
+            .get()
+            .unwrap()
+            .send_changed_paths(&[FileChange { path: format!("{PROJECT}/a.ts"), deleted: false }]);
+        sys.clear_output();
+        let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        cancel.call();
+        watcher.do_cycle(&ctx);
+        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        assert_eq!(after, output, "build={build}");
+        assert_eq!(sys.get_output(false), "", "build={build}");
+
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        assert!(after.contains("a = 2"), "build={build}: {after}");
     }
 }

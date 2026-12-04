@@ -1,3 +1,4 @@
+use tsrs_core::collections::OrderedMap;
 use tsrs_lsproto::ErrorCode;
 use tsrs_lsproto::IntegerOrString;
 use tsrs_lsproto::Location;
@@ -136,6 +137,72 @@ fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
     for (name, err, err_text) in tests {
         assert!(err.contains(err_text), "{name}: {err}");
     }
+}
+
+// lsp_json_test.go:117
+#[test]
+fn test_unmarshal_uri() {
+    let tests = [
+        ("file", "file:///test.ts", "file:///test.ts", false),
+        ("untitled", "untitled:Untitled-1", "untitled:Untitled-1", false),
+        ("empty file path", "file://", "file:///", false),
+        ("relative file path", "file:test.ts", "file:///test.ts", false),
+        ("missing scheme", "/test.ts", "file:///test.ts", false),
+        ("invalid escape", "file:///test%xx.ts", "", true),
+        ("path without authority", "file:////server/share", "", true),
+    ];
+
+    for (name, uri, expected, want_err) in tests {
+        let input = tsrs_core::json::marshal_string(uri);
+        for (uri_type, result) in [
+            ("DocumentUri", unmarshal_str::<DocumentUri>(&input).map(|uri| uri.0)),
+            ("URI", unmarshal_str::<URI>(&input).map(|uri| uri.0)),
+        ] {
+            if want_err {
+                let err = result.unwrap_err().to_string();
+                assert!(err.contains("invalid URI"), "{uri_type}/{name}: {err}");
+            } else {
+                assert_eq!(result.unwrap(), expected, "{uri_type}/{name}");
+            }
+        }
+    }
+
+    let request = RequestMessage {
+        params: Some(
+            tsrs_core::json::unmarshal(
+                r#"{"textDocument":{"uri":"file:////server/share","languageId":"typescript","version":1,"text":""}}"#,
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let err = request.unmarshal_params::<DidOpenTextDocumentParams>().unwrap_err();
+    assert!(err.is_code(ErrorCode::INVALID_PARAMS), "{err}");
+    assert!(err.to_string().contains("invalid URI"), "{err}");
+}
+
+// lsp_json_test.go:165
+#[test]
+fn test_unmarshal_document_uri_map_key() {
+    let value = unmarshal_str::<OrderedMap<DocumentUri, i32>>(r#"{"file://":1}"#).unwrap();
+    assert_eq!(value, OrderedMap::from_iter([(DocumentUri::from("file:///"), 1)]));
+
+    let err = error_text::<OrderedMap<DocumentUri, i32>>(r#"{"file:////server/share":1}"#);
+    assert!(err.contains("invalid URI"), "{err}");
+}
+
+// Not a Go test; Go's answers are in the oracle (edge_cases.txt). Two keys that decode to one URI are duplicate names,
+// as json/v2 checks the decoded key, so one key's edits are not silently dropped.
+#[test]
+fn normalized_uri_map_keys_that_collide_are_duplicate_names() {
+    assert_eq!(
+        error_text::<WorkspaceEdit>(r#"{"changes":{"/a.ts":[],"file:///a.ts":[]}}"#),
+        r#"jsontext: duplicate object member name "file:///a.ts" within "/changes""#
+    );
+    assert_eq!(
+        error_text::<OrderedMap<DocumentUri, i32>>(r#"{"file://":1,"file:///":2}"#),
+        r#"jsontext: duplicate object member name "file:///""#
+    );
 }
 
 // lsp_json_test.go:116

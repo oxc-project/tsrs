@@ -74,7 +74,7 @@ fn relative_type_reference_from_a_type_root_into_a_symlinked_package() {
         new_compiler_host("/", fs, "", None, None, None),
     );
     options.use_source_of_project_reference = true;
-    let program = new_program(options);
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
     let mut file_names: Vec<&str> =
         program.get_source_files().iter().map(|file| file.file_name()).collect();
     file_names.sort_unstable();

@@ -1254,7 +1254,7 @@ fn test_parse_json_config_file_content_handles_null_array_elements() {
         "/project",
         true, /*useCaseSensitiveFileNames*/
     );
-    for property in ["files", "include", "exclude"] {
+    for property in ["files", "include", "exclude", "extends"] {
         let parsed = parse_json_config_file_content(
             object(vec![(property, CompilerOptionsValue::Array(vec![CompilerOptionsValue::Null]))]),
             host,
@@ -1292,6 +1292,46 @@ fn test_parse_json_config_file_content_defaults_compile_on_save_to_false() {
         None,
     );
     assert_eq!(parsed.compile_on_save, Some(false));
+}
+
+#[test]
+fn test_parse_config_extends_invalid_array_elements() {
+    const TEXT: &str =
+        r#"{"extends":["./base.json",42,false,{},["./base.json"]],"files":["index.ts"]}"#;
+    let host = new_vfs_parse_config_host(
+        &[
+            ("/project/base.json", r#"{"compilerOptions":{"strict":true}}"#),
+            ("/project/index.ts", "export {};"),
+        ],
+        "/project",
+        true, /*useCaseSensitiveFileNames*/
+    );
+    for from_source in [false, true] {
+        let config = TestConfig {
+            json_text: TEXT,
+            config_file_name: "/project/tsconfig.json",
+            ..Default::default()
+        };
+        let parsed = if from_source {
+            get_parsed_with_json_source_file_api(&config, host, "/project")
+        } else {
+            get_parsed_with_json_api(&config, host, "/project")
+        };
+        assert_eq!(parsed.errors.len(), 4, "{from_source}");
+        for (i, diagnostic) in parsed.errors.iter().enumerate() {
+            assert_eq!(
+                diagnostic.code(),
+                diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code()
+            );
+            assert_eq!(diagnostic.message_args(), ["extends", "string"]);
+            if from_source {
+                let element = ["42", "false", "{}", r#"["./base.json"]"#][i];
+                assert_eq!(diagnostic.pos(), TEXT.find(element).map(|pos| pos as u32));
+                assert_eq!(diagnostic.len(), Some(element.len() as u32));
+            }
+        }
+        assert!(parsed.compiler_options().unwrap().strict.is_true(), "{from_source}");
+    }
 }
 
 #[test]

@@ -403,7 +403,8 @@ fn create_program(
     if crate::test_checkers().is_none() && test_program_is_single_threaded() {
         opts.single_threaded = Tristate::True;
     }
-    compiler::new_program(opts)
+    compiler::new_program(&compiler::Context::default(), opts)
+        .expect("a program without cancellation is always created")
 }
 
 fn compile_files_with_host(

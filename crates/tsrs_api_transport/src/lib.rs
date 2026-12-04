@@ -22,7 +22,7 @@ pub mod transport;
 pub use callbackfs::{CallbackConfig, CallbackFs};
 pub use conn_async::AsyncConn;
 pub use conn_sync::{ConnOptions, SyncConn};
-pub use handler::{Caller, CancellationToken, Handler, RequestContext};
+pub use handler::{AfterCancelStop, Caller, CancellationToken, Handler, RequestContext};
 pub use message::{ApiError, Id, Message, Response, ResponseError, TransportError};
 pub use protocol::WireProtocol;
 pub use reentrancy::{

@@ -3,7 +3,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use tsrs_compiler::{
-    CompilerHost, Program, ProgramOptions, new_compiler_host, new_program, worker_pool,
+    CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program, worker_pool,
 };
 use tsrs_core::P;
 use tsrs_core::tspath::Path;
@@ -96,7 +96,7 @@ fn update_program_full_rebuild_uses_regions() {
     let initial_files = make_files(false);
     let mut opts = ProgramOptions::new(config_for(&initial_files), host_for(&initial_files));
     opts.regions = Some(Arc::default());
-    let program: &'static Program = new_program(opts);
+    let program: &'static Program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     let baseline = total_worker_arena_bytes();
 
     let mut current = program;
@@ -104,10 +104,15 @@ fn update_program_full_rebuild_uses_regions() {
         let flipped = i % 2 == 0;
         let files = make_files(flipped);
         let host = host_for(&files);
-        let (updated, _new_file, reused) =
-            current.update_program(&Path::from("/src/index.ts"), host, None, None);
+        let (updated, _new_file, reused) = current.update_program(
+            &Context::default(),
+            &Path::from("/src/index.ts"),
+            host,
+            None,
+            None,
+        );
         assert!(!reused, "iteration {i} should fall back to a full rebuild");
-        current = updated;
+        current = updated.unwrap();
     }
 
     let after = total_worker_arena_bytes();

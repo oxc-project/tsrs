@@ -400,11 +400,13 @@ pub fn try_parse_base64_url(url: &str) -> (&str, bool) {
         return ("", true);
     };
     if let Some(rest) = url.strip_prefix("charset=") {
-        // Go slices `url[:len("utf-8;")]` without a length check (and panics on a shorter string).
-        if !rest.as_bytes()[.."utf-8;".len()].eq_ignore_ascii_case(b"utf-8;") {
+        const UTF8_CHARSET: &str = "utf-8;";
+        if rest.len() < UTF8_CHARSET.len()
+            || !rest.as_bytes()[..UTF8_CHARSET.len()].eq_ignore_ascii_case(UTF8_CHARSET.as_bytes())
+        {
             return ("", true);
         }
-        url = &rest["utf-8;".len()..];
+        url = &rest[UTF8_CHARSET.len()..];
     }
     let Some(url) = url.strip_prefix("base64,") else {
         return ("", true);

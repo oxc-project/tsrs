@@ -4385,3 +4385,933 @@ lows stay: Go rejects a relative specifier with a query or fragment against a UR
 out as it does Go's other path panics, and tsrs program file names never have a URL root; and the background queue's
 "still blocked" check keeps its 100 ms wait, because `close()` gives no outside sign that it has started waiting, so
 tightening it would need a hook in the queue itself. The last low, this table, is above.
+
+## Batch 5: `7.1.0-dev.20261113.1` → `7.1.0-dev.20261117.1`
+
+### 125. `318d1c6e14` — Preserve formatter alignment across tabs and enum decorators
+
+Upstream `318d1c6e14ba2337a5caf83752a9060f3af84d1a` (#65463) fixes two formatter bugs. A tab in leading whitespace now
+advances the column to the next tab stop (`findFirstNonWhitespaceCharacterAndColumn` in `format/indent.go` added
+`column % TabSize` instead of subtracting it), so formatting a document no longer misaligns the continuation lines of a
+multi-line comment indented with a space and a tab. And `getFirstNonDecoratorTokenOfNode` (`format/span.go`) returns
+the `enum` keyword for an enum declaration instead of the declaration's own kind, which never matched a token, so
+formatting a decorated enum no longer indents its `enum` line under the decorator. Upstream adds the Go fourslash tests
+`TestFormattingDecoratedEnum` and `TestFormattingMultilineCommentWithMixedIndentation`.
+
+tsrs follows in `find_first_non_whitespace_character_and_column` (`crates/tsrs_ls/src/format/indent.rs`) and
+`get_first_non_decorator_token_of_node` (`crates/tsrs_ls/src/format/span.rs`), the same one-line changes. No deviation
+from Go. The Go fourslash tests run from `ts-ref`, so nothing is copied. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: through `tools/go-fourslash/run.mjs` (Go tests extracted at
+this commit), the two new tests pass and both fail at the parent commit; the 254 groups matching `Format|Indent` give
+247 passed, none failed and 7 skipped (upstream's own "Known failing" skips). The `tsrs_ls` format integration tests
+(21 passed), warnings-denied Clippy on `tsrs_ls` and rustfmt pass. The formatter has no compiler fixtures, so the gate
+should show no pass-list change in either history or the scenario replay, and with `--fourslash` gain the two new tests
+and lose nothing. Gate: `g125-318d1c6e1`; results in the batch 5 gate table at the end of this file.
+
+### 126. `c99f21251b` — Fix numeric falsiness and circular config parsing
+
+Upstream `c99f21251ba475a65e992e4aede360241283ae5c` (#65474) fixes three comparisons that never matched or crashed. A
+`package.json` number is now falsy when it is zero (`JSONValue.IsFalsy` compared the decoded `float64` with an `int`
+zero, so `"exports": 0` counted as present), and a tsconfig list now drops zero numbers unless the option preserves
+falsy values (`convertJsonOptionOfListType`, same comparison; no declared list option has number elements, so this one
+is not reachable from a real tsconfig). In `extends` arrays, `getExtendsConfigPathOrArray` now checks each element with
+`isStringValue` (a `null` element used to panic in `reflect.TypeOf(nil).Kind()`) and reports a non-string element by
+passing that element, not the whole array, to `convertJsonOption`. And `parseConfig`, on finding a circular reference,
+keeps the JSON it was given as the raw config, and otherwise converts the source file: before, a non-empty JSON object
+dereferenced the missing source file and a source file got a nil raw config. Upstream adds `TestJSONValueIsFalsy`,
+`TestConvertJsonOptionNumericList`, `TestParseConfigCircularityPreservesRaw` and
+`TestParseConfigExtendsInvalidArrayElements`, and an `extends` case in `TestParseJsonConfigFileContentHandlesNullArrayElements`.
+
+tsrs follows in `JSONData::is_falsy` (`crates/tsrs_module/src/packagejson/jsonvalue.rs`) and in
+`convert_json_option_of_list_type`, `get_extends_config_path_or_array` and `parse_config`
+(`crates/tsrs_tsoptions/src/tsconfigparsing.rs`; the list filter now compares with `CompilerOptionsValue::Float(0.0)`
+instead of `Int(0)`). No deviation from Go. tsrs never had the `null` element panic (it matches on the value), and the
+whole-array argument gave the same "requires a value of type string" error at the same element, so the `extends`
+change has no visible effect in tsrs. The tests are mirrored: `test_json_value_is_falsy` in the `tsrs_module`
+`packagejson` tests (replacing tsrs's own assertion that a zero is never falsy),
+`test_parse_config_circularity_preserves_raw` in `parsinghelpers_test.rs` (for which `parse_config` and
+`ParsedTsconfig::raw` become public, as AGENTS.md asks for tests that need internals), and
+`test_parse_config_extends_invalid_array_elements` and the `extends` null case in `tsconfigparsing_test.rs`.
+`TestConvertJsonOptionNumericList` is not ported: it registers a numeric element declaration in Go's mutable
+`commandLineOptionElements` map, while tsrs's element table is an immutable static with no numeric element, so the
+case could only be reached through a test-only hook. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_tsoptions` (86 passed, 1 ignored) and `tsrs_module`
+(53 passed, 1 ignored) integration tests and warnings-denied Clippy on both crates pass, and rustfmt is clean. With the
+parent commit's source (and the two items made public), `test_json_value_is_falsy` and
+`test_parse_config_circularity_preserves_raw` fail, while the two `extends` tests already pass, as explained above. No
+upstream fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
+tsc/tsbuild/watch scenario replay. Gate: `g126-c99f21251`; results in the batch 5 gate table at the end of this file.
+
+### 127. `d55dd50a49` — Preserve glob range negation and path boundaries
+
+Upstream `d55dd50a4924f50d61bff4183e6b9a696e1a0c9d` (#65477) fixes three bugs in the LSP glob matcher (`glob/glob.go`),
+which matches the wildcard-directory globs of a parsed tsconfig and, in Go's project tests, file watcher registrations.
+A negated range `[!0-9]` now matches the characters outside the range (the parser recorded the `!`, but matching
+ignored it, and printing the glob dropped it); a `*` followed by a `/` no longer consumes that slash with its segment,
+so `a/*/c` matches `a/b/c` (before, the next slash element found `c` and failed); and a trailing `/` no longer reads
+past the end of the input after skipping the last slashes (Go panicked on `a/` against `a/`). Upstream adds
+`glob_test.go` with `TestString` and `TestMatch`.
+
+tsrs follows in `crates/tsrs_core/src/glob/glob.rs`: `Element::string` prints the `!`, and `match_` stops its slash
+loop at the end of the input, takes the star's segment up to the first `/` with `memchr` (Go's `strings.Cut`) and leaves
+the slash in the input, and compares the range test with `negate`. No deviation from Go. The tsconfig wildcard globs
+(`<dir>/*.{ts,...}` and `<dir>/**/*.{ts,...}`) never put a `/` after a `*`, end in a slash or use a negated range, so
+their matching is unchanged. Go's two tests are mirrored as `test_string` and `test_match` in the `tsrs_core` `glob`
+tests; tsrs's own spec-example test, which had the name `test_match`, is now `test_match_spec_examples`. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_core` integration tests (163 passed, 1 ignored),
+including the two mirrored tests, which fail at the parent commit (`test_string` on the missing `!`, `test_match` on
+the first wrong answer), the `tsrs_project` session and content-mapper tests that match watcher registrations
+through the glob (81 passed), warnings-denied Clippy on `tsrs_core` and rustfmt pass. No upstream fixture or scenario
+baseline changes, so the gate should show no pass-list change in either history or the tsc/tsbuild/watch scenario
+replay. Gate: `g127-d55dd50a4`; results in the batch 5 gate table at the end of this file.
+
+### 128. `9a658196e4` — Remove a stray accessor call from object literal grammar checking
+
+Upstream `9a658196e45b45065ba423204f46c527eb94aade` (#65469) deletes a leftover `prop.ClassLikeData()` call from the
+shorthand property branch of `checkGrammarObjectLiteralExpression` (`checker/grammarchecks.go`). The call's result was
+discarded and the accessor returns nil for anything but a class, so nothing a user sees changes. Upstream adds the
+compiler fixture `objectShorthandGrammar.ts`, which covers the grammar errors of shorthand properties: `?` and `!`
+after the name, `=` outside a destructuring pattern, and a repeated name.
+
+tsrs deletes the same discarded `prop.class_like_data()` call in `check_grammar_object_literal_expression`
+(`crates/tsrs_checker/src/grammarchecks.rs`; it returned `None` there too). No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `objectShorthandGrammar` passes its errors, `.types`,
+`.symbols` and `.js` baselines in Go history and in fast mode (it has no source maps); it would pass at the parent too,
+since the removed call had no effect. The `tsrs_checker` integration tests (25 passed), warnings-denied Clippy on
+`tsrs_checker` and rustfmt pass. The gate should gain `objectShorthandGrammar` in every pass list of both histories and
+lose nothing. Gate: `g128-9a658196e`; results in the batch 5 gate table at the end of this file.
+
+### 129. `745e055078` — Suggest the ES2015 library for missing Symbol references
+
+Upstream `745e055078a01c99186a3340e96682ac3f658dba` (#65473) fixes a typo in `getCannotFindNameDiagnosticForName`
+(`checker/checker.go`): the list of ES2015-and-later globals had `"ast.Symbol"` where it meant `"Symbol"`, so an
+unresolved `Symbol` got the plain "Cannot find name" error (TS2304, or TS18004 in a shorthand property) instead of
+TS2583, which suggests changing the `lib` option to `es2015` or later. Upstream adds the compiler fixture
+`missingSymbolLibraryDiagnostic.ts` (`@noLib` with `Symbol` used as a call, a shorthand property and a type).
+
+tsrs had the same typo and fixes it the same way in `get_cannot_find_name_diagnostic_for_name`
+(`crates/tsrs_checker/src/checker_07.rs`). No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `missingSymbolLibraryDiagnostic` passes its errors, `.types`,
+`.symbols` and `.js` baselines in Go history and in fast mode (it has no source maps); with the typo put back its errors
+baseline fails with TS2304 and TS18004 in place of the three TS2583 errors. The `tsrs_checker` integration tests (25
+passed), warnings-denied Clippy on `tsrs_checker` and rustfmt pass. Upstream changes no other baseline, so the gate
+should gain `missingSymbolLibraryDiagnostic` in every pass list of both histories and lose nothing. Gate:
+`g129-745e05507`; results in the batch 5 gate table at the end of this file.
+
+### 130. `9dcc382220` — Fix the TODO in the pseudochecker's `typeNodeCouldReferToUndefined`
+
+Upstream `9dcc3822204e382ee342d97fa77b4acbf10c21b8` (#65470) makes `typeNodeCouldReferToUndefined`
+(`pseudochecker/lookup.go`) require every member of an intersection type node to possibly refer to `undefined`, not
+just one (`core.Every` for `core.Some`), and drops the TODO that called the old rule a bug carried over from Strada.
+The function decides whether a parameter's annotation already covers `undefined`; so in declaration emit, a parameter
+with an initializer whose asserted type is an intersection such as `number & (T | undefined)` now gets
+`| undefined` added (`(number & (T | undefined)) | undefined`), as the checker would. Upstream extends the compiler
+fixture `isolatedDeclarationsAddUndefined.ts` with a `file3.ts` of such intersections (with `any`, `unknown`, `never`
+and alias members).
+
+tsrs follows in `type_node_could_refer_to_undefined` (`crates/tsrs_pseudochecker/src/lookup.rs`): the intersection
+arm uses `all` instead of `any`, and the TODO goes. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `isolatedDeclarationsAddUndefined` (and
+`isolatedDeclarationsAddUndefined2`) pass their errors, `.types`, `.symbols` and `.js` baselines in Go history and in
+fast mode; with `any` put back, its errors, `.types` and `.js` baselines fail (`file3.d.ts` is not emitted). The 29
+fixtures matching `isolatedDeclaration` give the same results in both modes (all pass errors and `.js`; 25 pass
+`.types` and `.symbols`, 4 skip them). The `tsrs_checker` integration tests (25 passed; `tsrs_pseudochecker` has no
+tests of its own), warnings-denied Clippy on `tsrs_pseudochecker` and rustfmt pass. The fixture already passed in
+its old form, so the gate should show no pass-list change in either history. Gate:
+`g130-9dcc38222`; results in the batch 5 gate table at the end of this file.
+
+### 131. `2246758f36` — Fix a mistaken slice delete in `extractFromSymbol`
+
+Upstream `2246758f3625817f2a69baf1c15e71da1c72758c` (#65480) fixes the `export *` branch of the auto-import export
+extractor (`ls/autoimport/extract.go`, `extractFromSymbol`), which removes the module's own named exports from the
+checker's export list so that only the re-exported ones remain. Its condition also deleted when the named export was
+an ignored symbol (`shouldIgnoreSymbol`, a prototype property) even if it was not in the list, and `slices.Delete`
+with index -1 panics; it now deletes only what it found. Ignored symbols in the list are still removed as before, so
+the only change is that the panic is gone. Upstream adds no test.
+
+tsrs had copied the condition and the panic (an `expect` on the missing index) in `extract_from_symbol`
+(`crates/tsrs_ls/src/autoimport/extract.rs`); it now removes the export only when `position` finds it, as Go does. No
+deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ls` `autoimport` integration tests (10 passed),
+warnings-denied Clippy on `tsrs_ls` and rustfmt pass, and through `tools/go-fourslash/run.mjs` the 442 groups matching
+`AutoImport|ImportNameCodeFix|CompletionsImport|ImportFix` give 363 passed, none failed and 79 skipped. No upstream
+fixture, fourslash test or baseline changes, so the gate (with `--fourslash`) should show no pass-list change in either
+history, the scenario replay or fourslash. Gate: `g131-2246758f3`; results in the batch 5 gate table at the end of
+this file.
+
+### 132. `f936cf8e6b` — Fix the `default` modifier lookup in `getAdjustedLocationForDeclaration`
+
+Upstream `f936cf8e6ba729cd9961d7c35e64cf427850d3ea` (#65472) fixes the predicate that finds the `default` modifier of
+an unnamed class or function declaration in `getAdjustedLocationForDeclaration` (`ls/utilities.go`): it tested the
+declaration's kind instead of the modifier's, so it never matched and the declaration had no adjusted location. Now
+find-all-references on the `export`, `default`, `class`, `async` or `function` keyword of `export default class {}` or
+`export default async function () {}` finds the `default` modifier and the default import's uses in other files, as
+it already did from the import. Upstream adds the Go fourslash tests `TestFindAllRefsForDefaultExport_anonymousClass`
+and `TestFindAllRefsForDefaultExport_anonymousFunction` with their baselines.
+
+tsrs had the same predicate (`find(|_| node.kind() == Kind::DefaultKeyword)`) and fixes it the same way in
+`get_adjusted_location_for_declaration` (`crates/tsrs_ls/src/utilities.rs`). No deviation from Go. The Go fourslash
+tests run from `ts-ref`, so nothing is copied. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit and the Go fourslash tests extracted at this commit (a
+separate runner work directory and the pin commit swapped in the box's scratch checkout only): through
+`tools/go-fourslash/run.mjs`, the two new tests pass and both fail with the old predicate (their baselines differ),
+and the 701 groups matching `FindAllRef|FindReferences|ReferencesFor|GetOccurrences|Rename|DocumentHighlight` give 696
+passed, none failed and 5 skipped. The `tsrs_ls` integration tests (82 passed), warnings-denied Clippy on `tsrs_ls` and
+rustfmt pass. No compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either
+history or the scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate:
+`g132-f936cf8e6`; results in the batch 5 gate table at the end of this file.
+
+### 133. `43ab5e7116` — Respect Unicode boundaries when scanning symbol references
+
+Upstream `43ab5e71163e9792ec37abe1a2f587ae5662730d` (#65478) fixes the text scan that finds candidate positions for
+find-all-references, rename, document highlights and the checker's "is this import used" and "references in file"
+queries. The scan tested the single bytes before and after each match as identifier characters, so a name next to a
+non-ASCII character such as `obj¬` or `☺obj` was skipped (organize imports then removed a used import, and rename
+missed the use); it now decodes the whole characters before and after the match. And the first match inside a
+container was used as an absolute position although it was relative to the container's start, so the search started
+in the wrong place and skipped the container's own name: the name of a named function expression is now found from
+its uses (`(function foo() { foo })`). Go's two identical copies of the scan (`checker/services.go`,
+`ls/findallreferences.go`) become one, `GetPossibleSymbolReferenceNodes` and `GetPossibleSymbolReferencePositions` in
+`astnav/tokens.go`. Upstream adds the Go fourslash tests `TestReferenceScanningUnicodeBoundaries` and
+`TestOrganizeImportsUnicodeReferenceBoundaries`, and five references, rename and highlight baselines change.
+
+tsrs follows: `get_possible_symbol_reference_nodes` and `get_possible_symbol_reference_positions` move to
+`crates/tsrs_astnav/src/tokens.rs` (decoding with `stringutil::decode_last_rune` and `decode_rune`, Go's
+`utf8.DecodeLastRuneInString` and `utf8.DecodeRuneInString`, and adding the container's start to the first match),
+the copies in `crates/tsrs_checker/src/services.rs` and `crates/tsrs_ls/src/findallreferences.rs` go, and their
+callers use `astnav::`. The `tsrs_ls` copy's comment that kept the relative-position quirk goes with it, and the two
+removed functions leave the `docs/sigs/checker.txt` index. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit and the Go fourslash tests extracted at this commit (a
+separate runner work directory and the pin commit swapped in the box's scratch checkout only): through
+`tools/go-fourslash/run.mjs`, the two new tests pass, as do the five tests whose baselines changed
+(`TestGetOccurrencesOfAnonymousFunction`, `TestFindAllRefsParameterPropertyDeclaration_inheritance`,
+`TestFindAllRefsWithLeadingUnderscoreNames8` and `9`, `TestProcessInvalidSyntax1`); with the parent's sources all seven
+fail (four of the six organize-imports cases). The 799 groups matching
+`FindAllRef|FindReferences|ReferencesFor|GetOccurrences|Rename|DocumentHighlight|OrganizeImports|ProcessInvalidSyntax`
+and the two new tests give 794 passed, none failed and 5 skipped. The `tsrs_ls` (82 passed), `tsrs_checker` (25
+passed) and `tsrs_api` checker (48 passed; the Node API's `getReferencesToSymbolInFile` uses the scan) integration
+tests, warnings-denied Clippy on `tsrs_astnav`, `tsrs_checker` and `tsrs_ls`, the source lint and rustfmt pass. No
+compiler fixture or scenario baseline changes, so the gate should show no pass-list change in either history or the
+scenario replay, and with `--fourslash` gain the two new tests and lose nothing. Gate: `g133-43ab5e711`; results in
+the batch 5 gate table at the end of this file.
+
+### 134. `4f1391ecd4` — Normalize document URIs during decoding
+
+Upstream `4f1391ecd473340a01f0341840d6bd4ba04ad8f0` (#64396) makes the protocol types `DocumentUri` and `URI`
+normalize themselves while decoding (`unmarshalURI` in `lsp/lsproto/lsp.go`), as vscode-uri does for
+vscode-languageclient: a value without a scheme gets the `file` scheme, and a file URI's path is rooted and the URI is
+rewritten by Go's `url.URL.String` (`file://` becomes `file:///`, `file:test.ts` and `/test.ts` become
+`file:///test.ts`, `file:///a b.ts` becomes `file:///a%20b.ts`). A value `url.Parse` rejects (a bad escape), or a file
+URI whose path starts with `//` without an authority (`file:////server/share`), is an "invalid URI" decode error, so a
+request carrying one gets InvalidParams; map keys decode the same way. Before, an empty file URI (`file://`) in
+`didOpen` reached the file system and stopped the server. Upstream adds `TestUnmarshalURI`,
+`TestUnmarshalDocumentUriMapKey` and `TestEmptyFileURIDoesNotStopServer`.
+
+tsrs follows in `crates/tsrs_lsproto/src/lsp.rs`: `DocumentUri::from_json`, `URI::from_json` and the `DocumentUri` map
+key call `unmarshal_uri`. That needs Go's `url.Parse` and `URL.String` in full, so tsrs's partial parser for
+`FileName` becomes a port of Go 1.27's net/url parse and String (`parse_url`, `Url`, `escape`, `valid_encoded`,
+`should_escape`, the IP-literal check and the strict colon rule for http and https hosts), holding decoded parts as
+bytes as Go's strings do; `parse_file_url` now uses it. Map-key decoding becomes fallible (`JsonKey::from_key` returns
+a `Result`, `crates/tsrs_lsproto/src/json.rs`), so a bad key is reported at its JSON pointer as json/v2 does, and a
+non-string URI now reports "into Go string", as Go's inner decode does. Two keys that decode to one URI (`/a.ts` and
+`file:///a.ts` in a `WorkspaceEdit`'s `changes`) are rejected, as json/v2 checks the decoded key against the map:
+`jsontext: duplicate object member name "file:///a.ts" within "/changes"` (`JsonError::duplicate_name`), where tsrs
+first kept the last key's edits; three such cases with Go's answers are added to the oracle's edge cases, and
+`normalized_uri_map_keys_that_collide_are_duplicate_names` checks two. The strict colon rule follows Go's default:
+tsrs reads no `GODEBUG`, so Go's `urlstrictcolons=0` opt-out has no counterpart. One approximation: Go's `netip.ParseAddr` is
+done with Rust's address parsers, which accept the same forms; only their error text differs, and `unmarshalURI`
+replaces it with "invalid URI". tsrs's own `DocumentUri::check` stays for URIs the server builds from file names;
+decoded URIs now always pass it. The Go tests are mirrored as `test_unmarshal_uri` and
+`test_unmarshal_document_uri_map_key` (`tsrs_lsproto` `lsp_json_test.rs`) and `test_empty_file_uri_does_not_stop_server`
+(`tsrs_lsp` `server_projectinfo_test.rs`). Two tsrs-only server tests relied on URIs that now decode:
+`bad_client_input_does_not_end_the_session` sent `""`, `not a uri`, `relative/path.ts` and `file://` as URIs the
+server cannot use and now sends three that do not decode (`file:////server/share`, `file:///%zz`, `1abc:x`), and
+`a_bad_root_uri_falls_back_to_the_server_directory` becomes `a_schemeless_root_uri_starts_the_session`, since its
+`not a uri` root now decodes to `file:///not%20a%20uri`. The lsproto oracle (`tests/testdata/oracle.txt`) is
+re-recorded from Go at this commit for its existing inputs: 838 results with URI fields change. Only Go's check step
+was rerun (`tools/oracle/lsproto/run.sh` would also reshuffle the generated inputs), keeping the "unable to" wording
+Go picked when the file was made; `filename.txt` does not change. `docs/LSP.md` names `parse_file_url` for the lossy
+path decoding and notes that `/%FF.ts` and `/%EF%BF%BD.ts` (now also as schemeless URIs) name one file. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: a Go probe of 97 URIs (the test cases plus odd schemes,
+escapes, user info, IP literals, ports, queries and fragments) gives the same decoded value or the same error text from
+Go and tsrs. The `tsrs_lsproto` (40 passed; the two mirrored tests and the oracle fail with the parent's source, while
+the server test also passes there because `check` already dropped the bad `didOpen`), `tsrs_lsp` (76), `tsrs_project`
+(176) and `tsrs_ls` (82) integration tests, warnings-denied Clippy on `tsrs_lsproto` and `tsrs_lsp`, the source lint
+and rustfmt pass. Through `tools/go-fourslash/run.mjs`, the 1095 groups matching
+`Untitled|CallHierarchy|DocumentLink|FindAllRef|Rename|GoToDef|QuickInfo|Hover|Dynamic|WorkspaceSymbol|FileRename`
+give 1012 passed, none failed and 83 skipped. No compiler fixture, scenario baseline or fourslash test changes, so the
+gate should show no pass-list change in either history, the scenario replay or fourslash. Gate: `g134-4f1391ecd`;
+results in the batch 5 gate table at the end of this file.
+
+### 135. `7d744e3caf` — Return freshly cached post-super flow results
+
+Upstream `7d744e3caf0685b4e9bbd118ecb23108114507e8` (#65471) adds the missing `return postSuper` in
+`isPostSuperFlowNodeWorker` after it computes and caches the answer for a shared flow node, so the loop no longer walks
+that node's antecedents a second time to reach the same answer. Only `tsc/internal/checker/flow.go` changes; no
+fixture, baseline or `packages/typescript/` file does.
+
+This is an evidence-only entry: tsrs already has the change. https://github.com/oxc-project/tsrs/pull/1229 (`847a219f`
+on `main`; `notes/typescript-post-beta-speedups.md` section 3) added the same line to `is_post_super_flow_node_worker`
+in `crates/tsrs_checker/src/flow.rs`. Comparing that function with Go's at this commit finds no difference: the
+shared-node branch reads `flow_node_post_super`, recurses with `noCacheCheck` set, stores the result and returns it.
+No Rust, test or generated code changes, so this commit gets no gate of its own; the next gate covers this commit's
+upstream tree. The published pin is unchanged.
+
+### 136. `c04e140021` — Reject visitor removal of required children
+
+Upstream `c04e140021f49798f8db9daed5ba347d41f2c355` (#65288) makes `VisitEachChild` panic ("Visitor returned nil for
+a required child") when a visitor returns nil for a non-nil child that the AST schema does not mark optional, where
+it used to build the node with a nil child. Upstream's AST generator wraps every such child (and every element of a raw
+list) in the new `requiredChild(original, visited)`, and `ast.go` does the same by hand for `SourceFile` and
+`JSDocParameterOrPropertyTag`. The visitors the check caught are fixed: astnav's `getTokenAtPosition` returns a
+reparsed node instead of nil, the declaration transformer's `visitThisPropertyAssignments` returns the node instead
+of nil outside its `this` container, and the type eraser now erases `ImportType` and the JSDoc nullable,
+non-nullable, optional and variadic types (whose required inner type it used to drop) and visits `ExportAssignment`
+itself, dropping its JSDoc type. Upstream adds `TestVisitEachChildRequiredChild` and `TestVisitEachChildElision`
+(`deepclone_test.go`) and `TestTypeEraserJSDocExportAssignment` and `TestTypeEraserJSDocWrappedTypes`
+(`typeeraser_test.go`). No fixture or baseline changes.
+
+tsrs's types already rule out a nil original for most required children (their Rust fields are not optional), but
+not a visitor returning `None`: until now `required_child(visited, original)` kept the original child in that case,
+and the raw-list case panicked with its own message. This is an internal invariant, so tsrs ports Go's panic with its
+message (`crates/tsrs_ast/src/visitor.rs`): `required_child(child)` panics when visiting a child whose Rust field is
+not optional returned `None`, and `required_nilable_child(original, child)` does Go's full check for the four
+required children Go leaves nil in some trees (Rust `Option` fields from `tools/gen-ast/nilable-fields.json`:
+function-like `Parameters`, `ArrowFunction.EqualsGreaterThanToken`, `ImportAttribute.name`,
+`TypeAliasDeclaration.Type`). `tools/gen-ast/gen-ast.ts` now decides from the schema's optionality, as Go's
+generator does, instead of from the Rust field type, and uses `required_child` for raw lists; per node, the
+regenerated `crates/tsrs_ast/src/generated.rs` wraps the same 217 children as `ast_generated.go`. The hand-written
+`SourceFile` and `JSDocParameterOrPropertyTag` visitors (`ast.rs`) use `required_child` for the same children as Go.
+The three visitor fixes are ported as in Go (`crates/tsrs_astnav/src/tokens.rs`,
+`crates/tsrs_declarations/src/transform_2.rs`, `crates/tsrs_transformers/src/tstransforms/typeeraser.rs`). The
+declaration transformer's hand-written `transform_mapped_type_node` and `transform_conditional_type_node`, which used
+the old fallback, keep it with `unwrap_or`: Go does not check there (it still stores a nil child), and the Rust
+factory needs a child. The Go tests are mirrored as `visit_each_child_required_child` and `visit_each_child_elision`
+(`tsrs_ast` `deepclone_test.rs`) and `type_eraser_jsdoc_export_assignment` and `type_eraser_jsdoc_wrapped_types` in a
+new `tsrs_transformers` `typeeraser_test.rs`. `docs/AST.md` describes the panic. No deviation from Go. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ast` (36 passed) and `tsrs_transformers` (3 passed)
+integration tests pass; both type eraser tests fail with the parent's eraser (the new check panics), and
+`visit_each_child_required_child` fails with the parent's AST sources (the old fallback does not panic). The `tsrs_ls`
+astnav tests (11 passed), warnings-denied Clippy on `tsrs_ast`,
+`tsrs_astnav`, `tsrs_declarations` and `tsrs_transformers`, `tools/gen-check.sh`, the source lint and rustfmt pass. In
+Go history and with `--fast`, the 1069 compiler and conformance fixtures matching
+`jsdoc|checkjs|importtype|exportassign|exportdefault|jsdeclaration|typefromprop|typefromparam|thisprop|expando|nullable|satisfies|typetag|jscontainer|commonjs`
+and the 3359 matching
+`decorator|classfield|privatename|privateident|async|generator|destructuring|declarationemit|jsx|tsx|enum|namespace|using|importequals|exportstar|moduleexport|isolateddecl`
+(case-insensitive) have no failure, crash or timeout in any baseline. Through `tools/go-fourslash/run.mjs` (the pinned
+Go tests; this commit changes none), the 286 groups matching
+`jsdoc|satisfies|javascript|injs|jsfile|checkjs|typetag|salsa` give 254 passed, none failed and 32 skipped, and the
+413 matching `quickinfo|signaturehelp|hover|gotodef|findallref|rename` give 334 passed, none failed and 79 skipped.
+No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change in
+either history, the scenario replay or fourslash; a pass-list loss would be a crash from a tsrs visitor that drops a
+required child where Go's does not. Gate: `g136-c04e14002`; results in the batch 5 gate table at the end of this file.
+
+### 137. `0064858000` — Handle tsc watch and profiling signals
+
+Upstream `006485800f981fd70cfbf56ab92a1e56782b8f7c` (#64085) makes every `tsc` command (compile, watch, build, build
+watch, the language server and the API server) stop cleanly on SIGINT or SIGTERM. `runWithSignals`
+(`cmd/tsc/main.go`) runs the command under a context that the first signal cancels, waits for the command to return
+and then ends the process with that signal (`osutil.ExitWithSignal`: `signal.Reset`, re-raise, and exit status 128
+plus the signal if that does not end it; status 1 off Unix); a second signal ends it at once. Before, a signal only
+cancelled a context (`signal.NotifyContext`) that little of the work checked, and the process exited with the
+command's own status. The cancellation now reaches the work: `NewProgram` and `UpdateProgram` take a context and
+return its error, and file loading, parsing, project reference parsing and type reference resolution stop; a checker
+group binds its files before it creates checkers and stops between files; emit stops writing files; the `tsc` emit
+and report steps return the new `ExitStatusCancelled` and print no more diagnostics, file lists or statistics; the
+build orchestrator stops computing up-to-date status, building, updating timestamps, cleaning and generating its
+graph, and wakes tasks that wait on a cancelled upstream project; the watch loops end; the API server's reads and
+accept loop end; and the project system builds programs under `context.WithoutCancel`, so every parse-cache entry it
+acquired gets an owner. The pprof session stops once, so a cancelled run still writes its profiles. Upstream adds
+`TestCommandLineTermination` and `TestTerminationCleanup` (`cmd/tsc/sys_unix_test.go`) and 15 more cancellation
+tests. No fixture or baseline changes.
+
+tsrs follows. `crates/tsrs_cli/src/signals.rs` ports `runWithSignals` and `ExitWithSignal`: `notify_interrupts` blocks
+SIGINT and SIGTERM in every thread and takes them on one thread with `sigwait` (Go's `signal.Notify`; a signal ignored
+at startup is caught too, and SIGINT gets that disposition back before it is re-raised, as `signal.Reset` does), and
+`run_with_signals` runs the command on its large-stack thread under a cancellable `Context`, cancels it on the first
+signal, ends the process at once on a second, and re-raises the signal (unblocked in the raising thread) after the
+command returns. `main.rs` runs the command line, `--lsp` and `--api` under it; the servers' own `notify_context` goes.
+Before, tsrs caught the signals only in the two servers (the language server exited with status 1, the API server after
+its next message) and a command took the default action at once. The context is threaded as in Go through `new_program`
+and `update_program` (which return `ContextError`), `fileloader.rs`, `filesparser.rs` (also the prefetch jobs and
+speculative parses), `projectreferenceparser.rs`, `checkerpool.rs` (`for_each_checker_group_do` binds through
+`bind_source_files_ctx` before creating checkers, and also stops after a split check's owner and after each callback, so
+no cancelled checker is asked for more), the `Program` diagnostics getters, `explain_files`, and emit (`Program::emit`,
+`emit_each_file` and the transforms return `None` when cancelled, and the emitter's `write_text` refuses once the
+context is cancelled, Go's wrapped `WriteFile`); `tsrs_execute` gets `ExitStatus::Cancelled` (6) and Go's checks in
+`tsc/emit.rs`, `execute.rs`, `watcher.rs`, `watchmanager` (`run_loop` returns when the context is cancelled, woken by an
+`after_func`), `build/buildtask.rs` and `build/orchestrator.rs` (a cancelled up-to-date status is dropped; waiting tasks
+are woken by an `after_func`; a cancelled graph generation clears the task graph and closes its content mappers). The
+API transport's `CancellationToken` gets `after_cancel` callbacks: the server wakes its accept loop and closes the
+stream on cancellation, and reads go through a reader thread (Go's `cancellableProtocol`) so a blocked read returns
+"context canceled". The project system builds programs under `Context::background()` (Go's `context.WithoutCancel`; tsrs
+program creation reads nothing else from the context) and gives the module resolver the snapshot's context. Callers in
+`tsrs_api`, `tsrs_incremental`, `tsrs_lint`, `tsrs_testrunner`, `tsrs_bench` and `tsrs_wasm` pass a background context
+(`transpile` reports a cancelled emit as an error, after freeing its program). `docs/COMPATIBILITY.md` and
+`docs/DEFAULTS.md` describe the new behavior. Deviations: tsrs has no pprof, so the profile change is not ported; and
+API requests other than build, clean, emit and transpile (diagnostics, checker queries) still run under a background
+context, where Go passes the request's. The Go tests are mirrored where tsrs has a home: `TestCommandLineTermination`
+and `TestTerminationCleanup` as `command_line_termination` and `termination_cleanup` in a new `tsrs_cli`
+`sys_unix_test.rs`, which replaces `server_signals.rs` (whose server cases it covers). As in Go, the active-compilation
+and cleanup cases run in a helper process, the test binary run again with only `signals_helper` selected; it starts with
+both signals blocked, so every thread of the test harness has them blocked as `notify_interrupts` needs, and its file
+system blocks the read of `index.ts` until the context is cancelled. The other cases run the `tsrs` binary. Every child
+starts with both signals at their default action (SIGINT ignored where a case asks for it), so the tests do not depend
+on a SIGINT the test process inherited as ignored, as from a shell that runs it in the background. The program,
+checker-group, diagnostics and emit tests are mirrored in `tsrs_compiler` `program_test.rs`, the build, status, clean
+and build-watch tests in a new `tsrs_execute` `tsctests/cancellation_test.rs`, and
+`TestWatchCycleStopsWithCancelledContext` in `watch_test.rs`; tsrs adds `update_program_with_cancelled_context`. Not
+mirrored: `TestCancellableProtocol` and `TestTupleServerCancellation` (the reader wrapper is private to the transport,
+and tsrs has no tuple transport), `TestTimestampUpdatesStopOnCancellation` (it drives a private build task),
+`TestEmitStopsOnCancellation` (tsrs's `EmitInput` is crate-private and takes no substitute `ProgramLike`; the
+command-line tests check that a cancelled run prints no statistics and writes no output) and `TestProfileSessionStop`.
+The published pin is unchanged.
+
+After an independent review of this port, these follow-ups bring it closer to Go. The content mapper host takes the
+context it is made with, as Go's `NewHostWithOptions(ctx, ...)` does: its requests run under a child of that context,
+and cancelling it closes the host (Go's `context.AfterFunc`), so a mapper that never answers no longer keeps a cancelled
+command waiting; the command line, build and watch hosts get the command's context and the project session its
+background context (`hostimpl.rs`, `tsc/compile.rs`). The API's build, clean, emit, `emitToString` and transpile
+requests run under the request's context, which the end of the connection or the server's shutdown cancels (`adapter.rs`
+bridges the transport's token to a `Context`; a connection's token now runs its callbacks when the server's is
+cancelled, and `after_cancel` returns a stop handle). A split declaration-file check stops after the owner's piece once
+the context is cancelled, finishing the pieces nobody started empty, instead of checking another piece with the checker
+that saw the cancellation (`splitcheck.rs` `run_owner`). Child processes (mappers, `npm`, `ps`) start with SIGINT and
+SIGTERM unblocked again, as Go's runtime restores the startup signal mask in a child (`tsrs_core::sigmask`). On Windows
+a console control handler takes Ctrl+C and Ctrl+Break as SIGINT and closing the console, logging off and shutting down
+as SIGTERM, as Go's runtime does, so the command is cancelled and the process exits with status 1 after its cleanup; and
+a `--pipe` API server waiting for its first client is woken on shutdown by a connection of its own, as on Unix. The
+stdio API transport's writer fails once the server is cancelled, as Go's closed stdout does. Root-file lookups stop
+before the next root and the import prefetch before the next module name (a cancelled prefetch gives no result, and the
+sequential load, which stops too, takes over). `--listFiles`, `--listEmittedFiles` and `--explainFiles` write a line at
+a time and check the context before each line, and diagnostic formatting stops at the next diagnostic. A program
+cancelled after loading is freed with its processed files and project reference mapper instead of leaked (the check now
+comes before the checker pool is made, which nobody would use). An idle watch also wakes at its context's deadline. New
+tests: `test_host_context_cancel_cancels_pending_requests` and `test_spawned_process_gets_the_startup_signal_mask`
+(`tsrs_contentmapper`), `cancelled_request_writes_no_emit_output` and `cancelled_request_builds_and_cleans_nothing`
+(`tsrs_api`), `a_cancelled_split_check_stops_the_owner` (`tsrs_compiler`, in a child process with `TSRS_FAST=1` and
+`TSRS_SPLIT_FILES=force:2`), `explain_files_stops_on_cancellation` (Go's `TestExplainFilesStopsOnCancellation`, through
+the command line) and `idle_watch_ends_at_its_context_deadline` (`tsrs_execute`); the language server case of
+`command_line_termination` again checks that stderr ends with "context canceled", as `server_signals.rs` did.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_cli` (127 passed, also with SIGINT ignored by the
+parent shell), `tsrs_api_transport` (38), `tsrs_compiler` (60), `tsrs_api` (155), `tsrs_incremental` (32),
+`tsrs_execute` (23, scenario replay run separately), `tsrs_project` (176), `tsrs_lsp` (76), `tsrs_ls` (82), `tsrs_lint`
+(141) and `tsrs_wasm` (4) tests pass. The scenario replay of all 767 scenarios recorded from Go at this commit (one
+group at a time) gives 737 passed, 30 failed and no crash, as at `g136`. The `declarationEmit` (338) and `incremental`
+(4) compiler fixtures pass. On a generated 40-file project, `--extendedDiagnostics` reports the same symbol, type and
+instantiation counts as the parent commit in the default mode, with `--singleThreaded` and with `--checkers 2`, so
+binding before checking changes no count. Through `tools/go-fourslash/run.mjs`, the 1029 groups matching
+`FindAllRef|Rename|GoToDef|QuickInfo|ProjectReference|Untitled` give 944 passed, 3 failed and 82 skipped; the three
+failures (`TestFindAllRefsParameterPropertyDeclaration_inheritance`, `TestFindAllRefsWithLeadingUnderscoreNames8` and
+`9`) are baselines entry 133 changed upstream, which the runner's pinned Go tests still have in their old form.
+Warnings-denied Clippy on the 13 touched crates, the source lint (with the four changed unsafe sites recorded) and
+rustfmt pass. No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list
+change in either history, the scenario replay, fourslash or the Node API suites; the workspace tests gain the new
+cancellation tests. With the review follow-ups, the `tsrs_cli` (127), `tsrs_core` (163), `tsrs_contentmapper` (38, and
+the out-of-process mapper test), `tsrs_api_transport` (38, with the Node client round trip), `tsrs_compiler` (61),
+`tsrs_api` (157), `tsrs_execute` (25), `tsrs_project` (176), `tsrs_lsp` (76), `tsrs_ls` (82) and `tsrs_lint` (141) tests
+pass; the split-check, explain-files, idle-watch and child signal mask tests fail without their fixes. Warnings-denied
+Clippy on the touched crates, the source lint and rustfmt pass. For Windows, `cargo check --target
+x86_64-pc-windows-msvc` passes for `tsrs_core`, `tsrs_api_transport` and `tsrs_contentmapper`; `tsrs_cli` cannot be
+cross-checked on the box (mimalloc's C build needs a Windows C compiler), so `signals.rs` was checked with Clippy for
+that target in a scratch crate. Gate: `g137-006485800`; results in the batch 5 gate table at the end of this file.
+
+### 138. `3f953582b8` — Ignore source files and module declarations in `couldContainTypeVariables`
+
+Upstream `3f953582b84e09f5065db0cb0088c81c9cc6e836` (#65481) stops `couldContainTypeVariablesWorker` from treating the
+anonymous object type that wraps a module for a synthetic default import (the type of `import("x")` with its added
+`default`) as one that could reference type parameters: its symbol is an `ObjectLiteral` whose declarations are the
+module's source file or module declaration, and a module is never within the scope of a type parameter. So inference
+no longer explores the module's members, and `import("x").then((m) => 1)` no longer reports TS5115 ("Instantiations
+of the following types appear infinitely circular") through an exported function whose return type is infinite for an
+erased type argument (microsoft/TypeScript#65445). Upstream adds the new `isModuleWrapperSymbol` and the fixture
+`syntheticDefaultImportTypeInference.ts`.
+
+tsrs follows: `is_module_wrapper_symbol` (a free function next to `create_default_property_wrapper_for_module` in
+`crates/tsrs_checker/src/checker_08.rs`) reads the symbol's first declaration as Go does, and
+`could_contain_type_variables_worker` (`checker_11.rs`) adds the check after the non-empty declarations test, in Go's
+order. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `syntheticDefaultImportTypeInference` passes every baseline in
+Go history and with `--fast`; with the new check switched off it reports Go's old TS5115 and fails. The 1034 fixture
+variants matching `inference|generic|circular|variance|basetype|syntheticdefault|importcall|esmoduleinterop|dynamicimport`
+(case-insensitive) give 947 passed, 87 skipped and no failure, crash or timeout in both modes; with the check off the
+only pass-list change is the new fixture. With `--extendedDiagnostics` over the 202 materialized fixture variants
+matching `syntheticdefault|importcall|esmoduleinterop|dynamicimport` plus `genericFunctionInference1` and
+`inferFromGenericFunctionReturnTypes3`, Go's `tsc` built at this commit and at its parent changes counts in three
+cases, and tsrs's default mode changes the same three by the same amounts: `syntheticDefaultImportTypeInference`
+Symbols 51540 → 51538, Types −4 (Go 31457 → 31453, tsrs 31194 → 31190) and Instantiations 28904 → 27958;
+`esModuleInteropImportCall` Instantiations 1386 → 1378; `dynamicImportDefer(module=nodenext)` Instantiations 27728 →
+27720. Symbols and Instantiations equal Go's in all 202, and the Types gap to Go is unchanged in every case. With
+`--fast --singleThreaded` the same three cases move (Symbols −2 in the first; Instantiations −946, −8 and −8; Types −3, 0 and 0).
+Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass. The gate should gain
+`compiler/syntheticDefaultImportTypeInference` in the pass, types, symbols and JS lists of both histories, and show no
+other change. Gate: `g138-3f953582b`; results in the batch 5 gate table at the end of this file.
+
+### 139. `bd5148a891` — Read declared members while instantiating base types
+
+Upstream `bd5148a891fb61b06ff29f79b68a368cdbb54e8b` (#65479) lets a class or interface's own declared members be read
+while its base types are instantiated, not only while its member layout is computed: `resolveObjectTypeMembers` pushes
+the type and its mapper on `resolvingObjectTypeStack` before instantiating the base types and stores the instantiated
+base types in that entry afterwards. A base type's type argument that refers back to the type being resolved (a
+zod-like schema whose `_zod` member's `input` is read through `T[number]["_zod"]["input"]`) then finds the declared
+member instead of resolving the type again, so the TS5115 circularity error ("Instantiations of the following types
+appear infinitely circular") goes away. Upstream extends the fixture `circularDeclaredPropertyAccess.ts` with that
+case (namespace `BaseTypeArguments`).
+
+tsrs follows in `resolve_object_type_members` (`crates/tsrs_checker/src/checker_09.rs`): the `ResolvingObjectType`
+entry is pushed with empty base types before the base types are instantiated, and its `base_types` is set afterwards,
+as in Go. While the base types are instantiated, `get_declared_property_of_resolving_type` answers only from the
+declared members (the entry's base types are still empty, as Go's are nil), and what it answers is remembered in the
+entry and put into the layout's slots by `propagate_resolved_declared_members` once the layout exists, as for the
+lookups made while the layout is computed (entry 56). Since batch 1 both modes run upstream's member layouts, so the
+change runs the same with `--fast`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `circularDeclaredPropertyAccess` passes every baseline in Go
+history and with `--fast`; the parent commit's tsrs and Go's `tsc` built at the parent both report TS5115 at (41,31),
+and both stop at this commit. The 1034 fixture variants of entry 138's slice give the same 947 passed and 87 skipped,
+and the 392 matching
+`memberlayout|lazyinherited|recursive|heritage|interfaceextend|classextend|extendsclause|derivedclass|derivedinterface|thistype|indexedaccess|zod`
+(case-insensitive) give 374 passed and 18 skipped, with no failure, crash or timeout in either mode. With
+`--extendedDiagnostics` over the 1177 materialized variants matching both slices' names, Go's `tsc` built at this
+commit and at its parent changes counts only in `circularDeclaredPropertyAccess`, and tsrs's default mode changes it
+by the same amounts: Symbols 55865 → 55842, Types −3 (Go 35102 → 35099, tsrs 34837 → 34834) and Instantiations 34540
+→ 34166; with `--fast --singleThreaded` Symbols −23, Types −3 and Instantiations −374 as well. Symbols and
+Instantiations equal Go's in all 1177 variants (among them the largest, `recursiveConditionalTypes` and
+`complexRecursiveCollections`, unchanged), and no variant's Types gap to Go moves. Warnings-denied Clippy and the tests
+of `tsrs_checker`, the source lint and rustfmt pass. The gate should show no pass-list change: the fixture keeps its
+name and passed before as the shorter upstream version. Gate: `g139-bd5148a89`; results in the batch 5 gate table at
+the end of this file.
+
+### 140. `9f6c5a2aad` — Avoid slicing truncated source map charset values
+
+Upstream `9f6c5a2aad9f068fbb5ac11523cd2c2c805eecb2` (#65465) fixes a crash in the language service's source map
+reader: `tryParseBase64Url` (`sourcemap/source_mapper.go`) sliced the six bytes after `charset=` in a
+`data:application/json;charset=...` source map URL without checking the length, so a generated file whose
+`sourceMappingURL` ended in a short charset value (`charset=x`, `charset=utf-8`) panicked when go-to-definition read
+its declaration map. Now a charset value shorter than `utf-8;` is a data URL it cannot parse, and the reader falls back
+to the `.map` file next to the generated file, as for any other unparsable data URL. Upstream adds
+`TestTryParseBase64Url` and `TestSourceMapperSkipsMalformedDataURL` (`source_mapper_test.go`). No fixture or baseline
+changes.
+
+tsrs had the same panic (its comment said so) and follows in `try_parse_base64_url`
+(`crates/tsrs_sourcemap/src/source_mapper.rs`), with Go's length check and constant. Both Go tests are mirrored as
+`test_try_parse_base64_url` and `test_source_mapper_skips_malformed_data_url` in
+`crates/tsrs_sourcemap/tests/integration/source_mapper_test.rs`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box: the `tsrs_sourcemap` tests pass (42); with the parent's `source_mapper.rs` both new tests
+panic in `try_parse_base64_url`. Through `tools/go-fourslash/run.mjs`, the 309 groups matching
+`DeclarationMap|SourceMap|GoToDefinition|GoToImplementation|GoToTypeDefinition|FindAllRefs.*Map` (case-insensitive)
+give 308 passed, none failed and 1 skipped. Warnings-denied Clippy on `tsrs_sourcemap`, the source lint and rustfmt
+pass. No compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change
+in either history or fourslash, and two more workspace tests. Gate: `g140-9f6c5a2aa`; results in the batch 5 gate
+table at the end of this file.
+
+### 141. `acd44c3886` — Restore the enclosing variance diagnostic context
+
+Upstream `acd44c388605de5ab0b9aa8138112a60c9f7c49d` (#65466) fixes the save and restore around the assignability check
+of a variance annotation in `checkTypeParameterDeferred`: it saved the type parameter being checked instead of the
+checker's current `varianceTypeParameter`, so after the check the field kept that type parameter instead of going back
+to the enclosing value (none at the top level). The field only names the two marker types of the check (`sub-T` and
+`super-T`) when a type is printed. No fixture, baseline or test changes upstream.
+
+tsrs follows in `check_type_parameter_deferred` (`crates/tsrs_checker/src/checker_02.rs`): it saves
+`self.variance_type_parameter` and restores it as it was. No deviation from Go. No tsrs test is added: no input was
+found whose output changes. Checks of deferred type parameters never nest (`checkDeferredNodes` only runs from
+`checkSourceFile`, which does not re-enter), and the marker types are only printed inside the check, which sets the
+field first; over the 40 fixture variants with variance annotations (the `variance` fixtures and the 14 others whose
+sources declare `in`/`out` type parameters), Go's `tsc` built at this commit and at its parent and tsrs before and after
+this change print identical diagnostics. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: entry 138's slice of 1034 fixture variants gives the same
+947 passed and 87 skipped, with no failure, crash or timeout in either mode. `--extendedDiagnostics` counts over the 40
+variance variants do not change, in Go or in tsrs's default mode or `--fast --singleThreaded`, and Symbols and
+Instantiations equal Go's in all 40 (`varianceAnnotations`: Symbols 49448, Instantiations 27583; Types 30084 in Go and
+29818 in tsrs, as before). Warnings-denied Clippy and the tests of `tsrs_checker`, the source lint and rustfmt pass.
+The gate should show no pass-list change. Gate: `g141-acd44c388`; results in the batch 5 gate table at the end of
+this file.
+
+### 142. `2244019f63` — Route typed emit paths to per-file trace threads
+
+Upstream `2244019f63dd796034a86f4024b84685a442736b` (#65468) puts the `emitJsFileOrBundle` and
+`emitDeclarationFileOrBundle` events of a `--generateTrace` trace on the thread of the file they write, as the other
+per-file events already were: `traceThreadKeyFromArgs` (`tracing/tracing.go`) took a file thread only from a `string`
+argument, and the emitter passes those output paths as `tspath.RootedFilePath`, so the two events landed on the main
+thread. Upstream adds `TestTypedEmitPathsUseFileThreads` (`tracing_test.go`), and the three `generateTrace` tsc
+scenario baselines that emit declarations (`creates-types-in-a-stable-order` and the two
+`index-signature-sibling-types` ones) now name a `file:…/out/main.d.ts` thread. No compiler fixture or SDK file
+changes.
+
+Nothing in tsrs corresponds: tracing is not ported (`docs/PORTING.md`, "What not to port"), so `--generateTrace` prints
+Go's "Failed to start tracing" warning and writes no trace (entry 51 left out the `emitPrint` events the same way),
+and the Go test, which drives the trace writer directly, has no tsrs home. The three changed baselines can only match
+with a ported trace writer and the checker's type tracer. This is an evidence-only entry and the commit gets no gate
+of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the scenario tables dumped from Go (767 scenarios) replayed
+for the five `generateTrace` scenarios give five failures, as before this commit (tsrs prints the warning and the
+baselines' `trace/` files are missing), and no crash; the three changed baselines differ from tsrs's output only by
+the missing trace files and the warning line, as they did at the parent.
+
+### 143. `1855302171` — Restore fourslash marker selection and native JS test discovery
+
+Upstream `18553021717818e5042f44adbfd706f47d94cab4` (#65476) fixes Go's fourslash harness and test files, not the
+language service. `GoToEachMarker` (`fourslash/fourslash.go`) tested the length of its still-empty result instead of
+the names it was given, so it always visited every marker; it now visits only the named ones, in the given order
+(new harness unit test `TestGoToEachMarker`, `fourslash_test.go`). `VerifyRenameSucceeded` and `VerifyRenameFailed`
+now also count a rename's `documentChanges`, not only its `changes`. Thirteen tests whose file names ended in
+`_js_test.go` never ran, because Go reads that suffix as a `GOOS=js` build constraint; they are renamed to
+`_jsFile_test.go` (test names unchanged), `TestFindAllRefs_importType_js` gets a source that type-checks, and four
+references baselines are added for them. `TestAllowRenameOfImportPath` had ranges but no markers, so it checked
+nothing; it now puts named markers in its three import paths and renames at each.
+
+Nothing in tsrs's Rust code corresponds: tsrs runs Go's own fourslash harness and tests (`tools/go-fourslash/`,
+extracted at the published pin) against its LSP server, and has no Rust copy of the marker selection. No skip list,
+expectation or harness patch names any renamed test, and `overlay-edits.json` does not touch the changed harness
+lines, so its edits still apply at this commit. This is an evidence-only entry and the commit gets no gate of its own;
+the fixed harness and the renamed tests reach tsrs's fourslash runs when the pin moves at the end of the batch. The
+published pin is unchanged.
+
+Validation, on the dev box with the Go fourslash tests extracted at this commit (a separate runner work directory and
+the pin commit swapped in the box's scratch checkout only): the 13 renamed tests and both tests in
+`importAllowRenameOfImportPath_test.go` pass against tsrs's server; at the published pin only the latter two run. The
+244 groups matching `Rename|_js$` (every test using `VerifyRenameSucceeded` or `VerifyRenameFailed`, and the renamed
+ones) give 242 passed, none failed and 2 skipped (Go's own skips). So the fourslash pass count should gain the 13
+renamed tests when the pin moves.
+
+### 144. `6bdcb54d23` — Cancel mapper requests before waiting for host shutdown
+
+Upstream `6bdcb54d23f41bc7098c1f3488ac599c75b852ca` (#65492) makes the content mapper host's `Close`
+(`contentmapper/hostimpl.go`) cancel the host's context before it takes the lifecycle lock, instead of after. Every
+mapper request runs under that context and holds the lifecycle lock for reading, so a `Close` that came while a
+mapper was slow to answer an `initialize`, `openProject`, `transform` or `closeProject` request waited for the
+answer (up to the five-second initialize timeout, or forever for the others); now the pending request fails with
+`context.Canceled` and `Close` returns at once. Upstream adds `TestHostCloseCancelsPendingRequests`
+(`host_test.go`), which blocks each of the four requests in turn, and gives its `blockingMapper` the method to block.
+
+tsrs had no host context to cancel: its `AsyncConn::call` waited for the response or the end of the connection, and
+`call_with_timeout` stood in for the initialize request's `context.WithTimeout`. So the context is ported where Go
+uses it. `Conn::call` (`crates/tsrs_ipc/src/conn.rs`, `conn_async.rs`) takes a `Context`, as Go's `Call` does, and
+stops waiting with `ctx.Err()` (the new `ErrorTag::Canceled`, or `DeadlineExceeded`) when the context ends first: a
+`Context::after_func` callback unregisters the call's response channel on cancellation, and the context's deadline
+bounds the receive; `call_with_timeout` goes. `HostImpl` (`crates/tsrs_contentmapper/src/hostimpl.rs`) gets Go's
+`ctx` and `cancel` (a cancelable background context, since tsrs's host has no parent context, so Go's `stop` stays
+out), passes `ctx` to the dial, `openProjectLocked`, `closeProject` and `transformLocked` requests as Go does, derives
+the initialize request's timeout context from it, counts `context.Canceled` as a mapper that did not answer, as Go
+does, and `close` cancels it before taking the lifecycle lock. Go's `Run` and `Notify` still take no context in tsrs
+(Go's `Run` only checks it between messages and the host closes the stream itself; `Notify` ignores it). No other
+deviation from Go. The Go test is mirrored as `test_host_close_cancels_pending_requests` (`tsrs_contentmapper`
+`host_test.rs`); Go's `synctest.Wait` and non-blocking check become a three-second wait for `Close`, shorter than the
+initialize timeout so the initialize case also fails if `Close` waits. `test_host_set_locale_waits_for_transform`
+names its blocked method as Go's does. The `tsrs_ipc` tests that used `call_with_timeout` use a timeout context, and
+tsrs adds `a_canceled_call_stops_waiting_with_context_canceled`. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_contentmapper` (36 passed) and `tsrs_ipc` (34)
+tests pass; with the cancellation moved back after the lock, the new host test fails (Close blocked on the pending
+`initialize`, and, with a longer bound, on `openProject`). The content-mapper tests of `tsrs_execute` (5),
+`tsrs_project` (29) and `tsrs_lsp` (17), and the replay of the 11 `contentMapper*` tsc and tsbuild scenarios dumped
+from Go, pass. Warnings-denied Clippy on `tsrs_ipc`, `tsrs_contentmapper` and `tsrs_contentmappertest`, a check of
+the other `tsrs_ipc` users (`tsrs_execute`, `tsrs_lsp`, `tsrs_project`), the source lint and rustfmt pass. No
+compiler fixture, scenario baseline or fourslash test changes, so the gate should show no pass-list change and two
+more workspace tests. Gate: `g144-6bdcb54d2`; results in the batch 5 gate table at the end of this file.
+
+### 145. `5e32f32495` — Remove the compiler options dependency from the printer
+
+Upstream `5e32f3249529c40a56011c583b416ad838ffb682` (#65523) drops `GetProjectReferenceFromSource` from the printer's
+`EmitHost` interface (`printer/emithost.go`), which nothing in the printer or the transformers called, so package
+`printer` no longer imports `tsoptions`. The compiler's `emitHost` keeps the method, which the declaration emit host
+(through the module specifier host) and `sourceFileMayBeEmitted` still need. Nothing users see changes; no test,
+fixture or baseline changes.
+
+tsrs follows: `get_project_reference_from_source` leaves the `EmitHost` trait in
+`crates/tsrs_transformers/src/emithost.rs` (tsrs's home of Go's printer `EmitHost`) and its implementation for the
+compiler's host in `crates/tsrs_compiler/src/emithost.rs`, which was only there for that trait. The compiler host's
+`ModuleSpecifierGenerationHost` implementation keeps the method, and `source_file_may_be_emitted` reads it from the
+program, as before. `tsrs_transformers` keeps its `tsrs_tsoptions` dependency, which its module transforms still use.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_transformers` (3) and `tsrs_compiler` (60)
+integration tests, warnings-denied Clippy on both crates, the source lint and rustfmt pass, and the 342 compiler and
+conformance fixtures matching `declarationEmit|projectReference|outDir|composite` have no failure, crash or timeout
+in any baseline. With no behavior change, the gate should show no pass-list change. Gate: `g145-5e32f3249`; results in
+the batch 5 gate table at the end of this file.
+
+### 146. `ef0c06e25a` — Preserve reliability flags for cached relations during variance measurement
+
+Upstream `ef0c06e25aa9265d3e1d69b1282b0c6528426161` (#65030) makes `isTypeRelatedTo` (`checker/relater.go`) add the
+`ReportsUnmeasurable` and `ReportsUnreliable` flags recorded with a cached object-to-object relation result to the
+checker's `reliabilityFlags` when it answers from the cache, as `recursiveTypeRelatedTo` already did. When variance
+measurement restarted after a circularity, its marker-type probes were answered from the cache without those flags,
+so a type parameter was measured as plain invariant with no structural fallback, and assignments between
+instantiations of such types were wrongly rejected with TS2322 (microsoft/TypeScript#64995, #64891). Upstream adds
+the fixtures `circularVarianceCachedReliability.ts` and `circularVarianceCachedReliability2.ts`.
+
+tsrs follows in `is_type_related_to` (`crates/tsrs_checker/src/relater_1.rs`), at the same point and with Go's mask.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: both new fixtures pass every baseline in Go history and with
+`--fast`; tsrs at the parent and Go's `tsc` built at the parent each report the one wrong TS2322 in both, and neither
+does at this commit. Entry 138's slice of fixture variants now gives 949 passed (the two new ones) and 87 skipped, with
+no failure, crash or timeout in either mode. With `--extendedDiagnostics` over the 364 materialized variants matching
+`variance|circular|recursive|conditionaltype|mappedtype` (case-insensitive), Go's `tsc` built at this commit and at
+its parent changes counts only in `circularVarianceCachedReliability`, and tsrs's default mode changes it by the same
+amounts: Symbols 55812 → 55823, Types +32 (Go 34977 → 35009, tsrs 34709 → 34741) and Instantiations 34150 → 34245;
+with `--fast --singleThreaded` Symbols +10, Types +29 and Instantiations +77. Symbols and Instantiations equal Go's in
+all 364 variants, and no variant's Types gap to Go moves. Warnings-denied Clippy and the tests of `tsrs_checker`, the
+source lint and rustfmt pass. The gate should gain `compiler/circularVarianceCachedReliability` and
+`compiler/circularVarianceCachedReliability2` in the pass, types, symbols and JS lists of both histories, and show no
+other change. Gate: `g146-ef0c06e25`; results in the batch 5 gate table at the end of this file.
+
+### 147. `29a3cc977b` — Update localization files
+
+Upstream `29a3cc977bbd8afce1c4baec08c9495cbad3f802` (#65354) is an automated translation handback for the 13 locales.
+Twelve `<locale>.generated.json` handbacks get 17 first translations: the content mapper messages TS18125, TS18127,
+TS18128, TS18130 to TS18141, TS6810 (the `rewriteRelativeImportExtensions` option for non-literal imports) and
+TS7062; Czech gets six of them plus TS6215. Spanish rewords TS6687 and Brazilian Portuguese rewords TS1355, TS2549
+and TS8029. The 13 runtime `<locale>.json.gz` archives are regenerated with those translations, so Go's `--locale`
+prints them translated instead of in English.
+
+tsrs keeps these files only as validated data (the compiler ignores `--locale`, and no Rust code reads them), and has
+no generator for them. As in entries 41, 74 and 89 it copies all 26 files from upstream byte for byte, and every file
+in `crates/tsrs_diagnostics/loc/` again matches upstream's `tsc/internal/diagnostics/loc/` blob at this commit (`git
+hash-object`; upstream's `README.md` there is not copied, as before). The `--locale` row of `docs/COMPATIBILITY.md`
+now names this commit as the source of the catalogs and archives; `tools/gen-diagnostics/README.md` still names
+`7d0980895` (README edits wait for a maintainer). No Rust code changes; no deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `tools/gen-check.sh` reports the generated code up to date
+(8 generators), its locale check validates the 13 pairs against the 2,246 Rust diagnostics (each archive equals its
+handback's translations of current diagnostics), and the two importer unit tests and the 7 `tsrs_diagnostics`
+tests pass. Upstream changes no compiler input, fixture or baseline, so the gate should show identical pass lists in
+both histories, the same tsc/tsbuild/watch scenario passes and a clean generated-code stage. Gate: `g147-29a3cc977`;
+results in the batch 5 gate table at the end of this file.
+
+### 148. `bc541beed1` — Remove the obsolete `Atomics.pause` parameter from the bundled lib
+
+Upstream `bc541beed160465d6574cb360bef886b357e60bb` (#65352) declares `Atomics.pause` in
+`lib.esnext.sharedmemory.d.ts` without its optional `n` parameter, which the final proposal dropped, so
+`Atomics.pause(1)` now reports TS2554 ("Expected 0 arguments, but got 1."). The conformance fixture
+`esnextSharedMemory.ts` gains an `.errors.txt` baseline with that error, and its `.types` baseline prints
+`() => void`.
+
+tsrs regenerates its bundled libs with `tools/gen-libs/gen.mjs`, which copies the changed file into
+`crates/tsrs_vfs/libs/`; the generated registry (`libs_generated.rs`, `embed_generated.rs`) is unchanged after
+rustfmt. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `esnextSharedMemory` passes every baseline in Go history and
+with `--fast`, and fails its errors and types baselines with the previous lib. The 420 fixture variants matching
+`sharedmemory|atomics|doYouNeedToChangeYourTargetLibrary|esnext` (case-insensitive) give 351 passed and 69 skipped,
+with no failure, crash or timeout in either mode. `tools/gen-check.sh` reports the generated code up to date, and the
+`tsrs_vfs` tests (96) pass. The fixture kept its name and passed before against its old baselines, so the gate should
+show no pass-list change. Gate: `g148-bc541beed`; results in the batch 5 gate table at the end of this file.
+
+### 149. `3772d1ef3a` — Bind every destructured parameter in node-builder scopes
+
+Upstream `3772d1ef3a0224726ffcee38e966119487f5e2a1` (#65467) fixes the fake parameter scope that the node builder
+enters for a signature (`enterNewScope`, `checker/nodebuilderscopes.go`): `bindPatternWorker` returned after the first
+element of a destructured parameter, and before binding anything when that element was omitted, so only the first
+name of each binding pattern shadowed outer names. A later name such as `isNaN` in `([first, isNaN]) =>
+globalThis.isNaN` therefore did not count as shadowing the global, and declaration emit printed the return type as
+`typeof isNaN` instead of `typeof globalThis.isNaN`. It now binds every element, skipping omitted ones. Upstream
+extends `declarationEmitGlobalThisPreserved.ts` with later array and object elements, an omitted element and nested
+patterns.
+
+tsrs follows in `bind_pattern` (`crates/tsrs_checker/src/nodebuilderscopes.rs`), which had copied the early return
+(with a comment saying so): it now loops over every element and binds each binding element. No deviation from Go. The
+published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `declarationEmitGlobalThisPreserved` passes every baseline
+in Go history and with `--fast`; with the previous checker it fails only its JS/declaration baseline. The 925 fixture
+variants matching `declarationEmit|isolatedDeclaration|globalThis|destructur|bindingPattern` (case-insensitive) give
+824 passed and 101 skipped, with no failure, crash or timeout in either mode. Warnings-denied Clippy and the tests of
+`tsrs_checker`, the source lint and rustfmt pass. The fixture kept its name and passed before as the shorter upstream
+version, so the gate should show no pass-list change. Gate: `g149-3772d1ef3`; results in the batch 5 gate table at
+the end of this file.
+
+### 150. `e7e1efd3bc` — Create declaration emit accessibility diagnostic closures lazily
+
+Upstream `e7e1efd3bc387b38c6dad3c7b36b4d901b45e14d` (#65026) is a speed change in the declaration transformer with
+no change in output. Every declaration, parameter, type parameter and inferred type it emitted built a selector
+closure (`createGetSymbolAccessibilityDiagnosticForNode` or `...ForNodeName`) up front, in case a private-name error
+had to be reported; such errors are rare. The shared state now holds a small value, `symbolAccessibilityDiagnosticContext`
+(`diagnostics.go`: a node, a for-node-name flag or a custom function), and its `getDiagnostic` builds the selector only
+when the symbol tracker reports an accessibility error (`tracker.go`); with neither node nor custom function it panics
+as `throwDiagnostic` did. `setupDiagnosticContext` (`transform.go`) returns a `savedDiagnosticContext` value that
+`restoreDiagnosticContext` puts back, instead of a cleanup closure, and the export-assignment, CommonJS export and
+class `extends` sites wrap their custom functions with `customDiagnosticContext`. No test, fixture or baseline changes.
+
+tsrs follows in `tsrs_declarations`: `SymbolAccessibilityDiagnosticContext` and `SavedDiagnosticContext`
+(`types.rs`) replace the `get_symbol_accessibility_diagnostic` field (an `Rc<dyn Fn>` allocated at each site) of the
+shared state; `diagnostic_context_for_node`, `diagnostic_context_for_node_name`, `custom_diagnostic_context` and
+`get_diagnostic` are in `diagnostics_.rs`; `setup_diagnostic_context` returns the saved value and the new
+`restore_diagnostic_context` restores it (`transform_1.rs`, callers in `transform_3.rs`), and every other save and
+restore site (`check_name`, `ensure_type`, `transform_top_level_declaration`, `build_class_members`,
+`ensure_type_params`, `ensure_parameter`, the import-equals check) switches to the context value, as in Go. Go's value
+copy becomes a `Clone` that copies a node handle and, for the custom contexts only, an `Rc`. `ensure_type_params` now
+starts from the empty context as Go's zero value does, instead of an `Option`. The tracker clones the context before
+calling `get_diagnostic`, as it cloned the function before. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 1323 fixture variants matching
+`declarationEmit|privacy|isolatedDeclaration|declFile|declarationMap|jsDeclarations|expando|exportAssignment|exportDefault|importEquals|computedPropertyNames`
+(case-insensitive) give 1098 passed and 225 skipped, with no failure, crash or timeout in any baseline, in Go history
+and with `--fast`; against the runner built at entry 146 (the transformer before this change) the pass lists differ
+only by entry 149's `declarationEmitGlobalThisPreserved` JS pass. The `tsrs_compiler` integration tests (60), warnings-denied Clippy on
+`tsrs_declarations` (which has no tests of its own), the source lint and rustfmt pass. With no output change, the gate
+should show no pass-list change. Gate: `g150-e7e1efd3b`; results in the batch 5 gate table at the end of this file.
+
+### 151. `68672025cc` — Optimize `getPropertiesOfUnionOrIntersectionType`
+
+Upstream `68672025cc6f01c845051d9f9b04200b0382942c` (#65529) changes which constituent lists a union's properties.
+Since a property of a union must exist in every constituent, `getPropertiesOfUnionOrIntersectionType`
+(`checker/checker.go`) walked the constituents only up to the first one without an index signature; it now first
+picks, among the constituents without an index signature, the one with the fewest properties (stopping at the first
+with none), and lists only that one's properties, in its order, through `getPropertyOfUnionOrIntersectionType`. The
+count comes from the new `getPropertyCountOfType`, which reads the reduced apparent type's lazy member layout size
+(`layout.members.Len()`) when it has one and the property list length otherwise, so counting a class or interface
+member does not resolve its members' types. `isStringIndexSignatureOnlyTypeWorker` (`checker.go`) and `isWeakType`
+(`relater.go`) use the count instead of the layout property list's length. Errors and baselines do not change; fewer
+union properties and types are created when the first constituent is not the smallest.
+
+tsrs follows: `get_property_count_of_type` (`crates/tsrs_checker/src/checker_09.rs`, next to
+`get_layout_properties_of_type`), the representative search in `get_properties_of_union_or_intersection_type` with
+Go's order of `get_index_infos_of_type` and count calls, its strict `<` and its early stop at zero, and the two
+predicates (`is_string_index_signature_only_type_worker` in `checker_13.rs`, `is_weak_type` in `relater_1.rs`, whose
+tsrs-only memo is unchanged). Since batch 1 both modes run upstream's member layouts, so the lazy-layout branch runs
+the same with `--fast`. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 1122 fixture variants matching
+`union|discriminat|weak|indexSignature|excessProperty|intersection|narrowing|keyof|mappedType|spread|typeGuard|controlFlow|literalType|conditionalType|objectRest|optionalPropert`
+(case-insensitive) give 1092 passed and 30 skipped in Go history with no failure, crash or timeout, and the same with
+`--fast` except one timeout in the debug-build runner (below); entry 138's slice still gives 949 passed and 87 skipped
+in both modes. With `--extendedDiagnostics` over the same 1122 materialized variants (leaving out
+`jsEmitIntersectionProperty`, an `--incremental` case whose repeated runs reused the build info), Go's `tsc` built at
+this commit and at its parent changes counts in 1049 of the 1121, mostly through the lib's unions (typically Symbols
+−84 and Types −8), and tsrs's default mode changes Symbols and Instantiations by exactly Go's amounts in all 1121
+(Symbols −99550 and Instantiations −243 in total, e.g. `unionAndIntersectionInference3` Symbols 58638 → 58430);
+Symbols and Instantiations still equal Go's in all but the same two variants as before
+(`contextualTypeFunctionObjectPropertyIntersection` and `excessPropertyChecksWithNestedIntersections`, unchanged).
+Types fall by Go's amount in 1101 variants; in the other 20 the Types gap to Go narrows in 14 (by up to 34, e.g.
+`objectRestSpread` Go 5560 → 5478, tsrs 5521 → 5473) and widens by one to three types in 6 (`weakType` Go 29856 →
+29851, tsrs 29590 → 29582), at most 0.01 points; in total Types fall by 9583 in Go and 9303 in tsrs. With
+`--fast --singleThreaded` 1049 variants move as well, by smaller amounts where fast mode creates fewer symbols and
+types to begin with (Symbols −91725, Types −8524, Instantiations −244 in total; only `mappedTypeRecursiveInference2`'s
+Instantiations change differs from Go's, −66 against −65). Go is about 5% slower on the cross-product union fixture
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1` (check time 4.08 → 4.29 s single-threaded), where every
+constituent's properties are now counted, and tsrs adds about the same absolute time (`ci` profile 1.03 → 1.18 s);
+the debug-build runner takes 51 → 60 s on it, hence the one timeout above, while the gate's `ci` build is far below
+its limit. Through `tools/go-fourslash/run.mjs` (Go tests at the published pin, which this commit does not change),
+the 1240 completion, quick info, signature help and hover groups give 1088 passed, none failed and 152 skipped, and the
+149 groups matching `Union|Destructur|BindingPattern|GlobalThis|Weak|IndexSignature` (case-insensitive, covering
+entry 149's node-builder change too) give 139 passed, none failed and 10 skipped. Warnings-denied Clippy and the tests
+of `tsrs_checker`, the source lint and rustfmt pass. Upstream changes no fixture or baseline, so the gate should show
+no pass-list change. Gate: `g151-68672025c`; results in the batch 5
+gate table at the end of this file.
+
+### Pin move — `typescript@7.1.0-dev.20261117.1`
+
+The batch ends on the published nightly `typescript@7.1.0-dev.20261117.1`, whose `gitHead` is
+`68672025cc6f01c845051d9f9b04200b0382942c` (entry 151), and moves the published pin to it, as batch 4's pin move did.
+Cargo's `[workspace.metadata.typescript]` (version, commit and nightly), the root and `npm/` TypeScript dev
+dependencies, `bench/projects.json`'s `tsgo` and `reference` (no recipe changed) and the two files
+`tools/gen-release-version.mjs` writes from Cargo (the release stamp in `crates/tsrs_execute/src/release_generated.rs`
+and the `.tsbuildinfo` build identity in `crates/tsrs_incremental/src/release_generated.rs`) now name it;
+`tools/gen-check.sh --write` changes nothing else. The lockfile resolves the nightly with its seven native packages;
+their integrities match the npm registry's, and a frozen install succeeds. No workspace manifest changes. No
+`packages/typescript/` file changes in this batch (`056d69edb..68672025c`), so `sync-upstream.mjs --source-commit` at
+the pin rewrites only the commit in `npm/tsrs/UPSTREAM.json`; `sync-upstream.mjs --check` matches its 205 files.
+`tools/port/generated.mjs --write` changes only the API inventory header. Entry 126 mirrored upstream's new `extends`
+case in the generated tsconfig tests by hand while ts-ref was ahead of the pin; at the pin the tool writes the same
+option declarations and tsconfig fixtures that are committed, and its inventory check passes: `proto.go` still has 190
+methods, and this batch adds none. The root package version stays `7.1.0-beta.tsrs9`. Documents that name the current
+pin follow it (COMPATIBILITY, DEFAULTS, EMIT, LSP, NODE_API, NODE_API_VALIDATION, the npm README, the codec and
+checker-lane READMEs and the codec and transport Node test oracles). The recorded-run counts that COMPATIBILITY,
+NODE_API and NODE_API_VALIDATION cite are the same in the run below, and so are COMPATIBILITY's content-mapper counts
+(all 61 content-mapper Fourslash groups pass at the pin, and no content-mapper fixture changes in this batch). Other
+README text this batch made stale (`tools/gen-diagnostics/README.md` still names `7d0980895` as the source of the
+locale catalogs entry 147 copied at `29a3cc977`) is left for a README pass.
+
+Version string: Go's source default is still `7.1.0-dev` at the pin (`tsc/internal/core/version.go` does not change in
+this batch), so `crates/tsrs_core/src/version.rs` keeps it. Go's package.json values and tsconfig parsing change in
+this batch (entry 126), so the handcrafted module resolver oracle (`tools/oracle/module/main.go`) was built at the pin
+and rerun on its 18 scenarios: its output equals the committed `crates/tsrs_module/testdata/oracle/expected.jsonl`
+byte for byte, and the 53 `tsrs_module` tests pass. The LSP protocol changes too (entry 134, which re-recorded
+`oracle.txt` at its own commit), so the protocol codec oracle (`tools/oracle/lsproto`) was rebuilt at the pin. It
+compiles unchanged, and its type registry regenerates unchanged (569 types). At the pin Go gives the committed answers
+for all 6,869 `oracle.txt` inputs, apart from json/v2's per-process choice between "cannot unmarshal" and "unable to
+unmarshal" (3,131 lines), which the test already ignores; `filename.txt` is unchanged; and a fresh recording at the pin
+(6,826 lines, not committed, since a new recording reshuffles its random cases) passes the three `tsrs_lsproto` oracle
+tests. Entry 127's glob matcher has no oracle program; its two mirrored Go tests pass with the other `tsrs_core`
+tests. Entry 148 changes a standard library file (`lib.esnext.sharedmemory.d.ts`), so the nightly's libraries differ
+from the previous nightly's; tsrs's libraries hash the same as the new nightly's. `build-published.mjs` builds a
+`noembed` CLI that reports `Version 7.1.0-dev.20261117.1 (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@68672025cc6f)`,
+and `version-check.mjs` passes against the published compiler (tsbuildinfo `version`, `typesVersions` selection,
+version and source stamps, library hash).
+
+Benchmark oracle snapshots: `tsrs_determinism snapshot` rewrote all 22 from the published nightly's Go compiler
+(`@typescript/typescript-linux-arm64@7.1.0-dev.20261117.1`, on a Linux arm64 machine with all 22 catalog projects
+already prepared), in CI's work directory (`/home/runner/work/_temp/determinism-work`) for the reasons batch 1's pin
+move gives. The prepared catalog was linked there file by file (nothing writes to it), and the 32 absolute symlinks
+xstate's install makes were pointed at the copy. All 22 cases passed. Every snapshot changes `typescript_commit` and
+the reference provenance (version, native version, binary hash), and 21 change nothing else. webpack also loses one
+diagnostic, `node_modules/zod/v4/classic/schemas.d.cts(806,5): error TS5115: Instantiations of the following types
+appear infinitely circular: 'IsOptionalIn', '$ZodTypeInternals', '$InferZodRecordInput'.`; its exit status and every
+other diagnostic and their order stay the same. Entry 139 removes it: Go's `tsc` built at entry 138's commit reports
+it on webpack, and built at entry 139's commit (as at entries 141, 142 and 150 and at the pin) does not, the same
+zod-like circularity that entry's extended fixture covers. On the same machine a `ci`-profile build of this commit
+passes `tsrs_determinism check` against the new snapshots in all 528 cases (all 22 projects, every assignment, checker
+count and repetition), so tsrs no longer reports that error on webpack either.
+
+Node API: the published oracle was installed with `tools/lib/typescript-reference.mjs --install-oracle`, the step
+`setup.sh --published-reference` runs once ts-ref is ready (as at the earlier pins, setup.sh itself does not handle this
+linked-worktree checkout), after reinstalling the upstream client's dependencies from the pinned lockfile, which this
+batch does not change. On Linux the upstream and parity suites, 1,044 tests (no entry of this batch adds one), give
+1,041 passes and 3 todos on both the published Go compiler and the nightly-stamped tsrs, with no failures and no skips.
+The soft mismatches are those of batch 4's pin: on tsrs, the unported profiling requests and the two oversized-payload
+transport cases, and on both servers the buildinfo `version` batch 1's pin move explains (the golden keeps the
+source-built server's `7.1.0-dev`). No golden changed or was re-recorded. `method-coverage.mjs --require-pass` against
+the published Go compiler and the nightly-stamped tsrs (given by its resolved path, as before) passes 1,072 of 1,072
+SDK tests on both, with responses for 183 of 190 methods on both and every method's response counts unchanged, so
+`npm/sdk/METHODS.md` changes only the commit in its header.
+
+Known Node API differences, unchanged: a fresh recording of the checker lane's Go probe at the pin (`regen.sh` with a
+clean TypeScript checkout at `68672025c`, kept out of the tree) was put in place of the committed goldens, with the
+override files emptied, and the `tsrs_api` tests run against it. The probe and flags tests pass, and the shape test
+differs in exactly the same 15 of 84 responses as before (14 wrong-kind requests answered with `panic: Invalid type
+cast`, and `getSymbolAtPosition` without `file` with `panic: path must not be empty`), which keep tsrs's earlier
+answers as `docs/NODE_API.md` lists. So the committed goldens, including their override files, still match Go at the
+pin everywhere else.
+
+Fourslash: `tools/go-fourslash/run.mjs` extracts its Go tests at the Cargo pin, so this commit is where tsrs's
+Fourslash runs pick up the batch's new and renamed Go tests. The full suite at the pin, run once against the
+`dev`-profile Fourslash server built from this commit, has 4,608 groups: 4,199 pass, 409 are skipped and none fail
+(4,180 passed and 409 were skipped at batch 4's pin). Compared group by group with the pass list of batch 4's last
+gate, nothing is lost, and the 19 new passes are the two new tests each of entries 125, 132 and 133 and entry 143's 13
+tests whose `_js_test.go` names kept Go from building them. The gates of those entries had already run them with the
+Go tests taken from ts-ref (`g144` and `g149` give the same 4,199 and 409). All 61 `ContentMapper` groups pass.
+
+Checked on a Linux arm64 machine (this commit, ts-ref at `68672025c`): `tools/gen-check.sh` (8 generators),
+`generated.mjs --check` and `sync-upstream.mjs --check` report no stale output; the dev CLI, test runner, determinism
+task, Fourslash server and `noembed` nightly-stamped CLI build; `cargo check -p tsrs_wasm -p tsrs_lint --lib --target
+wasm32-wasip1` with the nightly version stamp passes; the `tsrs_core` (163), `tsrs_execute` (24), `tsrs_api_transport`
+(38, including the pinned Node client round trip), `tsrs_module` (53), `tsrs_tsoptions` (86), `tsrs_api` (155,
+including the method inventory and the pinned Go differential), `tsrs_incremental` (32) and `tsrs_lsproto` (40) tests
+pass, as do `tsrs_cli`'s two build-identity tests; and the nightly's JavaScript client decodes tsrs's codec encodings
+like the Go server's (19 encodings, 2,687 lines, no mismatch). Checked locally on macOS: the source lint, the script
+check and `git diff --check`. Not run: the packed-package consumer smoke test, for the reason batch 1's pin move
+gives. Gate: `g152-pin-68672025c`; results below.

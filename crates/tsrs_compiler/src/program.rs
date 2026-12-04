@@ -10,6 +10,7 @@ use tsrs_ast::{
     NodeFactory, SourceFile, SourceFileMetaData, compare_diagnostics, equal_diagnostics,
     equal_diagnostics_no_related_info, new_compiler_diagnostic, new_diagnostic,
 };
+use tsrs_core::context::ContextError;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{
     CompilerOptions, JsxEmit, ModuleKind, ModuleResolutionKind, P, ResolutionMode, ScriptKind,
@@ -525,15 +526,20 @@ pub fn worker_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-// program.go:305
-pub fn new_program(opts: ProgramOptions) -> &'static Program {
+// program.go:317
+// NewProgram stops loading new source files when ctx is cancelled.
+// An in-progress file read, parse, or module resolution must finish first.
+pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Program, ContextError> {
+    if let Some(err) = ctx.err() {
+        return Err(err);
+    }
     let single_threaded = tsrs_core::NO_THREADS
         || opts
             .single_threaded
             .default_if_unknown(opts.config.compiler_options().unwrap().single_threaded)
             .is_true();
     let (mut processed, resolution_data, module_resolution_error) =
-        process_all_program_files(&opts, single_threaded);
+        process_all_program_files(ctx, &opts, single_threaded)?;
     let project_reference_file_mapper: &'static ProjectReferenceFileMapper =
         processed.project_reference_file_mapper.take().unwrap();
     let processing_diagnostics =
@@ -595,8 +601,16 @@ pub fn new_program(opts: ProgramOptions) -> &'static Program {
     });
     p.collect_content_mapper_option_diagnostics();
     let p: &'static Program = Box::leak(Box::new(p));
+    // Go checks the context once the checker pool exists and leaves the program to the GC. The pool of a program no
+    // one receives is never used, so the check comes first here, and a cancelled program is freed with the data it
+    // made (its processed files and project reference mapper).
+    if let Some(err) = ctx.err() {
+        // SAFETY: the program has not left this function, and it shares nothing with another version.
+        unsafe { free_unshared_program(p) };
+        return Err(err);
+    }
     p.init_checker_pool(opts.create_checker_pool, None);
-    p
+    Ok(p)
 }
 
 /// Releases a program after every external reference to it has ended.
@@ -692,20 +706,25 @@ pub unsafe fn free_project_reference_file_mapper(mapper: *mut ProjectReferenceFi
 }
 
 impl Program {
-    // program.go:323
+    // program.go:343
     // Return an updated program for which it is known that only the file with the given path has changed.
     // In addition to a new program, return a boolean indicating whether the data of the old program was reused.
     // The returned *ast.SourceFile is the changed file as acquired through newHost; it is nil
-    // only if the host cannot locate the file (e.g. it was deleted). Callers that manage
-    // host-side parse caches must release this exact pointer when the old program could not be
-    // reused, since it was acquired speculatively before that decision was made.
+    // if cancellation precedes acquisition or the host cannot locate the file (e.g. it was deleted).
+    // Callers that manage host-side parse caches must release this exact pointer when the old program could not be
+    // reused, even if a fallback rebuild was cancelled, since it was acquired speculatively
+    // before that decision was made.
     pub fn update_program(
         &'static self,
+        ctx: &Context,
         changed_file_path: &Path,
         new_host: Arc<dyn CompilerHost>,
         create_checker_pool: Option<CreateCheckerPool>,
         create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (&'static Program, Option<P<SourceFile>>, bool) {
+    ) -> (Result<&'static Program, ContextError>, Option<P<SourceFile>>, bool) {
+        if let Some(err) = ctx.err() {
+            return (Err(err), None, false);
+        }
         let (result, new_file, reused) = self.reuse_program(
             changed_file_path,
             Arc::clone(&new_host),
@@ -713,7 +732,7 @@ impl Program {
             create_module_resolver.clone(),
         );
         if reused {
-            (result.unwrap(), new_file, true)
+            (Ok(result.unwrap()), new_file, true)
         } else {
             let mut opts = ProgramOptions::from_config(
                 self.opts.clone(),
@@ -723,7 +742,7 @@ impl Program {
             );
             opts.canonical_diagnostics = self.canonical_diagnostics;
             opts.build_checkers = self.build_checkers;
-            (new_program(opts), new_file, false)
+            (new_program(ctx, opts), new_file, false)
         }
     }
 
@@ -1186,21 +1205,34 @@ impl Program {
                 .is_true()
     }
 
-    // program.go:582
+    // program.go:658
     pub fn bind_source_files(&self) {
+        self.bind_source_files_ctx(&Context::background());
+    }
+
+    // program.go:662 bindSourceFiles (named apart from BindSourceFiles, which has the same snake_case name)
+    pub(crate) fn bind_source_files_ctx(&self, ctx: &Context) {
         let unbound: Vec<P<SourceFile>> =
             self.files.iter().copied().filter(|f| !f.is_bound()).collect();
-        if unbound.is_empty() {
+        if unbound.is_empty() || ctx.is_canceled() {
             return;
         }
         if self.single_threaded() {
             let _regions = crate::programregions::enter(self.opts.regions.as_deref());
             // Go's single-threaded work group runs queued functions last-queued first, so files bind in reverse
             // program order. The order is observable: the binder assigns symbol ids (private names).
-            unbound.into_iter().rev().for_each(crate::fileregions::bind);
+            for file in unbound.into_iter().rev() {
+                if ctx.is_canceled() {
+                    return;
+                }
+                crate::fileregions::bind(file);
+            }
         } else {
             worker_pool().install(|| {
                 unbound.into_par_iter().for_each(|file| {
+                    if ctx.is_canceled() {
+                        return;
+                    }
                     let _regions = crate::programregions::enter(self.opts.regions.as_deref());
                     crate::fileregions::bind(file);
                 });
@@ -1229,13 +1261,14 @@ impl Program {
     /// calling `cb`, when the program has no checker pool of its own.
     pub fn for_each_checker_group(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
     ) -> bool {
         let Some(pool) = self.compiler_checker_pool() else {
             return false;
         };
-        pool.for_each_checker_group_do(files, self.single_threaded(), cb);
+        pool.for_each_checker_group_do(ctx, files, self.single_threaded(), cb);
         true
     }
 
@@ -1359,10 +1392,12 @@ impl Program {
         concurrent: bool,
         collect: &(impl Fn(&Context, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
     ) -> Vec<Vec<P<Diagnostic>>> {
+        let collect =
+            |f: P<SourceFile>| if ctx.is_canceled() { Vec::new() } else { collect(ctx, f) };
         if !concurrent || self.single_threaded() {
-            source_files.iter().map(|&f| collect(ctx, f)).collect()
+            source_files.iter().map(|&f| collect(f)).collect()
         } else {
-            worker_pool().install(|| source_files.par_iter().map(|&f| collect(ctx, f)).collect())
+            worker_pool().install(|| source_files.par_iter().map(|&f| collect(f)).collect())
         }
     }
 
@@ -1378,12 +1413,18 @@ impl Program {
         source_file: Option<P<SourceFile>>,
         collect: impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
     ) -> Vec<P<Diagnostic>> {
+        if ctx.is_canceled() {
+            return Vec::new();
+        }
         if let Some(source_file) = source_file {
             crate::fileregions::assert_not_freed(source_file);
             if self.skip_type_checking(source_file, false) {
                 return Vec::new();
             }
             let mut c = self.get_type_checker_for_file_exclusive(ctx, source_file);
+            if ctx.is_canceled() {
+                return Vec::new();
+            }
             let result = collect(ctx, &mut c, source_file);
             drop(c);
             return filter_and_sort_diagnostics(&result);
@@ -1416,6 +1457,7 @@ impl Program {
             source_files.iter().map(|_| Mutex::new(Vec::new())).collect();
         if let Some(pool) = self.compiler_checker_pool() {
             pool.for_each_checker_group_do_ex(
+                ctx,
                 source_files,
                 self.single_threaded(),
                 allow_steal,
@@ -1426,10 +1468,13 @@ impl Program {
             );
         } else {
             let run = |i: usize, file: P<SourceFile>| {
-                if self.skip_type_checking(file, false) {
+                if ctx.is_canceled() || self.skip_type_checking(file, false) {
                     return;
                 }
                 let mut c = self.get_checker_pool().get_checker(ctx, Some(file));
+                if ctx.is_canceled() {
+                    return;
+                }
                 *diagnostics[i].lock().unwrap() = collect(ctx, &mut c, file);
                 drop(c);
             };
@@ -1531,9 +1576,12 @@ impl Program {
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
+        if ctx.is_canceled() {
+            return Vec::new();
+        }
         match source_file {
             Some(file) => crate::fileregions::bind(file),
-            None => self.bind_source_files(),
+            None => self.bind_source_files_ctx(ctx),
         }
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {
             file.bind_diagnostics().to_vec()
@@ -2701,11 +2749,15 @@ impl Program {
     }
 
     // program.go:1463
-    pub fn get_global_diagnostics(&'static self, _ctx: &Context) -> Vec<P<Diagnostic>> {
-        if self.files.is_empty() {
+    pub fn get_global_diagnostics(&'static self, ctx: &Context) -> Vec<P<Diagnostic>> {
+        if self.files.is_empty() || ctx.is_canceled() {
             return Vec::new();
         }
         if let Some(pool) = self.compiler_checker_pool() {
+            self.bind_source_files_ctx(ctx);
+            if ctx.is_canceled() {
+                return Vec::new();
+            }
             return pool.get_global_diagnostics();
         }
         // For external pools (project system), global diagnostics are collected
@@ -2728,6 +2780,7 @@ impl Program {
                 let diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
                     self.files.iter().map(|_| Mutex::new(Vec::new())).collect();
                 pool.for_each_checker_group_do(
+                    ctx,
                     self.files,
                     self.single_threaded(),
                     |c, file_index, file| {
@@ -3304,7 +3357,10 @@ impl Program {
         self.missing_files.iter().any(|missing_path| self.to_path(missing_path) == *path)
     }
 
-    pub fn explain_files(&self, w: &mut dyn Write) {
+    pub fn explain_files(&self, ctx: &Context, w: &mut dyn Write) {
+        if ctx.is_canceled() {
+            return;
+        }
         // program.go:2158: the absolute name when the relative path would start with a root.
         let to_relative_file_name = |file_name: &str| {
             tspath::relative_path_from_path(
@@ -3315,32 +3371,54 @@ impl Program {
             .unwrap_or_else(|| file_name.to_string())
         };
         let mut files_explained = 0usize;
-        let mut explain_file = |file_name: &str, path: &Path, files_explained: &mut usize| {
-            let _ = writeln!(w, "{}", to_relative_file_name(file_name));
-            for &reason in self
-                .file_include_data
-                .file_include_reasons
-                .get(path)
-                .map_or(&[] as &[P<FileIncludeReason>], std::vec::Vec::as_slice)
-            {
-                let _ = writeln!(
-                    w,
-                    "   {}",
-                    file_include::to_diagnostic(reason, self, true).localize()
-                );
-            }
-            for diag in self
-                .include_processor
-                .explain_redirect_and_implied_format(self, path, &to_relative_file_name)
-                .unwrap_or_default()
-            {
-                let _ = writeln!(w, "   {}", diag.localize());
-            }
-            *files_explained += 1;
-        };
+        let mut explain_file =
+            |file_name: &str, path: &Path, files_explained: &mut usize| -> bool {
+                if ctx.is_canceled() {
+                    return false;
+                }
+                let _ = writeln!(w, "{}", to_relative_file_name(file_name));
+                for &reason in self
+                    .file_include_data
+                    .file_include_reasons
+                    .get(path)
+                    .map_or(&[] as &[P<FileIncludeReason>], std::vec::Vec::as_slice)
+                {
+                    if ctx.is_canceled() {
+                        return false;
+                    }
+                    let _ = writeln!(
+                        w,
+                        "   {}",
+                        file_include::to_diagnostic(reason, self, true).localize()
+                    );
+                }
+                if ctx.is_canceled() {
+                    return false;
+                }
+                for diag in self
+                    .include_processor
+                    .explain_redirect_and_implied_format(self, path, &to_relative_file_name)
+                    .unwrap_or_default()
+                {
+                    if ctx.is_canceled() {
+                        return false;
+                    }
+                    let _ = writeln!(w, "   {}", diag.localize());
+                }
+                *files_explained += 1;
+                true
+            };
 
         let mut redirect_files: Vec<&crate::fileloader::RedirectsFile> =
-            self.redirect_files_by_path.values().collect();
+            Vec::with_capacity(self.redirect_files_by_path.len());
+        // Sorted by index below, so the map's order does not matter.
+        #[expect(clippy::iter_over_hash_type, reason = "sorted by index below")]
+        for file in self.redirect_files_by_path.values() {
+            if ctx.is_canceled() {
+                return;
+            }
+            redirect_files.push(file);
+        }
         redirect_files.sort_by_key(|r| r.index);
 
         let files = self.get_source_files();
@@ -3350,16 +3428,22 @@ impl Program {
             // Explain all sourceFiles till we reach this redirectFile index
             while files_explained < redirect_file.index {
                 let f = files[source_file_index];
-                explain_file(f.file_name(), f.path(), &mut files_explained);
+                if !explain_file(f.file_name(), f.path(), &mut files_explained) {
+                    return;
+                }
                 source_file_index += 1;
             }
-            explain_file(&redirect_file.file_name, &redirect_file.path, &mut files_explained);
+            if !explain_file(&redirect_file.file_name, &redirect_file.path, &mut files_explained) {
+                return;
+            }
         }
 
         // Explain any remaining sourceFiles
         while files_explained < files.len() + redirect_files.len() {
             let f = files[source_file_index];
-            explain_file(f.file_name(), f.path(), &mut files_explained);
+            if !explain_file(f.file_name(), f.path(), &mut files_explained) {
+                return;
+            }
             source_file_index += 1;
         }
     }
@@ -3935,6 +4019,9 @@ pub fn get_diagnostics_of_any_program(
     get_bind_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
     get_semantic_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
 ) -> Vec<P<Diagnostic>> {
+    if ctx.is_canceled() {
+        return Vec::new();
+    }
     let mut all_diagnostics = program.get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
 
@@ -3944,10 +4031,20 @@ pub fn get_diagnostics_of_any_program(
         Option<P<SourceFile>>,
     ) -> Vec<
         P<Diagnostic>,
-    >| match files {
-        None => diagnostics.extend(get_diagnostics(ctx, None)),
-        Some(files) => {
-            diagnostics.extend(files.iter().flat_map(|&file| get_diagnostics(ctx, Some(file))));
+    >| {
+        if ctx.is_canceled() {
+            return;
+        }
+        match files {
+            None => diagnostics.extend(get_diagnostics(ctx, None)),
+            Some(files) => {
+                for &file in files {
+                    if ctx.is_canceled() {
+                        break;
+                    }
+                    diagnostics.extend(get_diagnostics(ctx, Some(file)));
+                }
+            }
         }
     };
 

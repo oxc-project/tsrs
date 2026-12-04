@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast as ast;
 use tsrs_core::collections::OrderedMap;
+use tsrs_core::context::{AfterFuncStop, CancelFunc, Context};
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_core::stringutil::equal_fold;
 use tsrs_core::{CompilerOptions, Locale, P, TextRange, alloc_str, goslices, tspath};
@@ -771,8 +772,9 @@ impl ProtocolJson for Diagnostic {
 
 // dialFunc establishes a running connection to a mapper. In production it spawns the mapper's process;
 // tests substitute an in-memory connection. It returns the connection and a closer that tears it down.
-// hostimpl.go:218 (Go also passes the host's context, which the port does not have.)
+// hostimpl.go:218
 type DialFunc = dyn Fn(
+        &Context,
         &Mapper,
         &Locale,
     ) -> Result<(Arc<dyn Conn>, Arc<dyn Closer>, PositionEncoding, String), Error>
@@ -780,11 +782,16 @@ type DialFunc = dyn Fn(
     + Sync;
 
 // host manages one child process per mapper identity. It is the production implementation of Host.
-// hostimpl.go:221 (Go's ctx, cancel and stop are not ported: the port has no context. The owner closes the host, and
-// dropping the last reference closes it too, where Go closes it when its context ends.)
+// hostimpl.go:221 (Go's stop is not ported: the host is made without a parent context. The owner closes the host, and
+// dropping the last reference closes it too, where Go closes it when its parent context ends.)
 pub struct HostImpl {
     // The host's own Arc, which project leases and Acquire's release function hold, as Go's do a *host.
     this: Weak<HostImpl>,
+    // The context of every mapper request, a child of the context the host was made with; Close cancels it.
+    ctx: Context,
+    cancel: CancelFunc,
+    // Go's `stop`: the registration that closes the host when the context it was made with is cancelled.
+    stop: AfterFuncStop,
     dial: Box<DialFunc>,
     timing: Arc<TimingCollector>,
 
@@ -1175,14 +1182,19 @@ impl Closer for CloseOnceReadWriteCloser {
 // JSON-RPC connection. The host's lifetime is bound to ctx: cancelling it (e.g. the CLI's signal context
 // on SIGINT, or a build/watch session ending) tears every mapper process down, so owners of a session
 // context need not close the host explicitly. Close does the same synchronously.
-// hostimpl.go:487 (No context: the host is closed by Close, or when it is dropped.)
-pub fn new_host(spawner: Arc<dyn Spawner>, diagnostic_locale: Locale) -> Arc<dyn Host> {
-    new_host_with_options(spawner, diagnostic_locale, HostOptions::default())
+// hostimpl.go:487 (The host is also closed when it is dropped.)
+pub fn new_host(
+    ctx: &Context,
+    spawner: Arc<dyn Spawner>,
+    diagnostic_locale: Locale,
+) -> Arc<dyn Host> {
+    new_host_with_options(ctx, spawner, diagnostic_locale, HostOptions::default())
 }
 
 // NewHostWithOptions creates a Host with optional protocol and process logging.
 // hostimpl.go:492
 pub fn new_host_with_options(
+    ctx: &Context,
     spawner: Arc<dyn Spawner>,
     diagnostic_locale: Locale,
     options: HostOptions,
@@ -1190,7 +1202,7 @@ pub fn new_host_with_options(
     let logger = options.logger;
     let timing = TimingCollector::new();
     let dial_timing = Arc::clone(&timing);
-    let dial = move |mapper: &Mapper, diagnostic_locale: &Locale| {
+    let dial = move |ctx: &Context, mapper: &Mapper, diagnostic_locale: &Locale| {
         if mapper.manifest.exec.is_empty() {
             return Err(Error::Other(format!(
                 "content mapper {} declares no command to run",
@@ -1265,12 +1277,12 @@ pub fn new_host_with_options(
                 ..Default::default()
             }));
         }
-        // Go's `context.WithTimeout(ctx, initializeTimeout)`.
-        let initialize_deadline = Instant::now() + INITIALIZE_TIMEOUT;
+        let (initialize_ctx, cancel) = ctx.with_timeout(INITIALIZE_TIMEOUT);
         let initialize_start = mapper_timing.start_request();
-        let handshake_result = handshake(&*conn, initialize_deadline, diagnostic_locale);
+        let handshake_result = handshake(&initialize_ctx, &*conn, diagnostic_locale);
         mapper_timing.finish_request(&mapper_timing.initialize, initialize_start);
-        let initialize_ctx_err = Instant::now() >= initialize_deadline;
+        let initialize_ctx_err = initialize_ctx.err().is_some();
+        cancel.call();
         let err = match handshake_result {
             Ok((position_encoding, diagnostic_source)) => {
                 let conn: Arc<dyn Conn> = conn;
@@ -1292,8 +1304,10 @@ pub fn new_host_with_options(
                 ..Default::default()
             }));
         }
-        // Go also tests for context.Canceled, which only the host context's cancellation produces.
-        if initialize_ctx_err || err.is(ipc::ErrorTag::DeadlineExceeded) {
+        if initialize_ctx_err
+            || err.is(ipc::ErrorTag::Canceled)
+            || err.is(ipc::ErrorTag::DeadlineExceeded)
+        {
             return Err(Error::from(InitializeError {
                 kind: InitializeErrorKind::NoResponse,
                 mapper_name: diagnostic_name,
@@ -1308,7 +1322,7 @@ pub fn new_host_with_options(
             ..Default::default()
         }))
     };
-    new_with_dial(diagnostic_locale, timing, Box::new(dial))
+    new_with_dial(ctx, diagnostic_locale, timing, Box::new(dial))
 }
 
 // The name of the thread that runs a mapper connection's read loop (Go's goroutine).
@@ -1316,12 +1330,24 @@ const CONN_THREAD: &str = "contentmapper-conn";
 
 // hostimpl.go:555
 fn new_with_dial(
+    ctx: &Context,
     diagnostic_locale: Locale,
     timing: Arc<TimingCollector>,
     dial: Box<DialFunc>,
 ) -> Arc<HostImpl> {
+    let (host_ctx, cancel) = ctx.with_cancel();
     Arc::new_cyclic(|this| HostImpl {
         this: Weak::clone(this),
+        ctx: host_ctx,
+        cancel,
+        stop: {
+            let this = Weak::clone(this);
+            ctx.after_func(move || {
+                if let Some(host) = this.upgrade() {
+                    let _ = Host::close(&*host);
+                }
+            })
+        },
         dial,
         timing,
         lifecycle_mu: RwLock::new(diagnostic_locale),
@@ -1463,7 +1489,9 @@ impl Host for HostImpl {
     // when the context passed to New is cancelled.
     // hostimpl.go:798
     fn close(&self) -> Result<(), Error> {
+        self.cancel.call();
         let _lifecycle = write(&self.lifecycle_mu);
+        self.stop.stop();
         let closers: Vec<Arc<dyn Closer>> = {
             let mut state = lock(&self.mu);
             let closers = state
@@ -1490,8 +1518,8 @@ impl Host for HostImpl {
     }
 }
 
-// Go binds the host to its context (hostimpl.go:558 `h.stop = context.AfterFunc(ctx, func() { _ = h.Close() })`);
-// the port closes it when the last reference to it goes away.
+// Besides Go's binding of the host to its context (`stop`), the port closes it when the last reference to it goes
+// away.
 impl Drop for HostImpl {
     fn drop(&mut self) {
         let _ = Host::close(self);
@@ -1549,6 +1577,7 @@ impl HostImpl {
     // reference into h.projects. The lifecycle lock's locale goes to the dial.)
     fn open_project_locked(
         &self,
+        ctx: &Context,
         conns: &mut Option<OrderedMap<String, MapperConn>>,
         diagnostic_locale: &Locale,
         entry: &mut ProjectEntry,
@@ -1575,7 +1604,7 @@ impl HostImpl {
         };
         let mapper_timing = self.timing.mapper(&entry.mapper.identity());
         let start = mapper_timing.start_request();
-        let raw = conn.call(METHOD_OPEN_PROJECT, Some(&params.marshal_json()));
+        let raw = conn.call(ctx, METHOD_OPEN_PROJECT, Some(&params.marshal_json()));
         mapper_timing.finish_request(&mapper_timing.open_project, start);
         let raw = raw?;
         let Ok(result) = unmarshal::<OpenProjectResult>(raw) else {
@@ -1653,7 +1682,7 @@ impl HostImpl {
         let mapper_timing = self.timing.mapper(&mapper.identity());
         let start = mapper_timing.start_request();
         let params = CloseProjectParams { project_handle: project_handle.to_string() };
-        let result = conn.call(METHOD_CLOSE_PROJECT, Some(&params.marshal_json()));
+        let result = conn.call(&self.ctx, METHOD_CLOSE_PROJECT, Some(&params.marshal_json()));
         mapper_timing.finish_request(&mapper_timing.close_project, start);
         result.map(|_| ())
     }
@@ -1684,7 +1713,7 @@ impl HostImpl {
             content: request.content.to_string(),
             project_handle: project_handle.to_string(),
         };
-        let raw = conn.call(METHOD_TRANSFORM, Some(&params.marshal_json()));
+        let raw = conn.call(&self.ctx, METHOD_TRANSFORM, Some(&params.marshal_json()));
         mapper_timing.finish_request(&mapper_timing.transform, start);
         let raw = match raw {
             Ok(raw) => raw,
@@ -1736,7 +1765,7 @@ impl HostImpl {
                 entry.diagnostic_source.clone(),
             ));
         }
-        match (self.dial)(mapper, diagnostic_locale) {
+        match (self.dial)(&self.ctx, mapper, diagnostic_locale) {
             Ok((conn, closer, position_encoding, diagnostic_source)) => {
                 entry.conn = Some(Arc::clone(&conn));
                 entry.closer = Some(closer);
@@ -1906,7 +1935,7 @@ impl Project for ProjectLease {
                 continue;
             };
             if mapper.manifest.dynamic_config {
-                self.host.open_project_locked(conns, &diagnostic_locale, entry)?;
+                self.host.open_project_locked(&self.host.ctx, conns, &diagnostic_locale, entry)?;
                 identities.push(combined_identity(
                     mapper,
                     &entry.config_identity,
@@ -1935,7 +1964,7 @@ impl Project for ProjectLease {
             return Ok(String::new());
         };
         if mapper.manifest.dynamic_config {
-            self.host.open_project_locked(conns, &diagnostic_locale, entry)?;
+            self.host.open_project_locked(&self.host.ctx, conns, &diagnostic_locale, entry)?;
             return Ok(combined_identity(
                 mapper,
                 &entry.config_identity,
@@ -1960,7 +1989,7 @@ impl Project for ProjectLease {
                 continue;
             };
             if entry.mapper.manifest.dynamic_config {
-                self.host.open_project_locked(conns, &diagnostic_locale, entry)?;
+                self.host.open_project_locked(&self.host.ctx, conns, &diagnostic_locale, entry)?;
             }
             files.extend_from_slice(&entry.watched_files);
         }
@@ -2007,7 +2036,9 @@ impl Project for ProjectLease {
             else {
                 return Err(Error::Other("content mapper project is closed".to_string()));
             };
-            if let Err(err) = self.host.open_project_locked(conns, &diagnostic_locale, entry) {
+            if let Err(err) =
+                self.host.open_project_locked(&self.host.ctx, conns, &diagnostic_locale, entry)
+            {
                 if err.as_initialize_error().is_some() {
                     return Err(
                         new_transform_error(TransformErrorKind::Initialize, Some(err)).into()
@@ -2073,21 +2104,17 @@ fn join(result: Option<ipc::Error>, err: ipc::Error) -> ipc::Error {
     }
 }
 
-// hostimpl.go:1091 (Go's ctx carries the initialize deadline; here the deadline is passed.)
+// hostimpl.go:1091
 fn handshake(
+    ctx: &Context,
     conn: &dyn Conn,
-    deadline: Instant,
     diagnostic_locale: &Locale,
 ) -> Result<(PositionEncoding, String), Error> {
     let params = InitializeParams {
         locale: diagnostic_locale.string(),
         position_encodings: vec![PositionEncoding::UTF8, PositionEncoding::UTF16],
     };
-    let raw = conn.call_with_timeout(
-        METHOD_INITIALIZE,
-        Some(&params.marshal_json()),
-        deadline.saturating_duration_since(Instant::now()),
-    )?;
+    let raw = conn.call(ctx, METHOD_INITIALIZE, Some(&params.marshal_json()))?;
     let res = match unmarshal::<InitializeResult>(raw) {
         Ok(res) => res,
         Err(err) => {

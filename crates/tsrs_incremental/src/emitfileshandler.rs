@@ -268,7 +268,7 @@ impl<'a> EmitFilesHandler<'a> {
             if to_emit.len() > 1 && !program.single_threaded() {
                 let files: Vec<_> = to_emit.iter().map(|entry| entry.3).collect();
                 let diagnostics = Mutex::new(FxHashMap::default());
-                if program.for_each_checker_group(&files, |checker, index, file| {
+                if program.for_each_checker_group(self.ctx, &files, |checker, index, file| {
                     let result = EmitResult {
                         emit_skipped: true,
                         diagnostics: program
@@ -323,10 +323,14 @@ impl<'a> EmitFilesHandler<'a> {
                 ..Default::default()
             };
             let write_file = self.get_emit_write_file(&file_options);
-            for (file, result) in program.emit_each_file(
-                self.ctx,
-                &self.get_emit_options(&file_options, write_file.as_deref()),
-            ) {
+            for (file, result) in program
+                .emit_each_file(
+                    self.ctx,
+                    &self.get_emit_options(&file_options, write_file.as_deref()),
+                )
+                .into_iter()
+                .flatten()
+            {
                 results.insert(file.path().clone(), result);
             }
         }

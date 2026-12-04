@@ -1456,6 +1456,7 @@ impl Checker {
                                     | SymbolFlags::TypeLiteral
                                     | SymbolFlags::ObjectLiteral,
                             ) && !s.declarations().is_empty()
+                                && !is_module_wrapper_symbol(s)
                         })
                     || object_flags.intersects(
                         ObjectFlags::Mapped

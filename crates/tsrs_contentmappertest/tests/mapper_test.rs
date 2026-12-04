@@ -5,6 +5,7 @@
 use std::io::{self, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
+use tsrs_core::context::Context;
 
 use tsrs_contentmapper::{Definition, Manifest, Mapper, ProjectSpec, Request, Spawner, new_host};
 use tsrs_contentmappertest::{DECLARED_OPTIONS, PACKAGE_NAME, TRANSFORMING_MAPPER, serve};
@@ -74,7 +75,7 @@ fn transform_request() -> Request<'static> {
 // subprocess and drives it over stdio through the production content mapper host.
 // mapper_test.go:59
 fn test_out_of_process() {
-    let host = new_host(Arc::new(ExecSpawner), Locale::DEFAULT);
+    let host = new_host(&Context::background(), Arc::new(ExecSpawner), Locale::DEFAULT);
     let mapper = test_mapper();
     let request = transform_request();
     let compiler_options =

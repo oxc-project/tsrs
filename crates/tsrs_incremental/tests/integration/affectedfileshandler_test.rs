@@ -43,7 +43,11 @@ fn build_test_program(fs: &Arc<dyn FS>) -> P<Program> {
     let config = P::new(config.unwrap());
     let old = read_build_info_program(config, &*new_build_info_reader(Arc::clone(&host)), &*host);
     new_program(
-        tsrs_compiler::new_program(ProgramOptions::new(config, Arc::clone(&host))),
+        tsrs_compiler::new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config, Arc::clone(&host)),
+        )
+        .unwrap(),
         old,
         create_host(host),
         None,

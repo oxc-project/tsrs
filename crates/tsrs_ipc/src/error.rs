@@ -15,7 +15,9 @@ pub enum ErrorTag {
     EOF,
     // ErrConnClosed (conn.go:11): the connection's read loop has exited.
     ConnClosed,
-    // context.DeadlineExceeded: `call_with_timeout` stopped waiting (Go's Call returns `ctx.Err()`).
+    // context.Canceled: a call's context was canceled before the response came (Go's Call returns `ctx.Err()`).
+    Canceled,
+    // context.DeadlineExceeded: a call's context passed its deadline before the response came.
     DeadlineExceeded,
 }
 
@@ -36,7 +38,7 @@ impl Error {
         Error { message: message.into(), tags: Vec::new() }
     }
 
-    // A sentinel error value (Go `io.EOF`, `ipc.ErrConnClosed`, `context.DeadlineExceeded`).
+    // A sentinel error value (Go `io.EOF`, `ipc.ErrConnClosed`, `context.Canceled`, `context.DeadlineExceeded`).
     pub(crate) fn tagged(tag: ErrorTag, message: impl Into<String>) -> Error {
         Error { message: message.into(), tags: vec![tag] }
     }

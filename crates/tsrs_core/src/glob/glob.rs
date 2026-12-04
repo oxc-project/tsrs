@@ -196,8 +196,11 @@ impl Element {
                 let parts: Vec<String> = g.iter().map(Glob::string).collect();
                 "{".to_string() + &parts.join(",") + "}"
             }
-            Element::CharRange { low, high, .. } => {
+            Element::CharRange { negate, low, high } => {
                 let mut s = "[".to_string();
+                if *negate {
+                    s.push('!');
+                }
                 push_rune(&mut s, *low);
                 s.push('-');
                 push_rune(&mut s, *high);
@@ -231,7 +234,7 @@ fn match_(mut elems: &[&Element], mut input: &[u8]) -> bool {
                 if input.is_empty() || input[0] != b'/' {
                     return false;
                 }
-                while input[0] == b'/' {
+                while !input.is_empty() && input[0] == b'/' {
                     input = &input[1..];
                 }
             }
@@ -271,8 +274,11 @@ fn match_(mut elems: &[&Element], mut input: &[u8]) -> bool {
             }
 
             Element::Star => {
-                let seg_input;
-                (seg_input, input) = split(input);
+                let seg_input = match memchr::memchr(b'/', input) {
+                    Some(i) => &input[..i],
+                    None => input,
+                };
+                input = &input[seg_input.len()..];
 
                 let mut elem_end = elems.len();
                 if let Some((i, _e)) = elems
@@ -320,12 +326,12 @@ fn match_(mut elems: &[&Element], mut input: &[u8]) -> bool {
                 return false;
             }
 
-            Element::CharRange { low, high, .. } => {
+            Element::CharRange { negate, low, high } => {
                 if input.is_empty() || input[0] == b'/' {
                     return false;
                 }
                 let (c, sz) = decode_rune(input);
-                if c < *low || c > *high {
+                if (c >= *low && c <= *high) == *negate {
                     return false;
                 }
                 input = &input[sz..];

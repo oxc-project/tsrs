@@ -848,3 +848,43 @@ pub fn create_get_isolated_declaration_errors(resolver: Resolver) -> GetIsolated
         }
     })
 }
+
+// diagnostics.go:747
+pub fn diagnostic_context_for_node(node: P<Node>) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { node: Some(node), ..Default::default() }
+}
+
+// diagnostics.go:751
+pub fn diagnostic_context_for_node_name(node: P<Node>) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { node: Some(node), for_node_name: true, custom: None }
+}
+
+// diagnostics.go:755
+pub fn custom_diagnostic_context(
+    f: GetSymbolAccessibilityDiagnostic,
+) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { custom: Some(f), ..Default::default() }
+}
+
+impl SymbolAccessibilityDiagnosticContext {
+    // diagnostics.go:759
+    pub(crate) fn get_diagnostic(
+        &self,
+        symbol_accessibility_result: &SymbolAccessibilityResult,
+    ) -> Option<P<SymbolAccessibilityDiagnostic>> {
+        if let Some(custom) = &self.custom {
+            return custom(symbol_accessibility_result);
+        }
+        match self.node {
+            None => Some(throw_diagnostic(symbol_accessibility_result)),
+            Some(node) if self.for_node_name => {
+                create_get_symbol_accessibility_diagnostic_for_node_name(node)(
+                    symbol_accessibility_result,
+                )
+            }
+            Some(node) => create_get_symbol_accessibility_diagnostic_for_node(node)(
+                symbol_accessibility_result,
+            ),
+        }
+    }
+}

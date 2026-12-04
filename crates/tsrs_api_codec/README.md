@@ -2,7 +2,7 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`056d69edb807d4cd4351059f084a7f191c6aea0f`; the checked-in codec goldens were last recorded at
+`68672025cc6f01c845051d9f9b04200b0382942c`; the checked-in codec goldens were last recorded at
 `1b86397ef5651ec53c36e3e60409f8d86c24e004`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the

@@ -32,7 +32,7 @@ fn deferred_binding_uses_program_regions() {
         let mut options = ProgramOptions::new(P::new(config), host);
         options.single_threaded = single_threaded;
         options.regions = Some(Arc::clone(&regions));
-        let program = new_program(options);
+        let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
         let file = program.get_source_file("/index.ts").unwrap();
         assert!(!file.is_bound());
         program.bind_source_files();

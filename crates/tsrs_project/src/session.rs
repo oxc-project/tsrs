@@ -261,6 +261,7 @@ pub(crate) fn new_content_mapper_host(init: &SessionInit) -> Option<Arc<dyn cont
         diagnostic_locale = client.get_locale();
     }
     Some(contentmapper::new_host_with_options(
+        &init.background_ctx,
         Arc::clone(spawner),
         diagnostic_locale,
         contentmapper::HostOptions { logger: init.content_mapper_logger.clone() },

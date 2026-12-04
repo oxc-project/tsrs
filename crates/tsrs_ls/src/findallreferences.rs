@@ -1924,7 +1924,7 @@ impl LanguageService {
             if ctx.err().is_some() {
                 continue;
             }
-            let possible_references = get_possible_symbol_reference_nodes(
+            let possible_references = astnav::get_possible_symbol_reference_nodes(
                 source_file,
                 node.text(),
                 None, /*container*/
@@ -2126,7 +2126,7 @@ pub fn get_label_references_in_node(
     let source_file = ast::get_source_file_of_node(container).unwrap();
     let label_name = target_label.text();
     let references: Vec<Rc<ReferenceEntry>> =
-        get_possible_symbol_reference_nodes(source_file, label_name, Some(container))
+        astnav::get_possible_symbol_reference_nodes(source_file, label_name, Some(container))
             .into_iter()
             .filter_map(|node| {
                 // Only pick labels that are either the target label, or have a target that is the target label
@@ -2208,7 +2208,7 @@ pub fn get_references_for_this_keyword(
             search_space_node
         };
         references.extend(
-            get_possible_symbol_reference_nodes(source_file, "this", Some(container))
+            astnav::get_possible_symbol_reference_nodes(source_file, "this", Some(container))
                 .into_iter()
                 .filter_map(|node| {
                     let keep = (|| {
@@ -2295,7 +2295,7 @@ pub fn get_references_for_super_keyword(super_keyword: P<Node>) -> Option<Vec<Sy
 
     let source_file = ast::get_source_file_of_node(search_space_node).unwrap();
     let references: Vec<Rc<ReferenceEntry>> =
-        get_possible_symbol_reference_nodes(source_file, "super", Some(search_space_node))
+        astnav::get_possible_symbol_reference_nodes(source_file, "super", Some(search_space_node))
             .into_iter()
             .filter_map(|node| {
                 if node.kind() != Kind::SuperKeyword {
@@ -2334,7 +2334,7 @@ pub fn get_all_references_for_import_meta(
         source_files
             .iter()
             .flat_map(|&source_file| {
-                get_possible_symbol_reference_nodes(
+                astnav::get_possible_symbol_reference_nodes(
                     source_file,
                     "meta",
                     Some(source_file.as_node()),
@@ -2373,7 +2373,7 @@ pub fn get_all_references_for_keyword(
             .iter()
             .flat_map(|&source_file| {
                 // cancellationToken.throwIfCancellationRequested();
-                get_possible_symbol_reference_nodes(
+                astnav::get_possible_symbol_reference_nodes(
                     source_file,
                     scanner::token_to_string(keyword_kind),
                     Some(source_file.as_node()),
@@ -2391,91 +2391,6 @@ pub fn get_all_references_for_keyword(
     }
     let first = references[0].node;
     Some(vec![new_symbol_and_entries(DefinitionKind::Keyword, first, None, references)])
-}
-
-// findallreferences.go:1637
-pub fn get_possible_symbol_reference_nodes(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<P<Node>> {
-    get_possible_symbol_reference_positions(source_file, symbol_name, container)
-        .into_iter()
-        .filter_map(|pos| {
-            let reference_location = astnav::get_touching_property_name(source_file, pos);
-            if reference_location != source_file.as_node() {
-                return Some(reference_location);
-            }
-            None
-        })
-        .collect()
-}
-
-// Go `strings.Index(text[start:], needle)`.
-fn index_from(text: &str, start: usize, needle: &str) -> Option<usize> {
-    tsrs_core::index_bytes(&text.as_bytes()[start..], needle.as_bytes())
-}
-
-// findallreferences.go:1646
-pub fn get_possible_symbol_reference_positions(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<u32> {
-    let mut positions: Vec<u32> = Vec::new();
-
-    // TODO: Cache symbol existence for files to save text search
-    // Also, need to make this work for unicode escapes.
-
-    // Be resilient in the face of a symbol with no name or zero length name
-    if symbol_name.is_empty() {
-        return positions;
-    }
-
-    let text_str = source_file.text();
-    let text = text_str.as_bytes();
-    let source_length = text.len();
-    let symbol_name_length = symbol_name.len();
-
-    let container = container.unwrap_or_else(|| source_file.as_node());
-
-    // Go quirk kept: the first index is relative to container.Pos() but is used as an absolute position.
-    let container_pos = usize::try_from(
-        container.pos().expect_source("reference-search containers have source positions"),
-    )
-    .expect("source position exceeds usize");
-    let Some(mut position) = index_from(text_str, container_pos, symbol_name) else {
-        return positions;
-    };
-    let end_pos = usize::try_from(
-        container.end().expect_source("reference-search containers have source positions"),
-    )
-    .expect("source position exceeds usize");
-    while position < end_pos {
-        // We found a match.  Make sure it's not part of a larger word (i.e. the char
-        // before and after it have to be a non-identifier char).
-        let p = position;
-        let end_position = p + symbol_name_length;
-
-        if (p == 0 || !scanner::is_identifier_part(u32::from(text[p - 1])))
-            && (end_position == source_length
-                || !scanner::is_identifier_part(u32::from(text[end_position])))
-        {
-            // Found a real match.  Keep searching.
-            positions.push(u32::try_from(p).expect("source position exceeds u32"));
-        }
-        let start_index = p + symbol_name_length + 1;
-        if start_index > text.len() {
-            break;
-        }
-        if let Some(found_index) = index_from(text_str, start_index, symbol_name) {
-            position = start_index + found_index;
-        } else {
-            break;
-        }
-    }
-
-    positions
 }
 
 // findFirstJsxNode recursively searches for the first JSX element, self-closing element, or fragment
@@ -3244,9 +3159,11 @@ impl RefState<'_> {
             return;
         }
 
-        for position in
-            get_possible_symbol_reference_positions(source_file, &search.text, Some(container))
-        {
+        for position in astnav::get_possible_symbol_reference_positions(
+            source_file,
+            &search.text,
+            Some(container),
+        ) {
             self.get_references_at_location(source_file, position, search, add_references_here);
         }
     }

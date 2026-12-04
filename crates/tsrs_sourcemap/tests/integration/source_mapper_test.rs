@@ -98,6 +98,59 @@ fn base64_url_parsing() {
 }
 
 #[test]
+fn test_try_parse_base64_url() {
+    for (url, payload, matched) in [
+        ("out.d.ts.map", "", false),
+        ("data:", "", true),
+        ("data:text/plain;base64,e30=", "", true),
+        ("data:application/json;charset=", "", true),
+        ("data:application/json;charset=x", "", true),
+        ("data:application/json;charset=ut", "", true),
+        ("data:application/json;charset=utf", "", true),
+        ("data:application/json;charset=utf-", "", true),
+        ("data:application/json;charset=utf-8", "", true),
+        ("data:application/json;charset=utf-8;", "", true),
+        ("data:application/json;charset=ascii;base64,e30=", "", true),
+        ("data:application/json;charset=utf-8;base64,e30=!", "", true),
+        ("data:application/json;base64,e30=", "e30=", true),
+        ("data:application/json;charset=utf-8;base64,e30=", "e30=", true),
+        ("data:application/json;charset=UtF-8;base64,e30=", "e30=", true),
+    ] {
+        assert_eq!(try_parse_base64_url(url), (payload, matched), "{url}");
+    }
+}
+
+#[test]
+fn test_source_mapper_skips_malformed_data_url() {
+    const GENERATED_FILE: &str = "/project/out/out.d.ts";
+    let mut host = TestHost {
+        files: FxHashMap::from_iter([
+            (
+                GENERATED_FILE.to_string(),
+                "declare const value: number;\n//# sourceMappingURL=data:application/json;charset=x"
+                    .to_string(),
+            ),
+            ("/project/out/src.ts".to_string(), "export const value = 0;".to_string()),
+        ]),
+    };
+    assert!(get_document_position_mapper(&host, GENERATED_FILE).is_none());
+
+    host.files.insert(
+        format!("{GENERATED_FILE}.map"),
+        r#"{"version":3,"file":"out.d.ts","sources":["src.ts"],"names":[],"mappings":"AAAA"}"#
+            .to_string(),
+    );
+    let mapper = get_document_position_mapper(&host, GENERATED_FILE).unwrap();
+    assert_eq!(
+        mapper.get_source_position(&DocumentPosition {
+            file_name: GENERATED_FILE.to_string(),
+            pos: 0,
+        }),
+        Some(DocumentPosition { file_name: "/project/out/src.ts".to_string(), pos: 0 })
+    );
+}
+
+#[test]
 fn base64_std_decoding() {
     assert_eq!(base64_std_decode_string("eyJ9"), Some(b"{\"}".to_vec()));
     assert_eq!(base64_std_decode_string("QQ=="), Some(b"A".to_vec()));

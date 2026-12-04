@@ -9,7 +9,6 @@ use std::time::SystemTime;
 
 use rustc_hash::FxHashMap;
 use tsrs_compiler::{EmitOnly, EmitOptions, ProgramOptions, WriteFileData};
-use tsrs_core::context::Context;
 use tsrs_core::json::Value;
 use tsrs_core::{CompilerOptions, JsxEmit, P, Tristate, tspath};
 use tsrs_vfs::{Entries, FS, FileInfo};
@@ -205,9 +204,11 @@ fn transpile_in_current_region(
     // Single-threaded: parsing, binding and checking must allocate on this thread so everything lands in the
     // scratch region (worker threads would allocate into their own never-freed arenas).
     program_options.single_threaded = Tristate::True;
-    let program = tsrs_compiler::new_program(program_options);
+    // Go transpiles under the request's context.
+    let ctx = crate::session::request_context();
+    let program = tsrs_compiler::new_program(&ctx, program_options)
+        .map_err(|err| ApiError::internal(err.to_string()))?;
 
-    let ctx = Context::background();
     let mut all = Vec::new();
     if report_diagnostics {
         let source_file = program.get_source_file(&input_file_name);
@@ -239,6 +240,15 @@ fn transpile_in_current_region(
             write_file: Some(&write),
         },
     );
+    // Go returns no output for a cancelled emit, and the session reports the context's error.
+    let Some(result) = result else {
+        // SAFETY: nothing derived from the program is used after this.
+        unsafe { tsrs_compiler::free_unshared_program(program) };
+        if let Some(err) = ctx.err() {
+            return Err(ApiError::internal(err.to_string()));
+        }
+        return Err(ApiError::internal("transpilation produced no output"));
+    };
     all.extend(result.diagnostics);
     let diagnostics: Vec<Value> =
         all.iter().map(|&d| crate::diagnostics::diagnostic_response(d)).collect();

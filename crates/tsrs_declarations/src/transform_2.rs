@@ -191,7 +191,7 @@ impl DeclarationTransformer {
             if name.text() == "default" {
                 // const _default: Type; export default _default;
                 let new_id = f.new_unique_name_ex("_default", optimistic());
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = Rc::new(
+                *self.state.diagnostic_context.borrow_mut() = custom_diagnostic_context(Rc::new(
                     move |_: &SymbolAccessibilityResult| {
                         Some(P::new(SymbolAccessibilityDiagnostic {
                         diagnostic_message: &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
@@ -199,7 +199,7 @@ impl DeclarationTransformer {
                         type_name: None,
                     }))
                     },
-                );
+                ));
                 self.tracker.push_error_fallback_node(Some(input));
                 let type_ = self.ensure_type(input, false);
                 let var_decl = f.new_variable_declaration(new_id, None, type_, None);
@@ -250,15 +250,15 @@ impl DeclarationTransformer {
         }
         // const _exported: Type; export {_exported as "name"};
         let new_id = f.new_unique_name_ex("_exported", optimistic());
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-            Rc::new(move |_: &SymbolAccessibilityResult| {
+        *self.state.diagnostic_context.borrow_mut() =
+            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult| {
                 Some(P::new(SymbolAccessibilityDiagnostic {
                     diagnostic_message:
                         &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                     error_node: Some(input),
                     type_name: None,
                 }))
-            });
+            }));
         self.tracker.push_error_fallback_node(Some(input));
         let type_ = self.ensure_type(input, false);
         let var_decl = f.new_variable_declaration(new_id, None, type_, None);
@@ -507,12 +507,11 @@ impl DeclarationTransformer {
 
         let old_error_name_node = self.state.error_name_node.get();
         self.state.error_name_node.set(node.name());
-        let mut old_diag: Option<GetSymbolAccessibilityDiagnostic> = None;
+        let mut old_diag: Option<SymbolAccessibilityDiagnosticContext> = None;
         if !self.suppress_new_diagnostic_contexts.get() {
-            old_diag = Some(self.state.get_symbol_accessibility_diagnostic.borrow().clone());
+            old_diag = Some(self.state.diagnostic_context.borrow().clone());
             if can_produce_diagnostics(node) {
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                    create_get_symbol_accessibility_diagnostic_for_node(node);
+                *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(node);
             }
         }
 
@@ -542,7 +541,7 @@ impl DeclarationTransformer {
 
         self.state.error_name_node.set(old_error_name_node);
         if let Some(old_diag) = old_diag {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
         }
         if type_node.is_none() {
             return Some(self.factory().new_keyword_type_node(Kind::AnyKeyword));
@@ -630,11 +629,10 @@ impl DeclarationTransformer {
         }
 
         let can_produce_diagnostic = can_produce_diagnostics(input);
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
+        let old_diag = self.state.diagnostic_context.borrow().clone();
         let old_name = self.state.error_name_node.get();
         if can_produce_diagnostic {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node(input);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(input);
         }
         let save_needs_declare = self.needs_declare.get();
 
@@ -653,7 +651,7 @@ impl DeclarationTransformer {
         };
 
         self.enclosing_declaration.set(previous_enclosing_declaration);
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+        *self.state.diagnostic_context.borrow_mut() = old_diag;
         self.needs_declare.set(save_needs_declare);
         self.state.error_name_node.set(old_name);
         result
@@ -829,15 +827,14 @@ impl DeclarationTransformer {
         let ctor = ast::get_first_constructor_with_body(class_node);
         let mut parameter_properties = Vec::new();
         if let Some(ctor) = ctor {
-            let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
+            let old_diag = self.state.diagnostic_context.borrow().clone();
             for &param in ctor.parameters() {
                 if !ast::has_syntactic_modifier(param, ModifierFlags::ParameterPropertyModifier)
                     || self.should_strip_internal(Some(param))
                 {
                     continue;
                 }
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                    create_get_symbol_accessibility_diagnostic_for_node(param);
+                *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(param);
                 if param.name().unwrap().kind() == Kind::Identifier {
                     let updated = f.new_property_declaration(
                         self.ensure_modifiers(param),
@@ -854,7 +851,7 @@ impl DeclarationTransformer {
                         .extend(self.walk_binding_pattern(param.name().unwrap(), param));
                 }
             }
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
         }
 
         // When the class has at least one private identifier, create a unique constant identifier to retain the nominal typing behavior
@@ -939,14 +936,14 @@ impl DeclarationTransformer {
                     }
                     let new_id = f.new_unique_name_ex(&format!("{old_id}_base"), optimistic());
                     let type_name = decl.name();
-                    *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = Rc::new(
-                        move |_: &SymbolAccessibilityResult| {
+                    *self.state.diagnostic_context.borrow_mut() = custom_diagnostic_context(
+                        Rc::new(move |_: &SymbolAccessibilityResult| {
                             Some(P::new(SymbolAccessibilityDiagnostic {
                             diagnostic_message: &diagnostics::X_EXTENDS_CLAUSE_OF_EXPORTED_CLASS_0_HAS_OR_IS_USING_PRIVATE_NAME_1,
                             error_node: Some(extends_clause),
                             type_name,
                         }))
-                        },
+                        }),
                     );
 
                     let var_decl = f.new_variable_declaration(
@@ -1030,7 +1027,7 @@ impl DeclarationTransformer {
         let mut is_static = false;
         let this_container = ast::get_this_container(node, false, false);
         let Some(this_target) = this_container.parent() else {
-            return None; // thisContainer was source file, can't have expando-this
+            return Some(node); // thisContainer was source file, can't have expando-this
         };
         if ast::has_static_modifier(this_container)
             || ast::is_class_static_block_declaration(this_container)
@@ -1038,7 +1035,7 @@ impl DeclarationTransformer {
             is_static = true;
         }
         if Some(this_target) != self.enclosing_declaration.get() {
-            return None; // stop searching within new `this` contexts
+            return Some(node); // stop searching within new `this` contexts
         }
         'case_block: {
             if ast::get_assignment_declaration_kind(node) == JSDeclarationKind::ThisProperty {

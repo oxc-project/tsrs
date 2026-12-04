@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
-use tsrs_compiler::{Program, get_diagnostics_of_any_program, sort_and_deduplicate_diagnostics};
+use tsrs_compiler::{
+    Context, Program, get_diagnostics_of_any_program, sort_and_deduplicate_diagnostics,
+};
 use tsrs_core::P;
 use tsrs_tsoptions::ParsedCommandLine;
 
@@ -36,10 +38,11 @@ impl EmitInput<'_> {
         }
     }
 
-    /// `report_diagnostic` of each diagnostic, in order.
-    fn report_diagnostics(&self, diagnostics: &[P<tsrs_ast::Diagnostic>]) {
+    /// `report_diagnostic` of each diagnostic, in order, until ctx is cancelled.
+    fn report_diagnostics(&self, ctx: &Context, diagnostics: &[P<tsrs_ast::Diagnostic>]) {
         match self.format_diagnostic {
             Some(format) => tsrs_compiler::diagnosticwriter::format_diagnostics_in_order(
+                ctx,
                 diagnostics,
                 self.program.single_threaded(),
                 &**format,
@@ -47,6 +50,9 @@ impl EmitInput<'_> {
             ),
             None => {
                 for &diagnostic in diagnostics {
+                    if ctx.is_canceled() {
+                        return;
+                    }
                     (self.report_diagnostic)(diagnostic);
                 }
             }
@@ -54,9 +60,23 @@ impl EmitInput<'_> {
     }
 }
 
-pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, Option<Statistics>) {
+// emit.go:83
+fn cancelled_compilation(times: CompileTimes) -> CompileAndEmitResult {
+    CompileAndEmitResult {
+        diagnostics: Vec::new(),
+        emit_skipped: true,
+        emitted_files: Vec::new(),
+        status: ExitStatus::Cancelled,
+        times,
+    }
+}
+
+pub fn emit_and_report_statistics(
+    ctx: &Context,
+    input: &EmitInput,
+) -> (CompileAndEmitResult, Option<Statistics>) {
     let mut statistics = None;
-    let mut result = emit_files_and_report_errors(input);
+    let mut result = emit_files_and_report_errors(ctx, input);
     if result.status != ExitStatus::Success {
         // compile exited early
         return (result, None);
@@ -64,11 +84,18 @@ pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, O
     let options = input.config.compiler_options().unwrap();
     if options.diagnostics_enabled() {
         result.times.total_time = input.sys.since_start();
+        // Go collects garbage twice here, checking for cancellation after each.
+        if ctx.is_canceled() {
+            return (cancelled_compilation(input.compile_times.clone()), None);
+        }
         let stats = tsrs_core::phases::time(
             input.program.options().diagnostics_enabled(),
             "Statistics",
             || statistics_from_program(input, &result.times),
         );
+        if ctx.is_canceled() {
+            return (cancelled_compilation(input.compile_times.clone()), None);
+        }
         stats.report(&|t: &str| input.write(t), input.testing);
         if tsrs_compiler::Checker::census_enabled() {
             input.program.for_each_checker_parallel(|_, c| c.census_collect());
@@ -85,18 +112,20 @@ pub fn emit_and_report_statistics(input: &EmitInput) -> (CompileAndEmitResult, O
     (result, statistics)
 }
 
-pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
+pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> CompileAndEmitResult {
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
     if let Some(incremental) = input.incremental {
-        return emit_files_and_report_errors_incremental(input, incremental);
+        return emit_files_and_report_errors_incremental(ctx, input, incremental);
     }
     let mut times = input.compile_times.clone();
     let bind_time = Cell::new(times.bind_time);
     let check_time = Cell::new(times.check_time);
     let program = input.program;
 
-    let ctx = tsrs_compiler::Context::default();
     let mut all_diagnostics = get_diagnostics_of_any_program(
-        &ctx,
+        ctx,
         program,
         None,
         false,
@@ -124,16 +153,20 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     );
     times.bind_time = bind_time.get();
     times.check_time = check_time.get();
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
-    // emit.go:115
-    let mut emit_result = tsrs_compiler::EmitResult { emit_skipped: true, ..Default::default() };
+    // emit.go:137
+    let mut emit_result =
+        Some(tsrs_compiler::EmitResult { emit_skipped: true, ..Default::default() });
     if !program.options().list_files_only.is_true() {
         let emit_start =
             super::DiagnosticTimer::new(input.sys, input.program.options().diagnostics_enabled());
         emit_result =
             tsrs_core::phases::time(input.program.options().diagnostics_enabled(), "Emit", || {
                 program.emit_with_map_data(
-                    &ctx,
+                    ctx,
                     &tsrs_compiler::EmitOptions {
                         write_file: input.write_file,
                         ..Default::default()
@@ -143,6 +176,9 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
             });
         times.emit_time += emit_start.elapsed();
     }
+    let Some(emit_result) = emit_result.filter(|_| !ctx.is_canceled()) else {
+        return cancelled_compilation(input.compile_times.clone());
+    };
     let emit_skipped = emit_result.emit_skipped;
     all_diagnostics.extend(emit_result.diagnostics.iter().copied());
     if let Some(testing) = input.testing {
@@ -157,12 +193,18 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     tsrs_core::phases::time(
         input.program.options().diagnostics_enabled(),
         "Diagnostics: report",
-        || input.report_diagnostics(&all_diagnostics),
+        || input.report_diagnostics(ctx, &all_diagnostics),
     );
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
     tsrs_core::phases::time(input.program.options().diagnostics_enabled(), "List files", || {
-        list_files(input, &emit_result);
+        list_files(ctx, input, &emit_result);
     });
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
     tsrs_core::phases::time(input.program.options().diagnostics_enabled(), "Error summary", || {
         (input.report_error_summary)(&all_diagnostics);
@@ -177,46 +219,84 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     }
 }
 
-// emit.go:142
-fn list_files(input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
+// emit.go:178
+fn list_files(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
     if let Some(testing) = input.testing {
         testing.on_list_files_start(&|t: &str| input.write(t));
     }
-    list_files_worker(input, emit_result);
+    list_files_worker(ctx, input, emit_result);
     if let Some(testing) = input.testing {
         testing.on_list_files_end(&|t: &str| input.write(t));
     }
 }
 
-fn list_files_worker(input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
+// Each line is written as Go's `fmt.Fprintln` writes it, and each listing stops before the next line once ctx is
+// cancelled, so a writer that cancels the command sees no later line.
+fn list_files_worker(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
     let options = input.program.options();
     if options.list_emitted_files.is_true() {
-        let mut out = String::new();
         for file in &emit_result.emitted_files {
-            out.push_str("TSFILE: ");
-            out.push_str(&tsrs_core::tspath::get_normalized_absolute_path(
-                file,
-                input.program.get_current_directory(),
+            if ctx.is_canceled() {
+                return;
+            }
+            input.write(&format!(
+                "TSFILE: {}\n",
+                tsrs_core::tspath::get_normalized_absolute_path(
+                    file,
+                    input.program.get_current_directory(),
+                )
             ));
-            out.push('\n');
         }
-        input.write(&out);
     }
     if options.explain_files.is_true() {
-        let mut out = Vec::new();
-        input.program.explain_files(&mut out);
-        input.write(&tsrs_core::utf8::from_utf8_lossy(&out));
+        let mut lines = LineWriter { input, line: Vec::new() };
+        input.program.explain_files(ctx, &mut lines);
+        lines.write_line();
     } else if options.list_files.is_true() || options.list_files_only.is_true() {
-        let mut out = String::new();
-        out.extend(
-            input.program.get_source_files().iter().flat_map(|file| [file.file_name(), "\n"]),
-        );
-        input.write(&out);
+        for file in input.program.get_source_files() {
+            if ctx.is_canceled() {
+                return;
+            }
+            input.write(&format!("{}\n", file.file_name()));
+        }
+    }
+}
+
+// The input's writer one line at a time: `explain_files` writes a line in several pieces.
+struct LineWriter<'a, 'b> {
+    input: &'a EmitInput<'b>,
+    line: Vec<u8>,
+}
+
+impl LineWriter<'_, '_> {
+    fn write_line(&mut self) {
+        if !self.line.is_empty() {
+            self.input.write(&tsrs_core::utf8::from_utf8_lossy(&self.line));
+            self.line.clear();
+        }
+    }
+}
+
+impl std::io::Write for LineWriter<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut rest = buf;
+        while let Some(end) = rest.iter().position(|&b| b == b'\n') {
+            self.line.extend_from_slice(&rest[..=end]);
+            self.write_line();
+            rest = &rest[end + 1..];
+        }
+        self.line.extend_from_slice(rest);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
 // emit.go:72 EmitFilesAndReportErrors with an incremental program as the ProgramLike.
 fn emit_files_and_report_errors_incremental(
+    ctx: &Context,
     input: &EmitInput,
     program_like: P<tsrs_incremental::Program>,
 ) -> CompileAndEmitResult {
@@ -231,9 +311,8 @@ fn emit_files_and_report_errors_incremental(
     let check_time = Cell::new(times.check_time);
     let emit_time = Cell::new(times.emit_time);
 
-    let ctx = tsrs_compiler::Context::default();
     let mut all_diagnostics = get_diagnostics_of_any_program_like(
-        &ctx,
+        ctx,
         &program_like,
         None,
         false,
@@ -269,14 +348,20 @@ fn emit_files_and_report_errors_incremental(
     times.bind_time = bind_time.get();
     times.check_time = check_time.get();
     times.emit_time = emit_time.get();
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
     let mut emit_result = Some(EmitResult { emit_skipped: true, ..Default::default() });
     if !program_like.options().list_files_only.is_true() {
         let emit_start =
             super::DiagnosticTimer::new(input.sys, input.program.options().diagnostics_enabled());
         emit_result = program_like
-            .emit(&ctx, EmitOptions { write_file: input.write_file, ..Default::default() });
+            .emit(ctx, EmitOptions { write_file: input.write_file, ..Default::default() });
         times.emit_time += emit_start.elapsed();
+    }
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
     }
     if let Some(emit_result) = &emit_result {
         all_diagnostics.extend(emit_result.diagnostics.iter().copied());
@@ -286,12 +371,17 @@ fn emit_files_and_report_errors_incremental(
     }
 
     let all_diagnostics = sort_and_deduplicate_diagnostics(&all_diagnostics);
-    input.report_diagnostics(&all_diagnostics);
+    input.report_diagnostics(ctx, &all_diagnostics);
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
-    list_files(input, &emit_result.clone().unwrap_or_default());
+    list_files(ctx, input, &emit_result.clone().unwrap_or_default());
+    if ctx.is_canceled() {
+        return cancelled_compilation(input.compile_times.clone());
+    }
 
     (input.report_error_summary)(&all_diagnostics);
-    // Go reads EmitResult.EmitSkipped through a nil result here only when the incremental program was cancelled.
     let emitted_files = emit_result.as_ref().map_or_default(|r| r.emitted_files.clone());
     let emit_skipped = emit_result.is_some_and(|r| r.emit_skipped);
     CompileAndEmitResult {

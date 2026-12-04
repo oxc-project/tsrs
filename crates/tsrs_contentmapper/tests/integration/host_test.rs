@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use tsrs_ast::MappedDiagnosticDirectivePolicy;
+use tsrs_core::context::Context;
 use tsrs_core::json::{self, Value};
 use tsrs_core::{CompilerOptions, JsxEmit, Locale, P, ScriptTarget, Tristate, tspath};
 use tsrs_ipc::{self as ipc, Closer, Conn, Handler, Protocol, ReadWriteCloser};
@@ -419,7 +420,7 @@ impl Closer for CountingReadWriteCloser {
 // host_test.go:236
 #[test]
 fn test_runner_transform() {
-    let r = new_host(fake_spawner(None), Locale::DEFAULT);
+    let r = new_host(&Context::background(), fake_spawner(None), Locale::DEFAULT);
 
     let mapper = leak(new_mapper("", &[".vue"], "vue", "1.0.0", &["vue-mapper"]));
     let result = r.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
@@ -448,8 +449,12 @@ fn test_host_logging() {
             fake_spawner(None).spawn(command, dir, stderr)
         },
     ));
-    let host =
-        new_host_with_options(spawner, Locale::DEFAULT, HostOptions { logger: Some(logger) });
+    let host = new_host_with_options(
+        &Context::background(),
+        spawner,
+        Locale::DEFAULT,
+        HostOptions { logger: Some(logger) },
+    );
     let mapper = leak(new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]));
     host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
 
@@ -479,7 +484,7 @@ fn test_host_discards_stderr_without_logging() {
             fake_spawner(None).spawn(command, dir, stderr)
         },
     ));
-    let host = new_host(spawner, Locale::DEFAULT);
+    let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]));
     host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
     host.close().unwrap();
@@ -494,6 +499,7 @@ fn test_runner_transform_response_validation() {
 
     // malformed result fails the request
     let host = new_host(
+        &Context::background(),
         fake_spawner(Some(Arc::new(response_mapper(|_| {
             json::unmarshal(r#"{"text":1}"#).unwrap()
         })))),
@@ -569,7 +575,7 @@ fn test_host_closes_process_when_read_loop_fails() {
             });
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
-    let host = new_host(spawner, Locale::DEFAULT);
+    let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
     assert!(host.transform(mapper, request("/a.vue", "")).is_err());
     // Go waits without a deadline in a synctest bubble, which reports a deadlock rather than slowness; the long
@@ -622,7 +628,7 @@ fn test_host_reports_initialization_timeout_before_closing_process() {
             });
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
-    let host = new_host(spawner, Locale::DEFAULT);
+    let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
     let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
@@ -660,7 +666,7 @@ fn test_host_reports_process_exit_before_initialization() {
             let closer = Arc::new(ExitedReadWriteCloser { closer: client.closer, exit_code: 42 });
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
-    let host = new_host(spawner, Locale::DEFAULT);
+    let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
     let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
@@ -676,6 +682,7 @@ fn test_runner_transform_diagnostic_directives() {
     let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
     let transform = |output: MappedOutput| -> Result<TransformResultFiles, Error> {
         let host = new_host(
+            &Context::background(),
             fake_spawner(Some(Arc::new(response_mapper(move |_| {
                 TransformResult { mapped_output: output.clone(), ..Default::default() }
                     .marshal_json()
@@ -894,6 +901,7 @@ fn test_mapped_diagnostic_directive_json() {
 #[test]
 fn test_runner_transform_supplemental_outputs() {
     let host = new_host(
+        &Context::background(),
         fake_spawner(Some(Arc::new(response_mapper(|_| {
             TransformResult {
                 mapped_output: MappedOutput {
@@ -951,6 +959,7 @@ fn test_runner_transform_supplemental_outputs() {
 #[test]
 fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
     let host = new_host(
+        &Context::background(),
         fake_spawner(Some(Arc::new(response_mapper(|_| {
             let output = |diagnostic_directives| MappedOutput {
                 text: "export {};".to_string(),
@@ -993,6 +1002,7 @@ fn test_runner_rejects_invalid_virtual_extension() {
     for supplemental in [false, true] {
         for extension in ["", ".coffee"] {
             let host = new_host(
+                &Context::background(),
                 fake_spawner(Some(Arc::new(response_mapper(move |_| {
                     let mut canonical_extension = extension;
                     let mut supplemental_outputs = Vec::new();
@@ -1035,6 +1045,7 @@ fn test_runner_rejects_invalid_virtual_extension() {
 fn test_runner_position_encodings() {
     for encoding in [PositionEncoding::UTF8, PositionEncoding::UTF16] {
         let r = new_host(
+            &Context::background(),
             fake_spawner(Some(Arc::new(UnicodeMapper {
                 encoding: encoding.clone(),
                 source: None,
@@ -1071,6 +1082,7 @@ fn test_runner_position_encodings() {
 fn test_runner_rejects_unsupported_position_encoding() {
     let encoding = PositionEncoding(std::borrow::Cow::Borrowed("utf-32"));
     let r = new_host(
+        &Context::background(),
         fake_spawner(Some(Arc::new(UnicodeMapper { encoding, source: None }))),
         Locale::DEFAULT,
     );
@@ -1086,7 +1098,11 @@ fn test_runner_rejects_invalid_diagnostic_source() {
     for source in ["", " ", "ts", "TS", "d.ts", "json", "typescript", "TypeScript", "tsc", "TSC"] {
         let handler =
             UnicodeMapper { encoding: PositionEncoding::UTF8, source: Some(source.to_string()) };
-        let r = new_host(fake_spawner(Some(Arc::new(handler))), Locale::DEFAULT);
+        let r = new_host(
+            &Context::background(),
+            fake_spawner(Some(Arc::new(handler))),
+            Locale::DEFAULT,
+        );
         let mapper = leak(new_mapper("", &[], "invalid", "", &["mapper"]));
         let err = r.transform(mapper, request("/a.vue", "x")).unwrap_err().to_string();
         if source.trim().is_empty() {
@@ -1103,6 +1119,7 @@ fn test_runner_rejects_invalid_diagnostic_source() {
 fn test_runner_rejects_positions_inside_unicode_characters() {
     for (encoding, content) in [(PositionEncoding::UTF8, "é"), (PositionEncoding::UTF16, "😀")] {
         let r = new_host(
+            &Context::background(),
             fake_spawner(Some(Arc::new(InvalidDiagnosticMapper { encoding: encoding.clone() }))),
             Locale::DEFAULT,
         );
@@ -1117,7 +1134,8 @@ fn test_runner_rejects_positions_inside_unicode_characters() {
 #[test]
 fn test_runner_consolidates_by_identity() {
     let spawner = fake_spawner(None);
-    let r = new_host(Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let r =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
     // Two logically-separate mappers with the same identity share one process.
     let vue_a = leak(new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]));
@@ -1143,7 +1161,8 @@ fn test_runner_consolidates_by_identity() {
 #[test]
 fn test_runner_lease_lifecycle() {
     let spawner = fake_spawner(None);
-    let r = new_host(Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let r =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
     let vue_a = leak(new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]));
     let vue_b = leak(new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]));
@@ -1195,9 +1214,10 @@ struct RecordingMapperState {
     transform_params: String,
 }
 
-// host_test.go:884
+// host_test.go:894
 struct BlockingMapper {
     recording_mapper: RecordingMapper,
+    method: &'static str,
     // Go's `close(started)`: dropping the sender.
     started: Mutex<Option<Sender<()>>>,
     // Go's `<-proceed`, which the test's `close(proceed)` releases: the receiver sees the sender dropped.
@@ -1218,9 +1238,9 @@ impl TestMapper for BlockingMapper {
 }
 
 impl Handler for BlockingMapper {
-    // host_test.go:892
+    // host_test.go:903
     fn handle_request(&self, method: &str, params: Option<&Value>) -> Result<Value, ipc::Error> {
-        if method == METHOD_TRANSFORM {
+        if method == self.method {
             drop(lock(&self.started).take());
             let _ = lock(&self.proceed).recv();
         }
@@ -1347,7 +1367,8 @@ fn project_mapper(
 fn test_project_lifecycle() {
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
     let spawner = fake_spawner(Some(Arc::clone(&mapper_process) as Arc<dyn TestMapper>));
-    let host = new_host(Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let host =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
     let static_mapper = project_mapper(r#"{"mode":"static"}"#, "static", &[], false);
     let static_project = host
@@ -1444,7 +1465,8 @@ fn test_project_lifecycle() {
 #[test]
 fn test_project_methods_after_host_close() {
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
-    let host = new_host(fake_spawner(Some(mapper_process)), Locale::DEFAULT);
+    let host =
+        new_host(&Context::background(), fake_spawner(Some(mapper_process)), Locale::DEFAULT);
     let mapper = project_mapper("", "dynamic", &[], true);
     let project = host
         .project(ProjectSpec {
@@ -1473,13 +1495,117 @@ fn test_project_methods_after_host_close() {
     let _ = project.close();
 }
 
+// host_test.go:1125 (Go's synctest.Wait, then a check that Close has returned, becomes a bounded wait for Close to
+// return. The bound is below the five-second initialize timeout, so a Close that waits for the initialize request
+// to time out fails too.)
+#[test]
+fn test_host_close_cancels_pending_requests() {
+    for method in [METHOD_INITIALIZE, METHOD_OPEN_PROJECT, METHOD_TRANSFORM, METHOD_CLOSE_PROJECT] {
+        let (started_tx, started) = mpsc::channel::<()>();
+        let (proceed, proceed_rx) = mpsc::channel::<()>();
+        let mapper = Arc::new(BlockingMapper {
+            recording_mapper: RecordingMapper::default(),
+            method,
+            started: Mutex::new(Some(started_tx)),
+            proceed: Mutex::new(proceed_rx),
+        });
+        let spawner = fake_spawner(Some(mapper));
+        let host = new_host(
+            &Context::background(),
+            Arc::clone(&spawner) as Arc<dyn Spawner>,
+            Locale::DEFAULT,
+        );
+        let definition = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let transform_done = {
+            let host = Arc::clone(&host);
+            thread::spawn(move || host.transform(definition, request("/a.vue", "x")).map(|_| ()))
+        };
+        let _ = started.recv();
+
+        let (close_done_tx, close_done) = mpsc::channel();
+        {
+            let host = Arc::clone(&host);
+            thread::spawn(move || {
+                let _ = close_done_tx.send(host.close());
+            });
+        }
+        close_done
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or_else(|_| {
+                panic!("{method}: Close blocked waiting for a pending mapper request")
+            })
+            .unwrap();
+        let result = transform_done.join().unwrap();
+        if method == METHOD_CLOSE_PROJECT {
+            result.unwrap();
+        } else {
+            assert!(result.is_err(), "{method}");
+        }
+        assert_eq!(spawner.closes.load(SeqCst), 1, "{method}");
+        drop(proceed);
+        host.close().unwrap();
+    }
+}
+
+// Go binds the host to the context it is made with (hostimpl.go:558 `context.AfterFunc(ctx, func() { _ = h.Close() })`):
+// cancelling it, as the command line's first SIGINT does, releases a request waiting on a mapper that never answers and
+// closes the mapper process, without an explicit Close.
+#[test]
+fn test_host_context_cancel_cancels_pending_requests() {
+    for method in [METHOD_INITIALIZE, METHOD_OPEN_PROJECT, METHOD_TRANSFORM, METHOD_CLOSE_PROJECT] {
+        let (started_tx, started) = mpsc::channel::<()>();
+        let (proceed, proceed_rx) = mpsc::channel::<()>();
+        let mapper = Arc::new(BlockingMapper {
+            recording_mapper: RecordingMapper::default(),
+            method,
+            started: Mutex::new(Some(started_tx)),
+            proceed: Mutex::new(proceed_rx),
+        });
+        let spawner = fake_spawner(Some(mapper));
+        let (ctx, cancel) = Context::background().with_cancel();
+        let host = new_host(&ctx, Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+        let definition = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let (transform_done_tx, transform_done) = mpsc::channel();
+        {
+            let host = Arc::clone(&host);
+            thread::spawn(move || {
+                let _ = transform_done_tx
+                    .send(host.transform(definition, request("/a.vue", "x")).map(|_| ()));
+            });
+        }
+        let _ = started.recv();
+
+        cancel.call();
+        let result = transform_done.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
+            panic!("{method}: the request kept waiting after the host's context was cancelled")
+        });
+        if method == METHOD_CLOSE_PROJECT {
+            result.unwrap();
+        } else {
+            assert!(result.is_err(), "{method}");
+        }
+        // The context's callback closes the host on its own thread.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while spawner.closes.load(SeqCst) == 0 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(spawner.closes.load(SeqCst), 1, "{method}");
+        drop(proceed);
+        host.close().unwrap();
+    }
+}
+
 // Runs one transform of a project whose mapper is `mapper_process` and returns its error's ProjectError kind (Go's
 // errors.AsType of a *TransformError, then of a *ProjectError in it).
 fn project_error_kind(
     mapper_process: RecordingMapper,
     project_mapper_: &'static Mapper,
 ) -> ProjectErrorKind {
-    let host = new_host(fake_spawner(Some(Arc::new(mapper_process))), Locale::DEFAULT);
+    let host = new_host(
+        &Context::background(),
+        fake_spawner(Some(Arc::new(mapper_process))),
+        Locale::DEFAULT,
+    );
     let project = host
         .project(ProjectSpec {
             config_file_name: "/repo/tsconfig.json".to_string(),
@@ -1569,7 +1695,11 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
         }],
         ..Default::default()
     };
-    let host = new_host(fake_spawner(Some(Arc::new(mapper_process))), Locale::DEFAULT);
+    let host = new_host(
+        &Context::background(),
+        fake_spawner(Some(Arc::new(mapper_process))),
+        Locale::DEFAULT,
+    );
     let project_mapper = leak(new_mapper("", &[], "mapper", "1.0.0", &["mapper"]));
     let project = host
         .project(ProjectSpec {
@@ -1593,8 +1723,11 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
 fn test_runner_forwards_project_options() {
     let mapper = Arc::new(RecordingMapper::default());
     let diagnostic_locale = Locale("cs-CZ".to_string());
-    let r =
-        new_host(fake_spawner(Some(Arc::clone(&mapper) as Arc<dyn TestMapper>)), diagnostic_locale);
+    let r = new_host(
+        &Context::background(),
+        fake_spawner(Some(Arc::clone(&mapper) as Arc<dyn TestMapper>)),
+        diagnostic_locale,
+    );
 
     let mapper_definition =
         project_mapper(r#"{"strictTemplates":true}"#, "vue", &["target", "jsx"], false);
@@ -1630,7 +1763,8 @@ fn test_runner_forwards_project_options() {
 fn test_host_set_locale_restarts_mapper() {
     let mapper = Arc::new(RecordingMapper::default());
     let spawner = fake_spawner(Some(Arc::clone(&mapper) as Arc<dyn TestMapper>));
-    let r = new_host(Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let r =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
     let definition = leak(new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]));
     let release = r.acquire(&[definition]);
@@ -1655,11 +1789,13 @@ fn test_host_set_locale_waits_for_transform() {
     let (proceed, proceed_rx) = mpsc::channel::<()>();
     let mapper = Arc::new(BlockingMapper {
         recording_mapper: RecordingMapper::default(),
+        method: METHOD_TRANSFORM,
         started: Mutex::new(Some(started_tx)),
         proceed: Mutex::new(proceed_rx),
     });
     let spawner = fake_spawner(Some(mapper));
-    let r = new_host(Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let r =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
     let definition = leak(new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]));
 
     let transform_done = {

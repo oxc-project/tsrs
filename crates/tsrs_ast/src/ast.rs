@@ -2420,8 +2420,8 @@ impl SourceFile {
     }
 
     pub(crate) fn visit_each_child(&self, node: P<Node>, v: &mut NodeVisitor) -> P<Node> {
-        let statements = v.visit_top_level_statements_hooked(Some(self.statements)).unwrap();
-        let end_of_file_token = v.visit_token_hooked(Some(self.end_of_file_token)).unwrap();
+        let statements = required_child(v.visit_top_level_statements_hooked(Some(self.statements)));
+        let end_of_file_token = required_child(v.visit_token_hooked(Some(self.end_of_file_token)));
         v.factory.update_source_file(node, statements, end_of_file_token)
     }
 
@@ -2980,8 +2980,8 @@ pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     n: P<Node>,
     v: &mut NodeVisitor,
 ) -> P<Node> {
-    let tag_name = v.visit_node_hooked(Some(node.tag_name())).unwrap();
-    let name = v.visit_node_hooked(Some(node.name)).unwrap();
+    let tag_name = required_child(v.visit_node_hooked(Some(node.tag_name())));
+    let name = required_child(v.visit_node_hooked(Some(node.name)));
     let type_expression = v.visit_node_hooked(node.type_expression);
     let comment = v.visit_nodes_hooked(node.comment());
     v.factory.update_jsdoc_parameter_or_property_tag(

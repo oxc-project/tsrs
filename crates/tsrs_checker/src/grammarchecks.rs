@@ -1862,7 +1862,6 @@ impl Checker {
             let current_kind: DeclarationMeaning = match prop.kind() {
                 Kind::ShorthandPropertyAssignment | Kind::PropertyAssignment => {
                     let common_prop = if prop.kind() == Kind::ShorthandPropertyAssignment {
-                        prop.class_like_data();
                         &prop.as_shorthand_property_assignment().named_member_base
                     } else {
                         &prop.as_property_assignment().named_member_base

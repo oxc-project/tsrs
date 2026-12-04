@@ -2064,7 +2064,7 @@ impl ProjectCollectionBuilder {
                         self,
                         logger.fork("CompilerHost"),
                     ));
-                    let result = project.create_program();
+                    let result = project.create_program(&self.ctx);
                     let mut watched_files: Vec<String> = Vec::new();
                     watched_files.extend(
                         project.command_line.unwrap().content_mappers().iter().filter_map(

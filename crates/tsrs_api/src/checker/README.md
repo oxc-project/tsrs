@@ -1,7 +1,7 @@
 # Node API checker lane
 
 Port of the checker / symbol / type / signature request handlers of the tsgo API
-(microsoft/TypeScript at the workspace Cargo pin `056d69edb807d4cd4351059f084a7f191c6aea0f`,
+(microsoft/TypeScript at the workspace Cargo pin `68672025cc6f01c845051d9f9b04200b0382942c`,
 `tsc/internal/api/session.go` and `proto.go`). Wire shapes,
 id ownership and nullability follow the Go structs and handlers one to one;
 there is no separate "tsrs subset" API.

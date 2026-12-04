@@ -408,8 +408,8 @@ fn completion_resolve_snaps_client_data_position() {
     let _ = close_client.close();
 }
 
-// Not a Go test (Go panics on each, ending the session). A client's bad input gets an error, and the server keeps
-// answering: URIs `file_name` cannot use (in document requests and notifications, file renames, watched file events
+// Not a Go test (Go panics on some of these, ending the session). A client's bad input gets an error, and the server
+// keeps answering: URIs that do not decode (in document requests and notifications, file renames, watched file events
 // and call hierarchy items), a change after the close of the same document, a completion item without a rooted file
 // name and a code lens without data.
 #[test]
@@ -458,8 +458,9 @@ fn bad_client_input_does_not_end_the_session() {
     };
     open(&good);
 
-    // Go now accepts a non-file URI with an authority and no path, such as `foo://host`.
-    for bad in ["", "not a uri", "relative/path.ts", "file://"] {
+    // Go now accepts a non-file URI with an authority and no path, such as `foo://host`, and decoding gives a
+    // schemeless or path-less URI ("", "not a uri", "relative/path.ts", "file://") a file scheme and a rooted path.
+    for bad in ["file:////server/share", "file:///%zz", "1abc:x"] {
         let uri = lsproto::DocumentUri::from(bad);
         let (msg, _) = hover(&uri);
         assert!(is_invalid_params(&msg), "hover {bad:?}: {:?}", msg.error);
@@ -565,10 +566,10 @@ fn document_requests_before_initialized_get_an_error() {
     let _ = close_client.close();
 }
 
-// Not a Go test (Go panics in `FileName` when the session starts). A rootUri the server cannot use falls back to the
-// server's directory.
+// Not a Go test. A rootUri without a scheme decodes as a file URI (`not a uri` becomes `file:///not%20a%20uri`, as
+// in Go, which normalizes URIs while decoding them), and the session starts and answers for files outside that root.
 #[test]
-fn a_bad_root_uri_falls_back_to_the_server_directory() {
+fn a_schemeless_root_uri_starts_the_session() {
     use crate::lsptestutil::{acknowledge_registrations, new_lsp_client, test_server_options};
 
     let files = [

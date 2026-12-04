@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tsrs_core::Locale;
+use tsrs_core::context::Context;
 use tsrs_spanmap::{Feature, Kind, Segment};
 use tsrs_tsoptions::{Manifest, Mapper};
 
@@ -141,7 +142,7 @@ fn test_process_spawner_runs_header_mapper() {
     if !node_available() {
         return;
     }
-    let host = new_host(Arc::new(ProcessSpawner), Locale::DEFAULT);
+    let host = new_host(&Context::background(), Arc::new(ProcessSpawner), Locale::DEFAULT);
     let mapper = header_mapper(&["node", "mapper.mjs"]);
 
     let content = "export const x: number = 1;\n";
@@ -196,6 +197,7 @@ fn test_host_close_does_not_wait_for_mapper_descendants() {
         Arc::new(move |message: &str| logs.lock().unwrap().push(message.to_string()))
     };
     let host = new_host_with_options(
+        &Context::background(),
         Arc::new(ProcessSpawner),
         Locale::DEFAULT,
         HostOptions { logger: Some(logger) },
@@ -227,4 +229,34 @@ fn test_host_close_does_not_wait_for_mapper_descendants() {
         elapsed < Duration::from_secs(2),
         "closing the host waited {elapsed:?} for a mapper descendant"
     );
+}
+
+// sys.go:75 exec.Command: Go's runtime starts a mapper with the signal mask the process started with. The command
+// line blocks SIGINT and SIGTERM in every thread so one thread can take them (tsrs_cli signals.rs); a mapper started by
+// any thread must still be ended by SIGTERM.
+#[cfg(unix)]
+#[test]
+fn test_spawned_process_gets_the_startup_signal_mask() {
+    use std::io::Read as _;
+
+    // As the command line does, for this thread: block SIGTERM, recording that the process blocked it.
+    // SAFETY: sigemptyset, sigaddset and pthread_sigmask take local values and change only this thread's mask.
+    let old = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&raw mut set);
+        libc::sigaddset(&raw mut set, libc::SIGTERM);
+        let mut old: libc::sigset_t = std::mem::zeroed();
+        libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, &raw mut old);
+        old
+    };
+    tsrs_core::sigmask::blocked_by_process(&[libc::SIGTERM]);
+    let command: Vec<String> =
+        ["sh", "-c", "kill -TERM $$; echo survived"].map(str::to_string).to_vec();
+    let mut rwc = spawn_process(&command, "", None).unwrap();
+    let mut out = String::new();
+    rwc.reader.read_to_string(&mut out).unwrap();
+    let _ = rwc.closer.close();
+    // SAFETY: restores this thread's mask from a value pthread_sigmask filled in.
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &raw const old, std::ptr::null_mut()) };
+    assert_eq!(out, "", "the child ran with SIGTERM blocked");
 }

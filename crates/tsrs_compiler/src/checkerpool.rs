@@ -1016,11 +1016,12 @@ impl CheckerPoolImpl {
     // cases remain (notes/open-history-dependence.md). Program order preserves Go's history in the default mode.
     pub(crate) fn for_each_checker_group_do(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
     ) {
-        self.for_each_checker_group_do_ex(files, single_threaded, false, None, cb);
+        self.for_each_checker_group_do_ex(ctx, files, single_threaded, false, None, cb);
     }
 
     // `allow_steal`: the pass may move files between checkers (stealing_enabled). Only the type-check pass does: later
@@ -1030,24 +1031,40 @@ impl CheckerPoolImpl {
     // whose `cb` collects the file's diagnostics from its checker, passes it.
     pub(crate) fn for_each_checker_group_do_ex(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
     ) {
-        self.for_each_checker_group_do_inner(files, single_threaded, allow_steal, split_ctx, &cb);
+        self.for_each_checker_group_do_inner(
+            ctx,
+            files,
+            single_threaded,
+            allow_steal,
+            split_ctx,
+            &cb,
+        );
     }
 
     // Share the scheduling body across callbacks; dispatch happens once per file, outside the checker walk.
     fn for_each_checker_group_do_inner(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
         cb: &(dyn Fn(&mut Checker, usize, P<SourceFile>) + Sync),
     ) {
+        if ctx.is_canceled() {
+            return;
+        }
+        self.program.bind_source_files_ctx(ctx);
+        if ctx.is_canceled() {
+            return;
+        }
         let state = self.create_checkers();
         let n = state.checkers.len();
         let file_times = file_times_path().is_some();
@@ -1203,6 +1220,9 @@ impl CheckerPoolImpl {
                 &mut slot,
                 sticky.then_some(&mut last_victim),
             ) {
+                if ctx.is_canceled() {
+                    break;
+                }
                 if let Some(&(s, k, _)) = i.checked_sub(files.len()).map(|p| &split.piece_items[p])
                 {
                     let piece_start = file_times.then(std::time::Instant::now);
@@ -1233,8 +1253,16 @@ impl CheckerPoolImpl {
                 let split_file = split.split_of.get(&(i as u32)).map(|&s| &split.files[s]);
                 if let Some(split_file) = split_file {
                     split_file.run_owner(&mut guard, split_ctx.unwrap());
+                    // A checker cancelled while it checked a piece must not check the file's rest (its diagnostics
+                    // query would panic, as the next file's would: Go's loop stops before it).
+                    if ctx.is_canceled() {
+                        break;
+                    }
                 }
                 cb(&mut guard, i, file);
+                if ctx.is_canceled() {
+                    break;
+                }
                 if let Some(split_file) = split_file.filter(|f| f.is_shadow()) {
                     let whole = guard.file_diagnostics_so_far(file);
                     split_file.shadow_compare(&whole);

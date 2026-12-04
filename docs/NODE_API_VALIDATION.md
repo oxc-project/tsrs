@@ -1,8 +1,8 @@
 # Node API validation (parity lane)
 
 How the `tsrs --api` server is validated against the pinned TypeScript 7 native API
-(microsoft/TypeScript `056d69edb807d4cd4351059f084a7f191c6aea0f`, the commit in `Cargo.toml`, published as
-`typescript@7.1.0-dev.20261113.1`). The contract itself is [NODE_API.md](NODE_API.md); this file covers the
+(microsoft/TypeScript `68672025cc6f01c845051d9f9b04200b0382942c`, the commit in `Cargo.toml`, published as
+`typescript@7.1.0-dev.20261117.1`). The contract itself is [NODE_API.md](NODE_API.md); this file covers the
 independent evidence. The [SDK inventory](../npm/sdk/METHODS.md) records 1,072/1,072 passing tests on both servers
 at the current pin.
 Historical runs below used the earlier `b85298b6a81f` pin; the

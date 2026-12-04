@@ -1617,7 +1617,7 @@ impl Parser {
         expression
     }
 
-    fn next_token_is_dot(&mut self) -> bool {
+    pub(crate) fn next_token_is_dot(&mut self) -> bool {
         self.next_token() == Kind::DotToken
     }
 

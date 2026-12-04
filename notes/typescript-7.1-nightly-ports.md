@@ -8444,3 +8444,27 @@ the change all five fail their errors baseline and four their `.types` and `.sym
 warnings-denied Clippy on `tsrs_checker` pass. The gate should gain the new fixture and the changed check-order
 variants in both histories and lose nothing. Gate: `g240-091247c9f`, or the next gated entry's; results in the batch
 7 gate table at the end of this file.
+
+### 241. `23091b541b` — Parse readonly.Something and keyof.Other
+
+Upstream `23091b541b898c22c9695f72b417bdb631261c37` (#65669) lets a type name a namespace called `keyof`, `unique`,
+`readonly` or `infer`, as in `type A = keyof.Option` or `readonly readonly.Option[]`. `parseTypeOperatorOrHigher`
+(`parser/parser.go`) took such a keyword as a type operator (or `infer`) even when a dot followed it, so these types
+failed to parse. It now checks the new `isContextualTypePrefixKeyword` and, when the next token is a dot, parses a
+postfix type (a qualified type reference) as it does for any other name. Upstream adds the fixture
+`typeOperatorNamespaceReferences` (types, symbols and JavaScript baselines).
+
+tsrs follows in `parse_type_operator_or_higher` and the new `is_contextual_type_prefix_keyword`
+(`crates/tsrs_parser/src/parser_2.rs`); `next_token_is_dot` (`parser_3.rs`) becomes `pub(crate)` for it. The
+keyword test comes first, as in Go, so other types pay only that check. No deviation from Go. The published pin is
+unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the new fixture passes all its baselines in Go history and in
+fast mode; before the change its errors, types, symbols and JavaScript baselines failed. On 522 variants matching
+keyof, readonly, unique, infer, type operator, qualified name, parser type and conditional type fixtures, run before
+and after the change in both modes with all baselines, the only difference is the new fixture moving from fail to
+pass; the failures in both runs are other branches' upstream changes (`contextualReturnTypeInferenceUnions` and
+`returnTypeInferenceNotTooBroad(checkorder=typesfirst)`, entry 204; `conditionalTypes1` and `inferTypes1`, entry
+211; `mappedTypeHomomorphismWithPriorKeyofTChecks1`, entry 220). The `tsrs_parser`, `tsrs_ls` and `tsrs_lsp` tests,
+warnings-denied Clippy on the parser and `cargo fmt --check` pass. Gate: `g241-23091b541`, or the next gated entry's;
+results in the batch 7 gate table at the end of this file.

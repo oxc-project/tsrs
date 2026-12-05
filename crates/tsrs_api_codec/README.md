@@ -2,7 +2,7 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`23091b541b898c22c9695f72b417bdb631261c37`; the checked-in codec goldens were last recorded at
+`75280642094620aaa7fa01077be1f456d0178655`; the checked-in codec goldens were last recorded at
 `265968360de01b8a3d3a9789f7c9edd0d9cc628b`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
@@ -36,10 +36,11 @@ the codec never extends their lifetime. `DecodedNode::root()` is valid only whil
 
 `node crates/tsrs_api_codec/gen/gen-codec.ts` regenerates `src/generated.rs` and `COVERAGE.generated.md` from
 `ts-ref/tools/scripts/tsc/ast.json` through `tools/gen-ast/schema.ts` (the same inputs as `tsrs_ast`), porting the
-classification of the reference `tools/scripts/tsc/generate-encoder.ts` (data type, children masks in visitor
+classification of the reference `tools/scripts/tsc/generate-encoder.ts` (data type, children masks in member
 order, 6-bit commonData layout incl. SyntaxKind-union indices, string/extended data, decoder factories with
-kind-alias deconfliction). `--check` fails if the checked-in files are stale. The traversal is tsrs_ast's
-port of Go's `NodeVisitor.VisitEachChild` with the encoder's `VisitNodes`/`VisitModifiers` hooks plus
+kind-alias deconfliction). `--check` fails if the checked-in files are stale. The traversal is Go's
+`visitChildrenInEncodingOrder`: tsrs_ast's port of `NodeVisitor.VisitEachChild`, except that a JSDoc `@param` or
+`@property` tag's children are visited in member order, with the encoder's `VisitNodes`/`VisitModifiers` hooks plus
 `node.jsdoc(file)`, so record order, NodeList records, empty-modifier elision and the unmasked
 `FullSignature` child match Go.
 

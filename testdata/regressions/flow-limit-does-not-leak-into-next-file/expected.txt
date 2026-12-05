@@ -1,0 +1,2 @@
+big.ts(5,1): error TS2563: The containing function or module body is too large for control flow analysis.
+next.ts(3,11): error TS2322: Type 'string' is not assignable to type 'number'.

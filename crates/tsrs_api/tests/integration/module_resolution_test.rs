@@ -301,8 +301,9 @@ fn callback_module_resolver_calls_client() {
     assert!(last.contains(&format!("\"snapshot\":{snap}")), "{last}");
 }
 
-// session_module_resolution_test.go:69. A resolver created for a config resolves with that config's content mapper
-// extensions; one without a config uses the union of the snapshot's.
+// session_module_resolution_test.go:109. A resolver created for a config resolves with that config's content mapper
+// extensions and includes (an unclaimed file falls back to its declaration file); one without a config uses the union
+// of the snapshot's extensions.
 #[test]
 fn content_mapper_module_resolver_project_context() {
     let dir = TempDir::new("mr-cm");
@@ -324,6 +325,7 @@ fn content_mapper_module_resolver_project_context() {
     dir.write("b/b.ts", "export {};");
     dir.write("b/x.blob.toml", "");
     dir.write("c/x.blob.toml", "");
+    dir.write("c/x.d.blob.toml.ts", "export {};");
     dir.write(
         "node_modules/mapper/package.json",
         r#"{
@@ -342,9 +344,12 @@ fn content_mapper_module_resolver_project_context() {
     let r =
         call(&s, "createSnapshot", &format!(r#"{{"openProjects":[{},{}]}}"#, quote(&a), quote(&b)));
     let snap = json::marshal(get(&r, "snapshot")).unwrap();
-    for (config_path, directory, extension) in
-        [(b, dir.path("b"), ".toml"), (String::new(), dir.path("c"), ".blob.toml")]
-    {
+    for (config_path, directory, extension, expected) in [
+        (a.clone(), dir.path("b"), ".blob.toml", dir.path("b/x.blob.toml")),
+        (a, dir.path("c"), ".d.blob.toml.ts", dir.path("c/x.d.blob.toml.ts")),
+        (b, dir.path("b"), ".toml", dir.path("b/x.blob.toml")),
+        (String::new(), dir.path("c"), ".blob.toml", dir.path("c/x.blob.toml")),
+    ] {
         let resolver = call(
             &s,
             "createModuleResolver",
@@ -364,5 +369,10 @@ fn content_mapper_module_resolver_project_context() {
         );
         assert_ne!(get(&result, "resolvedModule"), &Value::Null, "{directory}");
         assert_eq!(str_of(get(&result, "resolvedModule.extension")), extension, "{directory}");
+        assert_eq!(
+            str_of(get(&result, "resolvedModule.resolvedFileName")),
+            expected,
+            "{directory}"
+        );
     }
 }

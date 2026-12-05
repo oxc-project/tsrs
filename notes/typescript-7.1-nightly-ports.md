@@ -8017,3 +8017,58 @@ baselines, nothing changes; the failures in both runs are other branches' new up
 `enumMemberListModuleBlock`, entry 199). The `tsrs_core` tests, warnings-denied Clippy on the crate and `cargo fmt
 --check` pass. Gate: `g224-cfca676d8`, or the next gated entry's; results in the batch 7 gate table at the end of this
 file.
+
+### 225. `6d32887ee8` — Fix module resolution fallback to declaration files of content mapper extensions outside their `include` patterns so `allowArbitraryExtensions` can still work
+
+Upstream `6d32887ee8d84f63a56add589555e1ff494abad5` (#65737) changes how an import of a content-mapped extension
+resolves when no mapper's `include` claims the file. Before, resolution returned the unclaimed file, the include
+processor reported TS18140 and the file was not loaded, so a sibling declaration file (`x.d.svelte.ts` with
+`allowArbitraryExtensions`) was never tried. Now the resolver itself skips it: `ResolverOptions` and
+`ResolutionData` carry the config's `ContentMapperFileMatcher` (copied by `Clone`), and `tryFileLookup` treats an
+existing file whose extension a mapper registers but whose loaded path (the realpath when resolution resolves
+symlinks, through the new `shouldResolveSymlink`, which `createResolvedModuleHandlingSymlink` now uses too) no
+include claims as absent, tracing TS18140 and remembering the first such file. A failed node-like resolution returns
+it as `ResolvedModule.UnclaimedContentMapperFile`, and the checker's `resolveExternalModule` reports TS18140 for it
+in place of "cannot find module". `contentmapper.FileMatcher` gains `HasRegisteredExtension`, on which `IsUnclaimed`
+now builds. The file loader, the language service's source-definition resolver and the API's snapshot resolvers
+(`moduleResolverForRequest`, when the request names a config) pass the matcher. Tests: `TestExtraExtensionIncludeModuleSuffixes`
+in the module package, a new symlink case, two `sole ...` mapper cases and reversed expectations for
+`TestContentMapperExcludedResolution` in the compiler, two config cases in the API resolver test, the new
+`contentMapperIncludeDeclarationFallback` fixture (four variants) and the two `contentMapperInclusion` tsc scenarios,
+which lose their TS18140 and TS2305 errors and list the declaration file in load order.
+
+tsrs follows it. `tsrs_module` adds the `ContentMapperFileMatcher` trait (`has_registered_extension`,
+`is_unclaimed`, and `resolution_inputs_key`), since the matcher lives in `tsrs_tsoptions`, which depends on
+`tsrs_module`; `ResolverOptions`, `ResolutionData` (and `clone_data`) hold it as `Option<&'static dyn ...>`, like
+the arena-held compiler options. The resolution state gains `unclaimed_candidate`, `try_file_lookup` calls the new
+`unclaimed_content_mapper_file`, `should_resolve_symlink` is split out of `create_resolved_module_handling_symlink`,
+and `ResolvedModule` gains `unclaimed_content_mapper_file`. One tsrs-only addition: the cache shared by programs of
+one lint request (`SharedModuleResolutionCache`) copies the new field, and `module_resolution_inputs_key` now
+includes the matcher's key (base directory, case sensitivity and each mapper's extensions and include, empty when it
+has no mappers), so programs whose includes differ no longer share resolutions. `tsrs_tsoptions`' `FileMatcher` gains
+`has_registered_extension`, builds `is_unclaimed` on it as Go does, and implements the trait. `tsrs_compiler`'s
+`fileloader.rs`, `tsrs_ls`'s `sourcedefinition.rs` and `tsrs_api`'s `module_resolution.rs` (the snapshot path, and the
+in-progress-program template, which copies the program's resolver options as Go's `resolverFor` does) pass the
+matcher; `tsrs_checker`'s `checker_08.rs` reports TS18140. Go's tests are ported: the compiler cases in
+`contentmapper_test.rs`, the API cases in `module_resolution_test.rs`, and `TestExtraExtensionIncludeModuleSuffixes`
+in `tsrs_tsoptions`' `contentmappers_test.rs` (the matcher's crate; `tsrs_module`'s tests cannot build one). The SDK
+copy is unchanged apart from its manifest's source commit. `docs/COMPATIBILITY.md`'s content-mapper row and the crate
+layout in `notes/contentmappers.md` describe the change. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the integration tests of `tsrs_module` (55, 1 ignored),
+`tsrs_tsoptions` (87, 1 ignored), `tsrs_compiler` (62), `tsrs_project` (176), `tsrs_ls` (85), `tsrs_lint` (141),
+`tsrs_checker` (25) and `tsrs_api` (191), and warnings-denied Clippy on the six touched crates pass. Go's tsc
+scenarios dumped at this commit replay all 11 content-mapper scenarios, including the two changed
+`contentMapperInclusion` ones. The conformance runner skips `runExternalCode` fixtures, so the new fixture was run
+through the `tsrs` CLI with `--runExternalCode` and the end-to-end header mapper as its `mapper` package: all four
+variants give upstream's errors at upstream's positions (TS18140 for `NoDeclaration.svelte`, plus TS6263 for
+`Baz.svelte` without `allowArbitraryExtensions`), and the mapped and declaration-file imports type-check. The other
+three fixtures with mapper includes (`contentMapperFilteredDynamicImport`,
+`contentMapperOutputExtensionsImportHelpersFiltered`, `contentMapperOutputExtensionsResolutionDependentRewrite`)
+still give upstream's diagnostics. Filtered conformance runs (`moduleResolution`, `nodeModules`, `symlink`,
+`packageJson`: 432 test variants) show no failures, the 152 Fourslash `ContentMapper`, `SourceDefinition` and
+`GoToSource` groups pass at the pin, and upstream's Node API suites pass 1,163 of 1,166 with 3 todo on both the Go
+oracle and a dev build of tsrs. Marked risky because it changes the module resolution cache key. The gate should
+show no conformance pass-list change (the new fixture is a skipped `runExternalCode` fixture) and the two changed
+`contentMapperInclusion` scenarios passing. Gate: `g225-6d32887ee`, or the next gated entry's; results in the batch 7
+gate table at the end of this file.

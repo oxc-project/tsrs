@@ -150,6 +150,7 @@ struct ResolverOptionsTemplate {
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<&'static dyn tsrs_module::ContentMapperFileMatcher>,
 }
 
 impl ResolverOptionsTemplate {
@@ -159,6 +160,7 @@ impl ResolverOptionsTemplate {
             typings_location: o.typings_location.clone(),
             project_name: o.project_name.clone(),
             extra_extensions: o.extra_extensions.clone(),
+            content_mapper_file_matcher: o.content_mapper_file_matcher,
         }
     }
     fn with_options(&self, compiler_options: P<CompilerOptions>) -> ResolverOptions<'static> {
@@ -166,6 +168,7 @@ impl ResolverOptionsTemplate {
         o.typings_location.clone_from(&self.typings_location);
         o.project_name.clone_from(&self.project_name);
         o.extra_extensions.clone_from(&self.extra_extensions);
+        o.content_mapper_file_matcher = self.content_mapper_file_matcher;
         o
     }
 }
@@ -680,6 +683,7 @@ impl Session {
             Box::new(SharedResolver(r))
         } else {
             let mut extra_extensions = Vec::new();
+            let mut content_mapper_file_matcher = None;
             let fs: Arc<dyn FS> = if snapshot != 0 {
                 let sd = self.snapshot_data(snapshot)?;
                 let fs = sd.snapshot.fs();
@@ -691,6 +695,8 @@ impl Session {
                     )
                 {
                     extra_extensions = config.content_mapper_extensions();
+                    content_mapper_file_matcher = Some(config.get().content_mapper_file_matcher()
+                        as &'static dyn tsrs_module::ContentMapperFileMatcher);
                 }
                 _sd_pin = sd;
                 fs
@@ -700,6 +706,7 @@ impl Session {
             call_host = FsHost { fs, cwd: cwd.clone() };
             let mut options = ResolverOptions::new(&call_host, data.compiler_options);
             options.extra_extensions = extra_extensions;
+            options.content_mapper_file_matcher = content_mapper_file_matcher;
             Box::new(tsrs_module::new_resolver(options))
         };
         if !data.callback.is_empty() {

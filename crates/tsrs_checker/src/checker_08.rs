@@ -784,6 +784,14 @@ impl Checker {
                     resolution_diagnostic,
                     &[&module_reference, &resolved_module.unwrap().resolved_file_name],
                 );
+            } else if let Some(resolved_module) = resolved_module
+                && !resolved_module.unclaimed_content_mapper_file.is_empty()
+            {
+                self.error(
+                    Some(error_node),
+                    &diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE,
+                    &[&resolved_module.unclaimed_content_mapper_file],
+                );
             } else {
                 let is_extensionless_relative_path_import =
                     tspath::path_is_relative(module_reference)

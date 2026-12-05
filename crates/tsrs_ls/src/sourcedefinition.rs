@@ -278,6 +278,9 @@ impl LanguageService {
                 typings_location: program.get_global_typings_cache_location().to_string(),
                 project_name: String::new(),
                 extra_extensions: program.command_line().content_mapper_extensions(),
+                content_mapper_file_matcher: Some(
+                    program.command_line().get().content_mapper_file_matcher(),
+                ),
                 package_json_cache: None,
                 shared_module_resolution_cache: None,
             }),

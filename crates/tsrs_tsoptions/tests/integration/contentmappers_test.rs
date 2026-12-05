@@ -1288,3 +1288,64 @@ fn test_content_mapper_extension_rewrite_runtime_flags() {
         }
     }
 }
+
+// module/resolver_test.go TestExtraExtensionIncludeModuleSuffixes, here because tsoptions owns the file matcher.
+#[test]
+fn test_extra_extension_include_module_suffixes() {
+    struct Host {
+        fs: Box<dyn FS>,
+    }
+    impl tsrs_module::ResolutionHost for Host {
+        fn fs(&self) -> &dyn FS {
+            &*self.fs
+        }
+        fn get_current_directory(&self) -> &'static str {
+            "/project"
+        }
+    }
+    for (name, include, expected, mapped) in [
+        ("unfiltered", None, "/project/blob.native.toml", true),
+        ("excluded native suffix", Some(vec!["blob.toml".to_string()]), "/project/blob.toml", true),
+        ("excluded all sources", Some(Vec::new()), "/project/blob.d.toml.native.ts", false),
+    ] {
+        let fs = tsrs_vfs::vfstest::from_map(
+            [
+                ("/project/blob.native.toml", ""),
+                ("/project/blob.toml", ""),
+                ("/project/blob.d.toml.native.ts", ""),
+            ],
+            true,
+        );
+        let host: &'static Host = Box::leak(Box::new(Host { fs: Box::new(fs) }));
+        let mut toml = mapper("", &[".toml"]);
+        toml.definition.include = include;
+        let matcher: &'static tsrs_tsoptions::filematcher::FileMatcher = Box::leak(Box::new(
+            tsrs_tsoptions::filematcher::new_file_matcher(vec![toml].into(), "/project", true),
+        ));
+        let mut options = tsrs_module::ResolverOptions::new(
+            host,
+            P::new(CompilerOptions {
+                module_resolution: tsrs_core::ModuleResolutionKind::BUNDLER,
+                module_suffixes: Some(vec![".native".to_string(), String::new()]),
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string()];
+        options.content_mapper_file_matcher = Some(matcher);
+        let resolver = tsrs_module::new_resolver(options);
+        let data = resolver.get_resolution_data().clone_data();
+        let rebound = data.get().new_resolver(host);
+        for resolver in [&resolver, &rebound] {
+            let (result, _) = tsrs_module::Resolver::resolve_module_name(
+                resolver,
+                "./blob.toml",
+                "/project/main.ts",
+                tsrs_core::ModuleKind::ES_NEXT,
+                None,
+            )
+            .unwrap();
+            assert_eq!(result.resolved_file_name, expected, "{name}");
+            assert_eq!(result.resolved_using_extra_extensions, mapped, "{name}");
+        }
+    }
+}

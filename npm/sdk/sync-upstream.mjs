@@ -87,7 +87,7 @@ function editTest(rel, text, packageName) {
     if (count > 0) edits.push([new RegExp(`(["'])${UPSTREAM_NAME}(?=/|["'])`, "g"), `$1${packageName}`, count]);
     if (rel === "test/sync/astnav.test.ts" || rel === "test/async/astnav.test.ts") {
         // Upstream reads compiler fixtures from its repo root; here they come from the ignored pinned checkout.
-        edits.push([/^const repoRoot = resolve\(import\.meta\.dirname!, "\.\.", "\.\.", "\.\.", "\.\."\);$/gm, `const repoRoot = resolve(import.meta.dirname!, "..", "..", "..", "..", "ts-ref");`, 1]);
+        edits.push([/^const repoRoot = resolve\(import\.meta\.dirname(!?), "\.\.", "\.\.", "\.\.", "\.\."\);$/gm, `const repoRoot = resolve(import.meta.dirname$1, "..", "..", "..", "..", "ts-ref");`, 1]);
     }
     if (rel === "test/sync/api.testUtils.ts" || rel === "test/async/api.testUtils.ts") {
         // TS_API_TEST_WASM runs the suites on upstream's WebAssembly build (test/wasm.ts, the separate

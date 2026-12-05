@@ -7700,3 +7700,27 @@ variants matching `computed`, `propertyname`, `literal`, `widen`, `enum`, `symbo
 warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `computedMemberNamesNonWidening` and
 `enumComputedPropertyDeclarationEmit`'s types baseline in both histories and lose nothing. Gate:
 `g212-31afaaef3`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 213. `7fae6649ca` — Enable ESLint on packages/typescript
+
+Upstream `7fae6649ca4f0db4dcb082cf717ac8ad1b823ef3` (#65648) turns on ESLint for the JavaScript API package
+(`eslint.config.mjs`, eight local rules under `packages/typescript/eslint/rules`, Hereby and npm scripts, and the
+package's version `0.0.0` → `7.1.0`) and fixes what it reports across the package's sources and tests: argument-name
+comments (`/*littleEndian*/ true`), `== undefined` in place of `null` checks (with disable comments where the
+protocol sends `null`), unneeded casts and non-null assertions removed, `in` checks replaced by property reads, unused
+imports and locals dropped, sorts no longer chained, and tests reformatted. Some client helpers read differently
+(`hasExpression` and its siblings test the property's value rather than its presence, and an abstract parent is
+found from its modifier list) but the server sees no different request. No Go code changes.
+
+tsrs follows it by syncing the SDK copy (32 source and 18 test files; no tsrs patch touched); the lint setup itself is
+upstream's repository tooling, which the copy does not include. One sync edit had to follow: the astnav tests'
+`repoRoot` line lost its `!`, so `npm/sdk/sync-upstream.mjs` now matches the line with or without it and keeps
+upstream's form. No server change, no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the synced copy builds and type-checks (`npm/build.mjs
+--sdk-only`), and the source lint passes. Upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`,
+no trace) pass 1,134 of 1,137 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs, and
+the nine copied root-level test files (`astPredicates`, `timingDump`, `diagnosticFormatter`, `encoder`, `path`,
+`proto`, `scanner`, `spanMap`, `wtf8`) pass 127 of 127 on both. No compiler fixture or baseline changes, so the gate
+should show no conformance or Fourslash pass-list change. Gate: `g213-7fae6649c`, or the next gated entry's; results
+in the batch 7 gate table at the end of this file.

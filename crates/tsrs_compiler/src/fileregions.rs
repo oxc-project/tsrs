@@ -423,7 +423,7 @@ pub(crate) fn bind(file: P<SourceFile>) {
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its
 /// `leaf_files` mode asks for it, and returns whether the pass frees them.
 pub(crate) fn classify(program: &Program) -> bool {
-    let mode = program.leaf_files;
+    let mode = program.leaf_mode();
     if mode == LeafMode::Off {
         return false;
     }
@@ -506,7 +506,7 @@ pub(crate) fn classify(program: &Program) -> bool {
 /// one more serial step between them and the pass (vscode: 4-5 ms on the 64-vCPU runner, about 1% of the check time
 /// at 32 checkers). Does nothing for a program that frees nothing.
 pub(crate) fn prepare(program: &Program) {
-    if program.leaf_files != LeafMode::Off {
+    if program.leaf_mode() != LeafMode::Off {
         // Not under the lock: binding (`bind`) takes it, and creating a checker may bind.
         let with_region: FxHashSet<P<SourceFile>> =
             REGIONS.lock().unwrap().keys().copied().collect();

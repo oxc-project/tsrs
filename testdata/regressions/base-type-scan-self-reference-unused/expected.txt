@@ -1,0 +1,2 @@
+index.ts(2,11): error TS6196: 'Self' is declared but never used.
+index.ts(4,7): error TS6196: 'SelfClass' is declared but never used.

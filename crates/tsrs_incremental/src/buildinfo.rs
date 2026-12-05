@@ -691,13 +691,32 @@ pub fn reuses_own_build_info() -> bool {
 }
 
 impl BuildInfo {
-    pub(crate) fn performance_mode(canonical: bool) -> &'static str {
-        match (canonical, tsrs_core::lazymembers::enabled()) {
-            (false, false) => "",
-            (false, true) => "lazy",
-            (true, false) => "canonical",
-            (true, true) => "canonical,lazy",
+    // `scanned`: a `--fast` program that was checked for interfaces or classes that extend each other in a loop
+    // (tsrs_compiler `Program::scanned_for_base_type_cycle`); `base_type_cycle`: it has one, and was checked the way
+    // default mode checks it (`Program::has_base_type_cycle`).
+    pub(crate) fn performance_mode(
+        canonical: bool,
+        scanned: bool,
+        base_type_cycle: bool,
+    ) -> &'static str {
+        let lazy = tsrs_core::lazymembers::enabled();
+        match (base_type_cycle, canonical, scanned, lazy) {
+            (true, _, _, false) => "base-type-cycle",
+            (true, _, _, true) => "base-type-cycle,lazy",
+            (false, false, false, false) => "",
+            (false, false, false, true) => "lazy",
+            (false, false, true, false) => "no-base-type-cycle",
+            (false, false, true, true) => "no-base-type-cycle,lazy",
+            (false, true, false, false) => "canonical",
+            (false, true, false, true) => "canonical,lazy",
+            (false, true, true, false) => "canonical,no-base-type-cycle",
+            (false, true, true, true) => "canonical,no-base-type-cycle,lazy",
         }
+    }
+
+    // Whether the diagnostics were computed for a program with a base-type loop (`performance_mode`).
+    pub(crate) fn checked_for_base_type_cycle(&self) -> bool {
+        self.tsrs_performance.starts_with("base-type-cycle")
     }
 
     // Go `json.Marshal(buildInfo)`.
@@ -763,21 +782,35 @@ impl BuildInfo {
 
     // Go `json.Unmarshal(data, &buildInfo)`.
     fn unmarshal_json(data: &Value) -> Result<BuildInfo, String> {
-        Self::unmarshal_json_with_canonical_diagnostics(data, true)
+        Self::unmarshal_json_with_policy(data, true, false)
     }
 
-    fn unmarshal_json_with_canonical_diagnostics(
+    // `base_type_cycle_scan`: the reader's programs are checked for base-type loops (`performance_mode`).
+    fn unmarshal_json_with_policy(
         data: &Value,
         canonical_diagnostics: bool,
+        base_type_cycle_scan: bool,
     ) -> Result<BuildInfo, String> {
         let o = as_object(data)?;
         // Both directions require a fresh check: canonical diagnostics cannot be reused by Go/API history,
-        // and a fast invocation must not reuse diagnostics computed with the TypeScript defaults.
+        // and a fast invocation must not reuse diagnostics computed with the TypeScript defaults. A program checked
+        // for base-type loops reuses the build info of one that was checked for them too, with or without a loop
+        // (`program_to_snapshot` drops it when the answer changed); one that is not reuses a program's without a loop.
         let canonical = canonical_diagnostics && !tsrs_core::compat::go_compatible_history();
         let tsrs_performance = get_string(o, "tsrsPerformance")?;
-        if tsrs_performance != Self::performance_mode(canonical)
-            || !canonical && o.contains_key("tsrsCanonicalCheckSignature")
-        {
+        let reusable = if base_type_cycle_scan {
+            [
+                Self::performance_mode(canonical, true, false),
+                Self::performance_mode(canonical, true, true),
+            ]
+        } else {
+            [
+                Self::performance_mode(canonical, false, false),
+                Self::performance_mode(canonical, true, false),
+            ]
+        };
+        let policy_matches = reusable.contains(&tsrs_performance.as_str());
+        if !policy_matches || !canonical && o.contains_key("tsrsCanonicalCheckSignature") {
             return Err("build info cannot be reused with this diagnostic policy".to_string());
         }
         Ok(BuildInfo {
@@ -940,13 +973,15 @@ impl BuildInfo {
         BuildInfo::unmarshal_json(&tsrs_core::json::unmarshal(text)?)
     }
 
-    pub(crate) fn unmarshal_with_canonical_diagnostics(
+    pub(crate) fn unmarshal_with_policy(
         text: &str,
         canonical_diagnostics: bool,
+        base_type_cycle_scan: bool,
     ) -> Result<BuildInfo, String> {
-        Self::unmarshal_json_with_canonical_diagnostics(
+        Self::unmarshal_json_with_policy(
             &tsrs_core::json::unmarshal(text)?,
             canonical_diagnostics,
+            base_type_cycle_scan,
         )
     }
 

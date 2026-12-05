@@ -2084,7 +2084,7 @@ impl Checker {
             // file B reports at the site in A; A's later sites are then quiet). While a file is being checked the
             // report is emitted when the file is done (`flush_too_complex_reports`); outside a file check (the
             // language server asking for a type) it is emitted at once. Go reports at once, every time.
-            Some(node) if !tsrs_core::compat::go_compatible_history() => {
+            Some(node) if !self.go_history => {
                 let reported_before = ast::get_source_file_of_node(node)
                     .is_some_and(|file| !self.too_complex_reported.insert((file, key)));
                 if reported_before {
@@ -2138,7 +2138,7 @@ impl Checker {
     /// results are not cached: every evaluation computes them again, and each file reports once per type, at the first
     /// site (`report_too_complex`, `flush_too_complex_reports`). `go_compatible_history()` keeps Go's caches.
     pub(crate) fn too_complex_since(&self, before: u32) -> bool {
-        self.too_complex_reports != before && !tsrs_core::compat::go_compatible_history()
+        self.too_complex_reports != before && !self.go_history
     }
 
     // checker.go:27130
@@ -2682,7 +2682,7 @@ impl Checker {
         index_type: P<Type>,
         access_flags: AccessFlags,
     ) -> Option<P<Type>> {
-        let mode = crate::unioncache::indexed_access_memo_mode();
+        let mode = crate::unioncache::indexed_access_memo_mode(self.go_history);
         if mode == crate::unioncache::UnionCacheMode::Off || self.members_resolving != 0 {
             return self.get_indexed_access_type_or_undefined_inner(
                 object_type,

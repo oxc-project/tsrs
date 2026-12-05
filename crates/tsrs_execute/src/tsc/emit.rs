@@ -120,6 +120,8 @@ pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> Compile
         return emit_files_and_report_errors_incremental(ctx, input, incremental);
     }
     let mut times = input.compile_times.clone();
+    // tsrs-only: what program construction spent binding (`CompileTimes::set_parse_time`).
+    let bound_before = times.bind_time;
     let bind_time = Cell::new(times.bind_time);
     let check_time = Cell::new(times.check_time);
     let program = input.program;
@@ -138,7 +140,7 @@ pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> Compile
                 input.program.options().diagnostics_enabled(),
             );
             let diags = program.get_bind_diagnostics(ctx, file);
-            bind_time.set(bind_start.elapsed());
+            bind_time.set(bound_before + bind_start.elapsed());
             diags
         },
         &mut |ctx, file| {
@@ -307,6 +309,8 @@ fn emit_files_and_report_errors_incremental(
 
     let program_like: &'static tsrs_incremental::Program = program_like.get();
     let mut times = input.compile_times.clone();
+    // tsrs-only: what program construction spent binding (`CompileTimes::set_parse_time`).
+    let bound_before = times.bind_time;
     let bind_time = Cell::new(times.bind_time);
     let check_time = Cell::new(times.check_time);
     let emit_time = Cell::new(times.emit_time);
@@ -325,7 +329,7 @@ fn emit_files_and_report_errors_incremental(
                 input.program.options().diagnostics_enabled(),
             );
             let diags = program_like.get_bind_diagnostics(ctx, file);
-            bind_time.set(bind_start.elapsed());
+            bind_time.set(bound_before + bind_start.elapsed());
             diags
         },
         &mut |ctx, file| {

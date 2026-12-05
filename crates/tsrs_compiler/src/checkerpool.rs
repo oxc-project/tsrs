@@ -602,6 +602,10 @@ pub struct CheckerPoolImpl {
     pub inherited_associations: Option<Vec<usize>>,
     inherited_deep: Vec<u32>,
     associations: Option<Vec<usize>>, // from ProgramFactories.AssignCheckers, if set
+    // tsrs-only: the checker that ran `scan_for_base_type_cycle`, which becomes checker 0.
+    first: Mutex<Option<CheckerSlot>>,
+    // tsrs-only: `prepare_checker_creation` ran.
+    prepared: std::sync::Once,
 }
 
 /*
@@ -843,11 +847,14 @@ impl CheckerPoolImpl {
             associations = Some(assigned);
             checker_count
         } else {
-            // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
+            // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count), except for a
+            // program checked the way default mode checks it (`Program::has_base_type_cycle`).
             let checker_count: i64 = if program.single_threaded() {
                 1
             } else if let Some(c) = program.options().checkers {
                 c
+            } else if program.has_base_type_cycle() {
+                GO_DEFAULT_CHECKERS
             } else if program.build_checkers {
                 fast_build_checkers(available_parallelism(), checked_file_count(program))
             } else {
@@ -858,7 +865,10 @@ impl CheckerPoolImpl {
         };
 
         let (inherited_associations, inherited_deep) = previous
-            .filter(|_| associations.is_none())
+            .filter(|previous| {
+                associations.is_none()
+                    && previous.program.has_base_type_cycle() == program.has_base_type_cycle()
+            })
             .and_then(|previous| inherited_associations(program, checker_count, previous))
             .map_or((None, Vec::new()), |(associations, deep)| (Some(associations), deep));
         CheckerPoolImpl {
@@ -869,7 +879,79 @@ impl CheckerPoolImpl {
             inherited_associations,
             inherited_deep,
             associations,
+            first: Mutex::new(None),
+            prepared: std::sync::Once::new(),
         }
+    }
+
+    /// tsrs-only: `Checker::find_base_type_cycle` for this pool's program, on a checker made as this pool's first,
+    /// which the pool keeps when the program has no loop (then the scan costs no extra checker).
+    pub(crate) fn scan_for_base_type_cycle(&self) -> Option<Vec<P<tsrs_ast::Symbol>>> {
+        let program = self.program;
+        // Before the parse workers give up their arenas, as when the command line binds the files to report their
+        // bind diagnostics before checking.
+        program.bind_source_files();
+        self.prepare_checker_creation();
+        let mut slot = SlotChecker::new(program, self.checkers_in_regions());
+        let cycle = {
+            let _scope = slot.enter();
+            slot.checker.find_base_type_cycle(program.files)
+        };
+        // The shared graph's seed must be a fresh checker.
+        if cycle.is_none() && !crate::sharedgraph::enabled() {
+            *self.first.lock().unwrap() = Some(CheckerSlot(Mutex::new(slot)));
+        }
+        cycle
+    }
+
+    // Whether the type-check pass may retire this pool's checkers (`ProgramOptions::checker_recycling`).
+    fn recycles(&self) -> bool {
+        self.program.checker_recycling
+            && !self.program.has_base_type_cycle()
+            && !self.single_threaded
+            && max_memory() > 0
+    }
+
+    // Whether each checker allocates in a region of its own (`SlotChecker::new`).
+    fn checkers_in_regions(&self) -> bool {
+        self.recycles() || self.program.checker_regions
+    }
+
+    // For the pool that replaces `scanned` after its scan found a base-type loop: what `scanned` prepared stays
+    // prepared, and the parse arenas it released stay released.
+    pub(crate) fn continue_preparation(&self, scanned: &CheckerPoolImpl) {
+        if !scanned.prepared.is_completed() {
+            return;
+        }
+        self.prepared.call_once(|| {
+            if !self.single_threaded && self.checker_count > 1 && scanned.checker_count <= 1 {
+                crate::fileregions::force_shared_lists(self.program);
+                crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
+            }
+        });
+    }
+
+    // What the program needs before this pool creates its first checker.
+    fn prepare_checker_creation(&self) {
+        let program = self.program;
+        self.prepared.call_once(|| {
+            if tsrs_core::ptr::shared_check::enabled() {
+                // Debug aid: bind up front so every parser/binder allocation is recorded as shared.
+                tsrs_core::ptr::shared_check::thaw();
+                program.bind_source_files();
+                tsrs_core::ptr::shared_check::freeze_shared_objects();
+            }
+            if tsrs_core::memsplit::program_reports() {
+                tsrs_core::memsplit::report("parse end");
+            }
+            // The parse workers are done allocating: the checker threads continue in their arenas.
+            if !self.single_threaded {
+                if self.checker_count > 1 {
+                    crate::fileregions::force_shared_lists(program);
+                }
+                crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
+            }
+        });
     }
 
     // checkerpool.go:331
@@ -911,24 +993,12 @@ impl CheckerPoolImpl {
     fn create_checkers(&self) -> &PoolState {
         let program = self.program;
         self.state.get_or_init(|| {
-            if tsrs_core::ptr::shared_check::enabled() {
-                // Debug aid: bind up front so every parser/binder allocation is recorded as shared.
-                tsrs_core::ptr::shared_check::thaw();
-                program.bind_source_files();
-                tsrs_core::ptr::shared_check::freeze_shared_objects();
-            }
-            if tsrs_core::memsplit::program_reports() {
-                tsrs_core::memsplit::report("parse end");
-            }
-            // The parse workers are done allocating: the checker threads continue in their arenas.
-            if !self.single_threaded {
-                if self.checker_count > 1 {
-                    crate::fileregions::force_shared_lists(program);
-                }
-                crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
-            }
-            let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
-            let shared = crate::sharedgraph::enabled() && !program.single_threaded();
+            self.prepare_checker_creation();
+            let recycle = self.recycles();
+            // A program with a base-type loop is checked as default mode checks it: no checker starts from another's.
+            let shared = crate::sharedgraph::enabled()
+                && !program.single_threaded()
+                && !program.has_base_type_cycle();
             let create_and_assign = || {
                 let create_start =
                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
@@ -938,7 +1008,11 @@ impl CheckerPoolImpl {
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
                 // them forks of the seed.
                 run_work_group(self.single_threaded, self.checker_count, |i| {
-                    let c = SlotChecker::new(program, recycle || program.checker_regions);
+                    let first = if i == 0 { self.first.lock().unwrap().take() } else { None };
+                    let c = match first {
+                        Some(slot) => slot.0.into_inner().unwrap(),
+                        None => SlotChecker::new(program, self.checkers_in_regions()),
+                    };
                     if shared && i == 0 {
                         crate::sharedgraph::note_fresh_checker(&c.checker);
                     }
@@ -968,18 +1042,19 @@ impl CheckerPoolImpl {
             };
             // tsrs-only: the CLI's leaf classification reads only the loaded program; it runs meanwhile
             // (fileregions.rs `prepare`).
-            let (checkers, associations, deep) =
-                if program.leaf_files != crate::fileregions::LeafMode::Off && !self.single_threaded
-                {
-                    std::thread::scope(|s| {
-                        let prepare = s.spawn(|| crate::fileregions::prepare(program));
-                        let created = create_and_assign();
-                        prepare.join().unwrap();
-                        created
-                    })
-                } else {
-                    create_and_assign()
-                };
+            let (checkers, associations, deep) = if program.leaf_mode()
+                != crate::fileregions::LeafMode::Off
+                && !self.single_threaded
+            {
+                std::thread::scope(|s| {
+                    let prepare = s.spawn(|| crate::fileregions::prepare(program));
+                    let created = create_and_assign();
+                    prepare.join().unwrap();
+                    created
+                })
+            } else {
+                create_and_assign()
+            };
 
             let files = &program.files;
             let file_indices: FxHashMap<P<SourceFile>, usize> =
@@ -1123,7 +1198,7 @@ impl CheckerPoolImpl {
         // and in a program made without work stealing (`ProgramOptions::work_stealing`).
         let steal = allow_steal
             && !single
-            && stealing_enabled()
+            && stealing_enabled(self.program)
             && self.associations.is_none()
             && self.program.work_stealing;
         // Like the module affinity (affinity.rs `applies`; steal_sticky).
@@ -1461,10 +1536,14 @@ pub fn pin_touched(positions: &[Vec<u32>], pinned: &mut [usize], touched: impl F
 // history-dependent cases can then vary diagnostics (notes/open-history-dependence.md), and the
 // --extendedDiagnostics counters can vary too. Off under Go's check history and when an assignment is named
 // (`--checkerAssignment` / TSRS_CHECKER_ASSIGNMENT fixes placement and visit order for the oracles and harnesses).
-fn stealing_enabled() -> bool {
-    let named = CLI_CHECKER_ASSIGNMENT.get().is_some()
-        || std::env::var("TSRS_CHECKER_ASSIGNMENT").is_ok_and(|v| !v.is_empty());
-    !named && !tsrs_core::compat::go_compatible_history()
+fn stealing_enabled(program: &Program) -> bool {
+    !checker_assignment_named() && !program.go_compatible_history()
+}
+
+/// Whether the process names a checker assignment (`--checkerAssignment`, `TSRS_CHECKER_ASSIGNMENT`).
+pub(crate) fn checker_assignment_named() -> bool {
+    CLI_CHECKER_ASSIGNMENT.get().is_some()
+        || std::env::var("TSRS_CHECKER_ASSIGNMENT").is_ok_and(|v| !v.is_empty())
 }
 
 // A file heavier than 1/HEAVY_SHARE_DIVISOR of an average checker's share of a pass is "heavy": a single such file
@@ -1946,7 +2025,7 @@ fn inherited_associations(
     previous: &CheckerPoolImpl,
 ) -> Option<(Vec<usize>, Vec<u32>)> {
     let state = previous.state.get()?;
-    let reusable = matches!(checker_assignment(), CheckerAssignment::Locality)
+    let reusable = matches!(program_checker_assignment(program), CheckerAssignment::Locality)
         && previous.checker_count == checker_count
         && state.associations.len() == program.files.len();
     reusable.then(|| (state.associations.clone(), state.deep.clone()))
@@ -1984,7 +2063,7 @@ fn compute_associations(program: &Program, checker_count: usize) -> (Vec<usize>,
     if checker_count <= 1 {
         return (vec![0; program.files.len()], Vec::new());
     }
-    let (associations, deep) = match checker_assignment() {
+    let (associations, deep) = match program_checker_assignment(program) {
         CheckerAssignment::Go => (go_associations(program, checker_count, true), Vec::new()),
         CheckerAssignment::Locality => locality_associations(program, checker_count),
         CheckerAssignment::Random(seed) => {
@@ -2168,6 +2247,12 @@ fn parse_checker_assignment(name: &str) -> Option<CheckerAssignment> {
             None => name.strip_prefix("file:").map(|p| CheckerAssignment::File(p.to_string())),
         },
     }
+}
+
+// `program`'s assignment: Go's for a program checked the way default mode checks it (`Program::has_base_type_cycle`,
+// which a named assignment rules out), else the process's.
+fn program_checker_assignment(program: &Program) -> CheckerAssignment {
+    if program.has_base_type_cycle() { CheckerAssignment::Go } else { checker_assignment() }
 }
 
 fn checker_assignment() -> CheckerAssignment {

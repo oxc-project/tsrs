@@ -77,6 +77,8 @@ struct Binder {
     // Go appends to file.BindDiagnostics on every report; they are collected here and stored on the
     // file once binding completes (nothing reads them in between).
     bind_diagnostics: Vec<P<Diagnostic>>,
+    // tsrs-only: `SourceFile::heritage_declarations`.
+    heritage_declarations: Vec<P<Node>>,
 
     seen_common_js_module_indicator: bool,
 }
@@ -110,6 +112,7 @@ fn bind_source_file_worker(file: P<SourceFile>) {
         b.bind_deferred_expando_assignments();
         file.set_bind_diagnostics(&b.bind_diagnostics);
         file.symbol_count.set(b.symbol_count);
+        file.set_heritage_declarations(&b.heritage_declarations);
         for &lazy in file.lazy_lists.get() {
             lazy.mark_unbound();
         }
@@ -185,6 +188,7 @@ impl Binder {
             not_const_enum_only_modules: FxHashSet::default(),
             expando_assignments: Vec::new(),
             bind_diagnostics,
+            heritage_declarations: Vec::new(),
             seen_common_js_module_indicator: false,
         }
     }
@@ -1097,13 +1101,21 @@ impl Binder {
             ),
             Kind::FunctionExpression | Kind::ArrowFunction => self.bind_function_expression(node),
             Kind::ClassExpression | Kind::ClassDeclaration => {
+                if ast::get_class_extends_heritage_element(node).is_some() {
+                    self.heritage_declarations.push(node);
+                }
                 self.bind_class_like_declaration(node);
             }
-            Kind::InterfaceDeclaration => self.bind_block_scoped_declaration(
-                node,
-                SymbolFlags::Interface,
-                SymbolFlags::InterfaceExcludes,
-            ),
+            Kind::InterfaceDeclaration => {
+                if !ast::get_extends_heritage_clause_elements(node).is_empty() {
+                    self.heritage_declarations.push(node);
+                }
+                self.bind_block_scoped_declaration(
+                    node,
+                    SymbolFlags::Interface,
+                    SymbolFlags::InterfaceExcludes,
+                );
+            }
             Kind::CallExpression => {
                 match ast::get_assignment_declaration_kind(node) {
                     ast::JSDeclarationKind::ObjectDefinePropertyValue => {

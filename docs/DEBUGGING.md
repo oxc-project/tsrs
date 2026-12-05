@@ -107,6 +107,13 @@ selected assignment dependencies, but known cases still change diagnostics or ex
 the assignment too. `--checkerAssignment go` (or `TSRS_CHECKER_ASSIGNMENT=go`) selects Go's assignment and history
 even in fast mode, but does not disable lazy members; use `--fast false` with other overrides unset for the reference
 defaults. The conformance, fourslash and tsc harnesses use Go history by default.
+Without a named assignment, fast mode first looks for interfaces or classes that extend each other in a loop
+(`tsrs_checker` cyclescan.rs) and checks a program that has one with Go's assignment, checker count and history,
+without stealing, leaf freeing or checker retirement (`ProgramOptions::base_type_cycles_in_go_order`; the command line's
+compilations, watch and `--build` only, not the language server, the linter or the test harnesses). A named
+assignment keeps canonical history, which enters every loop at its member declared first
+(`canonicalize_base_type_cycles`). `TSRS_BASE_CYCLE_SCAN=0` turns the search off; `TSRS_BASE_CYCLE_SCAN=report` prints
+its answer for each program, and each loop met under canonical history (one the search missed, if it said none).
 `TS_TEST_PROGRAM_SINGLE_THREADED=false TSRS_FAST=1` runs `tsrs-test` with the fast scheduler.
 `TSRS_CHECKER_ASSIGNMENT=random:<seed>` puts each file on a random checker with a random visit order in each checker.
 The scheduling gate requires identical diagnostics for its selected fixtures across seeds and checker counts;

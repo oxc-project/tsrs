@@ -482,6 +482,8 @@ fn perform_compilation(
     let mut program_options = ProgramOptions::new(config, host);
     program_options.leaf_files = leaf_settings.mode;
     program_options.checker_recycling = leaf_freeing_allowed;
+    // Not the tsctests harness, which reports the diagnostics of the check history it asks for.
+    program_options.base_type_cycles_in_go_order = testing.is_none();
 
     start_tracing_if_needed(sys, &config);
     let parse_start =
@@ -489,7 +491,7 @@ fn perform_compilation(
     let Ok(program) = new_program(ctx, program_options) else {
         return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
     };
-    compile_times.parse_time = parse_start.elapsed();
+    compile_times.set_parse_time(parse_start.elapsed(), program);
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
@@ -553,6 +555,8 @@ fn perform_incremental_compilation(
     // Go reads the old program and then builds the new one. The two are independent (the read only uses the
     // config and the host's file system, both thread-safe), so the read runs on its own thread while the program
     // is built; "BuildInfo read time" is the read's own duration. `--singleThreaded` keeps Go's order.
+    // Not the tsctests harness (`perform_compilation`).
+    let base_type_cycles_in_go_order = testing.is_none();
     let read_build_info = || {
         let start = tsc::DiagnosticTimer::new(
             sys,
@@ -560,7 +564,11 @@ fn perform_incremental_compilation(
         );
         let old_program = tsrs_incremental::read_build_info_program(
             config,
-            &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
+            &*tsrs_incremental::new_build_info_reader_with_policy(
+                Arc::clone(&host),
+                true,
+                base_type_cycles_in_go_order && tsrs_compiler::base_type_cycle_scan_applies(),
+            ),
             &*host,
         );
         (old_program, start.elapsed())
@@ -570,7 +578,9 @@ fn perform_incremental_compilation(
             sys,
             config.compiler_options().unwrap().diagnostics_enabled(),
         );
-        let program = new_program(ctx, ProgramOptions::new(config, Arc::clone(&host)));
+        let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
+        program_options.base_type_cycles_in_go_order = base_type_cycles_in_go_order;
+        let program = new_program(ctx, program_options);
         (program, start.elapsed())
     };
     // Go starts tracing between the build info read and the program; nothing in between writes output.
@@ -594,7 +604,7 @@ fn perform_incremental_compilation(
         return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
     };
     compile_times.build_info_read_time = build_info_read_time;
-    compile_times.parse_time = parse_time;
+    compile_times.set_parse_time(parse_time, program);
     let changes_compute_start =
         tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
     let incremental_program = tsrs_incremental::new_program(

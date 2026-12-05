@@ -854,6 +854,8 @@ impl BuildTask {
             || {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
+                // Not the tsctests harness (`perform_compilation`).
+                program_options.base_type_cycles_in_go_order = orchestrator.opts.testing.is_none();
                 // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
                 // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.
                 // Other CLI builds free it once the task is built (`free_built_program`); the diagnostics stay.
@@ -882,7 +884,7 @@ impl BuildTask {
             // and later cycles reuse the parsed files (host.rs `get_watch_source_file`).
             program.bind_source_files();
         }
-        compile_times.parse_time = parse_start.elapsed();
+        compile_times.set_parse_time(parse_start.elapsed(), program);
         let changes_compute_start = tsc::DiagnosticTimer::new(
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
@@ -1844,9 +1846,10 @@ impl BuildTask {
         {
             return (entry.build_info.clone(), entry.m_time);
         }
-        let build_info = tsrs_incremental::new_build_info_reader_with_canonical_diagnostics(
+        let build_info = tsrs_incremental::new_build_info_reader_with_policy(
             Arc::clone(&orchestrator.host().host),
             orchestrator.uses_canonical_diagnostics(),
+            orchestrator.opts.testing.is_none() && tsrs_compiler::base_type_cycle_scan_applies(),
         )
         .read_build_info(&self.resolved())
         .map(Arc::new);

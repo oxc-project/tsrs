@@ -355,3 +355,68 @@ project's single-threaded output with the fixed binary: every run byte-identical
 storybook, playwright, mikro-orm and the Compiler projects (pr-verify runs them at fixed checker counts only).
 Base-type cycles through a class (`class A extends B` with `B` reaching `A`) are not canonicalized and were not
 seen; they also resolve the base constructor type, which would need resetting too.
+
+### Later: `--fast` checks a program with such a cycle in Go's order
+
+Entering every cycle at its first declaration made `--fast` print the same in every run, but not what tsgo prints:
+tsgo's output depends on which member its checker reaches first, and `--fast` checks files in another order and on
+more checkers. On base-type-cycle-reset-indexed-access and base-type-cycle-reset-constraints `--fast` exited 0 where
+tsgo reports errors.
+
+Now, before it creates a `--fast` program's checkers, the compiler looks for interfaces or classes whose base types
+can reach each other in a loop (tsrs_checker cyclescan.rs, from `tsrs_compiler` `Program::init_checker_pool`), and
+checks a program that has one the way default mode does: Go's history, checker count (4, or `--checkers`) and file
+assignment, without work stealing, leaf freeing or checker retirement. The decision belongs to the program
+(`ProgramOptions::base_type_cycles_in_go_order`, `Program::has_base_type_cycle`, and each checker's `go_history`), so
+in `-b` each project decides for itself and in watch mode each rebuild decides again; the build info records it
+(`tsrsPerformance` `base-type-cycle`, or `no-base-type-cycle` in it when the scan found none), and an incremental
+run reuses old diagnostics only when the new program decides the same. `-b` skips a project whose build info is up to
+date without building its program, so a run that scans reuses only a build that scanned too, and one that does not
+reuses no build that found a loop. The language server, the linter and the test harnesses do not scan, and a named checker assignment
+keeps canonical history, so the rule above still applies there and to any cycle the scan misses
+(`TSRS_BASE_CYCLE_SCAN=report` prints both).
+
+The scan reads the binder's list of interfaces and classes with an `extends` clause (`SourceFile::heritage_declarations`)
+instead of walking every node, and resolves each clause's name from outside its declaration, which keeps it from
+reading member lists that `--fast` leaves unparsed in declaration files (an earlier prototype that looked names up
+from inside the declaration cost +0.63% instructions on the catalog, almost all of it parsing those lists). It runs on
+the checker that becomes the pool's first, so a program without a cycle creates no extra checker; `--diagnostics`
+reports its time as bind time, where Go creates its first checker. An edge goes to every class or interface whose base
+types resolving a clause can resolve: through import aliases, `export =`, import types, namespaces, merged
+declarations and module augmentations; for a type alias through every type it names, conditional and indexed-access
+types, `keyof`, `infer` and mapped-type constraints, function and constructor types and the declared type of the
+variable, parameter or function behind `typeof`, and through the type arguments of a reference to it, or its parameter
+defaults, where its type uses that parameter; and through the type arguments of a class or
+interface reference where resolving them reads a type's members (`Result<ReturnType<typeof b.f>>`, the loop of
+TypeScript's skippedCircularMatcherBases test). An alias argument its type uses only in a mapped type's template adds
+no edge: an earlier version counted every alias argument, and `Pick<APIGuild, ...>` in discord-api-types made it check
+lobehub at default-mode speed. It may report a cycle TypeScript never meets (that program is only checked at
+default-mode speed, as is one whose aliases nest deeper than the scan follows); it misses cycles reached only through
+object type literal members, inferred types behind `typeof`, the property types an indexed access reads, and
+constructor values that are not classes or interfaces.
+
+testdata/base-type-cycles has one project per shape, with tsgo 7.1.1-rc's output at `--singleThreaded`, 1, 2, 3, 4
+and 8 checkers and its default; `--fast` prints tsgo's output for all 22 at every setting
+(base_type_cycle_go_order.rs). On 17 tsgo's output changes with the checker count; on 5 (a parameter default,
+mutually recursive aliases, `ReturnType`/`InstanceType` of a function or constructor type, and of `typeof` a declared
+function) tsgo always enters the loop at the member not declared first, so `--fast`'s old rule differed at every
+setting. Shapes are left out when `--fast` without the scan already printed tsgo's output: two classes that extend
+each other, interfaces that extend each other inside a function (entered at the first declared, since inferring the
+function's return type resolves them), an indexed-access alias (`type SelfOfB = B["self"]`), `Partial<B>`,
+`infer U extends B` and loops through a base's type arguments. An earlier prototype of the scan missed four of the
+first 17: aliases with type arguments (`Id<B>`, `Wrap<B>`), a conditional alias and `typeof`.
+
+The scan runs on the checker that then checks the program, and it resolves names from outside each declaration, where
+a declaration's reference to itself (`interface Self extends Base<Self>`) counts as a use; it restores the checker's
+reference marks when it is done, or `--noUnusedLocals` would miss that `Self` is unused
+(testdata/regressions/base-type-scan-self-reference-unused). It walks each alias, parameter default and `typeof`
+declaration once per use: testdata/regressions/base-type-scan-deep-defaults has 40 aliases whose two defaults name
+the previous one, which a walk that follows each name again takes 2^40 steps over.
+
+Cost against main on the 22-project catalog (m8g.4xlarge, release builds, alternating runs): the scan finds no loop
+in any project and no output changes. `--fast --singleThreaded` over 3 rounds: instructions +0.01% geomean (worst
++0.40%, lobehub), wall +0.3%. Multi-threaded `--fast` over 10 pairs: wall +1.8% geomean (worst date-fns +5.4%, nuxt
++5.2%; lobehub +0.8%), because the scan runs before the checkers start in parallel. An earlier version took 3-6 ms on
+small projects and 43 ms on lobehub, almost all of it name lookups; single-threaded that work is the first checker's
+anyway. drizzle's root config, which has the `ProcessEnv`/`Env` loop, now prints tsgo's output single-threaded too, at
+default-mode speed: +9.2% instructions single-threaded, 2.3x wall multi-threaded (0.25 to 0.58 s).

@@ -173,6 +173,7 @@ mod pseudotypenodebuilder;
 pub(crate) use emitresolver::*;
 pub(crate) mod nodebuilder_hover;
 pub(crate) use nodebuilder_hover::*;
+mod cyclescan;
 mod services;
 pub use tsrs_astnav as astnav;
 

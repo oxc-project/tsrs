@@ -27,6 +27,10 @@ pub fn program_to_snapshot(
     {
         return old_program.snapshot;
     }
+    // tsrs-only: a program that gained or lost a base-type loop (`Program::has_base_type_cycle`) changed check
+    // history, so nothing of the old state is reused, as when build info has another `tsrsPerformance`.
+    let old_program = old_program
+        .filter(|old| old.snapshot.base_type_cycle.get() == program.has_base_type_cycle());
     // Recycled: a watch session frees the snapshot it replaces (`Program::drop_replaced`).
     let snapshot = P::new_recycled(Snapshot {
         hash_with_text,
@@ -35,6 +39,7 @@ pub fn program_to_snapshot(
     });
     snapshot.options.set(Some(program.options()));
     snapshot.check_pending.set(program.options().no_check.is_true());
+    snapshot.base_type_cycle.set(program.has_base_type_cycle());
     let mut to = ToProgramSnapshot {
         program,
         old_program,

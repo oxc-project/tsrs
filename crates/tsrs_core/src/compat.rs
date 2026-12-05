@@ -53,3 +53,20 @@ pub fn use_go_history_for_tsgo_baselines() {
     crate::fast::set_enabled(fast);
     set_go_compatible_history(!canonical && (assignment == "go" || history == "go" || !fast));
 }
+
+/// `TSRS_BASE_CYCLE_SCAN=0` turns off the base-type loop scan of `--fast` programs (`tsrs_compiler`
+/// `ProgramOptions::base_type_cycles_in_go_order`), so a loop is entered at its member declared first, as before.
+pub fn base_cycle_scan_enabled() -> bool {
+    base_cycle_scan_setting() != Some("0")
+}
+
+/// `TSRS_BASE_CYCLE_SCAN=report` prints the scan's answer for each program, and each loop the canonical rule
+/// enters (a loop the scan missed, when it said none), to stderr.
+pub fn base_cycle_scan_reports() -> bool {
+    base_cycle_scan_setting() == Some("report")
+}
+
+fn base_cycle_scan_setting() -> Option<&'static str> {
+    static SETTING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SETTING.get_or_init(|| std::env::var("TSRS_BASE_CYCLE_SCAN").ok()).as_deref()
+}

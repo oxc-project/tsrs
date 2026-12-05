@@ -252,6 +252,21 @@ pub struct CompileTimes {
     pub(crate) changes_compute_time: Duration,
 }
 
+impl CompileTimes {
+    // tsrs-only: `parse_time` covers building `program`, and with it the base-type loop scan, which binds the files
+    // and creates the first checker: Go does both while binding, so the scan counts as bind time.
+    pub(crate) fn set_parse_time(
+        &mut self,
+        parse_time: Duration,
+        program: &tsrs_compiler::Program,
+    ) {
+        // Zero without `--diagnostics`, as `parse_time` is.
+        let scan_time = program.base_type_cycle_scan_time().min(parse_time);
+        self.parse_time = parse_time.saturating_sub(scan_time);
+        self.bind_time = scan_time;
+    }
+}
+
 pub(crate) struct CompileAndEmitResult {
     pub(crate) diagnostics: Vec<P<Diagnostic>>,
     pub(crate) emit_skipped: bool,

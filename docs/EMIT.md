@@ -169,7 +169,10 @@ uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic 
 `--build --verbose` then reports that `tsrsVersion` as both the output's and the current version.
 
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
-lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
+lazy-member settings in `tsrsPerformance` (`base-type-cycle` when a loop of base types made it check the program with
+the default settings, `no-base-type-cycle` in it when it looked for such a loop and found none; a run that looks for
+one reuses only a build that did, and one that does not reuses no build that found one); canonical CLI
+diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares
 none before or after keeps the other files' cached merged-interface diagnostics. The reader rejects caches with
 incompatible settings in either direction, including in non-incremental `--build` projects. Switching modes can

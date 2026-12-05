@@ -17,6 +17,7 @@ pub trait BuildInfoReader {
 struct BuildInfoReaderImpl {
     host: Arc<dyn CompilerHost>,
     canonical_diagnostics: bool,
+    base_type_cycle_scan: bool,
 }
 
 impl BuildInfoReader for BuildInfoReaderImpl {
@@ -37,8 +38,12 @@ impl BuildInfoReader for BuildInfoReaderImpl {
             config.compiler_options().unwrap().diagnostics_enabled(),
             "BuildInfo read: unmarshal",
             || {
-                BuildInfo::unmarshal_with_canonical_diagnostics(&data, self.canonical_diagnostics)
-                    .ok()
+                BuildInfo::unmarshal_with_policy(
+                    &data,
+                    self.canonical_diagnostics,
+                    self.base_type_cycle_scan,
+                )
+                .ok()
             },
         )
     }
@@ -55,14 +60,26 @@ pub fn register_build_info_read_phases() {
 }
 
 pub fn new_build_info_reader(host: Arc<dyn CompilerHost>) -> Box<dyn BuildInfoReader> {
-    new_build_info_reader_with_canonical_diagnostics(host, true)
+    new_build_info_reader_with_policy(host, true, false)
 }
 
 pub fn new_build_info_reader_with_canonical_diagnostics(
     host: Arc<dyn CompilerHost>,
     canonical_diagnostics: bool,
 ) -> Box<dyn BuildInfoReader> {
-    Box::new(BuildInfoReaderImpl { host, canonical_diagnostics })
+    new_build_info_reader_with_policy(host, canonical_diagnostics, false)
+}
+
+/// A build info reader for programs that may be checked for base-type loops.
+///
+/// `base_type_cycle_scan`: they are (`tsrs_compiler::base_type_cycle_scan_applies`), so the reader reuses only the
+/// build info of programs that were too.
+pub fn new_build_info_reader_with_policy(
+    host: Arc<dyn CompilerHost>,
+    canonical_diagnostics: bool,
+    base_type_cycle_scan: bool,
+) -> Box<dyn BuildInfoReader> {
+    Box::new(BuildInfoReaderImpl { host, canonical_diagnostics, base_type_cycle_scan })
 }
 
 // incremental.go:44

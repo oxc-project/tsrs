@@ -271,7 +271,11 @@ impl Watcher {
         let host = self.new_compiler_host(self.sys.fs());
         self.program = tsrs_incremental::read_build_info_program(
             self.config,
-            &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
+            &*tsrs_incremental::new_build_info_reader_with_policy(
+                Arc::clone(&host),
+                true,
+                self.testing.is_none() && tsrs_compiler::base_type_cycle_scan_applies(),
+            ),
             &*host,
         );
 
@@ -765,6 +769,8 @@ impl Watcher {
         }
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
+        // Not the tsctests harness (`perform_compilation`).
+        program_options.base_type_cycles_in_go_order = self.testing.is_none();
         // Each cycle replaces the program; its checkers' regions are freed with it (`install_program`), and what the
         // file loader allocates with the data the programs updated from it share.
         program_options.checker_regions = true;

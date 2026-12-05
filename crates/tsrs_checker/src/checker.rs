@@ -1630,6 +1630,9 @@ pub struct Checker {
     pub seed_mode: bool,
     /// Shared graph: made by `fork` from the frozen seed.
     pub is_fork: bool,
+    /// tsrs-only: whether this checker keeps typescript-go's history-dependent behaviour, its program's
+    /// `Program::go_compatible_history` when it was created.
+    pub(crate) go_history: bool,
 }
 
 // checker.go:911
@@ -1655,6 +1658,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
+    let go_history = program.go_compatible_history();
     let mut c = Box::new(Checker {
         id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
         program,
@@ -1668,8 +1672,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         total_instantiation_count: 0,
         instantiation_count: 0,
         census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
-        union_front_cache: crate::unioncache::UnionFrontCache::new(),
-        infer_memo: crate::infermemo::InferMemo::new(),
+        union_front_cache: crate::unioncache::UnionFrontCache::new(go_history),
+        infer_memo: crate::infermemo::InferMemo::new(go_history),
         diagnostic_adds: 0,
         too_complex_reports: 0,
         too_complex_nodes: Vec::new(),
@@ -2040,6 +2044,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         overlay: Box::default(),
         seed_mode: false,
         is_fork: false,
+        go_history,
     });
     c.undefined_symbol = c.new_symbol(SymbolFlags::Property, "undefined");
     c.arguments_symbol = c.new_symbol(SymbolFlags::Property, "arguments");
@@ -2217,8 +2222,8 @@ impl Checker {
             total_instantiation_count: base.total_instantiation_count,
             instantiation_count: base.instantiation_count,
             census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
-            union_front_cache: crate::unioncache::UnionFrontCache::new(),
-            infer_memo: crate::infermemo::InferMemo::new(),
+            union_front_cache: crate::unioncache::UnionFrontCache::new(base.go_history),
+            infer_memo: crate::infermemo::InferMemo::new(base.go_history),
             // A fork's history is the seed's, then its own (`fork`): it continues the seed's TS2590 bookkeeping and
             // shares its tuple element type parameters (frozen types).
             too_complex_reports: base.too_complex_reports,
@@ -2618,6 +2623,7 @@ impl Checker {
             overlay: Box::default(),
             seed_mode: false,
             is_fork: true,
+            go_history: base.go_history,
         });
         c.name_resolver = c.create_name_resolver();
         c.name_resolver_for_suggestion = c.create_name_resolver_for_suggestion();

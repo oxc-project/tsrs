@@ -5,7 +5,8 @@
 // testdata/regressions must still print its expected output (expected.txt, tsgo-ref's, or expected.fast.txt where
 // --fast's history differs), also in poison mode (TSRS_ARENA_POISON=1:
 // a retired checker's region is filled with 0xA5 and kept, so any later read of it crashes), and with the relation
-// caches emptied after every file.
+// caches emptied after every file. A case with a base-type cycle has expected.canonical.txt: `--fast` checks it the way
+// default mode does, which retires no checker, so it runs with a named assignment, which keeps `--fast`'s history.
 
 use std::path::Path;
 use std::process::Command;
@@ -38,6 +39,9 @@ fn run_with(
     cmd.env("TSRS_RETIRE_MIN", "0");
     if extended {
         cmd.arg("--extendedDiagnostics");
+    }
+    if dir.join("expected.canonical.txt").is_file() {
+        cmd.args(["--checkerAssignment", "locality"]);
     }
     for var in ["TSRS_CHECKER_ASSIGNMENT", "TSRS_FILE_TIMES", "TSRS_MAX_MEMORY"] {
         cmd.env_remove(var);
@@ -94,10 +98,12 @@ fn retired_checkers_report_what_one_checker_reports() {
 // Checks one case and returns how many checkers its `--extendedDiagnostics` run retired.
 fn check_case(dir: &Path) -> usize {
     // These runs use --fast: a case whose fast history differs from Go's has expected.fast.txt (tools/regressions.sh).
-    let fast = dir.join("expected.fast.txt");
-    let expected =
-        std::fs::read_to_string(if fast.is_file() { fast } else { dir.join("expected.txt") })
-            .unwrap();
+    let expected = ["expected.canonical.txt", "expected.fast.txt", "expected.txt"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .unwrap();
     for (checkers, poison) in [("2", true), ("3", false)] {
         assert_eq!(
             run(dir, checkers, poison, false),

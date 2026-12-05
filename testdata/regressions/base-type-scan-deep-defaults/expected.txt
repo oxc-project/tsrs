@@ -1,0 +1,1 @@
+index.ts(90,14): error TS2322: Type '"fromB"' is not assignable to type '1'.

@@ -209,13 +209,8 @@ pub(crate) fn fuzz_check_order(
     for seed in seeds {
         let mut rng = Rand::new_pcg(seed, stream);
         // The queries name nodes of this program, which lives until the seed's last trial.
-        let query_program = FuzzProgram(create_program_with_checkers(
-            Arc::clone(host),
-            fuzz_config,
-            None,
-            true,
-            false,
-        ));
+        let query_program =
+            FuzzProgram(create_program_with_checkers(Arc::clone(host), fuzz_config, None, false));
         let mut queries = fuzz_queries(query_program.0, &mut rng);
         let assign = fuzz_assign_checkers(&mut rng);
         let diverges = |queries: &[FuzzQuery]| {
@@ -234,7 +229,6 @@ pub(crate) fn fuzz_check_order(
                 Arc::clone(host),
                 fuzz_config,
                 None,
-                true,
                 false,
             ));
             let program = owner.0.program();
@@ -547,8 +541,7 @@ fn fuzz_run(
     assign: Option<AssignCheckers>,
     queries: &[FuzzQuery],
 ) -> FuzzResult {
-    let owner =
-        FuzzProgram(create_program_with_checkers(Arc::clone(host), config, assign, true, true));
+    let owner = FuzzProgram(create_program_with_checkers(Arc::clone(host), config, assign, true));
     let program = owner.0;
     let files = fuzz_checked_files(program);
     // Queries name nodes of another program over the same files, so find

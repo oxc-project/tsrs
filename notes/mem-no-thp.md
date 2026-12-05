@@ -4,7 +4,9 @@ Current configuration: the workspace enables mimalloc-safe's `v3` and `no_thp` f
 test runner, compiler benchmark and parser oracle call `tsrs_core::allocator::init_mimalloc` at startup on Linux,
 before spawning workers, unless running under Miri (or, for the CLI, with `system-alloc`). This keeps the allocator
 policy consistent when binaries are built separately or together: the heap is not advised, the arena can use THP,
-and `MIMALLOC_ALLOW_THP` still overrides the default. The measurements below record how that policy was selected.
+and `MIMALLOC_ALLOW_THP` still overrides the default. Lint runs (`tsrs --lint`, `tsrs-lint`) restart themselves once with
+`MIMALLOC_ALLOW_THP=1` (`tsrs_core::allocator::restart_lint_with_huge_heap_pages`): they keep their memory until they
+exit, so the amplification below costs them less than the page faults it saves. The measurements below record how that policy was selected.
 
 The change: `crates/tsrs_cli/Cargo.toml` builds mimalloc with the crate feature `no_thp`
 (`mimalloc = { version = "0.1.52", features = ["no_thp"] }`). libmimalloc-sys 0.1.49 then compiles mimalloc v3 with

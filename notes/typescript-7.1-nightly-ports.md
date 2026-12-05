@@ -8807,3 +8807,15 @@ Upstream `0e60ff96aa65aa4bc07d86e98967272c12cdd1e8` (#65768) gives the string pa
 by hand without filling them in. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`d45d54614906`) and
 `packages/typescript/` tree (`df6a881ceb2a`) are identical before and after the commit. This is an evidence-only
 entry and gets no gate of its own. The published pin is unchanged.
+
+### 251. `bac75107fd` — Script to fill out missing API functions
+
+Upstream `bac75107fdb246213b28b7ee1aa8a0f0cb09753b` (#64749) adds a report of how the new JavaScript API covers the
+TypeScript 6 API: `tools/scripts/gen/apiDiff.mts` compares TypeScript 6.0.3's `typescript.d.ts` with the SDK's
+public entry points and writes the methods without a counterpart to `tsc/testdata/apiDiff.txt`, skipping those that
+`tsc/testdata/apiDecisions.md` maps or triages (`apiDecisions.mts` reads that table), and `Herebyfile.mjs` runs it as
+`generate:api-diff` and at the end of `generate`. It is upstream's planning tool for the SDK; no server, SDK or
+compiler code changes. The upstream `tsc/internal/` tree (`2ec48092314e`) and `packages/typescript/` tree
+(`df6a881ceb2a`) are identical before and after the commit; the two new `tsc/testdata` files are outputs and inputs
+of the report, which nothing in tsrs reads (tsrs's own record of the SDK's method coverage is `npm/sdk/METHODS.md`).
+This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.

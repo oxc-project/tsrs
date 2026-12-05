@@ -2670,6 +2670,27 @@ impl Checker {
         exclude_globals: bool,
     ) -> Option<P<Symbol>> {
         let r = self.name_resolver;
+        r.resolve(
+            self,
+            location,
+            name,
+            meaning,
+            name_not_found_message.map(tsrs_binder::NameNotFoundMessage::Message),
+            is_use,
+            exclude_globals,
+        )
+    }
+
+    pub(crate) fn resolve_name_lazy(
+        &mut self,
+        location: Option<P<Node>>,
+        name: &str,
+        meaning: SymbolFlags,
+        name_not_found_message: Option<tsrs_binder::NameNotFoundMessage>,
+        is_use: bool,
+        exclude_globals: bool,
+    ) -> Option<P<Symbol>> {
+        let r = self.name_resolver;
         r.resolve(self, location, name, meaning, name_not_found_message, is_use, exclude_globals)
     }
 
@@ -2683,7 +2704,15 @@ impl Checker {
         exclude_globals: bool,
     ) -> Option<P<Symbol>> {
         let r = self.name_resolver_for_suggestion;
-        r.resolve(self, location, name, meaning, name_not_found_message, is_use, exclude_globals)
+        r.resolve(
+            self,
+            location,
+            name,
+            meaning,
+            name_not_found_message.map(tsrs_binder::NameNotFoundMessage::Message),
+            is_use,
+            exclude_globals,
+        )
     }
 
     /// Go `c.evaluate = evaluator.NewEvaluator(c.evaluateEntity, ast.OEKParentheses)`.

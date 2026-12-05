@@ -8288,3 +8288,25 @@ history and in fast mode, as it did without the change (the fast path changes no
 both modes, and the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass. The gate
 should gain `templateLiteralFastReject` in both histories and lose nothing. Gate: `g234-0fe802e56`, or the next gated
 entry's; results in the batch 7 gate table at the end of this file.
+
+### 235. `02712d1675` — Inline the common fast-fail of isSimpleTypeRelatedTo
+
+Upstream `02712d1675987d443f48b28e97003861cf2c6be1` (#65038) splits `isSimpleTypeRelatedTo` (`checker/relater.go`)
+so that Go inlines it: the small wrapper returns false at once when the source is a structured or instantiable type
+and the target is one that is not a union, the most common call, and otherwise calls `isSimpleTypeRelatedToWorker`,
+which first answers two enum members of the same literal kind (equal values and related enums) and two structured or
+instantiable types (only a target union of `undefined`, `null` and `{}` under the assignable or comparable relation)
+before its chain of flag tests. The commit notes that both shortcuts give the results of the full chain; only
+`relater.go` changes, with no fixture or baseline.
+
+This is an evidence-only entry: tsrs already has these shortcuts, in its own form. `is_simple_type_related_to`
+(`crates/tsrs_checker/src/relater_1.rs`, `#[inline(always)]`) answers the same enum-member pair inline (tsrs PRs
+https://github.com/oxc-project/tsrs/pull/680 and https://github.com/oxc-project/tsrs/pull/1136) and then, when the
+source and target flags both lie in `StructuredOrInstantiable` (its `STRUCTURED` set has the same ten flags), returns
+the same unknown-like union check, which is false for every target that is not a union, so Go's new wrapper test
+gives the same answer; https://github.com/oxc-project/tsrs/pull/1246 also sends a plain union target with a source that
+is neither `any` nor `never` there, a case the full chain answers the same way. Only then does it call the
+`#[inline(never)]` worker, whose flag tests match the rest of Go's worker at this commit. The answers are the same as
+Go's in every case and the enum-member test stays inline as tsrs measured, so nothing changes. No Rust, test or
+generated code changes, so this commit gets no gate of its own; the next gate covers this commit's upstream tree.
+The published pin is unchanged.

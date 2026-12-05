@@ -1602,8 +1602,6 @@ impl Checker {
             {
                 yield_expr_type = self.get_regular_type_of_literal_type(yield_expr_type);
             }
-            // Go appends a nil awaited type: alone it selects the never fallback, and beside other
-            // yielded types it crashes the union.
             if let Some(yielded) = self.get_yielded_type_of_yield_expression(
                 yield_expr,
                 yield_expr_type,

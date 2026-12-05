@@ -8892,3 +8892,26 @@ Validation on the dev box: the dev CLI reports `Version 7.1.1-rc`; the `tsrs_cor
 `tsrs_incremental` (32), `tsrs_execute` (42) and `tsrs_cli` (127) tests and Clippy on `tsrs_core` pass, and the Node
 API build test has no soft mismatch on tsrs. Gate: `g256-8a8b103d5` (with entries 253-256); results in the batch 8
 gate table at the end of this file.
+
+### 256. `8a8b103d5a` — Pick #65398 (avoid crashing on invalid thenables in async generators) into release-7.1
+
+Upstream `8a8b103d5a1f9d11e9c37c8b3491ccd4b9b9cbf3` (#65773) cherry-picks main's #65398 into the release branch: in
+`checkAndAggregateYieldOperandTypes`, an async generator `yield` whose operand has no awaited type (an object with a
+callable `then` that is not a valid promise, TS1321) no longer adds a nil yield type. Go used to crash building the
+union when such a `yield` sat beside other yields (`yield { then() {} }; yield 1;`); now the other yields give the
+generator's yield type, and a generator whose yields are all invalid still gets `never`. The new compiler fixture
+`asyncGeneratorInvalidThenable` (eight generators, including a synchronous one and a `yield` whose result is used)
+records the errors, types and symbols.
+
+tsrs already behaved this way: its own #1091 (tsrs `47d7e414`) skipped the missing type in
+`check_and_aggregate_yield_operand_types` (`checker_10.rs`), the same check upstream now makes, and documented the
+crash as a difference from tsgo. The code is unchanged apart from the comment that described Go's old behaviour. The
+difference is gone, so `docs/COMPATIBILITY.md` now says tsgo gives the same yield type since the RC and names the new
+fixture. The CLI regression test `async_generator_missing_yield_type.rs` keeps its expected output, which had to be
+tsrs's while Go crashed: Go built at this commit prints it byte for byte (TS1321 and the TS2322 naming
+`AsyncGenerator<number, void, unknown>`), and the header now says so. Go at this commit also gives the expected
+output of the regression fixture `async-generator-invalid-thenable-yield` (#1091's, all-invalid generators) exactly.
+
+Validation on the dev box: `asyncGeneratorInvalidThenable` passes its error, `.types`, `.symbols` and JavaScript
+baselines in Go history and with `--fast`, and the CLI test passes. Gate: `g256-8a8b103d5` (with entries 253-255);
+results in the batch 8 gate table at the end of this file.

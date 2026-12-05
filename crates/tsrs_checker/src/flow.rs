@@ -4589,12 +4589,9 @@ impl Checker {
     fn has_parent_with_assignments_marked(&self, node: P<Node>) -> bool {
         ast::find_ancestor(node.parent(), |node| {
             ast::is_function_or_source_file(node)
-                && self
-                    .node_links
-                    .try_get(node)
-                    .is_some_and(|links| {
-                        links.flags.get().intersects(NodeCheckFlags::AssignmentsMarked)
-                    })
+                && self.node_links.try_get(node).is_some_and(|links| {
+                    links.flags.get().intersects(NodeCheckFlags::AssignmentsMarked)
+                })
         })
         .is_some()
     }

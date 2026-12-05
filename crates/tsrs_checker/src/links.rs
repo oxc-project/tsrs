@@ -402,9 +402,8 @@ impl SymbolReferenceLinkStore {
     #[cfg_attr(feature = "site-counts", track_caller)]
     fn insert_reference_kinds(&mut self, key: PKey, hash: u64, meaning: SymbolFlags) {
         crate::sitecount::hit("links", "SymbolReferenceLinks");
-        self.slots.insert_unique(hash, ReferenceKindsSlot { key, kinds: meaning }, |s| {
-            Self::hash(s.key)
-        });
+        self.slots
+            .insert_unique(hash, ReferenceKindsSlot { key, kinds: meaning }, |s| Self::hash(s.key));
         self.last_key = key;
         self.last_kinds = meaning;
     }

@@ -1,7 +1,7 @@
 # Node API checker lane
 
 Port of the checker / symbol / type / signature request handlers of the tsgo API
-(microsoft/TypeScript at the workspace Cargo pin `f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`,
+(microsoft/TypeScript at the workspace Cargo pin `23091b541b898c22c9695f72b417bdb631261c37`,
 `tsc/internal/api/session.go` and `proto.go`). Wire shapes,
 id ownership and nullability follow the Go structs and handlers one to one;
 there is no separate "tsrs subset" API.
@@ -59,13 +59,13 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
 ## Coverage
 
 `crates/tsrs_api/tests/integration/checker/coverage_table.rs` has one row per `Method` constant in ported `proto.go`
-(205 at the pin, same order as core's `methods.rs`). 146 are owned by this lane (the 142 checker/symbol/type/signature methods plus the four
+(211 at the pin, same order as core's `methods.rs`). 148 are owned by this lane (the 144 checker/symbol/type/signature methods plus the four
 language-service backed ones: `getCompletionsAtPosition`, `getReferencedSymbolsForNode`,
 `getSignatureUsages`, `getImportAdderEdits`). `crates/tsrs_api/tests/integration/checker_test.rs` checks the table
 against core's inventory and `ts-ref/tsc/internal/api/proto.go` (when checked out) and that every
 `Implemented`/`Tested` row is dispatched.
 
-Status today: all 146 are `Tested` = dispatched and exercised by a real-program Rust test (real
+Status today: all 148 are `Tested` = dispatched and exercised by a real-program Rust test (real
 `tsrs_project` snapshot of a tsconfig project + the program's persistent API checker; fixtures cover
 generics, unions, aliases, overloads, `.d.ts` imports, labeled tuples, mapped / conditional /
 substitution / template-literal types, enums, JSDoc, unicode identifiers and UTF-16 positions after
@@ -116,8 +116,9 @@ What `Tested` does **not** mean yet (open gaps, for the integration lead):
   with `testdata/go_probe/go_shapes_2f9fd09a.jsonl`, recorded by `TestTsrsCheckerShapes` in the same
   probe, with the responses later upstream commits change taken from exact-source recordings
   (`go_shapes_ed4807212c_docid.jsonl`, `go_shapes_6b2907c5_handles.jsonl`, then
-  `go_shapes_f0accfdf_layouts.jsonl` for member order and `go_shapes_ead7bcee_libs.jsonl` for the lib files'
-  content hashes). All 84 match after
+  `go_shapes_f0accfdf_layouts.jsonl` for member order, `go_shapes_ead7bcee_libs.jsonl` for the lib files'
+  content hashes, `go_shapes_01f1a759_kinds.jsonl` for the renumbered syntax kinds in node handles and
+  `go_shapes_c4c1873e_cond.jsonl` for the conditional type root node). All 84 match after
   normalizing per-process counters: type, signature and symbol ids, source-file node ids (also inside node
   handles), project handles, and the symbol id embedded in `__@iterator@<id>` names. The rest of node
   handles, content hashes, flags and error texts are compared as is. It pins:

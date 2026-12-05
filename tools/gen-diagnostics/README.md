@@ -1,9 +1,12 @@
 # Diagnostic localization data
 
 `crates/tsrs_diagnostics/loc/` contains 13 TypeScript locale handbacks and
-matching runtime gzip archives, copied byte for byte from upstream
-`8846c4717d71f861f86b26bf443dd2c0aaa50b0e` (microsoft/TypeScript#65545), the
-last commit that updated them. The catalogs have LF line endings since
+matching runtime gzip archives, copied byte for byte from upstream: the
+handbacks from `131c3d30c822ae044cfb5cc2dfe4cdb15fc5d6a4`
+(microsoft/TypeScript#65599), the last commit that updated them, and the
+archives from `61cec26cecb219188dab509a8ea80560e83018a4`
+(microsoft/TypeScript#65618), which recompressed them with the same JSON
+inside. The catalogs have LF line endings since
 upstream `ead7bceeb` (microsoft/TypeScript#64046). The English diagnostic
 catalog comes from `gen.mjs`.
 

@@ -2,8 +2,8 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`; the checked-in codec goldens were last recorded at
-`fb1d462f2e27281217ab2c24fcadeb9c69ed0060`. The codec produces the reference Go server's bytes for
+`23091b541b898c22c9695f72b417bdb631261c37`; the checked-in codec goldens were last recorded at
+`265968360de01b8a3d3a9789f7c9edd0d9cc628b`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
 client sends back (`printNode`, `formatNode`-style requests). It does not define a new format.
@@ -88,9 +88,9 @@ vp run gen:codec-probe
   `fb1d462f2`; tsrs treats every value with the sign bit set as synthesized, as that reading does). Both re-encode to
   `0xFFFFFFFF` and both printers treat the nodes identically on every tested input; the client reads node and
   NodeList `pos`/`end` with `getInt32` (-1), and its encoder sends negative positions as they are.
-* The reference Go decoder panics on a non-empty raw child list (`JSDocTypeLiteral`, `SyntaxList`) because it
-  indexes a zero-length slice; `decode_nodes` returns `DecodeError::GoDecoderPanic` with Go's message at the
-  same point (printNode of any file with `@typedef {Object}` + `@property` fails on both).
+* Raw child lists (`SyntaxList` children, `JSDocTypeLiteral` property tags) decode child by child in order, as
+  in Go since upstream `265968360` (before it, Go's decoder panicked on a non-empty one, and tsrs reproduced
+  the panic); a missing child is `DecodeError::MissingChild`, as for any other required child.
 * `get_index` assigns node ids lazily in sort-comparison order exactly like Go, so the session must keep one
   table per live source file and build it at the same point in the request flow as Go for handles of repeated
   JSDoc nodes to agree under arbitrary prior checker work.

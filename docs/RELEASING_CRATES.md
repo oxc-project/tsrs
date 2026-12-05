@@ -7,7 +7,7 @@ benchmarks, test helpers, task crates and the WebAssembly crate are excluded.
 ## Prepare a release
 
 1. Run [Prepare Release](../.github/workflows/prepare_release.yml) from `main` with the next TypeScript-aligned version,
-   such as `7.1.0-dev.1`, without a leading `v`.
+   such as `7.1.0-rc.1`, without a leading `v`.
 2. Review the generated PR. It bumps Cargo and npm versions together, refreshes `Cargo.lock`, packages and builds
    every published crate, and generates `docs/releases/<version>.md` if notes do not already exist.
 3. Merge the PR to trigger [Release Crates](../.github/workflows/release_crates.yml) and
@@ -24,22 +24,27 @@ workflow watches only root `Cargo.toml`; unrelated manifest edits skip publicati
 
 ## Versioning
 
-Versions follow the TypeScript release pinned in `[workspace.metadata.typescript]`. For one TypeScript cycle:
+Versions follow the TypeScript release pinned in `[workspace.metadata.typescript]`: tsrs takes TypeScript's major and
+minor and keeps the patch number for itself. TypeScript numbers its RC `X.Y.1-rc` and its first stable `X.Y.2`.
 
-| TypeScript pin | tsrs releases |
-| --- | --- |
-| `7.2.0-dev.<date>`, before the 7.2 beta | `7.2.0-alpha.1`, `7.2.0-alpha.2` |
-| `7.2.0-beta` | `7.2.0-beta.1`, `7.2.0-beta.2` |
-| `7.2.0-dev.<date>`, after the 7.2 beta | `7.2.0-dev.1`, `7.2.0-dev.2` |
-| `7.2.0-rc` | `7.2.0-rc.1`, `7.2.0-rc.2` |
-| `7.2.0` | `7.2.0`, then `7.2.1` for a tsrs fix |
-| `7.2.1` | the next patch, such as `7.2.2` |
+| Event | TypeScript pin | tsrs release |
+| --- | --- | --- |
+| Last release in the earlier format | `7.1.0-beta` | `7.1.0-beta.tsrs9` |
+| TypeScript 7.1 RC | `7.1.1-rc` | `7.1.0-rc.1` |
+| tsrs fix | `7.1.1-rc` | `7.1.0-rc.2` |
+| TypeScript 7.1 ships | `7.1.2` | `7.1.0` |
+| tsrs fix | `7.1.2` | `7.1.1` |
+| TypeScript patch | `7.1.3` | `7.1.2` |
+| TypeScript 7.2 beta | `7.2.0-beta` | `7.2.0-beta.1` |
+| TypeScript 7.2 RC | `7.2.1-rc` | `7.2.0-rc.1` |
+| TypeScript 7.2 ships | `7.2.2` | `7.2.0` |
 
-While TypeScript is in prerelease, a release is TypeScript's version and channel plus a tsrs counter that starts at
-`1` for each channel and goes up by one. Nightlies use `alpha` before the beta and `dev` after it, so each release
-sorts after the one before it: SemVer sorts TypeScript's `dev` after `beta`. Once TypeScript is stable, tsrs keeps
-its major and minor and counts its own patch releases, starting with the last prerelease's numbers (`7.2.0-rc.2` is
-followed by `7.2.0`). The patch need not match TypeScript's: `7.2.2` can ship TypeScript `7.2.1`.
+- On a beta or RC pin, a release is `<major>.<minor>.0-<beta|rc>.<N>`. `N` starts at `1` for each channel and goes
+  up by one.
+- On a stable pin, the first release of that minor is `<major>.<minor>.0`. Each later release bumps the patch, for a
+  tsrs fix and a TypeScript patch alike, so tsrs `7.1.2` ships TypeScript `7.1.3`.
+- A TypeScript nightly pin has no release number. Prepare Release refuses it: pin a TypeScript beta, RC or stable
+  release first.
 
 Prepare Release accepts only the next version under these rules and names it when the input is wrong. Generated npm
 packages expose the pinned TypeScript version and source commit as `tsrs.typescriptVersion` and
@@ -50,13 +55,21 @@ Every release from `main` publishes to npm's `latest` tag and becomes the latest
 version, and all native platform and WebAssembly npm packages move together. Tags and notes use the same version:
 `v<version>` and `docs/releases/<version>.md`.
 
+Three parts of the agreed scheme aren't built yet:
+
+- crates.io versions carrying the pinned TypeScript version as build metadata, such as `7.1.0-rc.1+ts7.1.1-rc`. npm
+  drops build metadata, so npm versions stay without it.
+- A `ts7.1` npm tag on every 7.1 release from TypeScript 7.1's stable release on.
+- A `release/7.1` branch for 7.1 fixes once `main` moves to the 7.2 beta. They would continue 7.1's patch numbers
+  (`7.1.3`, `7.1.4`) and publish only under `ts7.1`. Prepare Release and Release run only from `main` today.
+
 ### Earlier formats
 
 Following [#961](https://github.com/oxc-project/tsrs/issues/961), `7.1.0-beta.tsrs1` through `7.1.0-beta.tsrs9`
-ended in an unpadded `tsrsN` identifier. SemVer compares it as text, so `tsrs10` would sort before `tsrs9`.
-`7.1.0-dev.1`, for the TypeScript nightly pinned after the 7.1 beta, follows `7.1.0-beta.tsrs9`. `7.1.0-beta.tsrs1`
-was published only to crates.io because its npm publication failed the installed-package smoke test.
-`7.1.0-beta.tsrs2` was the first npm release in that format, replacing `0.25.0-ts7.1.0-beta`.
+ended in an unpadded `tsrsN` identifier. SemVer compares it as text, so `tsrs10` would sort before `tsrs9`; the first
+release in the current format is `7.1.0-rc.1`, on TypeScript `7.1.1-rc`. `7.1.0-beta.tsrs1` was published only to
+crates.io because its npm publication failed the installed-package smoke test. `7.1.0-beta.tsrs2` was the first npm
+release in that format, replacing `0.25.0-ts7.1.0-beta`.
 
 ## Prepare locally
 
@@ -65,7 +78,7 @@ From a clean checkout:
 ```sh
 cargo binstall cargo-release-oxc --version 0.0.44 --locked
 mkdir -p target
-cargo release-oxc update --release crates --version 7.1.0-dev.1
+cargo release-oxc update --release crates --version 7.1.0-rc.1
 cargo check
 node tools/release/crates.mjs --allow-dirty
 ```

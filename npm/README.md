@@ -65,10 +65,9 @@ clients load Node's modules through `process.getBuiltinModule`, so starting or c
 
 ## Versions
 
-Cargo and all ten npm packages share one version that follows the pinned TypeScript release: `7.1.0-dev.1` on a
-TypeScript 7.1 nightly after its beta, `7.1.0-rc.1` on its RC and `7.1.0` once it is stable. A tsrs fix on a stable
-TypeScript bumps tsrs's own patch (`7.1.1`), so the patch need not match TypeScript's. Releases publish under npm's
-`latest` tag.
+Cargo and all ten npm packages share one version. tsrs takes its major and minor from the pinned TypeScript release
+and keeps the patch number for itself: `7.1.0-rc.1` on TypeScript's RC `7.1.1-rc`, `7.1.0` on its first stable
+`7.1.2`, then `7.1.1` for the next tsrs fix or TypeScript patch. Releases publish under npm's `latest` tag.
 
 `cargo-release-oxc` manages the explicit published crate versions and their workspace dependency versions in
 `Cargo.toml`, along with the private root `package.json`. `npm/build.mjs` copies the same version into the main,
@@ -81,7 +80,7 @@ manifests expose the version and commit as `tsrs.typescriptVersion` and `tsrs.ty
 `tsrs --version` and `tsrs-wasm --version` report both the compiler compatibility version and the tsrs package version:
 
 ```
-Version 7.1.0-dev.20261117.1 (tsrs 7.1.0-dev.1, microsoft/TypeScript@68672025cc6f)
+Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@3e9236361fa9)
 ```
 
 See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for the full rules and earlier formats.
@@ -187,7 +186,7 @@ Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `ts
 ## Releasing
 
 Run [Prepare Release](../.github/workflows/prepare_release.yml) from `main` with the next version, such as
-`7.1.0-dev.1`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
+`7.1.0-rc.1`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
 validates crate archives and opens a PR with release notes in `docs/releases/<version>.md`.
 Merging the coordinated version bump triggers crate and npm publishing. For local commands and publisher setup,
 see [the release guide](../docs/RELEASING_CRATES.md).

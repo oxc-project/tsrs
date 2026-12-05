@@ -8739,3 +8739,18 @@ have no single-slash or opaque `file` URI, so its recorded answers do not move; 
 Validation on the dev box: `tsrs_lsproto` 42 and `tsrs_api` 194 integration tests, Clippy on both crates, and the
 SDK's `api.test.ts` suites (909 tests) pass against Go built at this commit and against tsrs. Gate: the next gated
 entry's (`g245-510df88ad`); results in the batch 8 gate table at the end of this file.
+
+### 245. `510df88ada` — Fix NodeBuilder porting bug
+
+Upstream `510df88ada37d984c5d3c3b1110db426bfb68144` (#65753) fixes a flag in the Go port of the node builder:
+`typeParametersToTypeParameterDeclarations` tested the target symbol for `SymbolFlagsAlias` (an import alias) where
+TypeScript's `typeParametersToTypeParameterDeclarations` tests `TypeAlias`, so a type alias got no type parameter
+declarations, for example from the API's `symbolToTypeParameterDeclarations` (which returned `undefined` for
+`type Alias<T extends string = "default", U = T>`). Upstream's sync and async SDK tests now check a type alias next to
+the interface, and a plain type alias, which still gets none. No compiler baseline changes.
+
+tsrs had copied the same flag: `type_parameters_to_type_parameter_declarations` (`nodebuilderimpl_1.rs`) now tests
+`SymbolFlags::TypeAlias`, as Go does. The SDK copy is synced at this commit. Validation on the dev box: Clippy on
+`tsrs_checker`, and the SDK's `api.test.ts` suites (909 tests, including both changed tests) pass against Go built at
+this commit and against tsrs. Gate: `g245-510df88ad` (with entry 244); results in the batch 8 gate table at the end of
+this file.

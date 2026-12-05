@@ -2432,7 +2432,7 @@ impl NodeBuilderImpl {
         let target_symbol = c.get_target_symbol(symbol).unwrap();
         if target_symbol
             .flags()
-            .intersects(SymbolFlags::Class | SymbolFlags::Interface | SymbolFlags::Alias)
+            .intersects(SymbolFlags::Class | SymbolFlags::Interface | SymbolFlags::TypeAlias)
         {
             let mut results: Vec<P<Node>> = Vec::new();
             let params = c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);

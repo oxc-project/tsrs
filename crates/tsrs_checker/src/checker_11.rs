@@ -1117,7 +1117,15 @@ impl Checker {
                         None
                     });
                     if let Some(default_declaration) = default_declaration {
+                        let track_cycle = tsrs_core::fast::enabled()
+                            && !tsrs_core::compat::go_compatible_history();
+                        if track_cycle {
+                            self.resolving_parameter_defaults.push(t);
+                        }
                         default_type = self.get_type_from_type_node(default_declaration);
+                        if track_cycle {
+                            self.resolving_parameter_defaults.pop();
+                        }
                     }
                 }
                 if d.resolved_default_type.get() == Some(self.resolving_default_type) {
@@ -1127,6 +1135,15 @@ impl Checker {
             }
         } else if d.resolved_default_type.get() == Some(self.resolving_default_type) {
             // If we are called recursively for this type parameter, mark the default as circular.
+            // Each default from the repeated parameter onward depends on itself. Mark them
+            // together so the first declaration a checker visits cannot choose the diagnostic.
+            if let Some(start) = self.resolving_parameter_defaults.iter().position(|&p| p == t) {
+                for &p in &self.resolving_parameter_defaults[start..] {
+                    p.as_type_parameter()
+                        .resolved_default_type
+                        .set(Some(self.circular_constraint_type));
+                }
+            }
             d.resolved_default_type.set(Some(self.circular_constraint_type));
         }
         d.resolved_default_type.get().unwrap()

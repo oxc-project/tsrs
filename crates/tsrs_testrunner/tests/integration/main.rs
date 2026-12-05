@@ -3,6 +3,7 @@ mod check_order_stealing_test;
 mod compiler_runner_test;
 mod compiler_test_filter_test;
 mod isolated;
+mod known_differences_test;
 mod options_test;
 mod oracle_test;
 mod retired_options;

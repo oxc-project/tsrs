@@ -47,6 +47,17 @@ fn position_map_multiple_non_ascii() {
 }
 
 #[test]
+fn position_map_lone_surrogate_sentinel() {
+    let text = format!("a{}b", tsrs_core::stringutil::encode_js_string_rune(0xD800));
+    let pm = compute_position_map(&text);
+    assert!(!pm.is_ascii_only(), "expected non-ASCII");
+
+    let len = u32::try_from(text.len()).unwrap();
+    assert_eq!(pm.utf8_to_utf16(len), 3);
+    assert_eq!(pm.utf16_to_utf8(2), len - 1);
+}
+
+#[test]
 fn position_map_roundtrip() {
     let text = "let café = \"🎉\"; // naïve";
     let pm = compute_position_map(text);

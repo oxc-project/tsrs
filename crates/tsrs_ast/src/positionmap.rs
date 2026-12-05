@@ -26,23 +26,28 @@ struct PositionMapEntry {
     delta: u32,    // cumulative (utf8 - utf16) offset difference after this character
 }
 
-// Rust strings are always valid UTF-8, so the lone-surrogate sentinel that Go's
-// stringutil.DecodeJSStringRune special-cases cannot occur here; decoding by `char` is equivalent.
+// ComputePositionMap builds a PositionMap for the given text. The text can hold a lone-surrogate sentinel
+// (`stringutil::encode_js_string_rune`, 3 bytes and 1 UTF-16 unit), which is not a valid `char`, so it is decoded by
+// bytes as Go does rather than with `char_indices`.
 pub fn compute_position_map(text: &str) -> PositionMap {
+    let text = text.as_bytes();
     let mut pm = PositionMap::default();
     let mut delta = 0u32;
-    pm.entries.extend(text.char_indices().filter_map(|(i, r)| {
-        if r.is_ascii() {
-            return None;
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] < 0x80 {
+            i += 1;
+            continue;
         }
-        let size = r.len_utf8();
-        let utf16_size = if r as u32 >= 0x10000 { 2 } else { 1 };
+        let (r, size) = tsrs_core::stringutil::decode_js_string_rune_bytes(&text[i..]);
+        let utf16_size = if r >= 0x10000 { 2 } else { 1 };
         delta += u32::try_from(size).expect("UTF-8 character length exceeds u32") - utf16_size;
-        Some(PositionMapEntry {
+        pm.entries.push(PositionMapEntry {
             utf8_pos: u32::try_from(i + size).expect("source position exceeds u32"),
             delta,
-        })
-    }));
+        });
+        i += size;
+    }
     pm.ascii_only = pm.entries.is_empty();
     pm
 }

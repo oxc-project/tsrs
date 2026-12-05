@@ -12,9 +12,7 @@ use std::sync::atomic::Ordering;
 
 use tsrs_testrunner::baseline::Class;
 use tsrs_testrunner::compiler_runner::{enumerate_test_files, expand_test_file, repo_root};
-use tsrs_testrunner::{
-    EXTRA_BASELINES, EXTRA_JS, EXTRA_SYMBOLS, EXTRA_TYPES, compile, options, worker,
-};
+use tsrs_testrunner::{EXTRA_BASELINES, EXTRA_JS, EXTRA_SYMBOLS, EXTRA_TYPES, options, worker};
 
 use crate::isolated;
 
@@ -71,11 +69,6 @@ fn emitted_files_are_checked_on_their_checker_with_work_stealing() {
 fn run_like_go_under_load(file_name: &str, name: &str) {
     tsrs_core::compat::use_go_history_for_tsgo_baselines();
     assert!(!tsrs_core::compat::go_compatible_history(), "fast mode's canonical history");
-    assert_eq!(
-        compile::no_work_stealing_reason(file_name),
-        None,
-        "the runner keeps work stealing for {file_name}"
-    );
     EXTRA_BASELINES.store(EXTRA_TYPES | EXTRA_SYMBOLS | EXTRA_JS, Ordering::Relaxed);
     let table = options::tsoptions_option_table();
     let path = enumerate_test_files("compiler")

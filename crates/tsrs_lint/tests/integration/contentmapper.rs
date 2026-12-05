@@ -298,6 +298,36 @@ fn a_rule_report_on_generated_code_between_two_mappings_is_dropped() {
 }
 
 #[test]
+fn a_rule_report_that_starts_in_an_ignore_directive_is_dropped() {
+    if !has_node() {
+        return;
+    }
+    // The compiler drops type errors that start in the virtual range of a mapper's Ignore directive, and tsrs-lint
+    // drops rule reports there too. `//!call load` and `//!ignored-call load` give the same mapped statement
+    // `load();`, and only the second one has an Ignore directive, as the Vue mapper marks the generated slot
+    // destructuring of a component: `unbound-method` reported it on the `<` of each component tag. A user directive
+    // (`//!ignore-next-line`, like `@vue-ignore`) also drops the rule reports on the next line.
+    let base = project_with_files(
+        "ignore-directives",
+        WITH_MAPPER,
+        &[(
+            "src/d.cmp",
+            "async function load(): Promise<void> {}\n//!call load\n//!ignored-call load\n//!ignore-next-line\nload();\nload();\n",
+        )],
+    );
+    let (status, frames) =
+        run(&payload_for_files(&base, &["src/d.cmp"], false, true), &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/d.cmp no-floating-promises \"load()\" labels=1 fixes=0 suggestions=0",
+            "/src/d.cmp no-floating-promises \"load\" labels=1 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;
@@ -363,10 +393,10 @@ fn a_report_on_the_whole_file_is_kept() {
     }
     // A rule reports `0..0` for the whole file: `strict-boolean-expressions` without `strictNullChecks`, and
     // `consistent-type-exports` for several type exports, with a label on each. Offset 0 of the virtual text is
-    // generated code, so both reports were dropped. The supplemental output runs the same rules, and the report without
-    // labels is kept only once.
+    // generated code, so both reports were dropped. An Ignore directive at offset 0 does not drop them either. The
+    // supplemental output runs the same rules, and the report without labels is kept only once.
     let tsconfig = WITH_MAPPER.replace(r#""strict":true"#, r#""strict":false"#);
-    let text = "type A = 1;\ntype B = 2;\nconst v = 3;\nexport { A, B, v };\n//!supplemental\nexport {};\n";
+    let text = "//!ignore-prefix\ntype A = 1;\ntype B = 2;\nconst v = 3;\nexport { A, B, v };\n//!supplemental\nexport {};\n";
     let base = project_with_files("whole-file", &tsconfig, &[("src/f.cmp", text)]);
     let payload = payload_for_rules(
         &base,

@@ -8859,3 +8859,13 @@ again next time instead of trusting its unchanged timestamps, with tests in `gen
 generators (`tools/gen-check.sh`) do not use that script. The upstream `tsc/` tree (`b97436d3ab9c`) and
 `packages/typescript/` tree (`4d5b3cafe731`) are identical before and after the commit. This is an evidence-only entry
 and gets no gate of its own. The published pin is unchanged.
+
+### 254. `0f2841184c` — Merge main into `release-7.1`
+
+Upstream `0f2841184c7904612fd1c24e5e7a5e366664c4be` merges main at entry 253 into the release branch at the beta tag
+(entry 243). `git show --remerge-diff` shows one conflict, in `Herebyfile.mjs`, resolved to the release branch's
+`typeScriptReleaseVersion` of `7.1.0-beta`; no Go or SDK code is touched by the resolution. Against entry 253 the merge
+differs only in that constant and in `tsc/internal/core/version.go`, which keeps the release branch's `7.1.0-beta`;
+the `packages/typescript/` tree is the same. So the merge brings entries 244-253 into the release branch and nothing
+else. tsrs takes none of the release branch's beta version: entry 255 sets the version the RC ships. This is an
+evidence-only entry and gets no gate of its own. The published pin is unchanged.

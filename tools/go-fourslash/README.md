@@ -69,8 +69,10 @@ idle workers at suite exit.
 
 ## Remaining scope
 
-- Tests that supply Go content-mapper callbacks are explicitly skipped. The subprocess cannot invoke those
-  callbacks; the current Rust LSP server also does not support them.
+- Go content-mapper callbacks cannot cross the process boundary. The task server serves the Rust port of the
+  upstream in-process test mappers (`tsrs_contentmappertest`) to every test that sets a spawner, and all 61
+  content-mapper groups pass. Only a yes/no flag crosses the bridge, so a future upstream test with a custom
+  spawner would get the default test mappers; add it to the Rust port when that happens.
 - Existing upstream skips remain intact. Skips are not counted as passes.
 - Windows transport and production CLI startup are not covered by this prototype.
 
@@ -91,9 +93,10 @@ cargo build --profile dev --locked -p tsrs_fourslash_server
 vp run fourslash:gate
 ```
 
-The gate requires a completed, successful Go package result, zero failing tests, and at least **4,092 exercised
-groups**. It excludes parents whose subtests all skipped, including nested groups, so additional skips cannot
-silently reduce coverage. The runner first checks bridge shutdown with a deliberately delayed response terminator;
+The gate requires a completed, successful Go package result, zero failing tests, and at least **4,215 exercised
+groups**. It excludes parents whose subtests all skipped, including nested groups, so a skipped parent never counts
+as coverage. A test that turns from a pass into a skip fails the gate only once the pass count drops below the floor,
+so keep the floor at the current pass count. The runner first checks bridge shutdown with a deliberately delayed response terminator;
 CI also runs the summary's regression checks. Go's build cache is shared with
 `actions/setup-go` through `GOCACHE` at `target/go-fourslash/go-cache`.
 
@@ -152,6 +155,6 @@ run that binary from the extracted `tsc` directory with `TSRS_FOURSLASH_SERVER=<
 and every Rust child separately in macOS `/usr/bin/time -l`, summing instructions and taking the maximum RSS;
 its wall times were 64.08 s and 26.10 s. Timing a Python launcher alone does not count child instructions.
 
-The framing checks run with `cargo test -p tsrs_fourslash_server` in the Fourslash CI job. Local lifecycle checks additionally
+The framing checks run with `cargo test -p tsrs_fourslash_server` in the workspace test job (`cargo test`). Local lifecycle checks additionally
 repeat hover, cross-project call hierarchy, and auto-import cases 40 times under Go's race detector to cross the
 worker restart boundary, and verify that an immediate child failure is reported and the next case can launch a healthy worker.

@@ -1,8 +1,8 @@
 # The language server (`tsrs --lsp -stdio`)
 
 tsrs provides diagnostics, hover, go to definition, references, rename, completions with auto-imports, code fixes
-and formatting through the TypeScript 7 language-server protocol. The recorded 0.19.0 beta validation passes 4,092 of
-4,562 fourslash groups; see [known gaps](#known-gaps) and the
+and formatting through the TypeScript 7 language-server protocol. At the current source pin 4,215 of 4,623 fourslash
+groups pass and the other 408 are upstream's own skips; see [known gaps](#known-gaps) and the
 [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do).
 
 ## Editor setup
@@ -122,7 +122,7 @@ The [Go fourslash subprocess runner](../tools/go-fourslash/README.md) keeps the 
 and assertions and drives the Rust language server over a local LSP socket. It uses a test-only server entry point,
 a filesystem bridge, and a read-only project-state bridge. Go content-mapper callbacks cannot cross the process
 boundary, so the server serves the Rust port of the same in-process test mappers to the tests that set one. The
-Go runner runs in Linux CI with zero failures and a floor of 4,149 exercised groups, including all 4,066 groups
+Go runner runs in Linux CI with zero failures and a floor of 4,215 exercised groups, including all 4,066 groups
 that passed in the former translated Rust suite. Release verification and PGO/BOLT training also use the Go runner.
 
 ## Protocol types and JSON

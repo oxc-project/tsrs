@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_compiler::CompilerHost;
 use tsrs_core::P;
@@ -36,8 +36,9 @@ pub struct HostImpl {
     // Read by every builder for every input and output; written only when a build or watch cycle starts over.
     pub(crate) m_times: RwLock<MTimeCache>,
 
-    // tsrs-only, watch mode: every parsed file, the modification time it was read at and the file's count in
-    // `watch_writes` then, kept across build cycles (`get_watch_source_file`).
+    // tsrs-only, watch mode: every parsed file, the modification time it was read at (none once an event named the
+    // file, `reread_watch_source_files`) and the file's count in `watch_writes` then, kept across build cycles
+    // (`get_watch_source_file`).
     pub(crate) watch_source_files: Option<
         Mutex<
             FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
@@ -56,11 +57,11 @@ impl HostImpl {
     // file's text is unchanged, as the non-build watcher does (watcher.rs `watchCompilerHost`): the same text and
     // parse options give the same tree, and binding does not depend on the program.
     //
-    // A file whose modification time is the one it was read at is reused without reading it again (as the non-build
-    // watcher does); reading and comparing every file's text took about 100 ms of a vscode cycle. A file whose time
-    // changed is compared by text, and so is one a build wrote since it was read (a project's declaration outputs,
-    // which its downstream projects read): a write in the same tick of a file system that stores whole seconds keeps
-    // the time.
+    // A file whose modification time is the one it was read at, and that no event has named since, is reused without
+    // reading it again (as the non-build watcher does); reading and comparing every file's text took about 100 ms of a
+    // vscode cycle. Any other file is compared by text, and so is one a build wrote since it was read (a project's
+    // declaration outputs, which its downstream projects read): a write in the same tick of a file system that stores
+    // whole seconds keeps the time.
     fn get_watch_source_file(
         &self,
         cache: &Mutex<
@@ -107,6 +108,21 @@ impl HostImpl {
     pub(crate) fn note_watch_write(&self, file_name: &str) {
         if self.watch_source_files.is_some() {
             *self.watch_writes.lock().unwrap().entry(self.o().to_path(file_name)).or_default() += 1;
+        }
+    }
+
+    // tsrs-only, watch mode: the next read of a file named by this cycle's events (of every file after an overflow,
+    // which lost events) compares its text, as an edit can keep the modification time (a tool that preserves
+    // timestamps, a file system that rounds them). Go reads every file again each cycle.
+    pub(crate) fn reread_watch_source_files(&self, changed: &FxHashSet<Path>, all: bool) {
+        let Some(cache) = &self.watch_source_files else {
+            return;
+        };
+        #[expect(clippy::iter_over_hash_type, reason = "marks entries; the order does not matter")]
+        for (opts, (_, read_time, _)) in cache.lock().unwrap().iter_mut() {
+            if all || changed.contains(&opts.path) {
+                *read_time = None;
+            }
         }
     }
 

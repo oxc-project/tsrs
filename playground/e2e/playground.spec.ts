@@ -7,6 +7,9 @@ const share = (source: string, options = "") =>
 test("tsrs checks, emits, shares, and runs code without a JS TypeScript compiler", async ({
   page,
 }) => {
+  // Headless Chromium denies clipboard writes unless granted. Share then alerts the error, and an alert that
+  // arrives during the reload below stops it from ever finishing.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors: string[] = [];
   const requests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -25,6 +28,8 @@ test("tsrs checks, emits, shares, and runs code without a JS TypeScript compiler
   await expect(page.locator("#compiler-status")).toHaveText("0 diagnostics");
   await page.getByText("Share", { exact: true }).click();
   await expect(page).toHaveURL(/#code\//);
+  const sharedURL = page.url();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(sharedURL);
   await page.reload();
   await expect(page.locator("#compiler-status")).toHaveText("0 diagnostics");
   expect(

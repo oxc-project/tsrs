@@ -1,0 +1,425 @@
+// Content-mapped files (testdata/contentmapper/lint-mapper): a rule report moves to the original file when both its
+// ends map into the original text, and is dropped when it is on code that the mapper generated. Without
+// `--runExternalCode`, the TS18068 error of a tsconfig with `contentMappers` does not stop its program. Needs `node`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tsrs_core::json::Value;
+use tsrs_lint::protocol::{self, MessageType};
+
+use super::headless::run;
+
+const A_CMP: &str = "// ünïcödé: UTF-8 and UTF-16 offsets differ\nasync function load(): Promise<void> {}\nload();\n//!on load\n";
+const B_CMP: &str =
+    "export const x = 1;\n//!supplemental\nasync function later(): Promise<void> {}\nlater();\n";
+const INDEX_TS: &str = "async function f(): Promise<void> {}\nf();\n";
+const WITH_MAPPER: &str = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","target":"es2022","types":[]},"contentMappers":[{"package":"lint-mapper","extensions":[".cmp"]}],"include":["src"]}"#;
+const WITHOUT_MAPPER: &str = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","target":"es2022","types":[]},"include":["src"]}"#;
+
+fn has_node() -> bool {
+    Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
+}
+
+fn project(name: &str, tsconfig: &str) -> PathBuf {
+    project_with_files(
+        name,
+        tsconfig,
+        &[("src/a.cmp", A_CMP), ("src/b.cmp", B_CMP), ("src/index.ts", INDEX_TS)],
+    )
+}
+
+fn project_with_files(name: &str, tsconfig: &str, files: &[(&str, &str)]) -> PathBuf {
+    let base = std::env::current_dir().unwrap().join("target/lint-content-mapper").join(name);
+    let _ = std::fs::remove_dir_all(&base);
+    let mapper = base.join("node_modules/lint-mapper");
+    std::fs::create_dir_all(&mapper).unwrap();
+    std::fs::create_dir_all(base.join("src/child")).unwrap();
+    let testdata =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/contentmapper/lint-mapper");
+    for file in ["package.json", "mapper.mjs"] {
+        std::fs::copy(testdata.join(file), mapper.join(file)).unwrap();
+    }
+    std::fs::write(base.join("tsconfig.json"), tsconfig).unwrap();
+    for (file, text) in files {
+        std::fs::write(base.join(file), text).unwrap();
+    }
+    base
+}
+
+fn payload(base: &Path, report_semantic: bool, report_notices: bool) -> Value {
+    payload_for_files(
+        base,
+        &["src/a.cmp", "src/b.cmp", "src/index.ts"],
+        report_semantic,
+        report_notices,
+    )
+}
+
+fn payload_for_files(
+    base: &Path,
+    files: &[&str],
+    report_semantic: bool,
+    report_notices: bool,
+) -> Value {
+    payload_for_rules(
+        base,
+        files,
+        &["no-floating-promises", "no-misused-promises"],
+        report_semantic,
+        report_notices,
+    )
+}
+
+fn payload_for_rules(
+    base: &Path,
+    files: &[&str],
+    rules: &[&str],
+    report_semantic: bool,
+    report_notices: bool,
+) -> Value {
+    let files: Vec<Value> = files
+        .iter()
+        .map(|file| Value::String(base.join(file).to_string_lossy().into_owned()))
+        .collect();
+    let rules: Vec<Value> = rules
+        .iter()
+        .map(|rule| protocol::object([("name", Value::String((*rule).into()))]))
+        .collect();
+    protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(files)),
+                ("rules", Value::Array(rules)),
+            ])]),
+        ),
+        ("report_semantic", Value::Bool(report_semantic)),
+        ("report_notices", Value::Bool(report_notices)),
+    ])
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
+    let Value::Object(object) = value else { panic!("not an object: {value:?}") };
+    object.get(key).unwrap_or(&Value::Null)
+}
+
+fn string(value: &Value) -> &str {
+    if let Value::String(s) = value { s } else { "" }
+}
+
+fn number(value: &Value) -> u32 {
+    match value {
+        Value::Integer(n) => u32::try_from(*n).unwrap(),
+        Value::Number(n) => *n as u32,
+        _ => panic!("not a number: {value:?}"),
+    }
+}
+
+/// One line per frame: the file, the rule or message id, the original text of the range, and the number of labels,
+/// fixes and suggestions.
+fn describe(base: &Path, frames: &[(u8, Value)]) -> Vec<String> {
+    frames
+        .iter()
+        .map(|(kind, value)| {
+            if *kind == MessageType::Notice as u8 {
+                return format!(
+                    "notice {} {} {:?}",
+                    string(field(value, "id")),
+                    string(field(value, "tsconfig"))
+                        .strip_prefix(&*base.to_string_lossy())
+                        .unwrap(),
+                    field(value, "extensions")
+                );
+            }
+            assert_eq!(*kind, MessageType::Diagnostic as u8, "{value:?}");
+            let path = string(field(value, "file_path"));
+            let text = std::fs::read_to_string(path).unwrap();
+            let range = field(value, "range");
+            let excerpt = if *range == Value::Null {
+                "<no range>".to_owned()
+            } else {
+                format!(
+                    "{:?}",
+                    &text[number(field(range, "pos")) as usize
+                        ..number(field(range, "end")) as usize]
+                )
+            };
+            let rule = field(value, "rule");
+            let id = if *rule == Value::Null {
+                string(field(field(value, "message"), "id"))
+            } else {
+                string(rule)
+            };
+            let count = |key| match field(value, key) {
+                Value::Array(items) => items.len(),
+                _ => 0,
+            };
+            format!(
+                "{} {id} {excerpt} labels={} fixes={} suggestions={}",
+                path.strip_prefix(&*base.to_string_lossy()).unwrap(),
+                count("labeled_ranges"),
+                count("fixes"),
+                count("suggestions")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn rule_reports_move_to_the_original_file_or_are_dropped() {
+    if !has_node() {
+        return;
+    }
+    let base = project("reports", WITH_MAPPER);
+    let (status, frames) =
+        run(&payload(&base, false, true), &["--runExternalCode", "--fix", "--fix-suggestions"]);
+    assert_eq!(status, 0, "{frames:?}");
+    // Not reported: `__gen();` in the synthesized prefix, and the arrow function in `__on(() => load());`, which is
+    // inside the atom that maps to `load` in `//!on load`.
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/a.cmp no-floating-promises \"load()\" labels=1 fixes=0 suggestions=0",
+            "/src/b.cmp no-floating-promises \"later()\" labels=1 fixes=0 suggestions=0",
+            "/src/index.ts no-floating-promises \"f()\" labels=1 fixes=0 suggestions=2",
+        ]
+    );
+}
+
+#[test]
+fn type_errors_without_an_original_location_are_grouped_at_the_start_of_the_file() {
+    if !has_node() {
+        return;
+    }
+    let base = project("type-errors", WITH_MAPPER);
+    let (status, frames) = run(&payload(&base, true, true), &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    let described = describe(&base, &frames);
+    for file in ["/src/a.cmp", "/src/b.cmp"] {
+        assert!(
+            described.contains(&format!("{file} TS2882 \"\" labels=0 fixes=0 suggestions=0")),
+            "{described:#?}"
+        );
+    }
+    let grouped = frames
+        .iter()
+        .find(|(_, value)| string(field(field(value, "message"), "id")) == "TS2882")
+        .unwrap();
+    let help = string(field(field(&grouped.1, "message"), "help"));
+    assert!(help.contains("code generated by the content mapper 'lint-mapper@1.0.0'"), "{help}");
+    assert!(help.contains("Generated code: `import \"./missing-generated-module\";`"), "{help}");
+}
+
+#[test]
+fn without_run_external_code_the_program_runs_without_its_mappers() {
+    if !has_node() {
+        return;
+    }
+    let base = project("no-flag", WITH_MAPPER);
+    for report_notices in [true, false] {
+        let (status, frames) = run(&payload(&base, false, report_notices), &[]);
+        assert_eq!(status, 0, "{frames:?}");
+        let mut expected = vec![
+            "/src/index.ts no-floating-promises \"f()\" labels=1 fixes=0 suggestions=0".to_owned(),
+        ];
+        if report_notices {
+            expected.insert(
+                0,
+                "notice content-mappers-require-run-external-code /tsconfig.json Array([String(\".cmp\")])"
+                    .to_owned(),
+            );
+        }
+        assert_eq!(describe(&base, &frames), expected);
+    }
+}
+
+#[test]
+fn files_that_no_mapper_transforms_are_skipped() {
+    if !has_node() {
+        return;
+    }
+    let base = project("no-mapper", WITHOUT_MAPPER);
+    let (status, frames) = run(&payload(&base, true, true), &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        ["/src/index.ts no-floating-promises \"f()\" labels=1 fixes=0 suggestions=0"]
+    );
+}
+
+#[test]
+fn a_failed_content_mapper_is_reported_and_its_program_is_not_linted() {
+    if !has_node() {
+        return;
+    }
+    // Five failed transforms disable the mapper (TS18070). `tsc` reports no type errors after this, and which files
+    // were mapped depends on the order of loading, so the program is not linted, also not `index.ts`.
+    let broken = "export const x = 1;\n//!invalid-mapping\n";
+    let mut files = vec![("src/a.cmp", A_CMP), ("src/index.ts", INDEX_TS)];
+    let names = ["src/b1.cmp", "src/b2.cmp", "src/b3.cmp", "src/b4.cmp", "src/b5.cmp"];
+    files.extend(names.iter().map(|name| (*name, broken)));
+    let base = project_with_files("failed-mapper", WITH_MAPPER, &files);
+    let mut paths = vec!["src/a.cmp", "src/index.ts"];
+    paths.extend(names);
+    let (status, frames) =
+        run(&payload_for_files(&base, &paths, false, true), &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        ["/tsconfig.json tsconfig-error <no range> labels=0 fixes=0 suggestions=0"]
+    );
+    let help = string(field(field(&frames[0].1, "message"), "help"));
+    assert_eq!(help, "The content mapper 'lint-mapper' failed 5 times and will not be used.");
+}
+
+#[test]
+fn a_rule_report_on_generated_code_between_two_mappings_is_dropped() {
+    if !has_node() {
+        return;
+    }
+    // `$gen` becomes the synthesized `__gen()`, which no mapping covers. The report on `__gen()` starts where one
+    // mapping ends and ends where the next one starts, so both of its ends map, but it covers only generated code.
+    // The Vue mapper does this for `useTemplateRef("box")`: a generated `{} as any` replaces `"box"`, and
+    // `no-unsafe-type-assertion` reported it at `"box"`. A report that also covers mapped code is kept.
+    let base = project_with_files(
+        "generated-gap",
+        WITH_MAPPER,
+        &[("src/c.cmp", "export {};\n$gen;\n$gen.then(() => {});\n")],
+    );
+    let (status, frames) =
+        run(&payload_for_files(&base, &["src/c.cmp"], false, true), &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        ["/src/c.cmp no-floating-promises \"$gen.then(() => {})\" labels=1 fixes=0 suggestions=0"]
+    );
+}
+
+#[test]
+fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
+    if !has_node() {
+        return;
+    }
+    // Without its content mappers, the compiler reports TS6054 (unsupported extension) for a file of a mapper
+    // extension that `files` lists. That error stopped the whole program, so `index.ts` lost its report. Now the file
+    // is skipped, as a file that `include` matches.
+    let tsconfig = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","target":"es2022","types":[]},"contentMappers":[{"package":"lint-mapper","extensions":[".cmp"]}],"files":["src/a.cmp","src/index.ts"]}"#;
+    let base = project_with_files(
+        "mapped-file-in-files",
+        tsconfig,
+        &[("src/a.cmp", A_CMP), ("src/index.ts", INDEX_TS)],
+    );
+    let (status, frames) =
+        run(&payload_for_files(&base, &["src/a.cmp", "src/index.ts"], false, true), &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "notice content-mappers-require-run-external-code /tsconfig.json Array([String(\".cmp\")])",
+            "/src/index.ts no-floating-promises \"f()\" labels=1 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn a_supplemental_output_is_type_checked_once_across_programs() {
+    if !has_node() {
+        return;
+    }
+    // `src/child/tsconfig.json` sorts before `tsconfig.json`, so its program runs first. It imports `b.cmp`, which
+    // the root program owns. The whole-program pass of the child program skipped `b.cmp` but checked its
+    // supplemental output, and the root program checked that output again: the type error was reported twice.
+    let child = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","target":"es2022","types":[]},"contentMappers":[{"package":"lint-mapper","extensions":[".cmp"]}],"include":["."]}"#;
+    let root = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","target":"es2022","types":[]},"contentMappers":[{"package":"lint-mapper","extensions":[".cmp"]}],"files":["src/b.cmp"]}"#;
+    let base = project_with_files(
+        "supplemental-once",
+        root,
+        &[
+            ("src/b.cmp", "export const x = 1;\n//!supplemental\nexport const y: string = 1;\n"),
+            ("src/child/tsconfig.json", child),
+            ("src/child/index.ts", "import { x } from \"../b.cmp\";\nexport const z = x;\n"),
+        ],
+    );
+    let (status, frames) = run(
+        &payload_for_files(&base, &["src/b.cmp", "src/child/index.ts"], true, true),
+        &["--runExternalCode"],
+    );
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/b.cmp TS2882 \"\" labels=0 fixes=0 suggestions=0",
+            "/src/b.cmp TS2322 \"y\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn a_report_on_the_whole_file_is_kept() {
+    if !has_node() {
+        return;
+    }
+    // A rule reports `0..0` for the whole file: `strict-boolean-expressions` without `strictNullChecks`, and
+    // `consistent-type-exports` for several type exports, with a label on each. Offset 0 of the virtual text is
+    // generated code, so both reports were dropped. The supplemental output runs the same rules, and the report without
+    // labels is kept only once.
+    let tsconfig = WITH_MAPPER.replace(r#""strict":true"#, r#""strict":false"#);
+    let text = "type A = 1;\ntype B = 2;\nconst v = 3;\nexport { A, B, v };\n//!supplemental\nexport {};\n";
+    let base = project_with_files("whole-file", &tsconfig, &[("src/f.cmp", text)]);
+    let payload = payload_for_rules(
+        &base,
+        &["src/f.cmp"],
+        &["consistent-type-exports", "strict-boolean-expressions"],
+        false,
+        true,
+    );
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/f.cmp strict-boolean-expressions \"\" labels=0 fixes=0 suggestions=0",
+            "/src/f.cmp consistent-type-exports \"\" labels=2 fixes=0 suggestions=0",
+        ]
+    );
+    let report = &frames[1].1;
+    let range = field(report, "range");
+    assert_eq!((number(field(range, "pos")), number(field(range, "end"))), (0, 0));
+    let Value::Array(labels) = field(report, "labeled_ranges") else { panic!("{report:?}") };
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|label| {
+            let range = field(label, "range");
+            &text[number(field(range, "pos")) as usize..number(field(range, "end")) as usize]
+        })
+        .collect();
+    assert_eq!(labels, ["A", "B"]);
+}
+
+#[test]
+fn a_failed_transform_is_reported_when_only_rules_run() {
+    if !has_node() {
+        return;
+    }
+    // The error of a failed transform is a syntactic diagnostic of its empty placeholder. Without `--type-check`,
+    // oxlint asks for no syntactic diagnostics, so the file got no report and no error.
+    let base = project_with_files(
+        "failed-transform-rules-only",
+        WITH_MAPPER,
+        &[("src/a.cmp", A_CMP), ("src/broken.cmp", "export const x = 1;\n//!invalid-mapping\n")],
+    );
+    let (status, frames) = run(
+        &payload_for_files(&base, &["src/a.cmp", "src/broken.cmp"], false, true),
+        &["--runExternalCode"],
+    );
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/a.cmp no-floating-promises \"load()\" labels=1 fixes=0 suggestions=0",
+            "/src/broken.cmp TS18069 \"\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}

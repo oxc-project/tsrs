@@ -1,6 +1,7 @@
 //! Program construction and headless lint execution.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,6 +17,7 @@ use tsrs_core::tspath;
 use tsrs_core::{
     CompilerOptions, JsxEmit, Locale, ModuleKind, ModuleResolutionKind, P, ScriptTarget, Tristate,
 };
+use tsrs_spanmap::{Kind as SegmentKind, Segment};
 use tsrs_tsoptions::{
     ExtendedConfigCache, ExtendedConfigCacheEntry, ParseConfigHost, ParsedCommandLine,
 };
@@ -440,7 +442,10 @@ fn run_in_region(
                 Some((config_path, shadowed)) => {
                     programs.entry(config_path).or_default().push((path.clone(), shadowed));
                 }
-                None => unmatched.push(path.clone()),
+                None if has_script_extension(path) => unmatched.push(path.clone()),
+                // A file in a foreign format (such as `.vue`) that no tsconfig includes has no content mapper to
+                // transform it: the inferred program would parse it as TypeScript, so it is not linted.
+                None => {}
             }
         }
     });
@@ -709,6 +714,8 @@ fn lint_program(
             }
         }
     };
+    let mut content_mappers_disabled = false;
+    let diagnostics = without_run_external_code_error(diagnostics, &mut content_mappers_disabled);
     if !diagnostics.is_empty() {
         push_shadowed(unmatched);
         if has_direct_files {
@@ -718,7 +725,16 @@ fn lint_program(
         }
         return Ok(());
     }
-    let config = config.ok_or_else(|| format!("couldn't read tsconfig at {config_path}"))?;
+    let mut config = config.ok_or_else(|| format!("couldn't read tsconfig at {config_path}"))?;
+    config.errors = without_run_external_code_error(
+        std::mem::take(&mut config.errors),
+        &mut content_mappers_disabled,
+    );
+    if content_mappers_disabled && payload.report_notices {
+        report_content_mappers_disabled(config_path, &config, writer)?;
+    }
+    let disabled_extensions =
+        if content_mappers_disabled { content_mapper_extensions(&config) } else { Vec::new() };
     if !config.errors.is_empty() && !options.suppress_program_diagnostics {
         push_shadowed(unmatched);
         if has_direct_files {
@@ -750,7 +766,10 @@ fn lint_program(
     if program_files.is_empty() {
         return Ok(());
     }
-    let diagnostics = program_ref.get_program_diagnostics();
+    let diagnostics = without_unmapped_file_errors(
+        without_run_external_code_error(program_ref.get_program_diagnostics(), &mut false),
+        &disabled_extensions,
+    );
     if !diagnostics.is_empty() && !options.suppress_program_diagnostics {
         for diagnostic in diagnostics {
             report_config_error(diagnostic, config_path, true, writer)?;
@@ -846,12 +865,21 @@ fn run_program(
     program.bind_source_files();
     let mut work = Vec::with_capacity(files.len());
     for name in files {
-        let file = program
-            .get_source_file(name)
-            .ok_or_else(|| format!("Expected file '{name}' to be in program"))?;
+        let Some(file) = program.get_source_file(name) else {
+            // A file in a foreign format that no content mapper of this program transforms: nothing to lint.
+            if !has_script_extension(name) {
+                continue;
+            }
+            return Err(format!("Expected file '{name}' to be in program"));
+        };
         let configured = file_configs.get(name).copied().unwrap_or_default();
         if payload.report_syntactic || payload.report_semantic || !configured.is_empty() {
             work.push((file, configured));
+            // The other outputs of a content-mapped file (such as each `<script>` of an Astro component) are checked and
+            // linted with the same rules, and reported on the original file.
+            for &supplemental in file.supplemental_source_files() {
+                work.push((supplemental, configured));
+            }
         }
     }
     if work.is_empty() {
@@ -881,14 +909,22 @@ fn run_program(
         );
         if pooled { Ok(()) } else { Err("the program has no checker pool".into()) }
     };
+    // The type errors of a content-mapped file that have no location in the original file, kept until the file's last
+    // type-check pass.
+    let unmapped: Vec<Mutex<Vec<P<TsDiagnostic>>>> =
+        work.iter().map(|_| Mutex::new(Vec::new())).collect();
     let declarations = payload.report_semantic && program.options().get_emit_declarations();
     // Every file is type-checked before any rule runs: a rule's type query could otherwise hit an error before the
     // checking `tsrs --noEmit` does, and record it without a location (a global diagnostic) instead.
     for_each_file(&|checker, index, file, output, _| {
         let context = Context::default();
-        if payload.report_syntactic {
+        let mut unmapped_errors = Vec::new();
+        // The error of a failed transform is a syntactic diagnostic of its empty placeholder. It is reported for each
+        // request, because the file is not checked or linted.
+        let failed_transform = file.is_content_mapper_failure_stub();
+        if payload.report_syntactic || failed_transform {
             for diagnostic in program.get_syntactic_diagnostics(&context, Some(file)) {
-                report_type_error(diagnostic, file, output)?;
+                report_type_error(diagnostic, file, output, &mut unmapped_errors)?;
             }
         }
         if payload.report_semantic {
@@ -897,10 +933,15 @@ fn run_program(
             if declarations {
                 *semantic[index].lock().unwrap() = diagnostics;
             } else {
-                report_type_errors(&diagnostics, file, output)?;
+                report_type_errors(&diagnostics, file, output, &mut unmapped_errors)?;
             }
         }
-        Ok(())
+        if declarations {
+            *unmapped[index].lock().unwrap() = unmapped_errors;
+            Ok(())
+        } else {
+            report_unmapped_type_errors(file, &unmapped_errors, output)
+        }
     })?;
     // As in tsgolint, declaration diagnostics are collected once every listed file is checked.
     if declarations {
@@ -911,7 +952,9 @@ fn run_program(
                 checker,
                 file,
             ));
-            report_type_errors(&diagnostics, file, output)
+            let mut unmapped_errors = std::mem::take(&mut *unmapped[index].lock().unwrap());
+            report_type_errors(&diagnostics, file, output, &mut unmapped_errors)?;
+            report_unmapped_type_errors(file, &unmapped_errors, output)
         })?;
     }
     let mut global_output = Vec::new();
@@ -922,16 +965,7 @@ fn run_program(
         }
     }
     for_each_file(&|checker, index, file, output, file_timings| {
-        let configured = work[index].1;
-        // Rules see a content-mapped file's virtual text, whose ranges and fixes do not apply to the file on disk.
-        // oxlint does not send such files.
-        if configured.is_empty() || file.is_content_mapped() {
-            return Ok(());
-        }
-        for diagnostic in lint_file(program, file, configured, options, checker, file_timings)? {
-            emit(&diagnostic, output)?;
-        }
-        Ok(())
+        lint_one(program, file, work[index].1, options, checker, output, file_timings)
     })?;
     if let Some(error) = errors.into_inner().unwrap().into_iter().next() {
         return Err(error);
@@ -953,6 +987,256 @@ type FileVisitor<'a> = dyn Fn(
     ) -> Result<(), String>
     + Sync
     + 'a;
+
+/// Runs the configured rules on one file. Rules see a content-mapped file's virtual text: a report is kept only when
+/// both its start and its end map into the original file, so reports on code that only the mapper wrote are dropped.
+fn lint_one(
+    program: &'static Program,
+    file: P<SourceFile>,
+    configured: &[ConfiguredRule],
+    options: Options,
+    checker: &mut tsrs_checker::Checker,
+    output: &mut Vec<u8>,
+    timings: &mut BTreeMap<String, (u64, u64)>,
+) -> Result<(), String> {
+    if configured.is_empty() {
+        return Ok(());
+    }
+    if !file.is_content_mapped() {
+        for diagnostic in lint_file(program, file, configured, options, checker, timings)? {
+            emit(&diagnostic, output)?;
+        }
+        return Ok(());
+    }
+    let Some(span_map) = file.span_map() else {
+        // The empty placeholder of a failed transform: the mapper's error is already reported.
+        return Ok(());
+    };
+    let segments = span_map.segments();
+    let debug_mapping = std::env::var_os("TSRS_LINT_DEBUG_MAPPING").is_some();
+    for diagnostic in lint_file(program, file, configured, options, checker, timings)? {
+        if debug_mapping {
+            print_mapping(&diagnostic, file.text(), &segments);
+        }
+        if let Some(diagnostic) = to_original_file(diagnostic, &segments, file) {
+            emit(&diagnostic, output)?;
+        }
+    }
+    Ok(())
+}
+
+/// `TSRS_LINT_DEBUG_MAPPING`: prints each rule report on a content-mapped file with its virtual text and the segments
+/// that it touches to stderr, to find out why a report was kept or dropped.
+fn print_mapping(diagnostic: &Diagnostic, text: &str, segments: &[Segment]) {
+    let Some(range) = diagnostic.range else {
+        return;
+    };
+    let touched: Vec<_> = segments
+        .iter()
+        .filter(|s| s.virtual_start <= range.end && s.virtual_end >= range.pos)
+        .map(|s| (s.virtual_start, s.virtual_end, s.original_start, s.original_end, s.kind.0))
+        .collect();
+    eprintln!(
+        "tsrs-lint mapping: {} virtual [{}, {}) {:?} segments (virtual start, end, original start, end, kind) {touched:?}",
+        diagnostic.rule.as_deref().unwrap_or_default(),
+        range.pos,
+        range.end,
+        text.get(range.pos as usize..range.end as usize).unwrap_or_default(),
+    );
+}
+
+/// Whether a program reads `path` without a content mapper: a script or a JSON file.
+fn has_script_extension(path: &str) -> bool {
+    tsrs_core::get_script_kind_from_file_name(path) != tsrs_core::ScriptKind::Unknown
+}
+
+/// Without `--runExternalCode`, TypeScript drops the `contentMappers` of a tsconfig and reports TS18068. The program
+/// without the mappers is the program that oxlint lints when it does not run external code, so this error does not
+/// stop the program. oxlint shows a notice instead (`report_content_mappers_disabled`).
+fn without_run_external_code_error(
+    diagnostics: Vec<P<TsDiagnostic>>,
+    found: &mut bool,
+) -> Vec<P<TsDiagnostic>> {
+    let code = tsrs_diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED
+        .code();
+    let before = diagnostics.len();
+    let diagnostics: Vec<_> = diagnostics.into_iter().filter(|d| d.code() != code).collect();
+    *found |= diagnostics.len() != before;
+    diagnostics
+}
+
+/// Without its content mappers, the compiler reports TS6054 (unsupported extension) for each file of a mapper extension
+/// that `files` lists. Such a file is skipped, as a file of that extension that `include` matches, and the rest of the
+/// program is linted.
+fn without_unmapped_file_errors(
+    diagnostics: Vec<P<TsDiagnostic>>,
+    extensions: &[String],
+) -> Vec<P<TsDiagnostic>> {
+    if extensions.is_empty() {
+        return diagnostics;
+    }
+    let code =
+        tsrs_diagnostics::FILE_0_HAS_AN_UNSUPPORTED_EXTENSION_THE_ONLY_SUPPORTED_EXTENSIONS_ARE_1
+            .code();
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.code() != code
+                || !diagnostic.message_args().first().is_some_and(|file| {
+                    extensions.iter().any(|extension| file.ends_with(extension.as_str()))
+                })
+        })
+        .collect()
+}
+
+/// The file extensions of the content mappers that a tsconfig lists, in order, without duplicates.
+fn content_mapper_extensions(config: &ParsedCommandLine) -> Vec<String> {
+    let mut extensions = Vec::new();
+    if let Some(mappers) = config.raw.as_object().and_then(|raw| raw.get("contentMappers"))
+        && let Some(mappers) = mappers.as_array()
+    {
+        for mapper in mappers {
+            if let Some(list) = mapper
+                .as_object()
+                .and_then(|mapper| mapper.get("extensions"))
+                .and_then(|list| list.as_array())
+            {
+                for extension in list {
+                    if let Some(extension) = extension.as_str()
+                        && !extensions.iter().any(|e| e == extension)
+                    {
+                        extensions.push(extension.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    extensions
+}
+
+fn report_content_mappers_disabled(
+    config_path: &str,
+    config: &ParsedCommandLine,
+    writer: &mut dyn Write,
+) -> Result<(), String> {
+    let extensions = content_mapper_extensions(config);
+    protocol::write_message(
+        writer,
+        MessageType::Notice,
+        &protocol::object([
+            ("id", Value::String("content-mappers-require-run-external-code".into())),
+            ("tsconfig", Value::String(config_path.into())),
+            ("extensions", Value::Array(extensions.into_iter().map(Value::String).collect())),
+        ]),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The range of a rule report on the whole file, such as a missing `strictNullChecks`, or a report whose labels give the
+/// places. It is not a place in the virtual text. Each output of a file runs the same rules, so a report on the whole
+/// file without labels is kept only on the main output.
+const WHOLE_FILE: Range = Range { pos: 0, end: 0 };
+
+/// Moves a rule report on a content-mapped file to the original file, or drops it when it is on code that the mapper
+/// generated. The rule follows Volar's for diagnostics (`SourceMap.findMatchingStartEnd` with `fallbackToAnyMatch`):
+/// both the start and the end must map into the original text, preferably through the same segment. Unlike Volar, an
+/// offset inside an atom does not map (`map_offset`). In addition, a non-empty range must cover some mapped text: a
+/// range between two segments maps through their touching ends, but it covers only generated code. A label that does
+/// not map is dropped, and the report is kept. A report on the whole file (`WHOLE_FILE`) keeps its range, and is
+/// dropped only if it has labels and none of them maps. Fixes and suggestions are dropped: their edits are on the
+/// virtual text.
+fn to_original_file(
+    mut diagnostic: Diagnostic,
+    segments: &[Segment],
+    file: P<SourceFile>,
+) -> Option<Diagnostic> {
+    let range = diagnostic.range?;
+    if range == WHOLE_FILE
+        && diagnostic.labeled_ranges.is_empty()
+        && file.is_content_mapper_supplemental()
+    {
+        return None;
+    }
+    if range != WHOLE_FILE {
+        diagnostic.range = Some(original_lint_range(segments, range)?);
+    }
+    let labels = diagnostic.labeled_ranges.len();
+    diagnostic.labeled_ranges.retain_mut(|label| {
+        original_lint_range(segments, label.range).is_some_and(|range| {
+            label.range = range;
+            true
+        })
+    });
+    if range == WHOLE_FILE && labels > 0 && diagnostic.labeled_ranges.is_empty() {
+        return None;
+    }
+    diagnostic.fixes.clear();
+    diagnostic.suggestions.clear();
+    diagnostic.file_path = Some(file.original_file_name().into());
+    Some(diagnostic)
+}
+
+/// The original range that a rule report on the virtual `range` moves to (`to_original_file`). Public for the
+/// integration tests.
+pub fn original_lint_range(segments: &[Segment], range: Range) -> Option<Range> {
+    // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
+    if range.end > range.pos
+        && !segments[segments.partition_point(|s| s.virtual_end <= range.pos)..]
+            .iter()
+            .take_while(|s| s.virtual_start < range.end)
+            .any(|s| s.virtual_end > s.virtual_start)
+    {
+        return None;
+    }
+    for segment in segments_at(segments, range.pos) {
+        if let (Some(pos), Some(end)) =
+            (map_offset(segment, range.pos), map_offset(segment, range.end))
+            && end >= pos
+        {
+            return Some(Range { pos, end });
+        }
+    }
+    // A start that is also the end of the previous segment maps through the next one first, and an end that is also
+    // the start of the next segment maps through the previous one first, as Volar prefers. As in Volar's
+    // `fallbackToAnyMatch`, the next mapped start is tried when no mapped end comes after a start.
+    segments_at(segments, range.pos).rev().filter_map(|s| map_offset(s, range.pos)).find_map(
+        |pos| {
+            segments_at(segments, range.end)
+                .filter_map(|s| map_offset(s, range.end))
+                .find(|&end| end >= pos)
+                .map(|end| Range { pos, end })
+        },
+    )
+}
+
+/// The segments whose virtual range contains `offset`, ends included, in order.
+fn segments_at(segments: &[Segment], offset: u32) -> impl DoubleEndedIterator<Item = &Segment> {
+    let after = segments.partition_point(|segment| segment.virtual_start <= offset);
+    let mut first = after;
+    while first > 0 && segments[first - 1].virtual_end >= offset {
+        first -= 1;
+    }
+    segments[first..after].iter()
+}
+
+/// Volar's `translateOffset`: a verbatim segment maps each position, and a segment whose virtual and original texts
+/// differ (an atom or an alias) maps only its two ends. So a report inside generated code that the mapper attributes
+/// as a whole to some original text, such as an event handler wrapper attributed to its tag name, does not map.
+fn map_offset(segment: &Segment, offset: u32) -> Option<u32> {
+    if offset < segment.virtual_start || offset > segment.virtual_end {
+        return None;
+    }
+    if segment.kind == SegmentKind::VERBATIM {
+        return Some(segment.original_start + (offset - segment.virtual_start));
+    }
+    if offset == segment.virtual_start {
+        Some(segment.original_start)
+    } else if offset == segment.virtual_end {
+        Some(segment.original_end)
+    } else {
+        None
+    }
+}
 
 fn merge_timings(into: &mut BTreeMap<String, (u64, u64)>, from: BTreeMap<String, (u64, u64)>) {
     for (name, (duration, calls)) in from {
@@ -1031,13 +1315,15 @@ fn is_suggestion(diagnostic: P<TsDiagnostic>) -> bool {
     diagnostic.category() == tsrs_diagnostics::Category::Suggestion
 }
 
+// `unmapped` collects the type errors of a content-mapped file that have no location in the original file.
 fn report_type_errors(
     diagnostics: &[P<TsDiagnostic>],
     file: P<SourceFile>,
     writer: &mut dyn Write,
+    unmapped: &mut Vec<P<TsDiagnostic>>,
 ) -> Result<(), String> {
     for diagnostic in tsrs_compiler::sort_and_deduplicate_diagnostics(diagnostics) {
-        report_type_error(diagnostic, file, writer)?;
+        report_type_error(diagnostic, file, writer, unmapped)?;
     }
     Ok(())
 }
@@ -1046,26 +1332,108 @@ fn report_type_error(
     diagnostic: P<TsDiagnostic>,
     file: P<SourceFile>,
     writer: &mut dyn Write,
+    unmapped: &mut Vec<P<TsDiagnostic>>,
 ) -> Result<(), String> {
     if diagnostic.file().is_none_or(|f| f.file_name() != file.file_name())
         || is_suggestion(diagnostic)
     {
         return Ok(());
     }
+    let range = original_range(diagnostic, file);
+    if range.is_none() && file.span_map().is_some() && diagnostic.loc().is_some() {
+        unmapped.push(diagnostic);
+        return Ok(());
+    }
     emit(
         &Diagnostic {
-            range: original_range(diagnostic, file),
+            range,
             message: RuleMessage {
                 id: format!("TS{}", diagnostic.code()),
                 description: message_text(diagnostic)?,
                 help: String::new(),
             },
-            file_path: Some(file.file_name().into()),
+            file_path: Some(file.original_file_name().into()),
             category: Some(diagnostic.category().name().to_owned()),
             ..Default::default()
         },
         writer,
     )
+}
+
+// As TypeScript's language server does, the type errors in code that the mapper generated are reported as one
+// diagnostic at the start of the original file. The help lists each error with its line of generated code, as the
+// CLI's diagnostic writer shows that code. The category is an error if one of the errors is.
+fn report_unmapped_type_errors(
+    file: P<SourceFile>,
+    unmapped: &[P<TsDiagnostic>],
+    writer: &mut dyn Write,
+) -> Result<(), String> {
+    let Some(&first) = unmapped.first() else {
+        return Ok(());
+    };
+    let mapper = file.content_mapper();
+    let mut help = format!(
+        "This location is in code generated by the content mapper '{mapper}' and has no corresponding location in the original file."
+    );
+    let message = if let [diagnostic] = unmapped {
+        let _ = write!(
+            help,
+            "\nGenerated code: `{}`",
+            generated_line(file.text(), diagnostic.pos().unwrap_or_default())
+        );
+        RuleMessage { id: format!("TS{}", first.code()), description: message_text(first)?, help }
+    } else {
+        for &diagnostic in unmapped {
+            let _ = write!(
+                help,
+                "\nTS{}: {}\n  Generated code: `{}`",
+                diagnostic.code(),
+                message_text(diagnostic)?,
+                generated_line(file.text(), diagnostic.pos().unwrap_or_default())
+            );
+        }
+        RuleMessage {
+            id: "generated-code".into(),
+            description: format!(
+                "{} type errors are in code that the content mapper '{mapper}' generated.",
+                unmapped.len()
+            ),
+            help,
+        }
+    };
+    let category = if unmapped
+        .iter()
+        .any(|diagnostic| diagnostic.category() == tsrs_diagnostics::Category::Error)
+    {
+        tsrs_diagnostics::Category::Error
+    } else {
+        first.category()
+    };
+    emit(
+        &Diagnostic {
+            range: Some(Range { pos: 0, end: 0 }),
+            message,
+            file_path: Some(file.original_file_name().into()),
+            category: Some(category.name().to_owned()),
+            ..Default::default()
+        },
+        writer,
+    )
+}
+
+fn generated_line(text: &str, pos: u32) -> String {
+    let mut pos = (pos as usize).min(text.len());
+    while !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+    let line = text[start..end].trim();
+    if line.chars().count() > 120 {
+        format!("{}...", line.chars().take(120).collect::<String>())
+    } else {
+        line.to_owned()
+    }
 }
 
 // Global diagnostics have no file, so tsgolint reports them against the program's tsconfig, without a range.
@@ -1141,8 +1509,9 @@ fn diagnostic_range(diagnostic: P<TsDiagnostic>) -> Option<Range> {
 }
 
 // A compiler diagnostic on a content-mapped file has a range in the mapper's virtual text: as the CLI's diagnostic
-// writer does, it is reported at the original range, or on the whole file when it lies in synthesized code. A
-// mapper's own diagnostics (they have a source) already carry original ranges.
+// writer does, it is reported at the original range. It has no range when it lies in synthesized code, and
+// `report_unmapped_type_errors` reports it. A mapper's own diagnostics (they have a source) already carry original
+// ranges.
 fn original_range(diagnostic: P<TsDiagnostic>, file: P<SourceFile>) -> Option<Range> {
     let Some(span_map) = file.span_map().filter(|_| diagnostic.source().is_empty()) else {
         return diagnostic_range(diagnostic);
@@ -1196,7 +1565,7 @@ fn find_tsconfig_match(
                     host,
                     Some(&*host.shared),
                 );
-                if !diagnostics.is_empty() {
+                if !without_run_external_code_error(diagnostics, &mut false).is_empty() {
                     return None;
                 }
                 config.filter(|config| {

@@ -734,11 +734,25 @@ fn dot_segment_at(p: &[u8], start: usize) -> bool {
 /// repeated separator): a file name from the file system usually is.
 pub fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
     if !path.as_bytes().contains(&b'\\')
-        && let Some(normalized) = simple_normalize_path(path)
+        && let Some(normalized) = normalize_simple_path(path)
     {
         return normalized;
     }
     std::borrow::Cow::Owned(normalize_path(path))
+}
+
+// path.go:622 `NormalizePath` for a path that `simple_normalize_path` handles, borrowing from `path` where it can.
+// `getNormalizedAbsolutePathFromNormalizedSlashes` removes a trailing separator that `NormalizePath` then restores, so
+// the simple result only changes when it is just a root without its separator (`c:` becomes `c:/`).
+fn normalize_simple_path(path: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let simple_normalized = simple_normalize_path(path)?;
+    let root_length = get_root_length(path);
+    if simple_normalized.len() == root_length && root_length != 0 {
+        return Some(std::borrow::Cow::Owned(ensure_trailing_directory_separator(
+            &simple_normalized,
+        )));
+    }
+    Some(simple_normalized)
 }
 
 pub fn normalize_path(path: &str) -> String {
@@ -750,7 +764,7 @@ pub fn normalize_path(path: &str) -> String {
     } else {
         path
     };
-    if let Some(normalized) = simple_normalize_path(path) {
+    if let Some(normalized) = normalize_simple_path(path) {
         return normalized.into_owned();
     }
     let mut normalized = get_normalized_absolute_path(path, "");

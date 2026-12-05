@@ -33,7 +33,8 @@ pub fn node_data_type(node: P<Node>) -> u32 {
     }
 }
 
-/// Go `getChildrenPropertyMask`: one bit per encoded child property, in visitor order.
+/// Go `getChildrenPropertyMask`: one bit per encoded child property, in member order (the visitor order too,
+/// except for `JSDocParameterTag` and `JSDocPropertyTag`, whose visitor order depends on `IsNameFirst`).
 pub fn children_property_mask(node: P<Node>) -> u8 {
     match node.kind() {
         Kind::QualifiedName => {

@@ -8819,3 +8819,34 @@ compiler code changes. The upstream `tsc/internal/` tree (`2ec48092314e`) and `p
 (`df6a881ceb2a`) are identical before and after the commit; the two new `tsc/testdata` files are outputs and inputs
 of the report, which nothing in tsrs reads (tsrs's own record of the SDK's method coverage is `npm/sdk/METHODS.md`).
 This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 252. `872ef782e0` — Fix `isNameFirst` effect on Go VisitEachChild and RemoteNode.forEachChild
+
+Upstream `872ef782e0cc633089c1b13c3aee0e574ee82b59` (#65769) makes every traversal of a JSDoc `@param` or `@property`
+tag visit its children in source order. `ForEachChild` already visited the name before the type expression only when
+`IsNameFirst` is set (`@param x {string}`) and the type first otherwise (`@param {string} x`), but Go's
+`visitEachChild_JSDocParameterOrPropertyTag` always visited the name first, and so did the JavaScript client's
+`RemoteNode.forEachChild` and `childrenIter`, which follow the encoding's child order. Now `VisitEachChild` follows
+`IsNameFirst`; the API encoder keeps encoding the children in member order (tag name, name, type expression, comment,
+the order of the child property mask bits) through a new `visitChildrenInEncodingOrder`, used by `encodeTree` and
+`BuildNodeIndexTable`, so encodings and node indices do not change; and the SDK's generated `RemoteNode` hands the two
+tag kinds to the AST's hand-written `forEachChildOf…` and `yieldEachChildOf…` functions (generator
+`tools/scripts/tsc/generate-encoder.ts`). The encoder's documentation now says member order. Upstream adds Go tests
+for both orders (`TestVisitEachChildJSDocParameterTagOrder`, `TestDecodeNodes_JSDocParameterTag`), a client encoder
+test and sync and async API tests.
+
+tsrs follows it. `visit_each_child_jsdoc_parameter_or_property_tag` (`tsrs_ast/src/ast.rs`; `for_each_child` already
+followed `is_name_first`) visits the name and type expression in Go's order and checks the required children after
+both visits, as Go does. `tsrs_api_codec`'s encoder gets `visit_children_in_encoding_order`, used for the root and
+every node by the one walk that both `encode_tree` and `build_node_index_table` share, with the public `visit_node`
+for the three children and the `VisitNodes` hook for the comment, as in Go. The codec generator's comment on
+`children_property_mask` says member order, as Go's encoder now does (`generated.rs` regenerated; no code change).
+The SDK copy is synced at this commit (the generated `RemoteNode`, the encoder test and the API tests); tsrs's own
+patches still apply. The Go tests are mirrored: `visit_each_child_jsdoc_parameter_tag_order` in the AST crate's
+`deepclone_test.rs` (with Go's `getChildren` helper) and `decode_nodes_jsdoc_parameter_tag` in the codec's
+`decoder.rs`; each fails without its half of the change.
+
+Validation on the dev box: `tsrs_ast` (37) and `tsrs_api_codec` (22, including the Go golden encodings, which do not
+change) tests, Clippy on both crates, and all 22 Node API suite files, 1,176 tests (1,173 pass, 3 upstream `todo`),
+against Go built at this commit and against tsrs. Gate: `g252-872ef782e` (with entries 250 and 251); results in the
+batch 8 gate table at the end of this file.

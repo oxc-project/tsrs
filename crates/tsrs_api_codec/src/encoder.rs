@@ -198,14 +198,32 @@ pub fn encode_node(
     encode_tree(node, source_file)
 }
 
-/// Walks `root` in exactly the order of the pinned encoder: Go `NodeVisitor.VisitEachChild` with the
-/// `VisitNodes` and `VisitModifiers` hooks overridden, then the node's `JSDoc`. `enter_node` gets each node,
-/// `enter_list` each `NodeList` (modifier lists only when non-empty); each returns the state that `leave`
-/// restores after the children.
+/// Walks `root` in exactly the order of the pinned encoder: Go `visitChildrenInEncodingOrder` (`VisitEachChild`
+/// except for `JSDocParameterTag` and `JSDocPropertyTag`) with the `VisitNodes` and `VisitModifiers` hooks
+/// overridden, then the node's `JSDoc`. `enter_node` gets each node, `enter_list` each `NodeList` (modifier lists
+/// only when non-empty); each returns the state that `leave` restores after the children.
 trait Walker {
     fn enter_node(&mut self, node: P<Node>) -> (u32, u32);
     fn enter_list(&mut self, list: &NodeList) -> (u32, u32);
     fn leave(&mut self, saved: (u32, u32));
+}
+
+/// Go `visitChildrenInEncodingOrder`: visits the children of node in the order of its child property mask bits,
+/// which is not always the order `VisitEachChild` uses.
+fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
+    match node.kind() {
+        Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {
+            let tag = node.as_jsdoc_parameter_or_property_tag();
+            v.visit_node(Some(tag.tag_name()));
+            v.visit_node(Some(tag.name()));
+            v.visit_node(tag.type_expression);
+            let visit_nodes = v.hooks.visit_nodes.clone().unwrap();
+            visit_nodes(tag.comment(), v);
+        }
+        _ => {
+            v.visit_each_child(Some(node));
+        }
+    }
 }
 
 fn walk_children<W: Walker + 'static>(
@@ -217,7 +235,7 @@ fn walk_children<W: Walker + 'static>(
         let state = Rc::clone(&state);
         Rc::new(move |v: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
             let saved = state.borrow_mut().enter_node(node);
-            v.visit_each_child(Some(node));
+            visit_children_in_encoding_order(v, node);
             if let Some(file) = file {
                 let visit = v.visit.clone().unwrap();
                 for &jsdoc in node.jsdoc(Some(file)) {
@@ -260,7 +278,7 @@ fn walk_children<W: Walker + 'static>(
         ..Default::default()
     };
     let mut visitor = new_node_visitor(Some(visit), None, hooks);
-    visitor.visit_each_child(Some(root));
+    visit_children_in_encoding_order(&mut visitor, root);
     if let Some(file) = file {
         let visit = visitor.visit.clone().unwrap();
         for &jsdoc in root.jsdoc(Some(file)) {

@@ -89,6 +89,55 @@ fn visit_each_child_elision() {
     );
 }
 
+// deepclone_test.go:18
+fn get_children(node: P<Node>) -> Vec<P<Node>> {
+    let children = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let collected = Rc::clone(&children);
+    let mut visitor = new_node_visitor(
+        Some(Rc::new(move |_: &mut NodeVisitor, node: P<Node>| {
+            collected.borrow_mut().push(node);
+            Some(node)
+        })),
+        None,
+        NodeVisitorHooks::default(),
+    );
+    visitor.visit_each_child(Some(node));
+    children.take()
+}
+
+// deepclone_test.go:79 TestVisitEachChildJSDocParameterTagOrder
+#[test]
+fn visit_each_child_jsdoc_parameter_tag_order() {
+    let factory = NodeFactory::default();
+    for is_name_first in [false, true] {
+        let tag_name = factory.new_identifier("param");
+        let name = factory.new_identifier("x");
+        let type_expression =
+            factory.new_jsdoc_type_expression(factory.new_keyword_type_node(Kind::StringKeyword));
+        let tag = factory.new_jsdoc_parameter_or_property_tag(
+            Kind::JSDocParameterTag,
+            tag_name,
+            name,
+            false,
+            Some(type_expression),
+            is_name_first,
+            None,
+        );
+        let mut for_each_child_order = Vec::new();
+        tag.for_each_child(&mut |child| {
+            for_each_child_order.push(child);
+            false
+        });
+        let expected = if is_name_first {
+            vec![tag_name, name, type_expression]
+        } else {
+            vec![tag_name, type_expression, name]
+        };
+        assert_eq!(for_each_child_order, expected);
+        assert_eq!(get_children(tag), expected);
+    }
+}
+
 #[test]
 fn deep_clone_reparse_copies_subtree_and_sets_parents() {
     let f = NodeFactory::default();

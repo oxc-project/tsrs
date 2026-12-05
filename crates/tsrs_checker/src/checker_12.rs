@@ -1400,7 +1400,7 @@ impl Checker {
                 );
                 self.scratch_contexts.push(context);
                 if let Some(mapper) = mapper {
-                    let own = context.non_fixing_mapper().unwrap();
+                    let own = context.get().non_fixing_mapper().unwrap();
                     let non_fixing_mapper = Self::combine_type_mappers(Some(own), mapper);
                     context.set_non_fixing_mapper(non_fixing_mapper);
                     // The context no longer holds its own non-fixing mapper, so it is recycled from here.
@@ -1423,11 +1423,11 @@ impl Checker {
                 // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
                 // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
                 if let Some(mapper) = mapper {
-                    let combined = Self::combine_type_mappers(context.mapper(), mapper);
+                    let combined = Self::combine_type_mappers(context.get().mapper(), mapper);
                     self.scratch_mappers.push(combined);
                     combined_mapper = Some(combined);
                 } else {
-                    combined_mapper = context.mapper();
+                    combined_mapper = context.get().mapper();
                 }
             }
             // Instantiate the extends type including inferences for 'infer T' type parameters

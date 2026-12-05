@@ -8683,3 +8683,22 @@ panics with Go's text, byte-identical to the published Go server on 89 requests 
 itself wrong, as Go panics there). Not changed: the 13 locales' new TS2884 translations stay unused because tsrs
 ignores `--locale`, as documented (206, like entry 185). `createModuleResolver` also decodes its compiler options
 with the paths resolved; it predates this batch, was not checked against Go here, and is left for a follow-up.
+
+## Batch 8: `7.1.0-dev.20261202.1` → `7.1.1-rc`
+
+Batch 8 moves the pin from the last nightly of batch 7 to the 7.1 release candidate, the `v7.1-rc` tag
+`75280642094620aaa7fa01077be1f456d0178655` on upstream's `release-7.1` branch, published as `typescript@7.1.1-rc`.
+`git rev-list --reverse --topo-order 23091b541..75280642` lists 16 commits. Because batch 7's pin is a main commit and
+the tag is on the release branch, the list starts with the two beta commits of that branch (entries 242 and 243),
+which tsrs has carried since the beta. Then come ten main commits that the release branch merged (entries 244-253),
+the merge itself (254), the version bump (255) and two cherry-picks (256, 257).
+
+### 242. `942a59d308` — Bump version to 7.1.0-beta
+
+Upstream `942a59d3081b005869bc2938953520b3f22b4702` is the release branch's first commit: it sets
+`tsc/internal/core/version.go` to `7.1.0-beta` and the release version in `Herebyfile.mjs`. tsrs ported it before this
+catch-up began, as entry 1 of `notes/typescript-7.1-beta-ports.md` (tsrs `f0cea148`, an ancestor of `main`), and the
+rest of that commit's effect was taken back on purpose: batch 1's pin move set `crates/tsrs_core/src/version.rs` back to
+`7.1.0-dev`, main's value, when the pin moved to a main nightly. The version string the RC uses comes with entry 255.
+It appears in this batch's list only because the release branch is not an ancestor of batch 7's pin. Nothing changes;
+this is an evidence-only entry and gets no gate. The published pin is unchanged.

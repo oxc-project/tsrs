@@ -727,24 +727,24 @@ pub fn has_relative_path_segment(p: &str) -> bool {
     }
     #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
-    const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
-    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
-    // The high bit of each zero byte of `x`, and possibly of a 0x01 byte just above one (checked exactly below).
-    let zero_bytes = |x: u64| x.wrapping_sub(ONES) & !x & HIGHS;
-    while i + 8 <= n {
-        let word = u64::from_le_bytes(p[i..i + 8].try_into().unwrap());
-        let slashes = zero_bytes(word ^ u64::from_ne_bytes([b'/'; 8]));
-        let dots = zero_bytes(word ^ u64::from_ne_bytes([b'.'; 8]));
-        // Byte k: a slash at i + k and a slash or dot at i + k + 1 (k < 7).
-        let mut pairs = slashes & ((slashes | dots) >> 8);
-        while pairs != 0 {
-            if relative_segment_after(p, i + (pairs.trailing_zeros() / 8) as usize) {
-                return true;
+        const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+        const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+        // The high bit of each zero byte of `x`, and possibly of a 0x01 byte just above one (checked exactly below).
+        let zero_bytes = |x: u64| x.wrapping_sub(ONES) & !x & HIGHS;
+        while i + 8 <= n {
+            let word = u64::from_le_bytes(p[i..i + 8].try_into().unwrap());
+            let slashes = zero_bytes(word ^ u64::from_ne_bytes([b'/'; 8]));
+            let dots = zero_bytes(word ^ u64::from_ne_bytes([b'.'; 8]));
+            // Byte k: a slash at i + k and a slash or dot at i + k + 1 (k < 7).
+            let mut pairs = slashes & ((slashes | dots) >> 8);
+            while pairs != 0 {
+                if relative_segment_after(p, i + (pairs.trailing_zeros() / 8) as usize) {
+                    return true;
+                }
+                pairs &= pairs - 1;
             }
-            pairs &= pairs - 1;
+            i += 7;
         }
-        i += 7;
-    }
     }
     (i..n.saturating_sub(1)).any(|i| relative_segment_after(p, i))
 }

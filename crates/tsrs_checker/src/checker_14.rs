@@ -992,16 +992,12 @@ impl Checker {
 
     #[inline]
     fn is_alias_already_marked_referenced(&self, symbol: P<Symbol>) -> bool {
-        self.alias_symbol_links
-            .try_get(symbol)
-            .is_some_and(|links| {
-                links.referenced.get()
-                    && links.alias_target.get().is_some_and(|target| {
-                        !target
-                            .flags()
-                            .intersects(SymbolFlags::Alias | SymbolFlags::ExportValue)
-                    })
-            })
+        self.alias_symbol_links.try_get(symbol).is_some_and(|links| {
+            links.referenced.get()
+                && links.alias_target.get().is_some_and(|target| {
+                    !target.flags().intersects(SymbolFlags::Alias | SymbolFlags::ExportValue)
+                })
+        })
     }
 
     // checker.go:28877

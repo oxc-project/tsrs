@@ -147,15 +147,24 @@ fn baseline_go_tokens_json(
 }
 
 // Go's baselineTokens compares against tokens computed by the TypeScript (JS) implementation through node and
-// `typescript` from the repository's node_modules (jstest.EvalNodeScriptWithTS). The TS side is reproduced here by the
-// same script when `TSRS_TYPESCRIPT_JS` points at a typescript.js (6.0.3, the version in ts-ref/package-lock.json);
-// without it, the test is skipped like Go's `jstest.SkipIfNoNodeJS`.
-fn ts_tokens(
-    function: &str,
-    file_text: &str,
-    positions: &[usize],
-) -> Option<Vec<Option<TokenInfo>>> {
-    let ts_js = std::env::var("TSRS_TYPESCRIPT_JS").ok()?;
+// `typescript` from the TypeScript repository's node_modules (jstest.EvalNodeScriptWithTS). The TS side is reproduced
+// here by the same script, with the typescript.js Go uses (`ts-ref/node_modules/typescript`, 6.0.3 per
+// ts-ref/package-lock.json, installed by `npm ci` in ts-ref) or the one `TSRS_TYPESCRIPT_JS` names. CI does not
+// install it, so these three tests are ignored by default; their `*_go_baseline_json` twins always run.
+const NEEDS_TYPESCRIPT_JS: &str =
+    "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS";
+
+fn typescript_js() -> PathBuf {
+    if let Ok(path) = std::env::var("TSRS_TYPESCRIPT_JS") {
+        return PathBuf::from(path);
+    }
+    let path = repo_root().join("ts-ref/node_modules/typescript/lib/typescript.js");
+    assert!(path.exists(), "{}: {} does not exist", NEEDS_TYPESCRIPT_JS, path.display());
+    path
+}
+
+fn ts_tokens(function: &str, file_text: &str, positions: &[usize]) -> Vec<Option<TokenInfo>> {
+    let ts_js = typescript_js().to_string_lossy().into_owned();
     let dir = repo_root().join(format!("target/scratch/lsfound/jstest/{function}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("file.ts"), file_text).unwrap();
@@ -187,35 +196,36 @@ fs.writeFileSync("result.json", JSON.stringify(result));
 "#
     );
     std::fs::write(dir.join("script.cjs"), script).unwrap();
-    let status =
-        std::process::Command::new("node").arg("script.cjs").current_dir(&dir).status().ok()?;
+    let status = std::process::Command::new("node")
+        .arg("script.cjs")
+        .current_dir(&dir)
+        .status()
+        .unwrap_or_else(|e| panic!("{NEEDS_TYPESCRIPT_JS}: cannot run node: {e}"));
     assert!(status.success(), "node script failed");
     let result = std::fs::read_to_string(dir.join("result.json")).unwrap();
     let Value::Array(items) = json::unmarshal(&result).unwrap() else {
         panic!("expected array");
     };
-    Some(
-        items
-            .into_iter()
-            .map(|item| match item {
-                Value::Object(m) => Some(TokenInfo {
-                    kind: match &m["kind"] {
-                        Value::String(s) => s.clone(),
-                        _ => panic!(),
-                    },
-                    pos: match m["pos"] {
-                        Value::Number(n) => n as u32,
-                        _ => panic!(),
-                    },
-                    end: match m["end"] {
-                        Value::Number(n) => n as u32,
-                        _ => panic!(),
-                    },
-                }),
-                _ => None,
-            })
-            .collect(),
-    )
+    items
+        .into_iter()
+        .map(|item| match item {
+            Value::Object(m) => Some(TokenInfo {
+                kind: match &m["kind"] {
+                    Value::String(s) => s.clone(),
+                    _ => panic!(),
+                },
+                pos: match m["pos"] {
+                    Value::Number(n) => n as u32,
+                    _ => panic!(),
+                },
+                end: match m["end"] {
+                    Value::Number(n) => n as u32,
+                    _ => panic!(),
+                },
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Clone, Default)]
@@ -233,10 +243,7 @@ fn baseline_tokens(
     for file_name in test_files() {
         let file_text = std::fs::read_to_string(&file_name).unwrap();
         let positions: Vec<usize> = (0..file_text.len() + usize::from(include_eof)).collect();
-        let Some(ts_tokens) = ts_tokens(test_name, &file_text, &positions) else {
-            eprintln!("skipping {test_name} TS comparison: TSRS_TYPESCRIPT_JS not set");
-            return;
-        };
+        let ts_tokens = ts_tokens(test_name, &file_text, &positions);
         let file = parse_for_test("/file.ts", &file_text, ScriptKind::TS);
 
         let mut output = String::new();
@@ -393,6 +400,7 @@ fn write_range_diff(
 
 // tokens_test.go:25
 #[test]
+#[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_get_token_at_position_baseline() {
     baseline_tokens("GetTokenAtPosition", false /*includeEOF*/, |file, pos| {
         to_token_info(Some(get_token_at_position(file, pos)))
@@ -449,6 +457,7 @@ fn test_get_token_at_position_pointer_equality() {
 
 // tokens_test.go:121
 #[test]
+#[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_get_touching_property_name_baseline() {
     baseline_tokens("GetTouchingPropertyName", false /*includeEOF*/, |file, pos| {
         to_token_info(Some(get_touching_property_name(file, pos)))
@@ -464,6 +473,7 @@ fn test_get_touching_property_name_go_baseline_json() {
 
 // tokens_test.go:478
 #[test]
+#[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_find_preceding_token_baseline() {
     baseline_tokens("FindPrecedingToken", true /*includeEOF*/, |file, pos| {
         to_token_info(find_preceding_token(file, pos))

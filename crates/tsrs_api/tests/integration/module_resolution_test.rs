@@ -40,7 +40,8 @@ fn resolve_module_name_standalone_and_static() {
             quote(&dir.dir())
         ),
     );
-    assert_eq!(get(&r, "resolvedModule"), &Value::Null);
+    // Go `ResolveModuleNameResult.ResolvedModule` is `omitempty`: an unresolved name answers `{}`.
+    assert_eq!(json::marshal(&r).unwrap(), "{}");
 
     // Static entries feed createProgram: "virtual" resolves to src/real.ts without any file named virtual.
     let main = dir

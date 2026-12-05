@@ -640,7 +640,7 @@ impl Session {
         let (resolved, trace) = result.map_err(ApiError::internal)?;
         let trace = module_resolution_trace_to_strings(&trace);
         Ok(Obj::new()
-            .set("resolvedModule", resolved_module_response(&resolved))
+            .set_omitempty("resolvedModule", resolved_module_response(&resolved))
             .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
             .build())
     }

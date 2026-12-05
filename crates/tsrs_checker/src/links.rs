@@ -1124,12 +1124,15 @@ impl<V: 'static> SymbolLinkStore<V> {
     /// itself never had links (`InlineIdStore`). Assigns the symbol an id, as Go's `TryGet` does.
     #[inline]
     pub fn try_get(&self, symbol: P<Symbol>) -> Option<&'static V> {
-        let id = self.generator.get_symbol_id(symbol).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.try_get(key)
-        } else {
-            self.ordinary_store.try_get(id)
-        }
+        self.try_get_raw(self.generator.get_raw_symbol_id(symbol))
+    }
+
+    /// `try_get` for a non-zero raw symbol id already loaded from the symbol.
+    #[inline]
+    pub(crate) fn try_get_raw(&self, raw: u32) -> Option<&'static V> {
+        let (block, key) = split_raw_id(raw);
+        let store = if block { &self.block_store } else { &self.ordinary_store };
+        store.try_get_narrow(key)
     }
 }
 
@@ -1139,11 +1142,8 @@ impl<V: Default + LinkCopy + 'static> SymbolLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn get(&mut self, symbol: P<Symbol>) -> &'static V {
-        let id = self.generator.get_symbol_id(symbol).0;
-        if let Some(key) = dense_link_key(id) {
-            self.block_store.get(key)
-        } else {
-            self.ordinary_store.get(id)
-        }
+        let (block, key) = split_raw_id(self.generator.get_raw_symbol_id(symbol));
+        let store = if block { &mut self.block_store } else { &mut self.ordinary_store };
+        store.get_narrow(key)
     }
 }

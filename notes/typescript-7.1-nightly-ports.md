@@ -8310,3 +8310,23 @@ is neither `any` nor `never` there, a case the full chain answers the same way. 
 Go's in every case and the enum-member test stays inline as tsrs measured, so nothing changes. No Rust, test or
 generated code changes, so this commit gets no gate of its own; the next gate covers this commit's upstream tree.
 The published pin is unchanged.
+
+### 236. `648048e913` — Fix an `instanceof` narrowing of unconstrained type parameters in `getNarrowedTypeWorker`
+
+Upstream `648048e913380d5a4f3f3cb34c09f36617c72b3e` (#65745) fixes the last step of `getNarrowedTypeWorker`
+(`checker/flow.go`), which intersects a generic constituent with the candidate when the candidate is related to the
+constituent's constraint: a constituent without a base constraint was always intersected, so `x instanceof C` on
+`x: T | I` (unconstrained `T`) narrowed `x` to `T & C`, which was assignable to `T` (issue #65735). An absent
+constraint now stands for `unknown`, so the candidate must be related to `unknown` (derived from it, for
+`instanceof`); here it is not, `x` narrows to `C` and `return x` reports TS2322. Upstream adds the compiler fixture
+`unionInstanceofClass.ts`.
+
+tsrs follows in `get_narrowed_type_worker` (`crates/tsrs_checker/src/flow.rs`). No deviation from Go. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: `unionInstanceofClass` passes its errors, `.types` and
+`.symbols` baselines in Go history and in fast mode, and fails its errors and `.types` baselines in both modes without
+the change. The 401 variants matching `instanceof`, `narrow`, `guard`, `predicate`, `control` or `flow`
+(case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker` integration tests and
+warnings-denied Clippy on `tsrs_checker` pass. The gate should gain `unionInstanceofClass` in both histories and lose
+nothing. Gate: `g236-648048e91`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

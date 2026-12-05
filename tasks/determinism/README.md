@@ -118,19 +118,19 @@ target/debug/tsrs_determinism regressions
 target/debug/tsrs_determinism regressions --projects union-too-complex-cross-product
 ```
 
-First it runs `-p <fixture> --pretty false --singleThreaded --fast` and compares the full
-combined output with the fixture's committed `expected.txt`, normalizing CRLF and
-the absolute fixture directory to `<dir>`. As in `tools/regressions.sh`, the
-`expected.txt` comparison ignores trailing newlines; schedule comparisons retain
-them. It then compares the full ordered output and exit status with that checked
-single-threaded run under 2 and 4 checkers:
+First it runs `-p <fixture> --pretty false --singleThreaded` (default mode) and compares the full
+combined output with the fixture's committed `expected.txt`, Go's output, normalizing CRLF and
+the absolute fixture directory to `<dir>`. Then it runs the same with `--fast` and compares it
+with `expected.fast.txt` where the fixture has one (fast history that prints something other than
+Go), else with `expected.txt`. As in `tools/regressions.sh`, these comparisons ignore trailing
+newlines; schedule comparisons retain them. It then compares the full ordered output and exit
+status with the checked single-threaded `--fast` run under 2 and 4 checkers:
 three unnamed scheduler runs and one run each for `random:1` through `random:6`, all with `--fast`.
-That is 19 invocations per fixture. Crashes, timeouts and incomplete runs fail.
+That is 20 invocations per fixture. Crashes, timeouts and incomplete runs fail.
 
-These fixtures retain their existing expectations because some exercise intentional
-canonical-history differences from Go. Go history is tested in the benchmark
-snapshot matrix. The regression sweep uses the same CLI invocation as
-`tools/regressions.sh`; it includes resolution traces and never rewrites expectations.
+Schedules are compared in fast history only: in default mode, as in Go, a few fixtures print
+different diagnostics at different checker counts. The regression sweep uses the same CLI
+invocations as `tools/regressions.sh`; it includes resolution traces and never rewrites expectations.
 Results default to `target/determinism/regressions/`, with a separate summary and
 per-fixture logs, JSON and diffs. CI runs the sweep in the same determinism job,
 including when a benchmark comparison fails, and uploads it with the benchmark results.

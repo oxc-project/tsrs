@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs every testdata/regressions/<case> (a tsconfig.json project whose expected.txt is tsgo-ref's output) with the
-# given tsrs binary in fast mode and reports the cases whose output or exit status differs (2 when the expected output
-# has an error, else 0). A few fixtures intentionally exercise canonical-history differences; the conformance gate
-# separately checks the default Go history. Where --fast's documented history prints something other than tsgo-ref,
-# the case keeps that in expected.fast.txt: --fast is checked against it and default mode against expected.txt.
+# given tsrs binary in default mode and in fast mode, and reports the cases whose output or exit status differs (2
+# when the expected output has an error, else 0). Default mode is checked against expected.txt. Where --fast's
+# documented history prints something other than tsgo-ref, the case keeps that in expected.fast.txt and --fast is
+# checked against it; otherwise --fast is checked against expected.txt too.
 #   tools/regressions.sh [path/to/tsrs]   (default: target/release/tsrs)
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,11 +29,11 @@ check() {
 }
 for dir in "$repo"/testdata/regressions/*/; do
   name="$(basename "$dir")"
+  check "$dir" "$name" expected.txt
   if [ -f "$dir/expected.fast.txt" ]; then
     check "$dir" "$name --fast" expected.fast.txt --fast
-    check "$dir" "$name" expected.txt
   else
-    check "$dir" "$name" expected.txt --fast
+    check "$dir" "$name --fast" expected.txt --fast
   fi
 done
 exit $fail

@@ -332,7 +332,7 @@ fn prepare(settings: &Settings, input: &Input) -> Result<()> {
 fn summary(settings: &Settings, mode: &str, projects: usize, cases: &[Case]) -> Result<()> {
     let per_project = match mode {
         "check" => ASSIGNMENTS.len() * 2 * REPETITIONS,
-        "regressions" => 1 + 2 * (REPETITIONS + regressions::SEEDS),
+        "regressions" => 2 + 2 * (REPETITIONS + regressions::SEEDS),
         _ => 1,
     };
     write_json(

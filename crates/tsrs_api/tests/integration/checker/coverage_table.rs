@@ -10,6 +10,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getSymbolOfDeclaration", lane: Other, status: NotOwned },
     Row { method: "batchRequests", lane: Other, status: NotOwned },
     Row { method: "initialize", lane: Other, status: NotOwned },
+    Row { method: "getDefaultFormatCodeSettings", lane: Other, status: NotOwned },
     Row { method: "createSnapshot", lane: Other, status: NotOwned },
     Row { method: "updateSnapshot", lane: Other, status: NotOwned },
     Row { method: "getCurrentLanguageServerSnapshot", lane: Other, status: NotOwned },

@@ -1,30 +1,38 @@
 use tsrs_core::Tristate;
 use tsrs_core::json::Value;
 
-// formatcodeoptions.go:11
-// Go `type IndentStyle int`: parseIndentStyle stores any number it is given, so the type is an open set.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct IndentStyle(pub i32);
-
-impl IndentStyle {
-    pub(crate) const NONE: IndentStyle = IndentStyle(0);
-    pub const BLOCK: IndentStyle = IndentStyle(1);
-    pub const SMART: IndentStyle = IndentStyle(2);
+// formatcodeoptions.go:9
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum IndentStyle {
+    #[default]
+    Unset, // "" (Go zero value)
+    None,
+    Block,
+    Smart,
 }
 
-// formatcodeoptions.go:19
-pub(crate) fn parse_indent_style(v: &Value) -> IndentStyle {
-    match v {
-        Value::String(s) => match s.to_lowercase().as_str() {
-            "none" => return IndentStyle::NONE,
-            "block" => return IndentStyle::BLOCK,
-            "smart" => return IndentStyle::SMART,
-            _ => {}
-        },
-        Value::Number(s) => return IndentStyle(*s as i32),
-        _ => {}
+impl IndentStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IndentStyle::Unset => "",
+            IndentStyle::None => "none",
+            IndentStyle::Block => "block",
+            IndentStyle::Smart => "smart",
+        }
     }
-    IndentStyle::SMART
+}
+
+// userpreferences_generated.go parsePreferenceIndentStyle
+pub(crate) fn parse_indent_style(v: &Value) -> IndentStyle {
+    if let Value::String(s) = v {
+        match s.to_lowercase().as_str() {
+            "none" => return IndentStyle::None,
+            "block" => return IndentStyle::Block,
+            "smart" => return IndentStyle::Smart,
+            _ => {}
+        }
+    }
+    IndentStyle::Smart
 }
 
 // formatcodeoptions.go:38
@@ -38,7 +46,7 @@ pub enum SemicolonPreference {
 }
 
 impl SemicolonPreference {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             SemicolonPreference::None => "",
             SemicolonPreference::Ignore => "ignore",
@@ -138,7 +146,7 @@ pub fn get_default_format_code_settings() -> FormatCodeSettings {
             tab_size: tsrs_printer::get_default_indent_size() as i32,
             new_line_character: "\n".to_string(),
             convert_tabs_to_spaces: Tristate::True,
-            indent_style: IndentStyle::SMART,
+            indent_style: IndentStyle::Smart,
             trim_trailing_whitespace: Tristate::True,
             ..Default::default()
         },

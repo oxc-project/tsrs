@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through 8e8b07711ad3896eac4b717239a20834363c34c5 (208 entries, same order).
+// tsc/internal/api/proto.go through 88071f4e84b1517c58429b4e10908275824c225c (209 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 208] = [
+pub const METHODS: [MethodInfo; 209] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -41,6 +41,11 @@ pub const METHODS: [MethodInfo; 208] = [
     MethodInfo { name: "getSymbolOfDeclaration", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "batchRequests", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "initialize", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "getDefaultFormatCodeSettings",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
     MethodInfo { name: "createSnapshot", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "updateSnapshot", owner: Owner::Core, status: Status::Supported },
     MethodInfo {
@@ -457,6 +462,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getCachedSourceFile", Some("GetCachedSourceFileParams")),
     ("getSymbolOfDeclaration", Some("GetSymbolOfDeclarationParams")),
     ("initialize", None),
+    ("getDefaultFormatCodeSettings", None),
     ("createSnapshot", Some("CreateSnapshotParams")),
     ("updateSnapshot", Some("UpdateSnapshotParams")),
     ("getCurrentLanguageServerSnapshot", Some("GetCurrentLanguageServerSnapshotParams")),

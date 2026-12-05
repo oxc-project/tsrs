@@ -7577,3 +7577,41 @@ lockfile): the locale check validates the 13 pairs against the 2,247 Rust diagno
 (215 files) passes, and upstream's Node API suites pass 1,117 of 1,120 tests with 3 todo on both the Go oracle built
 at this commit and a dev build of tsrs. No fixture or baseline changes, so the gate should show identical pass lists.
 Gate: `g208-61cec26ce`, or the next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 209. `88071f4e84` — AST utility APIs
+
+Upstream `88071f4e84b1517c58429b4e10908275824c225c` (#65586) adds AST helpers to the JavaScript API client
+(`Node.getModifiers()` on parsed and synthesized nodes, `canHaveModifiers`, `canHaveDecorators`, `hasRestParameter`,
+`getCombinedNodeFlags`, `findAncestor`, `identifierToKeywordKind`, `symbolName` for private names, and more; the node
+and factory classes come from upstream's `generate-encoder.ts` and `generate-ts-ast.ts`) and one server request,
+`getDefaultFormatCodeSettings` (`noParams`, after `initialize` in `proto.go`), which answers
+`lsutil.GetDefaultFormatCodeSettings()` marshalled as JSON. To make that answer readable, `lsutil.IndentStyle` becomes a
+string type (`"none"`, `"block"`, `"smart"`) instead of an int: the `indentStyle` preference no longer accepts numbers
+(anything but those strings, in any case, is smart), it is written back as its string, and the type's zero value is
+`""`, which the formatter treats like smart rather than none. `tools/userPreferences.schema.json` and the generated
+`userpreferences_generated.go` follow, `TestUserPreferencesParsingEdgeCases` moves its `indentStyle` case from a number
+to `"BLOCK"`, and the `codeLensAcrossProjects` state baseline prints `"indentStyle": "smart"`. Upstream adds 15 SDK
+tests (sync and async API, AST and scanner) and a generator parity case.
+
+tsrs follows it. `tsrs_ls`'s `IndentStyle` (`lsutil/formatcodeoptions.rs`) becomes an enum with Go's zero value
+(`Unset`, `""`) and the three named styles, with `as_str`; `parse_indent_style` reads only strings (Go
+`parsePreferenceIndentStyle`), `userpreferences.rs` serializes it as a string, and `format/indent.rs` compares against
+the variants. `tsrs_ls`'s `userpreferences_test.rs` follows Go's test changes. `tsrs_api` answers
+`getDefaultFormatCodeSettings` in `session.rs` beside `initialize` (payload ignored, as `noParams`) with
+`format_code_settings_response`, which writes Go's field order and `omitempty` rules (zero ints kept, unknown
+Tristates and empty strings dropped); `methods.rs` (209 methods), `PARAMS_TYPES` and the coverage table follow
+`proto.go`, and `config_test.rs` checks the answer against the Go server's, byte for byte. Upstream's generator
+changes (`tools/gen-proto`, `generate-encoder.ts`, `generate-ts-ast.ts`) only write SDK TypeScript, which is synced;
+tsrs has no generator that reads `userPreferences.schema.json`. The SDK copy is synced (no tsrs patch touched).
+`docs/NODE_API.md`'s matrix has the row (209 methods, core 63) and `docs/COMPATIBILITY.md`'s Node API row names it.
+No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_ls` (85) and `tsrs_api` (189) tests and
+warnings-denied Clippy on both crates pass. Upstream's Node API suites (`run-upstream.mjs --suite all
+--source-commit`, no trace) pass 1,130 of 1,133 tests with 3 todo on both the Go oracle built at this commit and a dev
+build of tsrs, and the root-level `scanner.test.ts` and `astPredicates.test.ts` pass 37 of 37 on both. Go Fourslash:
+`TestCodeLensAcrossProjects` and `TestCodeLensOnFunctionAcrossProjects1` pass with the Go tests at this commit and at
+the pin (the state baseline's `Config::` block is written by the Go harness), and the 345 formatting, indentation,
+file-rename and organize-imports groups pass at the pin. No compiler fixture or baseline changes, so the gate should
+show no conformance or Fourslash pass-list change. Gate: `g209-88071f4e8`, or the next gated entry's; results in the
+batch 7 gate table at the end of this file.

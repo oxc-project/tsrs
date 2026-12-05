@@ -519,6 +519,9 @@ impl Session {
                 )
                 .set("currentDirectory", Value::String(self.current_directory().to_string()))
                 .build(),
+            "getDefaultFormatCodeSettings" => {
+                format_code_settings_response(&tsrs_ls::lsutil::get_default_format_code_settings())
+            }
             // Config requests allocate their parsed command lines in a scratch region freed once the response
             // value (owned JSON) is built.
             "parseCommandLine" => scratch(|| self.handle_parse_command_line(p))?,
@@ -674,6 +677,104 @@ pub fn with_request_context<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
 /// The context of the request being handled; a background context outside one.
 pub(crate) fn request_context() -> Context {
     REQUEST_CONTEXT.with(|c| c.borrow().clone()).unwrap_or_default()
+}
+
+/// Go `json.Marshal` of an `lsutil.FormatCodeSettings` (session.go `handleGetDefaultFormatCodeSettings`): the
+/// embedded `EditorSettings` fields first, then the others in the generated struct's order. encoding/json/v2's
+/// `omitempty` drops an unknown Tristate (it marshals as `null`) and an empty string, but keeps a zero int.
+fn format_code_settings_response(settings: &tsrs_ls::lsutil::FormatCodeSettings) -> Value {
+    use tsrs_core::Tristate;
+    let tristate = |t: Tristate| match t {
+        Tristate::True => Value::Bool(true),
+        Tristate::False => Value::Bool(false),
+        Tristate::Unknown => Value::Null,
+    };
+    let int = |n: i32| Value::Number(f64::from(n));
+    let string = |s: &str| Value::String(s.to_string());
+    let e = &settings.editor_settings;
+    Obj::new()
+        .set("baseIndentSize", int(e.base_indent_size))
+        .set_omitempty("convertTabsToSpaces", tristate(e.convert_tabs_to_spaces))
+        .set("indentSize", int(e.indent_size))
+        .set_omitempty("indentStyle", string(e.indent_style.as_str()))
+        .set_omitempty("newLineCharacter", string(&e.new_line_character))
+        .set("tabSize", int(e.tab_size))
+        .set_omitempty("trimTrailingWhitespace", tristate(e.trim_trailing_whitespace))
+        .set_omitempty(
+            "indentMultiLineObjectLiteralBeginningOnBlankLine",
+            tristate(settings.indent_multi_line_object_literal_beginning_on_blank_line),
+        )
+        .set_omitempty("indentSwitchCase", tristate(settings.indent_switch_case))
+        .set_omitempty(
+            "insertSpaceAfterCommaDelimiter",
+            tristate(settings.insert_space_after_comma_delimiter),
+        )
+        .set_omitempty(
+            "insertSpaceAfterConstructor",
+            tristate(settings.insert_space_after_constructor),
+        )
+        .set_omitempty(
+            "insertSpaceAfterFunctionKeywordForAnonymousFunctions",
+            tristate(settings.insert_space_after_function_keyword_for_anonymous_functions),
+        )
+        .set_omitempty(
+            "insertSpaceAfterKeywordsInControlFlowStatements",
+            tristate(settings.insert_space_after_keywords_in_control_flow_statements),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingEmptyBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_empty_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_jsx_expression_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_brackets),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_parenthesis),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_template_string_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterSemicolonInForStatements",
+            tristate(settings.insert_space_after_semicolon_in_for_statements),
+        )
+        .set_omitempty(
+            "insertSpaceAfterTypeAssertion",
+            tristate(settings.insert_space_after_type_assertion),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeAndAfterBinaryOperators",
+            tristate(settings.insert_space_before_and_after_binary_operators),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeFunctionParenthesis",
+            tristate(settings.insert_space_before_function_parenthesis),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeTypeAnnotation",
+            tristate(settings.insert_space_before_type_annotation),
+        )
+        .set_omitempty(
+            "placeOpenBraceOnNewLineForControlBlocks",
+            tristate(settings.place_open_brace_on_new_line_for_control_blocks),
+        )
+        .set_omitempty(
+            "placeOpenBraceOnNewLineForFunctions",
+            tristate(settings.place_open_brace_on_new_line_for_functions),
+        )
+        .set_omitempty("semicolons", string(settings.semicolons.as_str()))
+        .build()
 }
 
 /// Runs `f` with a fresh arena region as the allocation target and frees the region afterwards. Only for

@@ -851,3 +851,15 @@ fn effective_type_roots_and_build_info_path_keep_options_as_sent() {
         assert_eq!(answer("getTsBuildInfoEmitOutputFilePath", &options), go, "{options}");
     }
 }
+
+/// session.go `handleGetDefaultFormatCodeSettings`, as the pinned Go server answers (payload ignored: `noParams`).
+#[test]
+fn default_format_code_settings_match_go() {
+    let dir = TempDir::new("fmtdefaults");
+    let s = session(&dir.dir(), false);
+    let go = r#"{"baseIndentSize":0,"convertTabsToSpaces":true,"indentSize":4,"indentStyle":"smart","newLineCharacter":"\n","tabSize":4,"trimTrailingWhitespace":true,"indentSwitchCase":true,"insertSpaceAfterCommaDelimiter":true,"insertSpaceAfterConstructor":false,"insertSpaceAfterFunctionKeywordForAnonymousFunctions":false,"insertSpaceAfterKeywordsInControlFlowStatements":true,"insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces":true,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis":false,"insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces":false,"insertSpaceAfterSemicolonInForStatements":true,"insertSpaceBeforeAndAfterBinaryOperators":true,"insertSpaceBeforeFunctionParenthesis":false,"placeOpenBraceOnNewLineForControlBlocks":false,"placeOpenBraceOnNewLineForFunctions":false,"semicolons":"ignore"}"#;
+    for params in ["", "null", "{}", r#"{"x":1}"#, "5"] {
+        let r = call(&s, "getDefaultFormatCodeSettings", params);
+        assert_eq!(tsrs_core::json::marshal(&r).unwrap(), go, "{params}");
+    }
+}

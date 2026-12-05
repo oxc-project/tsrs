@@ -181,7 +181,7 @@ therefore require a fresh check. API builds omit both. See
 
 The tsbuildinfo `version` is `core::version()` as in Go. Go's release builds stamp it with ldflags
 (the matching npm package built from the pinned commit: `7.1.0-dev.20261202.1`); tsrs reads `TSRS_TS_VERSION` at build
-time for the same purpose (source default `7.1.0-dev`). Matching versions allow reuse when the diagnostic policy is also
+time for the same purpose (source default `7.1.1-rc`). Matching versions allow reuse when the diagnostic policy is also
 compatible; fast mode rejects untagged reference caches and tsrs with the reference defaults rejects fast-mode caches.
 Different versions simply rebuild from scratch, as in Go. Release
 builds stamp `[workspace.metadata.typescript] nightly` (Cargo.toml), which names the matching nightly package;

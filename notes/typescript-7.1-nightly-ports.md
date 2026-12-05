@@ -8869,3 +8869,26 @@ differs only in that constant and in `tsc/internal/core/version.go`, which keeps
 the `packages/typescript/` tree is the same. So the merge brings entries 244-253 into the release branch and nothing
 else. tsrs takes none of the release branch's beta version: entry 255 sets the version the RC ships. This is an
 evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 255. `5987069e5c` — Bump version to 7.1.1-rc
+
+Upstream `5987069e5c3b266914de45ce0caeadc3871037ca` is the release branch's version bump for the release candidate:
+`tsc/internal/core/version.go` goes from `7.1.0-beta` to `7.1.1-rc`, and `Herebyfile.mjs`'s release version with it.
+The version is what `tsc --version` prints in a build that is not stamped with a package version, the `version` a
+`.tsbuildinfo` records, and the compiler version a `typesVersions` entry in `package.json` is matched against (Go's
+test harness replaces it with `FakeTSVersion`, so no baseline changes).
+
+tsrs had main's `7.1.0-dev` (batch 1's pin move took it back from the beta's), so `crates/tsrs_core/src/version.rs`
+now defaults to `7.1.1-rc`, the reverse of that step and the same kind of change as the beta port's entry 1;
+`version_major_minor` stays `7.1`. Two records taken from Go name the version and were taken again from Go built at
+this commit: the handcrafted module resolver oracle (`tools/oracle/module/main.go`, rerun on its 18 scenarios)
+changes only the four `typesVersions` trace arguments from `7.1.0-dev` to `7.1.1-rc`, and re-recording the Node API
+parity goldens (`run-upstream.mjs --record` with Go's `tsc`, which reports `Version 7.1.1-rc`) changes only the
+build information `version` in `tools/node-api/tests/golden/build.soft.json`; each file is byte-identical to the old
+one with the version substituted back. `docs/EMIT.md` and `docs/DEFAULTS.md` give the new source default. The npm
+packages stamp their own version, so the published pin's version moves in the pin commit at the end of the batch.
+
+Validation on the dev box: the dev CLI reports `Version 7.1.1-rc`; the `tsrs_core` (167), `tsrs_module` (55),
+`tsrs_incremental` (32), `tsrs_execute` (42) and `tsrs_cli` (127) tests and Clippy on `tsrs_core` pass, and the Node
+API build test has no soft mismatch on tsrs. Gate: `g256-8a8b103d5` (with entries 253-256); results in the batch 8
+gate table at the end of this file.

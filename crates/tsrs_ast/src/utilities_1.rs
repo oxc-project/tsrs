@@ -1664,9 +1664,19 @@ pub fn is_module_identifier(node: P<Node>) -> bool {
     is_identifier(node) && node.text() == "module"
 }
 
+#[inline]
 pub fn is_this_identifier(node: P<Node>) -> bool {
     // The length first: an identifier is rarely spelled `this` (the keyword is a `ThisKeyword` node).
-    is_identifier(node) && node.as_identifier().text_len() == 4 && node.text() == "this"
+    if node.data_tag() != NodeDataTag::Identifier {
+        return false;
+    }
+    let ident = node.payload::<Identifier>();
+    ident.text_len() == 4 && is_this_identifier_text(ident)
+}
+
+#[inline(never)]
+fn is_this_identifier_text(ident: &Identifier) -> bool {
+    ident.text() == "this"
 }
 
 pub fn is_this_parameter(node: P<Node>) -> bool {

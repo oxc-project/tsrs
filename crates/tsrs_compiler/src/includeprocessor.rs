@@ -198,17 +198,18 @@ impl FileIncludeData {
         self.processing_diagnostics.push(d);
     }
 
+    /// `file_include_reasons` are the reasons recorded for `file` so far. Go reads `fileIncludeReasons[file]`, which
+    /// its walk fills as it goes; tsrs's walk buffers the reasons and moves them into `self.file_include_reasons`
+    /// only when it ends, so the caller passes the buffered ones.
     pub(crate) fn add_processing_diagnostics_for_file_casing(
         &mut self,
         file: Path,
+        file_include_reasons: &[P<FileIncludeReason>],
         existing_casing: &str,
         current_casing: &str,
         reason: Option<P<FileIncludeReason>>,
     ) {
-        let already_referenced = self
-            .file_include_reasons
-            .get(&file)
-            .is_some_and(|reasons| reasons.iter().any(|r| r.is_referenced_file()));
+        let already_referenced = file_include_reasons.iter().any(|r| r.is_referenced_file());
         if !is_referenced_file(reason) && already_referenced {
             self.add_processing_diagnostic(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
                 file: Some(file),

@@ -39,8 +39,3 @@ tsc/generateTrace/generateTrace-with-multiple-files-and-complex-types.js
 
 ## tsrs's internal symbol name prefix is `\x7f` where Go's is the byte `\xFE`, which Go's harness keys on to hide the symbol id, so TS2783's text keeps the id (notes/emit-incremental.md)
 tsc/incremental/internal-symbolname-in-tsbuildInfo.js
-
-## A wrong diagnostic, fix pending: TS1149 where Go reports TS1261, because tsrs's casing check reads the file's include reasons before the file walk has recorded them
-tsc/forceConsistentCasingInFileNames/two-files-exist-on-disk-that-differs-only-in-casing.js
-tsc/forceConsistentCasingInFileNames/when-file-is-included-from-multiple-places-with-different-casing.js
-tsc/forceConsistentCasingInFileNames/with-triple-slash-ref-from-file.js

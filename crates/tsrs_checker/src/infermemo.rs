@@ -71,10 +71,10 @@ fn env_mode() -> Option<InferMemoMode> {
 }
 
 /// The mode for a checker created now: the environment's; by default on, except under Go-compatible history.
-fn infer_memo_mode() -> InferMemoMode {
+fn infer_memo_mode(go_history: bool) -> InferMemoMode {
     match env_mode() {
         Some(mode) => mode,
-        None if tsrs_core::compat::go_compatible_history() => InferMemoMode::Off,
+        None if go_history => InferMemoMode::Off,
         None => InferMemoMode::On,
     }
 }
@@ -141,8 +141,8 @@ pub struct InferMemo {
 }
 
 impl InferMemo {
-    pub(crate) fn new() -> Self {
-        let mode = infer_memo_mode();
+    pub(crate) fn new(go_history: bool) -> Self {
+        let mode = infer_memo_mode(go_history);
         InferMemo {
             mode,
             entries: FxHashMap::default(),

@@ -1,0 +1,25 @@
+# tsgo 7.1.1-rc, `-p . --pretty false` with each setting: what it prints, then its exit status.
+## --singleThreaded
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## --checkers 1
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## --checkers 2
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## --checkers 3
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## --checkers 4
+enter-a.ts(2,21): error TS2339: Property 'b' does not exist on type 'A'.
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## --checkers 8
+enter-a.ts(2,21): error TS2339: Property 'b' does not exist on type 'A'.
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2
+## (no option)
+enter-a.ts(2,21): error TS2339: Property 'b' does not exist on type 'A'.
+enter-b.ts(2,21): error TS2339: Property 'a' does not exist on type 'B'.
+exit 2

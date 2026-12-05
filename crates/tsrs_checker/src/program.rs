@@ -76,4 +76,10 @@ pub trait Program: Send + Sync {
     fn tsgo_default_check_slot(&self, _file: P<SourceFile>) -> Option<(u32, u32)> {
         None
     }
+
+    /// Not in Go: whether the checkers of this program keep typescript-go's history-dependent behaviour
+    /// (`tsrs_core::compat`). A compiler program can choose it for itself (`Checker::find_base_type_cycle`).
+    fn go_compatible_history(&self) -> bool {
+        tsrs_core::compat::go_compatible_history()
+    }
 }

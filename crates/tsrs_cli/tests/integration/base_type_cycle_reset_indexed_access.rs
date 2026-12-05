@@ -2,15 +2,17 @@
 // base clause reads `B["a" | "b"]` while `C`'s base types are being resolved. Go resolves the cycle from whichever
 // member a checker asks about first, and that member drops its base in the cycle:
 // - entered at `B` (cycle.ts checked first, through `C`): `A` inherits `b`, `B` does not inherit `a`, so `B["a"]` is
-//   the index signature's type and use.ts gets TS2322 (tsgo-ref at 1, 2, 3 and 5 checkers, and single-threaded:
+//   the index signature's type and use.ts gets TS2322 (tsgo 7.1.1-rc single-threaded and at 1, 2 and 3 checkers:
 //   expected.txt);
 // - entered at `A` (use.ts on a checker of its own reads `A["b"]` first): `A` has no `b` (TS2339) and `B` inherits
-//   `a` (tsgo-ref at 4 and 8 checkers).
-// With --fast tsrs enters every cycle at the member declared first in program order, `A`
-// (notes/fix-history-dependent-diagnostics.md), so expected.fast.txt at every checker count. The indexed-access memo
-// (`TSRS_IA_MEMO`, on under --fast) used to keep the `B["a" | "b"]` that `C`'s base clause read before the cycle was
-// resolved again from `A`: one checker printed both errors, which no order of resolution gives, and
-// `TSRS_IA_MEMO=shadow` panicked.
+//   `a` (tsgo at 4 and 8 checkers: expected.canonical.txt).
+// `--fast` finds the cycle before checking and checks the program the way default mode does (tsrs_checker
+// cyclescan.rs), so it prints what tsgo prints at each checker count. With a named checker assignment it keeps its
+// rule of entering every cycle at the member declared first in program order, `A`
+// (notes/fix-history-dependent-diagnostics.md), so expected.canonical.txt at every checker count. That rule resolves
+// the cycle again when a checker entered it elsewhere, and the indexed-access memo (`TSRS_IA_MEMO`, on under
+// `--fast`) used to keep the `B["a" | "b"]` that `C`'s base clause read before: one checker printed both errors, which
+// no order of resolution gives, and `TSRS_IA_MEMO=shadow` panicked.
 
 use std::path::Path;
 use std::process::Command;
@@ -29,6 +31,7 @@ fn run(memo: Option<&str>, args: &[&str]) -> String {
         .env_remove("TSRS_FAST")
         .env_remove("TSRS_CHECKER_ASSIGNMENT")
         .env_remove("TSRS_HISTORY")
+        .env_remove("TSRS_BASE_CYCLE_SCAN")
         .env_remove("TSRS_IA_MEMO");
     if let Some(memo) = memo {
         command.env("TSRS_IA_MEMO", memo);
@@ -45,16 +48,16 @@ fn run(memo: Option<&str>, args: &[&str]) -> String {
 
 #[test]
 fn fast_mode_resolves_indexed_accesses_again_after_a_base_type_cycle_reset() {
-    let expected = std::fs::read_to_string(case().join("expected.fast.txt")).unwrap();
+    let expected = std::fs::read_to_string(case().join("expected.canonical.txt")).unwrap();
     for memo in [None, Some("shadow")] {
         assert_eq!(
-            run(memo, &["--fast", "--singleThreaded"]),
+            run(memo, &["--fast", "--singleThreaded", "--checkerAssignment", "locality"]),
             expected,
             "{memo:?} --singleThreaded"
         );
         for checkers in ["1", "2", "3", "4"] {
             assert_eq!(
-                run(memo, &["--fast", "--checkers", checkers]),
+                run(memo, &["--fast", "--checkers", checkers, "--checkerAssignment", "locality"]),
                 expected,
                 "{memo:?} --checkers {checkers}"
             );
@@ -70,8 +73,29 @@ fn fast_mode_resolves_indexed_accesses_again_after_a_base_type_cycle_reset() {
             );
         }
     }
-    // Go's history, as tsgo-ref: one checker enters at `B`, four enter at `A` on use.ts's checker.
-    let go_entered_at_b = std::fs::read_to_string(case().join("expected.txt")).unwrap();
-    assert_eq!(run(None, &["--checkers", "1"]), go_entered_at_b);
-    assert_eq!(run(None, &["--checkers", "4"]), expected);
+}
+
+#[test]
+fn fast_mode_checks_a_base_type_cycle_in_go_order() {
+    let entered_at_b = std::fs::read_to_string(case().join("expected.txt")).unwrap();
+    let entered_at_a = std::fs::read_to_string(case().join("expected.canonical.txt")).unwrap();
+    for memo in [None, Some("shadow")] {
+        for (args, expected) in [
+            (&["--singleThreaded"][..], &entered_at_b),
+            (&["--checkers", "1"], &entered_at_b),
+            (&["--checkers", "2"], &entered_at_b),
+            (&["--checkers", "3"], &entered_at_b),
+            (&["--checkers", "4"], &entered_at_a),
+            (&["--checkers", "8"], &entered_at_a),
+            (&[], &entered_at_a),
+        ] {
+            assert_eq!(
+                &run(memo, &[&["--fast"][..], args].concat()),
+                expected,
+                "{memo:?} {args:?}"
+            );
+            // Default mode is the same.
+            assert_eq!(&run(memo, args), expected, "{memo:?} default mode {args:?}");
+        }
+    }
 }

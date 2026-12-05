@@ -18,7 +18,7 @@ pub use buildinfo::*;
 pub use host::{Host, create_host, get_m_time};
 pub use incremental::{
     BuildInfoReader, new_build_info_reader, new_build_info_reader_with_canonical_diagnostics,
-    read_build_info_program, register_build_info_read_phases,
+    new_build_info_reader_with_policy, read_build_info_program, register_build_info_read_phases,
 };
 pub use program::{
     Program, SemanticDiagnosticsState, SignatureUpdateKind, TestingData, new_program,

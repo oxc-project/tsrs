@@ -101,6 +101,14 @@ pub struct ProgramOptions {
     /// `stealing_enabled`). The test runner turns it off for the programs of a test with a check order; nothing else
     /// does.
     pub work_stealing: bool,
+    /// tsrs-only: under canonical history (`--fast` without a named `--checkerAssignment`), a program whose interfaces
+    /// or classes extend each other in a loop (`tsrs_checker` cyclescan.rs) is checked the way default mode checks it:
+    /// Go's history, checker count and file assignment, without work stealing, leaf freeing or checker recycling.
+    /// tsgo breaks such a loop at the member its checker happens to reach first, and only Go's order prints what tsgo
+    /// prints. The command line's compilations, watch and `--build` (also through the API) set it; the language
+    /// server, the linter and the test harnesses keep `--fast`'s rule of entering every loop at its member declared
+    /// first.
+    pub base_type_cycles_in_go_order: bool,
 }
 
 impl ProgramOptions {
@@ -125,6 +133,7 @@ impl ProgramOptions {
             min_parallel_round_files: 2,
             build_checkers: false,
             work_stealing: true,
+            base_type_cycles_in_go_order: false,
         }
     }
 
@@ -155,6 +164,7 @@ impl ProgramOptions {
             min_parallel_round_files: 2,
             build_checkers: false,
             work_stealing: true,
+            base_type_cycles_in_go_order: false,
         }
     }
 
@@ -284,6 +294,9 @@ pub struct Program {
     pub(crate) build_checkers: bool,
     // tsrs-only: `ProgramOptions::work_stealing`.
     pub(crate) work_stealing: bool,
+    // tsrs-only: `ProgramOptions::base_type_cycles_in_go_order`, and what `init_checker_pool`'s scan found.
+    base_type_cycles_in_go_order: bool,
+    base_type_cycle: OnceLock<BaseTypeCycleScan>,
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
     // (parented to the full build's versions), to the ones made for this program's versions
     // (`replace_synthetic_imports`).
@@ -297,6 +310,24 @@ pub struct Program {
     own_region: Option<tsrs_core::arena::Region>,
 }
 
+// tsrs-only: whether a program has a base-type loop, and how long finding out took (binding its files, creating its first
+// checker and the scan itself).
+#[derive(Clone, Copy)]
+struct BaseTypeCycleScan {
+    found: bool,
+    time: std::time::Duration,
+}
+
+/// tsrs-only: whether this process checks programs for base-type loops.
+///
+/// Programs with `ProgramOptions::base_type_cycles_in_go_order` are checked under canonical history, unless a named
+/// checker assignment chose it explicitly (and then keeps it), or `TSRS_BASE_CYCLE_SCAN=0`.
+pub fn base_type_cycle_scan_applies() -> bool {
+    !tsrs_core::compat::go_compatible_history()
+        && !crate::checkerpool::checker_assignment_named()
+        && tsrs_core::compat::base_cycle_scan_enabled()
+}
+
 impl std::ops::Deref for Program {
     type Target = ProcessedFiles;
     fn deref(&self) -> &ProcessedFiles {
@@ -307,8 +338,37 @@ impl std::ops::Deref for Program {
 impl Program {
     pub fn uses_canonical_diagnostics(&self) -> bool {
         self.canonical_diagnostics
-            && !tsrs_core::compat::go_compatible_history()
+            && !self.go_compatible_history()
             && self.compiler_checker_pool().is_some()
+    }
+
+    /// tsrs-only: whether this program's checkers keep typescript-go's history-dependent behaviour: the process's
+    /// setting (`tsrs_core::compat`), or Go's order for a base-type loop (`has_base_type_cycle`).
+    pub fn go_compatible_history(&self) -> bool {
+        self.has_base_type_cycle() || tsrs_core::compat::go_compatible_history()
+    }
+
+    /// tsrs-only: whether this program is checked the way default mode checks it because its interfaces or classes
+    /// extend each other in a loop (`ProgramOptions::base_type_cycles_in_go_order`).
+    pub fn has_base_type_cycle(&self) -> bool {
+        self.base_type_cycle.get().is_some_and(|scan| scan.found)
+    }
+
+    /// tsrs-only: whether this program was checked for a base-type loop (`has_base_type_cycle`).
+    pub fn scanned_for_base_type_cycle(&self) -> bool {
+        self.base_type_cycle.get().is_some()
+    }
+
+    /// tsrs-only: how long the base-type loop scan took during program construction, binding the files and creating
+    /// the first checker included (a command line's `--diagnostics` reports it as bind time, where a checker is
+    /// otherwise first created).
+    pub fn base_type_cycle_scan_time(&self) -> std::time::Duration {
+        self.base_type_cycle.get().map_or(std::time::Duration::ZERO, |scan| scan.time)
+    }
+
+    // `ProgramOptions::leaf_files`, off for a program checked the way default mode checks it.
+    pub(crate) fn leaf_mode(&self) -> crate::fileregions::LeafMode {
+        if self.has_base_type_cycle() { crate::fileregions::LeafMode::Off } else { self.leaf_files }
     }
 
     pub(crate) fn file_exists(&self, path: &str) -> bool {
@@ -606,6 +666,8 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
         build_checkers: opts.build_checkers,
         work_stealing: opts.work_stealing,
+        base_type_cycles_in_go_order: opts.base_type_cycles_in_go_order,
+        base_type_cycle: OnceLock::new(),
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
         own_region: None,
@@ -760,6 +822,7 @@ impl Program {
             opts.canonical_diagnostics = self.canonical_diagnostics;
             opts.build_checkers = self.build_checkers;
             opts.work_stealing = self.work_stealing;
+            opts.base_type_cycles_in_go_order = self.base_type_cycles_in_go_order;
             (new_program(ctx, opts), new_file, false)
         }
     }
@@ -891,6 +954,9 @@ impl Program {
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
             work_stealing: self.work_stealing,
+            // The edit can add or remove a loop: `init_checker_pool` decides again.
+            base_type_cycles_in_go_order: self.base_type_cycles_in_go_order,
+            base_type_cycle: OnceLock::new(),
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
             reused_from: std::ptr::from_ref(self) as usize,
             own_region,
@@ -950,6 +1016,28 @@ impl Program {
 
         let pool = match create {
             Some(create) => ProgramCheckerPool::External(create(self)),
+            None if assign.is_none() && self.scans_for_base_type_cycles() => {
+                // The pool's first checker runs the scan; a program without a loop keeps it and the pool.
+                let start = std::time::Instant::now();
+                let pool = CheckerPoolImpl::new_with_assignment(self, previous, None);
+                let cycle = pool.scan_for_base_type_cycle();
+                if tsrs_core::compat::base_cycle_scan_reports() {
+                    let names = cycle.as_ref().map_or_else(
+                        || "none".to_string(),
+                        |members| members.iter().map(|s| s.name()).collect::<Vec<_>>().join(" -> "),
+                    );
+                    eprintln!("tsrs: base-type loop scan: {names}");
+                }
+                let scan = BaseTypeCycleScan { found: cycle.is_some(), time: start.elapsed() };
+                let _ = self.base_type_cycle.set(scan);
+                ProgramCheckerPool::Compiler(if cycle.is_some() {
+                    let go_order = CheckerPoolImpl::new_with_assignment(self, previous, None);
+                    go_order.continue_preparation(&pool);
+                    go_order
+                } else {
+                    pool
+                })
+            }
             None => ProgramCheckerPool::Compiler(CheckerPoolImpl::new_with_assignment(
                 self,
                 previous,
@@ -957,6 +1045,11 @@ impl Program {
             )),
         };
         assert!(self.checker_pool.set(pool).is_ok(), "checker pool initialized twice");
+    }
+
+    // tsrs-only: `ProgramOptions::base_type_cycles_in_go_order` applies (`base_type_cycle_scan_applies`).
+    fn scans_for_base_type_cycles(&self) -> bool {
+        self.base_type_cycles_in_go_order && base_type_cycle_scan_applies()
     }
 
     // program.go:458

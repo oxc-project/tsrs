@@ -56,24 +56,28 @@ fn env_mode() -> Option<UnionCacheMode> {
 }
 
 /// The mode of the indexed-access memo (`TSRS_IA_MEMO`, `checker_13.rs`
-/// `get_indexed_access_type_by_union_memoized`): on unless turned off or under Go-compatible history, like
-/// the union front cache.
-pub fn indexed_access_memo_mode() -> UnionCacheMode {
-    static MODE: OnceLock<UnionCacheMode> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("TSRS_IA_MEMO").as_deref() {
-        Ok("0" | "off") => UnionCacheMode::Off,
-        Ok("1" | "on") => UnionCacheMode::On,
-        Ok("shadow") => UnionCacheMode::Shadow,
-        _ if tsrs_core::compat::go_compatible_history() => UnionCacheMode::Off,
-        _ => UnionCacheMode::On,
-    })
+/// `get_indexed_access_type_by_union_memoized`) for a checker with or without Go-compatible history: on unless
+/// turned off or under that history, like the union front cache.
+pub fn indexed_access_memo_mode(go_history: bool) -> UnionCacheMode {
+    static MODE: OnceLock<Option<UnionCacheMode>> = OnceLock::new();
+    let env = *MODE.get_or_init(|| match std::env::var("TSRS_IA_MEMO").as_deref() {
+        Ok("0" | "off") => Some(UnionCacheMode::Off),
+        Ok("1" | "on") => Some(UnionCacheMode::On),
+        Ok("shadow") => Some(UnionCacheMode::Shadow),
+        _ => None,
+    });
+    match env {
+        Some(mode) => mode,
+        None if go_history => UnionCacheMode::Off,
+        None => UnionCacheMode::On,
+    }
 }
 
 /// The mode for a checker created now: the environment's; by default on, except under Go-compatible history.
-pub fn union_cache_mode() -> UnionCacheMode {
+pub fn union_cache_mode(go_history: bool) -> UnionCacheMode {
     match env_mode() {
         Some(mode) => mode,
-        None if tsrs_core::compat::go_compatible_history() => UnionCacheMode::Off,
+        None if go_history => UnionCacheMode::Off,
         None => UnionCacheMode::On,
     }
 }
@@ -153,8 +157,8 @@ struct LongEntry {
 }
 
 impl UnionFrontCache {
-    pub(crate) fn new() -> Self {
-        let mode = union_cache_mode();
+    pub(crate) fn new(go_history: bool) -> Self {
+        let mode = union_cache_mode(go_history);
         UnionFrontCache {
             mode,
             impure: 0,

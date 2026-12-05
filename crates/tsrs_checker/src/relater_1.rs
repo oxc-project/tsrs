@@ -2489,7 +2489,7 @@ impl Checker {
     // types of methods, which are function types, or instantiate the type of an instantiated or mapped property when the
     // type it is instantiated from already rules out a unit type.
     pub(crate) fn is_property_of_unit_type(&mut self, prop: P<Symbol>) -> bool {
-        if tsrs_core::compat::go_compatible_history() {
+        if self.go_history {
             return is_unit_type(self.get_type_of_symbol(prop));
         }
         // A method is typed as a function type only when none of the flags getTypeOfSymbol checks before it are set

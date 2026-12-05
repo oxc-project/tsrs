@@ -457,6 +457,9 @@ pub struct Snapshot {
     pub(crate) missing_package_jsons: RefCell<Option<Vec<String>>>,
     // tsrs-only, versioned proof of canonical report placement; absent in Go-compatible history.
     pub(crate) canonical_check_signature: OnceLock<String>,
+    // tsrs-only: whether the program was checked the way default mode checks it for a base-type loop
+    // (`Program::has_base_type_cycle`; build info `tsrsPerformance`).
+    pub(crate) base_type_cycle: Cell<bool>,
 
     // Additional fields that are not serialized but needed to track state
 

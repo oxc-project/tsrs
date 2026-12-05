@@ -1327,7 +1327,7 @@ impl Checker {
     // in each file, so each file gets the index-constraint errors at its own declarations whatever checked it before.
     // TS2320 and TS2430 are anchored to the first interface declaration in both modes.
     fn is_interface_check_site(&mut self, symbol: P<Symbol>, node: P<Node>) -> bool {
-        if tsrs_core::compat::go_compatible_history() {
+        if self.go_history {
             let links = self.declared_type_links.get(symbol);
             if links.interface_checked.get() {
                 return false;

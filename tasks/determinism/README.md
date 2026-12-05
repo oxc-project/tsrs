@@ -127,6 +127,17 @@ single-threaded run under 2 and 4 checkers:
 three unnamed scheduler runs and one run each for `random:1` through `random:6`, all with `--fast`.
 That is 19 invocations per fixture. Crashes, timeouts and incomplete runs fail.
 
+A fixture with `expected.canonical.txt` has interfaces or classes whose base types loop.
+`--fast` checks such a program the way default mode does, so an unnamed run prints what
+tsgo prints at its checker count, which can differ from what tsgo prints single-threaded.
+A named assignment keeps `--fast`'s rule of entering every loop at its member declared
+first, which no schedule changes. For these fixtures the sweep also checks
+`--singleThreaded --fast --checkerAssignment locality` against `expected.canonical.txt`
+and runs default mode (without `--fast`) at 2 and 4 checkers; it compares each unnamed
+run with default mode at the same count and each seeded random run with the
+named-assignment run, 22 invocations per fixture. Every other fixture compares all its
+runs with the single-threaded one.
+
 These fixtures retain their existing expectations because some exercise intentional
 canonical-history differences from Go. Go history is tested in the benchmark
 snapshot matrix. The regression sweep uses the same CLI invocation as

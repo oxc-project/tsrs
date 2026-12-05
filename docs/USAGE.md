@@ -43,7 +43,7 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Checker count | 4, capped by file count | Adapts to CPU and project size, up to 32; `--build` gives each project one checker per 32 checked files, at least one per 8 cores (1–4) |
 | `--build` builders | 4 | The core count up to 8 or a quarter of the cores, whichever is greater, from 4 to 16 |
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
-| Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
+| Checker history | Go's behavior | Canonical handling of selected history-dependent cases; a program whose interfaces or classes extend each other in a loop is checked with the default settings ([below](#side-effects)) |
 | Additional checker caches | Union-front, indexed-access and inference-walk caches off; key-property search and contextual-type lookups instantiate as tsgo does | Those three caches on; skips the instantiations of subtype reduction's key-property search and of a repeated contextual-type lookup, which can leave a statement under the TS2589 limit where tsgo reports it |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
@@ -67,6 +67,11 @@ enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
   cases can add or remove diagnostics, change their locations or message text, and change the exit status;
   see [known cases](../notes/open-history-dependence.md) and the
   [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do).
+- TypeScript breaks a loop of interfaces or classes that extend each other (`interface A extends B`, `interface B
+  extends A`, also through aliases, imports and merged declarations) at whichever member its checker reaches first, so
+  what they inherit depends on check order. Fast mode looks for such a loop before checking and checks a program that
+  has one with the default checker count, scheduling and history, so it prints what tsgo prints at the same checker
+  count. That program runs at default-mode speed. `--build` and `--watch` decide for each project and each rebuild.
 - Fast mode reduces memory use through lazy type members, lazy declaration parsing and freeing finished leaf
   files where eligible. Additional checker threads and caches can offset those savings; the overall speed and
   peak-memory impact depends on the workload.
@@ -112,7 +117,8 @@ Alongside the supported `tsc` flags, tsrs offers these controls:
 - `--fast --checkerCostCache <file>` remembers how long each file took to check and uses that to balance threads on the next
   run (up to ~15% faster on repeated runs).
 - `--fast --maxMemory <size>` (for example `12G`; `--noEmit` checks only) keeps the process near that much memory: above it,
-  tsrs replaces its largest checker with a fresh one, trading CPU for memory. The diagnostics are the same.
+  tsrs replaces its largest checker with a fresh one, trading CPU for memory. The diagnostics are the same. It does not
+  apply to a program checked with the default settings because of a base-type loop.
 - `--checkerAssignment go` selects the default tsgo file assignment and checker history; `locality` opts into static
   locality assignment and canonical history. Explicit assignments disable work stealing.
 - `--lazyMembers` opts into the fast preset's lazy-member shortcuts alone (lazy `keyof` mapped-type members and the

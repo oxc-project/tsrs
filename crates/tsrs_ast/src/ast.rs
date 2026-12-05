@@ -1978,6 +1978,9 @@ pub struct SourceFile {
     bind_once: Once,
     bind_diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
     pub symbol_count: OwnedCell<usize>,
+    // tsrs-only: the interface declarations with an `extends` clause and the classes with one, in binding order
+    // (`tsrs_checker` cyclescan.rs reads them instead of walking every node).
+    heritage_declarations: OwnedCell<&'static [P<Node>]>,
     pub pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
     pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
 
@@ -2069,6 +2072,7 @@ impl NodeFactory {
                 bind_once: Once::new(),
                 bind_diagnostics: OwnedCell::new(&[]),
                 symbol_count: OwnedCell::new(0),
+                heritage_declarations: OwnedCell::new(&[]),
                 pattern_ambient_modules: OwnedCell::new(&[]),
                 global_exports: OwnedCell::new(None),
                 check_leaf: AtomicBool::new(false),
@@ -2413,6 +2417,15 @@ impl SourceFile {
 
     pub fn set_bind_diagnostics(&self, diags: &[P<Diagnostic>]) {
         self.bind_diagnostics.set(alloc_slice(diags));
+    }
+
+    /// tsrs-only: the interfaces and classes of this file that have an `extends` clause, set by the binder.
+    pub fn heritage_declarations(&self) -> &'static [P<Node>] {
+        self.heritage_declarations.get()
+    }
+
+    pub fn set_heritage_declarations(&self, declarations: &[P<Node>]) {
+        self.heritage_declarations.set(alloc_slice(declarations));
     }
 
     pub(crate) fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {

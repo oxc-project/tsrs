@@ -3,7 +3,9 @@
 # given tsrs binary in fast mode and reports the cases whose output or exit status differs (2 when the expected output
 # has an error, else 0). A few fixtures intentionally exercise canonical-history differences; the conformance gate
 # separately checks the default Go history. Where --fast's documented history prints something other than tsgo-ref,
-# the case keeps that in expected.fast.txt: --fast is checked against it and default mode against expected.txt.
+# the case keeps that in expected.fast.txt: --fast is checked against it and default mode against expected.txt. A case
+# with a base-type cycle, which --fast checks the way default mode does, keeps what --fast prints with a named checker
+# assignment (its rule of entering every cycle at the member declared first) in expected.canonical.txt.
 #   tools/regressions.sh [path/to/tsrs]   (default: target/release/tsrs)
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,6 +36,9 @@ for dir in "$repo"/testdata/regressions/*/; do
     check "$dir" "$name" expected.txt
   else
     check "$dir" "$name" expected.txt --fast
+  fi
+  if [ -f "$dir/expected.canonical.txt" ]; then
+    check "$dir" "$name --fast --checkerAssignment locality" expected.canonical.txt --fast --checkerAssignment locality
   fi
 done
 exit $fail

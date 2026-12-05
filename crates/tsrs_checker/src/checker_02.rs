@@ -1311,7 +1311,7 @@ impl Checker {
     /// check (`addLazyDiagnostic` in `checkTypeReferenceOrImport`); typescript-go runs it at once, as Go-compatible
     /// history mode still does.
     fn defer_type_argument_constraints(&mut self, node: P<Node>) -> bool {
-        if tsrs_core::compat::go_compatible_history() {
+        if self.go_history {
             return false;
         }
         let Some(file) = ast::get_source_file_of_node(Some(node)) else {

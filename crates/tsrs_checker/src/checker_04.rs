@@ -2046,7 +2046,7 @@ impl Checker {
     /// Go-compatible history leaves the nested check's count in place, as Go does.
     #[inline]
     pub(crate) fn end_instantiation_count(&mut self) {
-        if !tsrs_core::compat::go_compatible_history() {
+        if !self.go_history {
             self.instantiation_count = 0;
         }
     }

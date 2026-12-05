@@ -1873,7 +1873,7 @@ impl Checker {
     }
 
     // checker.go:25120
-    fn get_identifier_chain(node: P<Node>) -> Vec<P<Node>> {
+    pub(crate) fn get_identifier_chain(node: P<Node>) -> Vec<P<Node>> {
         if ast::is_identifier(node) {
             return vec![node];
         }

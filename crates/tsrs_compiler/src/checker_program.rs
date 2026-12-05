@@ -136,6 +136,10 @@ impl tsrs_checker::Program for Program {
         self
     }
 
+    fn go_compatible_history(&self) -> bool {
+        Program::go_compatible_history(self)
+    }
+
     fn tsgo_default_check_slot(&self, file: P<SourceFile>) -> Option<(u32, u32)> {
         if !self.uses_canonical_diagnostics() {
             return None;

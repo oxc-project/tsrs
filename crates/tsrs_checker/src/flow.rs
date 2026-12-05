@@ -126,7 +126,7 @@ impl Checker {
         reference: P<Node>,
         flow: Option<P<FlowNode>>,
     ) -> bool {
-        if tsrs_core::compat::go_compatible_history()
+        if self.go_history
             || !flow.is_some_and(|f| f.flags().intersects(FlowFlags::Start) && f.node().is_none())
         {
             return false;

@@ -1,0 +1,4 @@
+index.ts(1,14): error TS2716: Type parameter 'T' has a circular default.
+index.ts(1,23): error TS2716: Type parameter 'U' has a circular default.
+index.ts(2,21): error TS2312: An interface can only extend an object type or intersection of object types with statically known members.
+index.ts(3,15): error TS2502: 'x' is referenced directly or indirectly in its own type annotation.

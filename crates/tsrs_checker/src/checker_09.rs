@@ -3770,7 +3770,7 @@ impl Checker {
             if !self.push_type_resolution(t.into(), TypeSystemPropertyName::ResolvedBaseTypes) {
                 return data.resolved_base_types.get();
             }
-            let canonical = !tsrs_core::compat::go_compatible_history();
+            let canonical = !self.go_history;
             if canonical {
                 self.base_types_depth += 1;
                 self.base_types_resolved_log.push(t);
@@ -3836,7 +3836,9 @@ impl Checker {
     // declared first in program order (`earliest_declaration`): when the outermost resolution `t` found a cycle entered
     // elsewhere, the base types it resolved are reset and resolved again from that member. If any circular type that
     // resolution found is a class or has no symbol, nothing is reset (Go's result stands for all of its cycles).
-    // `go_compatible_history()` keeps Go's result.
+    // Go's history (`go_history`) keeps Go's result; that includes a `--fast` program in which the compiler found
+    // such a cycle before checking (cyclescan.rs), so this applies to the cycles that scan misses and to explicitly
+    // canonical history (a named checker assignment).
     fn canonicalize_base_type_cycles(&mut self, t: P<Type>) {
         let constraints = std::mem::take(&mut self.base_types_constraint_log);
         if self.base_types_circular.is_empty() {
@@ -3850,6 +3852,11 @@ impl Checker {
         let Some(&entry) = circular.last() else {
             return;
         };
+        if tsrs_core::compat::base_cycle_scan_reports() {
+            let names: Vec<&str> =
+                circular.iter().map(|c| c.symbol().map_or("?", |s| s.name())).collect();
+            eprintln!("tsrs: base-type loop met under canonical history: {}", names.join(", "));
+        }
         if circular
             .iter()
             .any(|c| c.symbol().is_none_or(|s| s.flags().intersects(SymbolFlags::Class)))

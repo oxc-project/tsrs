@@ -930,19 +930,23 @@ impl Checker {
 }
 
 // checker.go:28826
-fn is_export_or_export_expression(location: P<Node>) -> bool {
-    find_ancestor(location, |n| {
-        if let Some(parent) = n.parent() {
-            if is_any_export_assignment(parent) {
-                return parent.expression() == Some(n) && is_entity_name_expression(n);
+fn is_export_or_export_expression(mut node: P<Node>) -> bool {
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            Kind::ExportAssignment => {
+                return parent.expression() == Some(node) && is_entity_name_expression(node);
             }
-            if is_export_specifier(parent) {
-                return parent.as_export_specifier().name == n || parent.property_name() == Some(n);
+            Kind::ExportSpecifier => {
+                return parent.as_export_specifier().name == node
+                    || parent.property_name() == Some(node);
             }
+            Kind::PropertyAccessExpression => {
+                node = parent;
+            }
+            _ => return false,
         }
-        false
-    })
-    .is_some()
+    }
+    false
 }
 
 // checker.go:28841
@@ -986,6 +990,20 @@ impl Checker {
         }
     }
 
+    #[inline]
+    fn is_alias_already_marked_referenced(&self, symbol: P<Symbol>) -> bool {
+        self.alias_symbol_links
+            .try_get(symbol)
+            .is_some_and(|links| {
+                links.referenced.get()
+                    && links.alias_target.get().is_some_and(|target| {
+                        !target
+                            .flags()
+                            .intersects(SymbolFlags::Alias | SymbolFlags::ExportValue)
+                    })
+            })
+    }
+
     // checker.go:28877
     fn mark_property_alias_referenced(
         &mut self,
@@ -993,15 +1011,26 @@ impl Checker {
         prop_symbol: Option<P<Symbol>>,
         parent_type: Option<P<Type>>,
     ) {
-        if is_part_of_import_equals_module_reference(location) {
-            return;
-        }
         let left = if is_property_access_expression(location) {
             location.expression().unwrap()
         } else {
             location.as_qualified_name().left
         };
         if is_this_identifier(left) || !is_identifier(left) {
+            return;
+        }
+        if parent_type.is_some()
+            && let Some(parent_symbol) = self
+                .symbol_node_links
+                .try_get_if_id_assigned(left)
+                .and_then(|links| links.resolved_symbol.get())
+            && (parent_symbol == self.unknown_symbol
+                || !is_non_local_alias(parent_symbol, SymbolFlags::Value /*excludes*/)
+                || self.is_alias_already_marked_referenced(parent_symbol))
+        {
+            return;
+        }
+        if is_part_of_import_equals_module_reference(location) {
             return;
         }
         let parent_symbol = self.get_resolved_symbol(left);
@@ -1538,9 +1567,12 @@ impl Checker {
         if !self.can_collect_symbol_alias_accessibility_data {
             return;
         }
-        if is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
-            && !is_in_type_query(location)
+        if !is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
+            || self.is_alias_already_marked_referenced(symbol)
         {
+            return;
+        }
+        if !is_in_type_query(location) {
             let target = self.resolve_alias(symbol);
             if self
                 .get_symbol_flags_ex(
@@ -1553,14 +1585,14 @@ impl Checker {
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
                 if self.compiler_options.get_isolated_modules()
-                    || self.compiler_options.should_preserve_const_enums()
-                        && is_export_or_export_expression(location)
                     || {
                         let export_symbol = self
                             .get_export_symbol_of_value_symbol_if_exported(Some(target))
                             .unwrap();
                         !is_const_enum_or_const_enum_only_module(export_symbol)
                     }
+                    || self.compiler_options.should_preserve_const_enums()
+                        && is_export_or_export_expression(location)
                 {
                     self.mark_alias_symbol_as_referenced(symbol);
                 }

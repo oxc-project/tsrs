@@ -383,6 +383,11 @@ fn test_resolve_path() {
 }
 
 #[test]
+fn test_normalize_path_drive_root() {
+    assert_eq!(normalize_path("c:"), "c:/");
+}
+
+#[test]
 fn test_get_normalized_absolute_path() {
     assert_eq!(get_normalized_absolute_path("/", ""), "/");
     assert_eq!(get_normalized_absolute_path("/.", ""), "/");

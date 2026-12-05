@@ -412,7 +412,7 @@ impl Session {
         r
     }
 
-    /// Go `handleGetSymbolOfDeclaration`.
+    /// Go `handleGetSymbolOfDeclaration`: the binder symbol of any node, or null when it has none.
     pub(crate) fn handle_get_symbol_of_declaration(&self, p: Params) -> ApiResult<Response> {
         let index = u32::try_from(p.u64("index")?)
             .map_err(|_| ApiError::invalid_request("index must be a uint32"))?;
@@ -420,15 +420,12 @@ impl Session {
         let table = self.node_index_table(lease.source_file());
         let result = if index == 0 || index as usize >= table.len() {
             Err(ApiError::client(format!("declaration node index {index} is out of range")))
-        } else if let Some(node) = table.node(index).filter(|n| tsrs_ast::is_declaration(*n)) {
-            match node.symbol() {
-                Some(symbol) => crate::checker::file_symbol_response(self, symbol),
-                None => Err(ApiError::client(format!(
-                    "declaration node index {index} has no binder symbol"
-                ))),
-            }
+        } else if let Some(node) = table.node(index) {
+            node.symbol().map_or(Ok(Value::Null), |symbol| {
+                crate::checker::file_symbol_response(self, symbol)
+            })
         } else {
-            Err(ApiError::client(format!("node index {index} is not a declaration")))
+            Err(ApiError::client(format!("node index {index} is not a node")))
         };
         lease.release();
         json_response(&result?)

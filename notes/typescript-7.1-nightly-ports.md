@@ -7615,3 +7615,28 @@ the pin (the state baseline's `Config::` block is written by the Go harness), an
 file-rename and organize-imports groups pass at the pin. No compiler fixture or baseline changes, so the gate should
 show no conformance or Fourslash pass-list change. Gate: `g209-88071f4e8`, or the next gated entry's; results in the
 batch 7 gate table at the end of this file.
+
+### 210. `f15678d4a4` — Allow getSymbol on any Node, overload for Declaration
+
+Upstream `f15678d4a4384bd616c37a840d99c46edf2e5f4c` (#65647) lets the JavaScript API's `getSymbol` take any remote
+node, not only a declaration: the overloads keep `Symbol` for a `Declaration` and return `Symbol | undefined` for any
+other `Node`, the source-file cache remembers nodes without a symbol (`undefined`) as well as resolved ones, and
+`isExternalModule` narrows a source file to `SourceFile & Declaration`. On the server, `handleGetSymbolOfDeclaration`
+(`session.go`, now `@gen-proto-nullable`, so `proto.generated.ts` types its result `SymbolResponse | null`) drops the
+`ast.IsDeclaration` check: a missing node is still a client error ("node index N is not a node") and an out-of-range
+index still is, but a node without a binder symbol answers `null` instead of a client error.
+`TestCreateSourceFile` checks a function body's index answers `nil`, and upstream adds a sync and an async SDK test.
+
+tsrs follows it. `tsrs_api`'s `handle_get_symbol_of_declaration` (`sourcefiles.rs`) no longer filters by
+`is_declaration`, answers `null` when the node has no symbol, and uses Go's new message for an empty table slot;
+`sourcefile_test.rs` adds Go's function-body case. tsrs has no generator that reads `@gen-proto-nullable`; the
+generated SDK file is synced. The SDK copy is synced (no tsrs patch touched). `docs/NODE_API.md`'s `getSymbol`
+paragraph and `docs/COMPATIBILITY.md`'s Node API row describe the new behaviour. No deviation from Go. The published
+pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api` source-file tests (5) and warnings-denied
+Clippy on `tsrs_api` pass. Upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`, no trace) pass
+1,132 of 1,135 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs, including the two
+new `getSymbol accepts arbitrary nodes` tests. No compiler fixture or baseline changes, so the gate should show no
+conformance or Fourslash pass-list change. Gate: `g210-f15678d4a`, or the next gated entry's; results in the batch 7
+gate table at the end of this file.

@@ -36,10 +36,11 @@ api.close();
 `getCompletionsAtPosition` with `includeSymbol: true` when auto-imports may be needed: the API then returns
 symbols owned by the requested snapshot. An unprepared snapshot reports a client error for that request.
 
-The sync and async APIs expose `getSymbol(declaration)`, and each package exports a standalone `getSymbol`
-that uses the remote declaration's owning API. It returns the binder symbol from the exact cached source file;
-synthetic and configuration declarations have no cached file owner, and a released or replaced file cannot be
-looked up after its cached result is gone.
+The sync and async APIs expose `getSymbol(node)`, and each package exports a standalone `getSymbol`
+that uses the remote node's owning API. It returns the binder symbol from the exact cached source file, or
+`undefined` for a node without one (the server answers `null`; since upstream f15678d4a any node is accepted,
+not only declarations); synthetic and configuration nodes have no cached file owner, and a released or replaced
+file cannot be looked up after its cached result is gone.
 
 The API reports `caseSensitivity` as TypeScript's enum in its `initialize` response.
 Project responses carry a numeric `handle` next to the logical `id`; requests name a project by that handle,
@@ -259,7 +260,7 @@ from upstream `e68e56403` (microsoft/TypeScript#65328). Kept in sync with `crate
 Checker-scoped methods include `getMergedSymbol`, `getSymbolOfNode`,
 `getSymbolOfDeclarationForChecker`, and `getParentOfSymbolForChecker`. All resolve handles in the requested
 snapshot and project. The node/declaration and parent methods return `null` when no symbol exists; the
-existing core `getSymbolOfDeclaration` instead retrieves a binder symbol from a cached source file.
+existing core `getSymbolOfDeclaration` instead retrieves a binder symbol (or `null`) from a cached source file.
 
 | # | method | owner | status | evidence / gap |
 |---|---|---|---|---|

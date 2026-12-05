@@ -91,9 +91,9 @@ impl ExtraResult {
         match generated {
             Err(panic) => ExtraResult::plain(Class::Crash, format!("panic: {panic}")),
             Ok(actual) => {
-                let expected =
+                let reference =
                     compiler_runner::read_reference_extra_baseline(&item.suite, &item.name, ext);
-                let class = if baseline::baseline_matches(expected.as_deref(), actual) {
+                let class = if baseline::baseline_matches(reference.as_deref(), actual) {
                     Class::Pass
                 } else {
                     Class::Fail
@@ -101,8 +101,9 @@ impl ExtraResult {
                 let diff = if class == Class::Pass {
                     String::new()
                 } else {
-                    baseline::first_difference(expected.as_deref(), actual)
+                    baseline::first_byte_difference(reference.as_deref(), actual)
                 };
+                let expected = reference.as_deref().map(baseline::reference_text);
                 ExtraResult { class, diff, expected, actual: Some(actual.clone()) }
             }
         }
@@ -220,12 +221,12 @@ pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
                     extras.push(("symbols", ExtraResult::classify(item, "symbols", &t.symbols)));
                 }
             }
-            let expected = compiler_runner::read_reference_baseline(&item.suite, &item.name);
-            r.class = baseline::classify(expected.as_deref(), &actual);
+            let reference = compiler_runner::read_reference_baseline(&item.suite, &item.name);
+            r.class = baseline::classify(reference.as_deref(), &actual);
             if r.class != Class::Pass {
-                r.diff = baseline::first_difference(expected.as_deref(), &actual);
+                r.diff = baseline::first_byte_difference(reference.as_deref(), &actual);
             }
-            r.expected = expected;
+            r.expected = reference.as_deref().map(baseline::reference_text);
             r.actual = Some(actual);
         }
     }
@@ -265,13 +266,14 @@ fn write_artifacts(item: &TestItem, r: &ItemResult) {
     let _ = std::fs::create_dir_all(&dir);
     if let Some(actual) = &r.actual {
         let _ = std::fs::write(&actual_path, actual);
+        let diff = baseline::unified_diff(
+            r.expected.as_deref(),
+            actual,
+            &format!("{}.errors.txt", item.name),
+        );
         let _ = std::fs::write(
             &diff_path,
-            baseline::unified_diff(
-                r.expected.as_deref(),
-                actual,
-                &format!("{}.errors.txt", item.name),
-            ),
+            if diff.is_empty() { format!("{}\n", r.diff) } else { diff },
         );
     } else if let Some(p) = &r.panic {
         let _ = std::fs::write(&diff_path, format!("panic: {}\n  at {}\n", p.message, p.location));
@@ -300,13 +302,14 @@ fn write_extra_artifacts(item: &TestItem, r: &ItemResult) {
         let _ = std::fs::create_dir_all(&dir);
         if let Some(actual) = &e.actual {
             let _ = std::fs::write(&actual_path, actual);
+            let diff = baseline::unified_diff(
+                e.expected.as_deref(),
+                actual,
+                &format!("{}.{ext}", item.name),
+            );
             let _ = std::fs::write(
                 &diff_path,
-                baseline::unified_diff(
-                    e.expected.as_deref(),
-                    actual,
-                    &format!("{}.{ext}", item.name),
-                ),
+                if diff.is_empty() { format!("{}\n", e.diff) } else { diff },
             );
         } else if !e.diff.is_empty() {
             let _ = std::fs::write(&diff_path, format!("{}\n", e.diff));

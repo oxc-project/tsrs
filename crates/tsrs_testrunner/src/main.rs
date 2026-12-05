@@ -233,6 +233,8 @@ fn cmd_run(mut args: Args) {
         progress: !quiet,
         mem_limit_mb,
     };
+    let known = known_differences::load();
+    let mode = known_differences::current_mode();
     let results = pool::run_pool(&items, &opts);
 
     let dir = worker::results_dir();
@@ -240,6 +242,7 @@ fn cmd_run(mut args: Args) {
     let previous = report::load_summary(&json_path);
     let mut summary = if sel.is_partial() { previous.clone() } else { report::Summary::new() };
     let mut this_run = report::Summary::new();
+    let mut matched = FxHashSet::default();
     for (item, r) in items.iter().zip(&results) {
         let mut r = r.clone().unwrap_or(pool::TestResult::harness(
             Class::Crash,
@@ -264,6 +267,27 @@ fn cmd_run(mut args: Args) {
                 r.sourcemap = Some((r.class, r.panic.clone()));
             }
         }
+        let id = item.id();
+        if !matches!(r.class, Class::Skip) {
+            let found = known.find(&id, "errors", mode);
+            r.class = known_differences::reclassify(r.class, found);
+            matched.extend(found.map(|entry| entry.line));
+        }
+        for (ext, extra) in [
+            ("types", &mut r.types),
+            ("symbols", &mut r.symbols),
+            ("js", &mut r.js),
+            ("js.map", &mut r.jsmap),
+            ("sourcemap.txt", &mut r.sourcemap),
+        ] {
+            if let Some((class, _)) = extra
+                && *class != Class::Skip
+            {
+                let found = known.find(&id, ext, mode);
+                *class = known_differences::reclassify(*class, found);
+                matched.extend(found.map(|entry| entry.line));
+            }
+        }
         let mut entry = report::Entry::from(&r);
         // An errors-only (or types-only) run keeps the other baselines' previous results.
         if let Some(old) = previous.get(&item.id()) {
@@ -283,24 +307,60 @@ fn cmd_run(mut args: Args) {
                 entry.sourcemap.clone_from(&old.sourcemap);
             }
         }
-        summary.insert(item.id(), entry);
-        this_run.insert(item.id(), report::Entry::from(&r));
+        summary.insert(id.clone(), entry);
+        this_run.insert(id, report::Entry::from(&r));
     }
     report::write_summary(&dir, &json_path, &summary);
     report::print_table(&this_run);
+    report::print_known_differences(&this_run, known, mode);
+    // On a full run every entry of this mode must have been compared, so one whose test was renamed or removed shows.
+    let unused: Vec<&known_differences::Entry> = if sel.is_partial() {
+        Vec::new()
+    } else {
+        known
+            .entries()
+            .iter()
+            .filter(|entry| entry.applies_to(mode))
+            .filter(|entry| entry.baseline == "errors" || extra_requested(&entry.baseline))
+            .filter(|entry| !matched.contains(&entry.line))
+            .collect()
+    };
+    for entry in &unused {
+        println!(
+            "{}:{}: {} {} was not compared in this run; fix or remove the entry",
+            known_differences::LIST,
+            entry.line,
+            entry.id,
+            entry.baseline
+        );
+    }
     println!("{:.1}s; results in {}", started.elapsed().as_secs_f64(), dir.display());
     if panic_summary {
         report::print_crashes(&this_run, 15, 2);
     }
-    let failed = |class| !matches!(class, Class::Pass | Class::Skip);
-    if this_run.values().any(|entry| {
-        failed(entry.class)
-            || report::EXTRA_EXTS
-                .iter()
-                .any(|ext| entry.extra(ext).is_some_and(|(class, _)| failed(*class)))
-    }) {
+    let failed = |class| !matches!(class, Class::Pass | Class::Skip | Class::Known);
+    if !unused.is_empty()
+        || this_run.values().any(|entry| {
+            failed(entry.class)
+                || report::EXTRA_EXTS
+                    .iter()
+                    .any(|ext| entry.extra(ext).is_some_and(|(class, _)| failed(*class)))
+        })
+    {
         std::process::exit(1);
     }
+}
+
+// Whether the run compares the extra baseline `ext` (report::EXTRA_EXTS).
+fn extra_requested(ext: &str) -> bool {
+    let bit = match ext {
+        "types" => EXTRA_TYPES,
+        "symbols" => EXTRA_SYMBOLS,
+        "js" => EXTRA_JS,
+        "js.map" => EXTRA_JSMAP,
+        _ => EXTRA_SOURCEMAP,
+    };
+    extra_baselines() & bit != 0
 }
 
 fn check_no_extra(args: &Args) {
@@ -388,9 +448,28 @@ fn cmd_show(mut args: Args) {
         .stack_size(worker::WORKER_STACK_SIZE)
         .spawn(move || {
             let table = options::tsoptions_option_table();
+            let known = known_differences::load();
+            let mode = known_differences::current_mode();
+            let class_of = |id: &str, ext: &str, class: Class| {
+                let entry = known.find(id, ext, mode).filter(|_| class != Class::Skip);
+                let class = known_differences::reclassify(class, entry);
+                match entry {
+                    Some(entry) if class != Class::Pass => {
+                        format!(
+                            "{} ({}:{}: {})",
+                            class.as_str(),
+                            known_differences::LIST,
+                            entry.line,
+                            entry.reason
+                        )
+                    }
+                    _ => class.as_str().to_string(),
+                }
+            };
             for item in &items {
                 let r = worker::run_item(&table, item);
-                println!("== {}: {} ({} ms)", item.id(), r.class.as_str(), r.ms);
+                let id = item.id();
+                println!("== {id}: {} ({} ms)", class_of(&id, "errors", r.class), r.ms);
                 if let Some(p) = &r.panic {
                     println!("panic: {}\n  at {}", p.message, p.location);
                 }
@@ -404,7 +483,7 @@ fn cmd_show(mut args: Args) {
                     let Some(e) = worker::extra_result(&r, ext) else {
                         continue;
                     };
-                    println!("-- .{ext}: {}", e.class.as_str());
+                    println!("-- .{ext}: {}", class_of(&id, ext, e.class));
                     if let Some(actual) = &e.actual {
                         if e.class != Class::Pass {
                             let diff = baseline::unified_diff(
@@ -412,6 +491,9 @@ fn cmd_show(mut args: Args) {
                                 actual,
                                 &format!("{}.{ext}", item.name),
                             );
+                            if diff.is_empty() {
+                                println!("{}", e.diff);
+                            }
                             print!("{}", if full { diff } else { baseline::first_hunk(&diff) });
                         }
                     } else if !e.diff.is_empty() {

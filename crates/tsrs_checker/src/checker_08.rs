@@ -2121,7 +2121,12 @@ impl Checker {
             let (exports, type_only_export_star_map) =
                 self.get_exports_of_module_worker(Some(module_symbol));
             links.resolved_exports.set(Some(exports));
-            links.type_only_export_star_map.assign(type_only_export_star_map);
+            match type_only_export_star_map {
+                // A cached barrel's map, which other modules' links can share too (nothing writes to it).
+                Some(TypeOnlyLayer::Shared(m)) => links.type_only_export_star_map.set_ref(Some(m)),
+                Some(TypeOnlyLayer::Owned(m)) => links.type_only_export_star_map.assign(m),
+                None => links.type_only_export_star_map.set_ref(None),
+            }
             self.alias_cache_blockers -= 1;
         }
         links.resolved_exports.get().unwrap()
@@ -2131,7 +2136,7 @@ impl Checker {
     fn get_exports_of_module_worker(
         &mut self,
         module_symbol: Option<P<Symbol>>,
-    ) -> (P<SymbolTable>, FxHashMap<&'static str, P<Node>>) {
+    ) -> (P<SymbolTable>, Option<TypeOnlyLayer>) {
         enum VisitTable {
             FileExports(P<SymbolTable>),
             Cached(P<SymbolTable>),
@@ -2188,18 +2193,119 @@ impl Checker {
             }
         }
 
+        /// Ranges of `VisitState::non_type_only_tables` and `VisitState::non_type_only_cached`.
+        #[derive(Clone, Copy)]
+        struct NonTypeOnlySpan {
+            tables: (usize, usize),
+            cached: (usize, usize),
+        }
+
+        /// The type-only names written since the innermost barrel visited as non-type-only began.
+        enum TypeOnlyAcc {
+            Empty,
+            /// Exactly one nested barrel's map, which already lacks the non-type-only names of the span.
+            Clean(TypeOnlyLayer, NonTypeOnlySpan),
+            /// Every non-type-only name of the enclosing barrel is still to be removed.
+            Dirty(FxHashMap<&'static str, P<Node>>),
+        }
+
         struct VisitState {
             visited: VisitedSymbols,
             min_hit_pos: usize,
             non_type_only_tables: Vec<P<SymbolTable>>,
             non_type_only_cached: Vec<P<Symbol>>,
-            type_only_export_star_map: Option<FxHashMap<&'static str, P<Node>>>,
+            // Go writes one map for the whole walk and deletes `nonTypeOnlyNames` from it at the end. Each barrel
+            // visited as non-type-only keeps its own part apart instead, with its own non-type-only names removed, so
+            // that it can be cached: a name in `nonTypeOnlyNames` leaves the final map whichever part wrote it.
+            type_only: TypeOnlyAcc,
         }
 
         struct VisitOutcome {
             table: VisitTable,
             had_type_only: bool,
             had_unresolved: bool,
+        }
+
+        fn write_type_only(st: &mut VisitState, table: &SymbolTable, export_star: P<Node>) {
+            let mut m = match std::mem::replace(&mut st.type_only, TypeOnlyAcc::Empty) {
+                TypeOnlyAcc::Empty => FxHashMap::default(),
+                TypeOnlyAcc::Clean(layer, _) => layer.into_owned(),
+                TypeOnlyAcc::Dirty(m) => m,
+            };
+            m.reserve(table.len());
+            for i in 0..table.len() {
+                m.insert(table.entry(i).0, export_star);
+            }
+            st.type_only = TypeOnlyAcc::Dirty(m);
+        }
+
+        /// Adds a nested barrel's map, which lacks the non-type-only names of `span`, after the names written so far.
+        fn add_type_only(st: &mut VisitState, layer: TypeOnlyLayer, span: NonTypeOnlySpan) {
+            st.type_only = match std::mem::replace(&mut st.type_only, TypeOnlyAcc::Empty) {
+                TypeOnlyAcc::Empty => TypeOnlyAcc::Clean(layer, span),
+                TypeOnlyAcc::Clean(earlier, _) => TypeOnlyAcc::Dirty(earlier.merge(layer)),
+                TypeOnlyAcc::Dirty(mut m) => {
+                    layer.for_each(|name, node| {
+                        m.insert(name, node);
+                    });
+                    TypeOnlyAcc::Dirty(m)
+                }
+            };
+        }
+
+        fn remove_table_names(layer: &mut TypeOnlyLayer, table: P<SymbolTable>) {
+            for i in 0..table.len() {
+                layer.remove(table.entry(i).0);
+            }
+        }
+
+        fn remove_cached_names(c: &Checker, layer: &mut TypeOnlyLayer, root: P<Symbol>) {
+            let Some(entry) = c.export_star_cache.get(&root) else {
+                return;
+            };
+            match &entry.type_only {
+                None => {
+                    for &m in &entry.subtree {
+                        if let Some(table) = m.exports() {
+                            remove_table_names(layer, table);
+                        }
+                    }
+                }
+                Some(type_only) => {
+                    for &table in &type_only.non_type_only_tables {
+                        remove_table_names(layer, table);
+                    }
+                    for &nested in &type_only.non_type_only_cached {
+                        remove_cached_names(c, layer, nested);
+                    }
+                }
+            }
+        }
+
+        /// Removes the non-type-only names of `span` from `acc`, except those of the nested span `acc` already lacks.
+        fn finish_type_only(
+            c: &Checker,
+            st: &VisitState,
+            acc: TypeOnlyAcc,
+            span: NonTypeOnlySpan,
+        ) -> Option<TypeOnlyLayer> {
+            fn outside(span: (usize, usize), done: (usize, usize)) -> impl Iterator<Item = usize> {
+                (span.0..done.0.clamp(span.0, span.1)).chain(done.1.max(span.0)..span.1)
+            }
+            let (mut layer, done) = match acc {
+                TypeOnlyAcc::Empty => return None,
+                TypeOnlyAcc::Clean(layer, done) => (layer, done),
+                TypeOnlyAcc::Dirty(m) => {
+                    (TypeOnlyLayer::Owned(m), NonTypeOnlySpan { tables: (0, 0), cached: (0, 0) })
+                }
+            };
+            for i in outside(span.tables, done.tables) {
+                remove_table_names(&mut layer, st.non_type_only_tables[i]);
+            }
+            for i in outside(span.cached, done.cached) {
+                remove_cached_names(c, &mut layer, st.non_type_only_cached[i]);
+            }
+            (!layer.is_empty()).then_some(layer)
         }
 
         // The ES6 spec permits export * declarations in a module to circularly reference the module itself. For example,
@@ -2223,12 +2329,23 @@ impl Checker {
                     st.visited.push(m);
                 }
                 st.non_type_only_cached.push(symbol);
+                if let Some(type_only) = &entry.type_only
+                    && let Some(map) = type_only.map
+                {
+                    let tables = st.non_type_only_tables.len();
+                    let cached = st.non_type_only_cached.len();
+                    let span =
+                        NonTypeOnlySpan { tables: (tables, tables), cached: (cached - 1, cached) };
+                    add_type_only(st, TypeOnlyLayer::Shared(map), span);
+                }
                 return Some(VisitOutcome {
                     table: VisitTable::Cached(entry.exports),
-                    had_type_only: false,
+                    had_type_only: entry.type_only.is_some(),
                     had_unresolved: false,
                 });
             }
+            let tables_start = st.non_type_only_tables.len();
+            let cached_start = st.non_type_only_cached.len();
             if !is_type_only && let Some(symbol) = symbol {
                 // Record non-type-only exports before checking if we've visited this module,
                 // because we might have visited it via an 'export type *', and visiting
@@ -2250,16 +2367,18 @@ impl Checker {
                 if let Some(export_star) = export_star
                     && export_star.is_type_only()
                 {
-                    let m = st.type_only_export_star_map.get_or_insert_with(FxHashMap::default);
-                    for i in 0..symbol_exports.len() {
-                        m.insert(symbol_exports.entry(i).0, export_star);
-                    }
+                    write_type_only(st, &symbol_exports, export_star);
                 }
                 return Some(VisitOutcome {
                     table: VisitTable::FileExports(symbol_exports),
                     had_type_only: false,
                     had_unresolved: false,
                 });
+            };
+            let outer_type_only = if is_type_only {
+                None
+            } else {
+                Some(std::mem::replace(&mut st.type_only, TypeOnlyAcc::Empty))
             };
             let outer_min_hit = st.min_hit_pos;
             st.min_hit_pos = usize::MAX;
@@ -2364,30 +2483,57 @@ impl Checker {
             };
             let subtree_min_hit = st.min_hit_pos;
             st.min_hit_pos = outer_min_hit.min(subtree_min_hit);
+            // A barrel reached through an `export type *` is visited as type-only, so it writes into the type-only
+            // names of the enclosing barrel.
             if let Some(export_star) = export_star
                 && export_star.is_type_only()
             {
-                let m = st.type_only_export_star_map.get_or_insert_with(FxHashMap::default);
-                for i in 0..symbols.len() {
-                    m.insert(symbols.entry(i).0, export_star);
-                }
+                write_type_only(st, &symbols, export_star);
             }
-            if c.export_star_cache_enabled
-                && !is_type_only
-                && !had_type_only
+            let mut type_only = None;
+            if let Some(outer) = outer_type_only {
+                let acc = std::mem::replace(&mut st.type_only, outer);
+                let span = NonTypeOnlySpan {
+                    tables: (tables_start, st.non_type_only_tables.len()),
+                    cached: (cached_start, st.non_type_only_cached.len()),
+                };
+                type_only = Some((finish_type_only(c, st, acc, span), span));
+            }
+            let cacheable = c.export_star_cache_enabled
                 && !had_unresolved
                 && c.diagnostic_adds == diag_before
-                && subtree_min_hit >= start_len
-            {
-                let table = P::new(symbols);
-                let subtree: Box<[P<Symbol>]> = st.visited.list[start_len..].into();
-                c.export_star_cache
-                    .insert(symbol, ExportStarCacheEntry { exports: table, subtree });
-                return Some(VisitOutcome {
-                    table: VisitTable::Cached(table),
-                    had_type_only,
-                    had_unresolved,
-                });
+                && subtree_min_hit >= start_len;
+            match type_only {
+                Some((layer, span)) if cacheable => {
+                    let table = P::new(symbols);
+                    let subtree: Box<[P<Symbol>]> = st.visited.list[start_len..].into();
+                    let map = layer.map(TypeOnlyLayer::into_shared);
+                    let type_only = had_type_only.then(|| {
+                        Box::new(ExportStarTypeOnly {
+                            map,
+                            non_type_only_tables: st.non_type_only_tables
+                                [span.tables.0..span.tables.1]
+                                .into(),
+                            non_type_only_cached: st.non_type_only_cached
+                                [span.cached.0..span.cached.1]
+                                .into(),
+                        })
+                    });
+                    c.export_star_cache.insert(
+                        symbol,
+                        ExportStarCacheEntry { exports: table, subtree, type_only },
+                    );
+                    if let Some(map) = map {
+                        add_type_only(st, TypeOnlyLayer::Shared(map), span);
+                    }
+                    return Some(VisitOutcome {
+                        table: VisitTable::Cached(table),
+                        had_type_only,
+                        had_unresolved,
+                    });
+                }
+                Some((Some(layer), span)) => add_type_only(st, layer, span),
+                _ => {}
             }
             Some(VisitOutcome { table: VisitTable::Owned(symbols), had_type_only, had_unresolved })
         }
@@ -2397,7 +2543,7 @@ impl Checker {
             min_hit_pos: usize::MAX,
             non_type_only_tables: Vec::new(),
             non_type_only_cached: Vec::new(),
-            type_only_export_star_map: None,
+            type_only: TypeOnlyAcc::Empty,
         };
         let mut original_module: Option<P<Symbol>> = None;
         if let Some(module_symbol) = module_symbol {
@@ -2453,26 +2599,12 @@ impl Checker {
             VisitTable::Owned(t) => P::new(t),
             VisitTable::FileExports(p) => p.clone_table(),
         };
-        let mut type_only_export_star_map = st.type_only_export_star_map.unwrap_or_default();
-        if !type_only_export_star_map.is_empty() {
-            for table in st.non_type_only_tables {
-                for i in 0..table.len() {
-                    type_only_export_star_map.remove(table.entry(i).0);
-                }
-            }
-            for cached_root in st.non_type_only_cached {
-                if let Some(entry) = self.export_star_cache.get(&cached_root) {
-                    for &sym in &entry.subtree {
-                        if let Some(table) = sym.exports() {
-                            for i in 0..table.len() {
-                                type_only_export_star_map.remove(table.entry(i).0);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        (exports, type_only_export_star_map)
+        let acc = std::mem::replace(&mut st.type_only, TypeOnlyAcc::Empty);
+        let span = NonTypeOnlySpan {
+            tables: (0, st.non_type_only_tables.len()),
+            cached: (0, st.non_type_only_cached.len()),
+        };
+        (exports, finish_type_only(self, &st, acc, span))
     }
 
     /**
@@ -3741,5 +3873,80 @@ impl Checker {
             return tp.constraint.get();
         }
         None
+    }
+}
+
+/// A `typeOnlyExportStarMap` being built: a cached barrel's map, until something would change it.
+pub(crate) enum TypeOnlyLayer {
+    Shared(TypeOnlyExportStarMap),
+    Owned(FxHashMap<&'static str, P<Node>>),
+}
+
+impl TypeOnlyLayer {
+    fn len(&self) -> usize {
+        match self {
+            Self::Shared(m) => m.borrow().len(),
+            Self::Owned(m) => m.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn for_each(&self, mut f: impl FnMut(&'static str, P<Node>)) {
+        match self {
+            Self::Shared(m) => m.borrow().iter().for_each(|(&name, &node)| f(name, node)),
+            Self::Owned(m) => m.iter().for_each(|(&name, &node)| f(name, node)),
+        }
+    }
+
+    fn into_owned(self) -> FxHashMap<&'static str, P<Node>> {
+        match self {
+            Self::Shared(m) => m.borrow().clone(),
+            Self::Owned(m) => m,
+        }
+    }
+
+    fn into_shared(self) -> TypeOnlyExportStarMap {
+        match self {
+            Self::Shared(m) => m,
+            Self::Owned(m) => P::new(std::cell::RefCell::new(m)),
+        }
+    }
+
+    /// Both maps' names, with `later`'s nodes where both have one (Go's later writes win). Copies the larger map and
+    /// adds the smaller one's names to it.
+    fn merge(self, later: Self) -> FxHashMap<&'static str, P<Node>> {
+        if later.len() >= self.len() {
+            let mut m = later.into_owned();
+            m.reserve(self.len());
+            self.for_each(|name, node| {
+                m.entry(name).or_insert(node);
+            });
+            m
+        } else {
+            let mut m = self.into_owned();
+            m.reserve(later.len());
+            later.for_each(|name, node| {
+                m.insert(name, node);
+            });
+            m
+        }
+    }
+
+    fn remove(&mut self, name: &str) {
+        match self {
+            Self::Owned(m) => {
+                m.remove(name);
+            }
+            Self::Shared(m) => {
+                if m.borrow().contains_key(name) {
+                    let mut owned = m.borrow().clone();
+                    owned.remove(name);
+                    *self = Self::Owned(owned);
+                }
+            }
+        }
     }
 }

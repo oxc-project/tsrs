@@ -1,6 +1,6 @@
 // watch_shallow_test.go: the tests that drive a `--watch` event by event (`SendEvents`, then `DoCycle`) rather than
 // through the scenario runner, which also sends an event for each parent directory of a changed file. Go's scenario
-// tables in that file are replayed from the dump like every other scenario. The last two tests are tsrs's own.
+// tables in that file are replayed from the dump like every other scenario. The last three tests are tsrs's own.
 
 use rustc_hash::FxHashMap;
 use tsrs_core::CompilerOptions;
@@ -599,6 +599,50 @@ fn watch_same_timestamp_edit() {
             "{content}\n{output}"
         );
     }
+}
+
+// tsrs's own: `watch_same_timestamp_edit` for `-b --watch`. Go's build cycle reads every file again, and builds a
+// project whose last build reported errors whatever the file times (buildtask.go `getUpToDateStatus`), so an edit that
+// fixes the error and keeps the file's time clears it. Once the project built without errors, its outputs are newer
+// than the edited file, so Go finds it up to date and does not see the next such edit, until an edit of another file
+// builds the project again and reads that file too.
+#[test]
+fn build_watch_same_timestamp_edit() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["a.ts","b.ts"]}"#,
+            ),
+            ("/app/a.ts", r#"let n: number = "x";"#),
+            ("/app/b.ts", "let m = 1;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("TS2322"), "{}", w.output());
+    let mod_time = w.mod_time("/app/a.ts").unwrap();
+    for content in ["let n: number = 1;", r#"let n: number = "x";"#] {
+        w.write("/app/a.ts", content);
+        System::fs(w.sys).chtimes("/app/a.ts", mod_time, mod_time).unwrap();
+        assert_eq!(w.mod_time("/app/a.ts"), Some(mod_time));
+        w.sys.clear_output();
+        w.send(&[(UPDATE, "/app/a.ts")]);
+        let output = w.output();
+        assert!(output.contains("File change detected"), "{content}\n{output}");
+        assert!(
+            output.contains("Found 0 errors. Watching for file changes."),
+            "{content}\n{output}"
+        );
+        assert!(!output.contains("TS2322"), "{content}\n{output}");
+    }
+    w.write("/app/b.ts", "let m = 2;");
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/b.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
 }
 
 // tsrs's own. Go's directory rule (`filterRelevantChanges`) keeps the event of a new directory under a watch that the

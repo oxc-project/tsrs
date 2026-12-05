@@ -19,6 +19,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/format"
 	"github.com/microsoft/TypeScript/tsc/internal/ls/lsutil"
 	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 func main() {
@@ -92,7 +93,7 @@ func main() {
 					sb.WriteString("PANIC")
 				}
 			}()
-			file := parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: name, Path: "/file"}, string(data), kind)
+			file := parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: tspath.RootedFilePath(name), PathKey: "/file"}, string(data), kind)
 			if len(os.Args) > 1 && os.Args[1] == "indent" {
 				// GetIndentation at every line start (smart indenter), assumeNewLineBeforeCloseBrace alternating by line.
 				for i, ls := range file.ECMALineMap() {

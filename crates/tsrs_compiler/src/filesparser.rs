@@ -1218,6 +1218,7 @@ impl FilesParser {
         let mut recorded_duplicates: FxHashMap<DataId, FxHashSet<String>> = FxHashMap::default();
         // Include reasons by data (one per path), moved into the path-keyed map at the end in first-seen order:
         // keying by path here would hash each file's path once per import edge (vscode: 110k edges, 10k files).
+        // The casing checks below read a file's reasons during the walk, as Go does, so they read them from here.
         let mut reasons_by_data: Vec<Vec<P<FileIncludeReason>>> = Vec::new();
         reasons_by_data.resize_with(loader.files_parser.datas.len(), Vec::new);
         // The task whose path keys the data's reasons; the path is cloned after the walk (see `seen`).
@@ -1364,6 +1365,7 @@ impl FilesParser {
                                 let checked_name = Arc::clone(checked_name);
                                 include_data.add_processing_diagnostics_for_file_casing(
                                     loader.tasks[task].path.clone(),
+                                    &reasons_by_data[data],
                                     &checked_name,
                                     loader.tasks[task].normalized_file_path.as_ref(),
                                     include_reason,
@@ -1389,6 +1391,7 @@ impl FilesParser {
                                 );
                                 include_data.add_processing_diagnostics_for_file_casing(
                                     p,
+                                    &reasons_by_data[task_data(loader, task_by_ignore_case)],
                                     &n,
                                     loader.tasks[task].normalized_file_path.as_ref(),
                                     include_reason,

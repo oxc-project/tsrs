@@ -60,7 +60,12 @@ fn check_document(v: &Value, pointer: &str) -> Result<(), String> {
         }
         Value::Object(o) => {
             return match o.get("uri") {
-                Some(Value::String(uri)) if !uri.is_empty() => Ok(()),
+                // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
+                Some(Value::String(uri)) if !uri.is_empty() => {
+                    tsrs_lsproto::DocumentUri::from_json_string(uri).map(|_| ()).map_err(|err| {
+                        format!("cannot unmarshal into Go lsproto.DocumentUri within \"{pointer}\": {err}")
+                    })
+                }
                 Some(_) => Err(format!(
                     "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: uri must be a non-empty string"
                 )),

@@ -255,8 +255,16 @@ impl DocumentIdentifier {
                     None => Err(CheckerError::invalid(format!(
                         "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: object must contain uri"
                     ))),
+                    // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
                     Some(Value::String(uri)) if !uri.is_empty() => {
-                        Ok(DocumentIdentifier { file_name: String::new(), uri: uri.clone() })
+                        match DocumentUri::from_json_string(uri) {
+                            Ok(uri) => {
+                                Ok(DocumentIdentifier { file_name: String::new(), uri: uri.0 })
+                            }
+                            Err(err) => Err(CheckerError::invalid(format!(
+                                "cannot unmarshal into Go lsproto.DocumentUri within \"{pointer}\": {err}"
+                            ))),
+                        }
                     }
                     Some(_) => Err(CheckerError::invalid(format!(
                         "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: uri must be a non-empty string"

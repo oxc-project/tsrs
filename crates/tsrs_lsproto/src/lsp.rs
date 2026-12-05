@@ -193,13 +193,15 @@ impl Json for DocumentUri {
 // lsp.go:30. `go_type` is the receiver's type, which json/v2 names in the error a method returns.
 fn unmarshal_uri(v: &Value, go_type: &str) -> Result<String, JsonError> {
     let value = crate::json::decode_string(v, "string")?;
+    normalize_uri(value).map_err(|err| JsonError::method(go_type, err))
+}
+
+// The part of lsp.go:30 `unmarshalURI` after the string is decoded; the error is the text Go's method returns.
+fn normalize_uri(value: &str) -> Result<String, String> {
     let invalid = |detail: &str| {
-        JsonError::method(
-            go_type,
-            format!(
-                "invalid URI {}{detail}",
-                tsrs_core::gocompat::quote(value.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go)
-            ),
+        format!(
+            "invalid URI {}{detail}",
+            tsrs_core::gocompat::quote(value.as_bytes(), tsrs_core::gocompat::QuoteStyle::Go)
         )
     };
 
@@ -213,8 +215,13 @@ fn unmarshal_uri(v: &Value, go_type: &str) -> Result<String, JsonError> {
         parsed.scheme = "file".to_string();
     }
     if parsed.scheme == "file" {
+        parsed.omit_host = false;
         if !parsed.opaque.is_empty() {
-            parsed.path = std::mem::take(&mut parsed.opaque).into_bytes();
+            let Ok(path) = path_unescape(&parsed.opaque) else {
+                return Err(invalid(""));
+            };
+            parsed.path = path;
+            parsed.opaque = String::new();
         }
         if parsed.path.is_empty() {
             parsed.path = b"/".to_vec();
@@ -228,6 +235,15 @@ fn unmarshal_uri(v: &Value, go_type: &str) -> Result<String, JsonError> {
     }
 
     Ok(value.to_string())
+}
+
+impl DocumentUri {
+    /// Go `json.Unmarshal` of a JSON string into a `DocumentUri` (lsp.go:21) for a caller that has decoded the
+    /// string itself (proto.go `DocumentIdentifier.UnmarshalJSONFrom`): the normalized URI, or the error text
+    /// `unmarshalURI` returns, which json/v2 reports as `cannot unmarshal into Go lsproto.DocumentUri`.
+    pub fn from_json_string(value: &str) -> Result<DocumentUri, String> {
+        normalize_uri(value).map(DocumentUri)
+    }
 }
 
 // tsrs-only (`DocumentUri::check`).
@@ -788,6 +804,11 @@ fn should_escape(c: u8, mode: Encoding) -> bool {
 
 fn unhex(c: u8) -> u8 {
     (c as char).to_digit(16).unwrap() as u8
+}
+
+// Go net/url `PathUnescape`. Go passes `encodePathSegment`, which `unescape` treats like `encodePath`.
+fn path_unescape(s: &str) -> Result<Vec<u8>, String> {
+    unescape(s, Encoding::Path)
 }
 
 // Go net/url `unescape`, returning bytes as Go's string does.

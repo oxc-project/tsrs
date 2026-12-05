@@ -8710,3 +8710,32 @@ it has no conflict-resolution edits. tsrs recorded it as entry 4 of `notes/types
 `2bae8723`, an ancestor of `main`), and batch 1 started from it. Like entry 242 it is listed here only because the
 release branch is not an ancestor of batch 7's pin. Nothing changes; this is an evidence-only entry and gets no gate.
 The published pin is unchanged.
+
+### 244. `d51b64b7aa` — Normalize URI-valued DocumentIdentifier inputs
+
+Upstream `d51b64b7aa28fd2813f19aa6571bd486ccb53ceb` (#65646) makes the API decode the `uri` of a `{ uri }` document
+identifier as an `lsproto.DocumentUri`, so it gets the language server's URI normalization and validation instead of
+being taken as given: `file:/a.ts`, `file:a.ts` and `/a.ts` all become `file:///a.ts`, and a malformed URI is an
+invalid request. A client that passes such a URI to a module resolver or a snapshot request now gets the file it
+named. In `lsproto.unmarshalURI`, a `file` URI no longer keeps the single slash after the scheme (`OmitHost` is
+cleared), and an opaque path (`file:a%20b.ts`) is unescaped with `url.PathUnescape`, its escape errors reported as
+an invalid URI. Upstream adds Go tests for both and sync and async SDK tests that resolve modules through the four
+URI spellings.
+
+tsrs follows it. `tsrs_lsproto`'s `unmarshal_uri` keeps decoding the JSON string and leaves the rest to a new
+`normalize_uri`, which clears `omit_host` and unescapes an opaque path with a port of `url.PathUnescape`; the API calls
+it through `DocumentUri::from_json_string`. The three places that decode a document identifier (`wire.rs` for the
+core methods, `checker/params.rs` for the checker methods and `predecode.rs`, which checks every request's params the
+way Go decodes them) now normalize the URI and, for a bad one, give Go's text,
+`cannot unmarshal into Go lsproto.DocumentUri within "<pointer>": invalid URI "<uri>"`, recorded from Go built at this
+commit for bad escapes in hierarchical, opaque and non-file URIs, a `file:////` path and a bad URI in a list. The
+SDK copy is synced at this commit (the new sync and async tests). Upstream's new `TestUnmarshalURI` cases are added
+to `lsp_json_test.rs`, and `config_test.rs` gets `uri_document_identifiers_are_normalized_and_validated`, which
+mirrors the new `TestDocumentIdentifierUnmarshalJSON` cases through a real session on an in-memory file system
+with upstream's `/workspace/...` paths: four spellings of a URI read the same `tsconfig.json`, and the bad URIs give
+Go's errors. The protocol oracle's inputs (`tools/oracle/lsproto`)
+have no single-slash or opaque `file` URI, so its recorded answers do not move; the pin move reruns it.
+
+Validation on the dev box: `tsrs_lsproto` 42 and `tsrs_api` 194 integration tests, Clippy on both crates, and the
+SDK's `api.test.ts` suites (909 tests) pass against Go built at this commit and against tsrs. Gate: the next gated
+entry's (`g245-510df88ad`); results in the batch 8 gate table at the end of this file.

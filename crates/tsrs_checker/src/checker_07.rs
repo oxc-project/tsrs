@@ -864,12 +864,11 @@ impl Checker {
         let Some(prop) = prop else {
             return;
         };
-        if prop.declarations().is_empty() {
-            return;
-        }
         if self.is_deprecated_symbol(prop) {
             let declarations = prop.declarations();
-            self.add_deprecated_suggestion(name, declarations, name.text());
+            if !declarations.is_empty() {
+                self.add_deprecated_suggestion(name, declarations, name.text());
+            }
         }
     }
 
@@ -2145,7 +2144,17 @@ impl Checker {
     }
 
     // checker.go:14289
+    #[inline]
     pub fn is_deprecated_symbol(&mut self, symbol: P<Symbol>) -> bool {
+        if !symbol.possibly_deprecated() {
+            return false;
+        }
+        self.is_deprecated_symbol_slow(symbol)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_deprecated_symbol_slow(&mut self, symbol: P<Symbol>) -> bool {
         let declarations = symbol.declarations();
         if declarations.len() > 1
             && let Some(parent_symbol) = self.get_parent_of_symbol(symbol)

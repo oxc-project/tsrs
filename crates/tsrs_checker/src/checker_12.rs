@@ -3075,17 +3075,24 @@ impl Checker {
 }
 
 // checker.go:25863
+#[inline]
 pub(crate) fn is_literal_type(t: P<Type>) -> bool {
-    if t.flags().intersects(TypeFlags::Boolean) {
+    let flags = t.flags();
+    if flags.intersects(TypeFlags::Boolean | TypeFlags::Unit) {
         return true;
     }
-    if t.flags().intersects(TypeFlags::Union) {
-        if t.flags().intersects(TypeFlags::EnumLiteral) {
+    if flags.intersects(TypeFlags::Union) {
+        if flags.intersects(TypeFlags::EnumLiteral) {
             return true;
         }
-        return t.types().iter().all(|&t| is_unit_type(t));
+        return is_literal_union_type(t);
     }
-    is_unit_type(t)
+    false
+}
+
+#[inline(never)]
+fn is_literal_union_type(t: P<Type>) -> bool {
+    t.as_union_or_intersection_type().types().iter().all(|&t| is_unit_type(t))
 }
 
 // checker.go:25876

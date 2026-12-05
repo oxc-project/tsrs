@@ -540,20 +540,69 @@ pub fn get_normalized_absolute_path(file_name: &str, current_directory: &str) ->
 
 // path.go:424 `getNormalizedAbsolutePathFromNormalizedSlashes`: the normalization step of
 // `get_normalized_absolute_path`, which leaves any backslash in `file_name` as an ordinary character.
-pub fn get_normalized_absolute_path_from_normalized_slashes(file_name: String) -> String {
+pub fn get_normalized_absolute_path_from_normalized_slashes(mut file_name: String) -> String {
     let root_length = get_root_length(&file_name);
 
     if let Some(simple_normalized) = simple_normalize_path(&file_name) {
         let length = simple_normalized.len();
-        if length > root_length {
-            return remove_trailing_directory_separator(&simple_normalized).to_string();
-        }
-        if length == root_length && root_length != 0 {
-            return ensure_trailing_directory_separator(&simple_normalized);
-        }
-        return simple_normalized.to_string();
+        return match simple_normalized {
+            std::borrow::Cow::Borrowed(s) if s.len() == file_name.len() => {
+                if length > root_length {
+                    if has_trailing_directory_separator(&file_name) {
+                        file_name.pop();
+                    }
+                } else if length == root_length
+                    && root_length != 0
+                    && !has_trailing_directory_separator(&file_name)
+                {
+                    file_name.push('/');
+                }
+                file_name
+            }
+            std::borrow::Cow::Borrowed(s) => {
+                if length > root_length {
+                    remove_trailing_directory_separator(s).to_string()
+                } else if length == root_length && root_length != 0 {
+                    ensure_trailing_directory_separator(s)
+                } else {
+                    s.to_string()
+                }
+            }
+            std::borrow::Cow::Owned(mut owned) => {
+                if length > root_length {
+                    if has_trailing_directory_separator(&owned) {
+                        owned.pop();
+                    }
+                } else if length == root_length
+                    && root_length != 0
+                    && !has_trailing_directory_separator(&owned)
+                {
+                    owned.push('/');
+                }
+                owned
+            }
+        };
     }
 
+    if let Some(normalized) = normalize_absolute_path_segments(&file_name, root_length) {
+        return normalized;
+    }
+    let length = file_name.len();
+    if length > root_length {
+        let trimmed_len = remove_trailing_directory_separators(&file_name).len();
+        file_name.truncate(trimmed_len);
+        return file_name;
+    }
+    if length == root_length {
+        if !has_trailing_directory_separator(&file_name) {
+            file_name.push('/');
+        }
+        return file_name;
+    }
+    file_name
+}
+
+fn normalize_absolute_path_segments(file_name: &str, root_length: usize) -> Option<String> {
     let fb = file_name.as_bytes();
     let length = fb.len();
     let root = &file_name[..root_length];
@@ -650,15 +699,9 @@ pub fn get_normalized_absolute_path_from_normalized_slashes(file_name: String) -
         index = segment_end + 1;
     }
     if changed {
-        return normalized;
+        return Some(normalized);
     }
-    if length > root_length {
-        return remove_trailing_directory_separators(&file_name).to_string();
-    }
-    if length == root_length {
-        return ensure_trailing_directory_separator(&file_name);
-    }
-    file_name
+    None
 }
 
 fn simple_normalize_path(path: &str) -> Option<std::borrow::Cow<'_, str>> {
@@ -668,14 +711,26 @@ fn simple_normalize_path(path: &str) -> Option<std::borrow::Cow<'_, str>> {
         return Some(Cow::Borrowed(path));
     }
     // Some paths only require cleanup of `/./` or leading `./`
-    let simplified = path.replace("/./", "/");
-    let trimmed = simplified.strip_prefix("./").unwrap_or(&simplified);
-    if trimmed != path
+    if path.contains("/./") {
+        let simplified = path.replace("/./", "/");
+        let trimmed = simplified.strip_prefix("./").unwrap_or(&simplified);
+        let changed_to_rooted = trimmed.len() != simplified.len() && trimmed.starts_with('/');
+        if !changed_to_rooted && !has_relative_path_segment(trimmed)
+        {
+            // If we trimmed a leading "./" and the path now starts with "/", we changed the meaning
+            return Some(Cow::Owned(if trimmed.len() == simplified.len() {
+                simplified
+            } else {
+                trimmed.to_string()
+            }));
+        }
+        return None;
+    }
+    if let Some(trimmed) = path.strip_prefix("./")
+        && !trimmed.starts_with('/')
         && !has_relative_path_segment(trimmed)
-        && !(trimmed != simplified && trimmed.starts_with('/'))
     {
-        // If we trimmed a leading "./" and the path now starts with "/", we changed the meaning
-        return Some(Cow::Owned(trimmed.to_string()));
+        return Some(Cow::Borrowed(trimmed));
     }
     None
 }
@@ -730,15 +785,46 @@ fn dot_segment_at(p: &[u8], start: usize) -> bool {
     }
 }
 
+fn normalize_path_complex(path: &str) -> String {
+    let root_length = get_root_length(path);
+    let mut normalized = if let Some(normalized) =
+        normalize_absolute_path_segments(path, root_length)
+    {
+        normalized
+    } else {
+        let length = path.len();
+        if length > root_length {
+            remove_trailing_directory_separators(path).to_string()
+        } else {
+            ensure_trailing_directory_separator(path)
+        }
+    };
+    if !normalized.is_empty()
+        && has_trailing_directory_separator(path)
+        && !has_trailing_directory_separator(&normalized)
+    {
+        normalized.push('/');
+    }
+    normalized
+}
+
 /// `normalize_path` borrowing from `path` when it is already normal (no backslash, no `.` or `..` segment, no
 /// repeated separator): a file name from the file system usually is.
 pub fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
-    if !path.as_bytes().contains(&b'\\')
-        && let Some(normalized) = simple_normalize_path(path)
-    {
-        return normalized;
+    if !path.as_bytes().contains(&b'\\') {
+        if let Some(normalized) = simple_normalize_path(path) {
+            return normalized;
+        }
+        return std::borrow::Cow::Owned(normalize_path_complex(path));
     }
-    std::borrow::Cow::Owned(normalize_path(path))
+    let slashed = path.replace('\\', "/");
+    if let Some(normalized) = simple_normalize_path(&slashed) {
+        return std::borrow::Cow::Owned(match normalized {
+            std::borrow::Cow::Borrowed(s) if s.len() == slashed.len() => slashed,
+            other => other.into_owned(),
+        });
+    }
+    std::borrow::Cow::Owned(normalize_path_complex(&slashed))
 }
 
 pub fn normalize_path(path: &str) -> String {
@@ -753,11 +839,7 @@ pub fn normalize_path(path: &str) -> String {
     if let Some(normalized) = simple_normalize_path(path) {
         return normalized.into_owned();
     }
-    let mut normalized = get_normalized_absolute_path(path, "");
-    if !normalized.is_empty() && has_trailing_directory_separator(path) {
-        normalized = ensure_trailing_directory_separator(&normalized);
-    }
-    normalized
+    normalize_path_complex(path)
 }
 
 pub fn get_canonical_file_name(file_name: &str, use_case_sensitive_file_names: bool) -> String {

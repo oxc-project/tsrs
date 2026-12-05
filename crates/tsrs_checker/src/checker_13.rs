@@ -2965,8 +2965,8 @@ impl Checker {
             if let Some(prop) = prop {
                 if access_flags.intersects(AccessFlags::ReportDeprecated)
                     && let Some(access_node) = access_node
-                    && !prop.declarations().is_empty()
                     && self.is_deprecated_symbol(prop)
+                    && !prop.declarations().is_empty()
                     && self.is_uncalled_function_reference(access_node, prop)
                 {
                     let deprecated_node;

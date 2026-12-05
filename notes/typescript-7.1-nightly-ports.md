@@ -5682,7 +5682,8 @@ cycle, and its status line, that Go runs for a new directory under a watch that 
 for such a directory, and on macOS can run one more for a file saved during the first build, whose late FSEvents event
 follows the cycle that the rescan of such files already ran. `-b --watch` keeps both filters: its orchestrator is not
 part of this change, and it also reuses a parsed file whose modification time is unchanged, so an edit that keeps the
-time can be missed there. `prune_emitted_files` deletes entries as it ranges, as Go does, through a new
+time can be missed there. (Since fixed: `-b --watch` lets these events through too, and the next read of a file an
+event names compares its text, `HostImpl::reread_watch_source_files`.) `prune_emitted_files` deletes entries as it ranges, as Go does, through a new
 `SyncMap::retain` that filters each shard under its write lock, instead of first copying every output/source pair.
 The tsrs-only `the_watch_ignores_its_own_outputs` now sends the outputs' events itself: the scenario runner also sends
 an event for each parent directory of a changed file, and the project directory is one the build saw, so in Go and now

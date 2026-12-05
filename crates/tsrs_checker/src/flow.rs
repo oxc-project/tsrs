@@ -3061,10 +3061,8 @@ impl Checker {
                 );
             }
             Kind::SatisfiesExpression => {
-                return self.is_matching_reference(
-                    source.as_satisfies_expression().expression(),
-                    target,
-                );
+                return self
+                    .is_matching_reference(source.as_satisfies_expression().expression(), target);
             }
             Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
                 if !ast::is_access_expression(target) {

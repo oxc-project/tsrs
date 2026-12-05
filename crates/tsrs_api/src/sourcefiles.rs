@@ -158,7 +158,7 @@ fn parse_cache_key(d: &Value) -> Result<tsrs_project::ParseCacheKey, String> {
 
 impl Session {
     /// Go `encoder.GetNodeIndexTable` (cached per live file; see the module comment).
-    fn node_index_table(&self, file: P<SourceFile>) -> Arc<NodeIndexTable> {
+    pub(crate) fn node_index_table(&self, file: P<SourceFile>) -> Arc<NodeIndexTable> {
         let addr = file.as_node().addr();
         if let Some(t) = self.source_files.tables.lock().unwrap().get(&addr) {
             return Arc::clone(t);

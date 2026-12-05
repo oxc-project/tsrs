@@ -339,7 +339,9 @@ impl Printer {
         // NOTE: Go calls shouldEmitTrailingComments(nil) for an empty list, which reads the emit flags of nil (none).
         let skip_trailing_comments = self.comments_disabled
             || previous_sibling.is_some_and(|p| !self.should_emit_trailing_comments(p));
-        let emit_trailing_comma = has_trailing_comma
+        // A trailing hole is only an element if it is followed by a comma.
+        let emit_trailing_comma = (has_trailing_comma
+            || previous_sibling.is_some_and(is_array_hole))
             && format.intersects(ListFormat::AllowTrailingComma)
             && format.intersects(ListFormat::CommaDelimited);
         if emit_trailing_comma {
@@ -393,6 +395,11 @@ impl Printer {
             self.write_space();
         }
     }
+}
+
+fn is_array_hole(node: P<Node>) -> bool {
+    is_omitted_expression(node)
+        || is_binding_element(node) && node.as_binding_element().name().is_none()
 }
 
 //

@@ -10,6 +10,7 @@ use tsrs_core::arena::Region;
 use tsrs_core::{LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_str, tspath};
 
 use crate::format::*;
+use crate::positionmap::PositionMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
@@ -250,6 +251,11 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn get_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
+        self.string_at(idx).map(alloc_str)
+    }
+
+    /// The string at `idx`, borrowed from the encoded data.
+    fn string_at(&self, idx: u32) -> Result<&'a str, DecodeError> {
         let off_base = u64::from(self.str_table) + u64::from(idx) * 4;
         if off_base + 8 > u64::from(self.str_data) {
             return Err(DecodeError::InvalidStringIndex(idx));
@@ -273,9 +279,22 @@ impl<'a> Decoder<'a> {
             reason = "WTF-8 lone surrogates are not UTF-8, so the checked from_utf8 would reject valid input; is_wtf8 checked the bytes above"
         )]
         // SAFETY: UTF-8 or WTF-8 (the tsrs convention for JS strings with lone surrogates, see
-        // tsrs_core::stringutil::encode_js_string_rune); `alloc_str` copies the bytes.
-        let text = unsafe { std::str::from_utf8_unchecked(bytes) };
-        Ok(alloc_str(text))
+        // tsrs_core::stringutil::encode_js_string_rune); `get_string` copies the bytes before they leave the decoder.
+        Ok(unsafe { std::str::from_utf8_unchecked(bytes) })
+    }
+
+    /// Go `rootPositionMap`: the position map of the root source file's text, or `None` if the root is not a
+    /// source file or its UTF-16 and UTF-8 offsets are identical.
+    fn root_position_map(&self) -> Result<Option<PositionMap>, DecodeError> {
+        if self.node_field(1, NODE_OFFSET_KIND) != Kind::SourceFile as u32 {
+            return Ok(None);
+        }
+        // Go `readLE32` reads 0 out of range; the source file's own decoding reports a bad offset.
+        let ext_off = self.ext_data as usize
+            + (self.node_field(1, NODE_OFFSET_DATA) & NODE_DATA_STRING_INDEX_MASK) as usize;
+        let text = self.string_at(read_le32(self.raw, ext_off).unwrap_or(0))?;
+        let position_map = PositionMap::compute(text);
+        Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
 
     /// Go `collectChildren`, additionally requiring every sibling link to point forward to a record whose parent
@@ -321,6 +340,15 @@ impl<'a> Decoder<'a> {
         self.nodes = vec![None; self.node_count];
         self.lists = vec![None; self.node_count];
         self.is_list = vec![false; self.node_count];
+        // Encoded positions are UTF-16 offsets into the root source file's text.
+        let position_map = self.root_position_map()?;
+        let text_pos = |pos: u32| match (&position_map, decode_text_pos(pos)) {
+            // Go converts the mapped offset back to int32, so one past its range reads as negative.
+            (Some(map), TextPos::Source(_)) => {
+                decode_text_pos(map.utf16_to_utf8(i64::from(pos)) as u32)
+            }
+            (_, pos) => pos,
+        };
         for i in (1..self.node_count).rev() {
             let kind = self.node_field(i, NODE_OFFSET_KIND);
             let pos = self.node_field(i, NODE_OFFSET_POS);
@@ -332,7 +360,7 @@ impl<'a> Decoder<'a> {
             }
             let child_indices = self.collect_children(i)?;
             let trailing_comma = end == u32::MAX - 1;
-            let loc = TextRange::from_text_pos(decode_text_pos(pos), decode_text_pos(end));
+            let loc = TextRange::from_text_pos(text_pos(pos), text_pos(end));
             if kind == SYNTAX_KIND_NODE_LIST {
                 let nodes: Vec<P<Node>> =
                     child_indices.iter().filter_map(|&ci| self.nodes[ci]).collect();

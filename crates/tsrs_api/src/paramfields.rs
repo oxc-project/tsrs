@@ -2177,6 +2177,20 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 nullable: false,
                 elem: Some(Elem::Object),
             },
+            FieldSpec {
+                name: "originalFiles",
+                go_type: "[]SourceFileDescriptor",
+                kind: FieldKind::Array,
+                nullable: false,
+                elem: Some(Elem::Object),
+            },
+            FieldSpec {
+                name: "originalNodes",
+                go_type: "map[int]*PrintOriginalNode",
+                kind: FieldKind::Map,
+                nullable: false,
+                elem: Some(Elem::Object),
+            },
         ],
         "formatNodeForInsertion" => &[
             FieldSpec {
@@ -2749,6 +2763,22 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
                 elem: Some(Elem::Object),
             },
         ],
+        "PrintOriginalNode" => &[
+            FieldSpec {
+                name: "file",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "index",
+                go_type: "uint32",
+                kind: FieldKind::U32,
+                nullable: false,
+                elem: None,
+            },
+        ],
         "PrintSynthesizedComment" => &[
             FieldSpec {
                 name: "kind",
@@ -2812,14 +2842,14 @@ pub fn struct_fields(name: &str) -> &'static [FieldSpec] {
         "SourceFileDescriptor" => &[
             FieldSpec {
                 name: "fileName",
-                go_type: "string",
+                go_type: "tspath.RootedFilePath",
                 kind: FieldKind::Str,
                 nullable: false,
                 elem: None,
             },
             FieldSpec {
                 name: "path",
-                go_type: "tspath.Path",
+                go_type: "tspath.PathKey",
                 kind: FieldKind::Str,
                 nullable: false,
                 elem: None,

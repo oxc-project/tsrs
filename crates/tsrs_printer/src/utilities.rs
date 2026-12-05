@@ -827,6 +827,12 @@ pub(crate) fn is_binary_operation(node: P<Node>, token: Kind) -> bool {
         && node.as_binary_expression().operator_token.kind() == token
 }
 
+/// Reports whether a node was not produced by the parser, either because it has no source position or because a
+/// factory marked it as synthesized.
+pub(crate) fn is_synthesized_for_emit(node: P<Node>) -> bool {
+    node_is_synthesized(node) || node.flags().intersects(NodeFlags::Synthesized)
+}
+
 pub(crate) fn mixing_binary_operators_requires_parentheses(a: Kind, b: Kind) -> bool {
     if a == Kind::QuestionQuestionToken {
         return b == Kind::AmpersandAmpersandToken || b == Kind::BarBarToken;

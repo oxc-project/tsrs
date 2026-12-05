@@ -7737,3 +7737,56 @@ process (`docs/RELEASING_CRATES.md`, `.github/workflows/release.yml`) is separat
 `tsc/` tree (`a5170edf3920`) and `packages/typescript/` tree (`5d3d1faffb1e`) are identical before and after the
 commit, so no compiler, SDK, fixture or generated input changes. This is an evidence-only entry and the commit gets
 no gate of its own; the next gate covers this commit's upstream tree. The published pin is unchanged.
+
+### 215. `b9f8778ca0` — Preserve text ranges on updated and cloned API nodes
+
+Upstream `b9f8778ca044b5cd5c97e047ce11e5dc695ce987` (#65649) lets JavaScript API clients print updated and cloned
+nodes with their source text and comments. In the client, the generated factory's `update*` functions and the deep
+clones keep the original node's `pos`/`end`, and `EmitContext` gains `suppressLeadingAndTrailingComments`. When
+printing, `encodePrintNode` sends `originalFiles` (descriptors of the cached source files involved) and
+`originalNodes` (encoded node index to `{ file, index }` of the parsed node it came from) with `printNode`. On the
+server, `PrintNodeParams` gains those two fields and `PrintOriginalNode` (`proto.go`); `handlePrintNode` first runs
+the new `resolvePrintOriginals`, which leases each referenced cached file once, skips files that are no longer
+cached and indices that name no node, and fails with a client error ("original node N references file F outside of
+originalFiles") before decoding anything; `decodePrintNode` then sets each decoded node's original in the emit
+context when the kinds match, except a source file, which stays its own original so client emit flags on it still
+apply. The binary decoder (`decoder.go`) now maps positions from UTF-16 to UTF-8 offsets through the root source
+file's text (`rootPositionMap`; no map for a non-source-file root or ASCII text). In the printer, mixed `??`/`||`
+operands are parenthesized when the operand is flagged synthesized even with a source position
+(`isSynthesizedForEmit`), and a list ending in an array hole (an omitted expression, or a binding element without a
+name) always gets its trailing comma (`TestEmitTrailingArrayHoles`). Go's printNode tests pass `nil` originals, and
+upstream adds 29 SDK tests (12 each in the sync and async API suites, 5 AST tests).
+
+tsrs follows it. `tsrs_api_codec`: the decoder computes the root text's position map (`root_position_map`, reading
+the text index as Go's `readLE32` does) and maps every non-negative position through the new
+`PositionMap::utf16_to_utf8`; strings are borrowed by `string_at` and copied by `get_string` as before. `tsrs_api`
+(`printing.rs`): `PrintOriginalNode`, `resolve_print_originals` (leases released after printing) and an `originals`
+argument to `decode_print_node`, with the same kind and source-file rules; `paramfields.rs` lists the two new fields
+and `PrintOriginalNode` for Go-order decoding, and its `SourceFileDescriptor` now names Go's `tspath.RootedFilePath`
+and `tspath.PathKey` field types (Go changed them in microsoft/TypeScript#64159; until now tsrs's decode errors said
+`string` and `tspath.Path`). `tsrs_printer`: `is_synthesized_for_emit` in `utilities.rs`, used by
+`emit_binary_expression`, and `is_array_hole` in the trailing-comma rule of `emit_list_items`; `printer_test.rs`
+ports `TestEmitTrailingArrayHoles`. `printing_test.rs` passes empty originals where Go passes `nil`, checks the
+original rules on `decode_print_node`, and checks printNode's handling of `originalFiles`/`originalNodes` against
+answers probed from the Go server at this commit (the uint32 and slice decode errors keep the documented wording
+difference of the `emitNodes` checks). The codec goldens are re-recorded from Go at this commit: Go now prints the
+JSDoc comment of the non-ASCII print inputs (`/** été */`), its decode-and-re-encode of non-ASCII files maps back to
+the original encoding, and the client encodings of synthesized trees follow the new factory. The codec's own
+round-trip check re-encodes a decoded file with `encode_source_file`, as the Go probe does, and a new check pins the
+UTF-8 mapping for source files and its absence for subtrees. The generator change (`generate-ts-ast.ts`) only
+writes SDK TypeScript, which is synced. The SDK copy is synced (no tsrs patch touched). `docs/NODE_API.md` (decoder
+notes, `printNode` row) and `docs/COMPATIBILITY.md`'s Node API row describe the change. One difference from Go:
+when several originals name files outside `originalFiles`, Go's error names whichever its map iteration reaches
+first, and tsrs names the first in request order. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api_codec` (20), `tsrs_printer` (20) and
+`tsrs_api` (191) tests and warnings-denied Clippy on the three crates pass. Upstream's Node API suites
+(`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,163 of 1,166 tests with 3 todo on both the Go
+oracle built at this commit and a dev build of tsrs. A probe of 22 `printNode` requests with valid, missing,
+uncached and malformed originals gives the same answers on both servers apart from that wording. The printer changes
+also reach compiler emit, so filtered conformance runs (`nullishCoalescing`, `destructuring`, `arrayLiteral`,
+`emptyArrayBindingPattern`, `spread`, `optionalChaining`, `logicalAssignment`, `es2020`, `for-of`,
+`declarationEmit`: 723 test variants) show no failures in any baseline, and 22 Go Fourslash refactor and code-fix
+groups (`TestConvert`, `TestExtract`, `TestInline`, `TestCodeFixAddMissing`, `TestDestructur`, `TestNullish`) pass
+at the pin. Upstream changed no compiler baseline, so the gate should show no conformance or Fourslash pass-list
+change. Gate: `g215-b9f8778ca`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

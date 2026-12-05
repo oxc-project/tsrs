@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_compiler::CompilerHost;
 use tsrs_core::P;
@@ -37,7 +37,7 @@ pub struct HostImpl {
     pub(crate) m_times: RwLock<MTimeCache>,
 
     // tsrs-only, watch mode: every parsed file and the modification time it was read at, kept across build cycles
-    // (`get_watch_source_file`).
+    // (`get_watch_source_file`); no time once an event named the file (`reread_watch_source_files`).
     pub(crate) watch_source_files: Option<
         Mutex<FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>)>>,
     >,
@@ -52,9 +52,9 @@ impl HostImpl {
     // file's text is unchanged, as the non-build watcher does (watcher.rs `watchCompilerHost`): the same text and
     // parse options give the same tree, and binding does not depend on the program.
     //
-    // A file whose modification time is the one it was read at is reused without reading it again (as the non-build
-    // watcher does); reading and comparing every file's text took about 100 ms of a vscode cycle. A file whose time
-    // changed is compared by text.
+    // A file whose modification time is the one it was read at, and that no event has named since, is reused without
+    // reading it again (as the non-build watcher does); reading and comparing every file's text took about 100 ms of a
+    // vscode cycle. Any other file is compared by text.
     fn get_watch_source_file(
         &self,
         cache: &Mutex<
@@ -93,6 +93,21 @@ impl HostImpl {
             self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))?;
         cache.lock().unwrap().insert(opts, (file, mod_time));
         Some(file)
+    }
+
+    // tsrs-only, watch mode: the next read of a file named by this cycle's events (of every file after an overflow,
+    // which lost events) compares its text, as an edit can keep the modification time (a tool that preserves
+    // timestamps, a file system that rounds them). Go reads every file again each cycle.
+    pub(crate) fn reread_watch_source_files(&self, changed: &FxHashSet<Path>, all: bool) {
+        let Some(cache) = &self.watch_source_files else {
+            return;
+        };
+        #[expect(clippy::iter_over_hash_type, reason = "marks entries; the order does not matter")]
+        for (opts, (_, read_time)) in cache.lock().unwrap().iter_mut() {
+            if all || changed.contains(&opts.path) {
+                *read_time = None;
+            }
+        }
     }
 
     fn o(&self) -> &'static Orchestrator {

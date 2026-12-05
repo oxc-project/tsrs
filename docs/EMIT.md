@@ -247,7 +247,10 @@ CI's workspace tests dump the scenarios first and set `TSCTESTS_REQUIRE_DUMP`, s
 scenario must give Go's reference baseline byte for byte, except those listed with a reason in
 `tsctests/known-failures.txt`; the test also fails when a listed scenario passes, so the list cannot go stale. Each
 scenario runs in a child process of the test binary: thread arenas are never freed, and the 772 scenarios in one
-process ran out of the compressed-pointer address range on Linux.
+process ran out of the compressed-pointer address range on Linux. The Go unit tests of the same package (outside the
+scenario tables) are ported in `watch_shallow_test.rs`, `watcher_race_test.rs`, `watch_test.rs` and
+`cancellation_test.rs`, except the ones those files and [the content-mapper note](../notes/contentmappers.md#not-ported-recorded-not-silently-dropped)
+list as not ported.
 
 ## Validation
 

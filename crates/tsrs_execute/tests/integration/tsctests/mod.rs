@@ -21,6 +21,7 @@ mod showconfig_test;
 mod sys;
 mod watch_shallow_test;
 mod watch_test;
+mod watcher_race_test;
 
 use std::fmt::Write as _;
 use std::path::{Path as FsPath, PathBuf};
@@ -252,14 +253,19 @@ fn execute_command(
     baseline: &mut String,
     args: &[String],
 ) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
+    execute_command_with_context(&tsrs_compiler::Context::default(), sys, baseline, args)
+}
+
+fn execute_command_with_context(
+    ctx: &tsrs_compiler::Context,
+    sys: &'static TestSys,
+    baseline: &mut String,
+    args: &[String],
+) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
     writeln!(baseline, "tsc {}", args.join(" ")).unwrap();
     let testing: &'static dyn CommandLineTesting = sys;
-    let result = tsrs_execute::execute::command_line_with_testing(
-        &tsrs_compiler::Context::default(),
-        sys,
-        args.to_vec(),
-        Some(testing),
-    );
+    let result =
+        tsrs_execute::execute::command_line_with_testing(ctx, sys, args.to_vec(), Some(testing));
     baseline.push_str(match result.status {
         ExitStatus::Success => "ExitStatus:: Success",
         ExitStatus::DiagnosticsPresentOutputsSkipped => {
@@ -456,7 +462,8 @@ fn known_failures(root: &FsPath) -> Vec<(String, String)> {
         if let Some(r) = line.strip_prefix("## ") {
             reason = Some(r.to_string());
         } else if !line.is_empty() && !line.starts_with('#') {
-            let reason = reason.clone().unwrap_or_else(|| panic!("{line}: no `## <reason>` above it"));
+            let reason =
+                reason.clone().unwrap_or_else(|| panic!("{line}: no `## <reason>` above it"));
             known.push((line.to_string(), reason));
         }
     }
@@ -525,7 +532,13 @@ fn tsctests() {
                     let Some((file, test)) = scenarios.get(i) else { break };
                     let actual_path = results_dir.join("actual").join(i.to_string());
                     let output = std::process::Command::new(&exe)
-                        .args(["tsctests::tsctests", "--exact", "--nocapture", "--test-threads", "1"])
+                        .args([
+                            "tsctests::tsctests",
+                            "--exact",
+                            "--nocapture",
+                            "--test-threads",
+                            "1",
+                        ])
                         .env(CHILD_SCENARIO, file)
                         .env(CHILD_ACTUAL, &actual_path)
                         .output()
@@ -580,10 +593,8 @@ fn tsctests() {
     }
     eprintln!("tsctests:\n{summary}results in {}", results_dir.display());
 
-    let known: Vec<(String, String)> = known_failures(&root)
-        .into_iter()
-        .filter(|(name, _)| name.contains(&filter))
-        .collect();
+    let known: Vec<(String, String)> =
+        known_failures(&root).into_iter().filter(|(name, _)| name.contains(&filter)).collect();
     let mut problems = Vec::new();
     let mut last_reason = "";
     for (name, reason) in &known {
@@ -595,8 +606,12 @@ fn tsctests() {
                 }
                 eprintln!("  {name}");
             }
-            Some("pass") => problems.push(format!("{name} passes; remove it from known-failures.txt")),
-            Some(class) => problems.push(format!("{name}: {class}, listed as a known failure ({reason})")),
+            Some("pass") => {
+                problems.push(format!("{name} passes; remove it from known-failures.txt"));
+            }
+            Some(class) => {
+                problems.push(format!("{name}: {class}, listed as a known failure ({reason})"));
+            }
             None => problems.push(format!("{name} is in known-failures.txt but not in the dump")),
         }
     }

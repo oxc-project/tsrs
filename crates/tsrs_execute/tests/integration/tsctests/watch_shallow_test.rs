@@ -1,6 +1,6 @@
 // watch_shallow_test.go: the tests that drive a `--watch` event by event (`SendEvents`, then `DoCycle`) rather than
-// through the scenario runner, which also sends an event for each parent directory of a changed file. Go's scenario
-// tables in that file are replayed from the dump like every other scenario. The last two tests are tsrs's own.
+// through the scenario runner, which also sends an event for each parent directory of a changed file. All 17 of the
+// file's tests, and two of tsrs's own (`watch_same_timestamp_edit`, `watch_new_unmatched_directory_starts_a_cycle`).
 
 use rustc_hash::FxHashMap;
 use tsrs_core::CompilerOptions;
@@ -12,14 +12,14 @@ use super::sys::TestSys;
 use super::watch_test::LIB;
 use super::{Scenario, ScenarioFile, execute_command, new_test_sys};
 
-struct Watch {
-    sys: &'static TestSys,
-    watcher: Box<dyn tsc::Watcher>,
+pub(super) struct Watch {
+    pub(super) sys: &'static TestSys,
+    pub(super) watcher: Box<dyn tsc::Watcher>,
 }
 
 // Go `newTestSys(&tscInput{cwd, files}, false)`; it writes every default library, of which these tests need the one
 // for the default target.
-fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
+pub(super) fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
     let lib = format!(
         "/home/src/tslibs/TS/Lib/{}",
         tsrs_tsoptions::get_default_lib_file_name(&CompilerOptions::default())
@@ -53,7 +53,10 @@ fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
 }
 
 // Go `execute.CommandLine(ctx, sys, args, sys)`: the exit status line and the watcher, if any.
-fn command_line(sys: &'static TestSys, args: &[&str]) -> (String, Option<Box<dyn tsc::Watcher>>) {
+pub(super) fn command_line(
+    sys: &'static TestSys,
+    args: &[&str],
+) -> (String, Option<Box<dyn tsc::Watcher>>) {
     let mut baseline = String::new();
     let args: Vec<String> = args.iter().map(std::string::ToString::to_string).collect();
     let watcher = execute_command(sys, &mut baseline, &args);
@@ -62,11 +65,11 @@ fn command_line(sys: &'static TestSys, args: &[&str]) -> (String, Option<Box<dyn
 }
 
 impl Watch {
-    fn start(sys: &'static TestSys) -> Watch {
+    pub(super) fn start(sys: &'static TestSys) -> Watch {
         Watch { sys, watcher: command_line(sys, &["--watch"]).1.expect("a watcher") }
     }
 
-    fn new(cwd: &str, files: &[(&str, &str)]) -> Watch {
+    pub(super) fn new(cwd: &str, files: &[(&str, &str)]) -> Watch {
         Watch::start(new_sys(cwd, files))
     }
 
@@ -76,22 +79,26 @@ impl Watch {
         watcher.downcast_ref().expect("the --watch watcher")
     }
 
-    fn full_builds(&self) -> usize {
+    pub(super) fn full_builds(&self) -> usize {
         self.concrete().full_builds()
+    }
+
+    pub(super) fn fast_path_builds(&self) -> usize {
+        self.concrete().fast_path_builds()
     }
 
     fn builds(&self) -> usize {
         self.concrete().full_builds() + self.concrete().fast_path_builds()
     }
 
-    fn send(&mut self, events: &[(EventKind, &str)]) {
+    pub(super) fn send(&mut self, events: &[(EventKind, &str)]) {
         let events: Vec<Event> =
             events.iter().map(|(kind, path)| Event::new(*kind, *path)).collect();
         self.sys.mock_watch_backend.get().unwrap().send_events(&events);
         self.watcher.do_cycle(&tsrs_compiler::Context::default());
     }
 
-    fn write(&self, path: &str, content: &str) {
+    pub(super) fn write(&self, path: &str, content: &str) {
         self.sys.fs_from_file_map().write_file(path, content).unwrap();
     }
 
@@ -99,11 +106,11 @@ impl Watch {
         self.sys.fs_from_file_map().remove(path).unwrap();
     }
 
-    fn exists(&self, path: &str) -> bool {
+    pub(super) fn exists(&self, path: &str) -> bool {
         self.sys.fs_from_file_map().file_exists(path)
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         self.sys.fs_from_file_map().read_file(path).unwrap_or_else(|| panic!("{path} exists"))
     }
 
@@ -111,7 +118,7 @@ impl Watch {
         System::fs(self.sys).stat(path)?.mod_time()
     }
 
-    fn output(&self) -> String {
+    pub(super) fn output(&self) -> String {
         self.sys.get_output(false)
     }
 
@@ -568,6 +575,127 @@ fn watch_restored_unwritten_declaration_is_input() {
     w.send(&[(UPDATE, "/app/types/a.d.ts")]);
     assert_eq!(w.full_builds(), builds + 1);
     assert!(w.output().contains("/app/types/a.d.ts"), "{}", w.output());
+}
+
+// Go `shallowProjectFiles`: a project close to the file system root (a common Docker WORKDIR) that imports a file from
+// a sibling directory which is not part of "include", plus a bare import whose failed lookups walk up to /node_modules.
+fn shallow_project_files(compiler_options: &str) -> [(&'static str, String); 3] {
+    [
+        (
+            "/app/tsconfig.json",
+            format!(
+                r#"{{"compilerOptions":{{{compiler_options}"rootDir":"..","outDir":"out","noLib":true}},"include":["*.ts"]}}"#
+            ),
+        ),
+        (
+            "/app/index.ts",
+            "import { s } from \"../shared/s\";\n// @ts-ignore\nimport \"missing-package\";\nexport const x = s;"
+                .to_string(),
+        ),
+        ("/shared/s.ts", "export const s = 1;".to_string()),
+    ]
+}
+
+fn sys_of(cwd: &str, files: &[(&'static str, String)]) -> &'static TestSys {
+    let files: Vec<(&str, &str)> =
+        files.iter().map(|(path, content)| (*path, content.as_str())).collect();
+    new_sys(cwd, &files)
+}
+
+fn is_watched(sys: &TestSys, dir: &str) -> bool {
+    sys.mock_watch_backend.get().unwrap().is_watched(dir)
+}
+
+fn assert_shallow_project_watches(sys: &TestSys) {
+    assert!(is_watched(sys, "/app"), "the tsconfig directory /app must be watched");
+    assert!(
+        is_watched(sys, "/shared"),
+        "the directory of the imported program file /shared/s.ts must be watched"
+    );
+    // Failed lookups of "missing-package" reach /node_modules. They must not turn into a watch on /.
+    assert!(!is_watched(sys, "/"), "/ must never be watched");
+}
+
+fn edit_shallow_project_files(w: &mut Watch) {
+    w.write("/shared/s.ts", "export const s = 2;");
+    w.send(&[(UPDATE, "/shared/s.ts")]);
+    let out = w.read("/app/out/shared/s.js");
+    assert!(out.contains("s = 2"), "editing /shared/s.ts must rebuild, got:\n{out}");
+
+    w.write("/app/index.ts", r#"import { s } from "../shared/s"; export const y = s;"#);
+    w.send(&[(UPDATE, "/app/index.ts")]);
+    let out = w.read("/app/out/app/index.js");
+    assert!(out.contains("y = "), "editing /app/index.ts must rebuild, got:\n{out}");
+}
+
+// watch_shallow_test.go:521
+#[test]
+fn watch_shallow_project_with_imported_file() {
+    let mut w = Watch::start(sys_of("/app", &shallow_project_files("")));
+    assert_shallow_project_watches(w.sys);
+    edit_shallow_project_files(&mut w);
+}
+
+// watch_shallow_test.go:533
+#[test]
+fn build_watch_shallow_project_with_imported_file() {
+    let sys = sys_of("/app", &shallow_project_files(r#""composite":true,"#));
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert_shallow_project_watches(w.sys);
+    edit_shallow_project_files(&mut w);
+}
+
+// Go `shallowRootFileProjectFiles`: a project in /app whose "files" list a root file in the sibling directory /shared.
+fn shallow_root_file_project_files(compiler_options: &str) -> [(&'static str, String); 3] {
+    [
+        (
+            "/app/tsconfig.json",
+            format!(
+                r#"{{"compilerOptions":{{{compiler_options}"rootDir":"..","outDir":"out","noLib":true}},"files":["index.ts","../shared/root.ts"]}}"#
+            ),
+        ),
+        ("/app/index.ts", "export const x = 1;".to_string()),
+        ("/shared/root.ts", "export const r = 1;".to_string()),
+    ]
+}
+
+// Go `deleteAndRecreateShallowRootFile`. While the file is missing it is not part of the program, but it is still a
+// root file, so /shared must stay watched for the rebuild on recreation.
+fn delete_and_recreate_shallow_root_file(w: &mut Watch) {
+    assert!(
+        is_watched(w.sys, "/shared"),
+        "the directory of the root file /shared/root.ts must be watched"
+    );
+
+    w.remove("/shared/root.ts");
+    w.send(&[(DELETE, "/shared/root.ts")]);
+    assert!(
+        is_watched(w.sys, "/shared"),
+        "/shared must stay watched while the root file /shared/root.ts is missing"
+    );
+    assert!(!is_watched(w.sys, "/"), "/ must never be watched");
+
+    w.write("/shared/root.ts", "export const r = 2;");
+    w.send(&[(UPDATE, "/shared/root.ts")]);
+    let out = w.read("/app/out/shared/root.js");
+    assert!(out.contains("r = 2"), "recreating /shared/root.ts must rebuild, got:\n{out}");
+}
+
+// watch_shallow_test.go:576
+#[test]
+fn watch_shallow_project_recreated_root_file() {
+    let mut w = Watch::start(sys_of("/app", &shallow_root_file_project_files("")));
+    delete_and_recreate_shallow_root_file(&mut w);
+}
+
+// watch_shallow_test.go:587
+#[test]
+fn build_watch_shallow_project_recreated_root_file() {
+    let sys = sys_of("/app", &shallow_root_file_project_files(r#""composite":true,"#));
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    delete_and_recreate_shallow_root_file(&mut w);
 }
 
 // tsrs's own, in the style of Go's tests above. An edit that keeps the file's modification time (a tool that preserves

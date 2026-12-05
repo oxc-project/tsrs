@@ -8771,3 +8771,14 @@ coding agents must run `npx hereby validate` (or `--all` after tool changes) at 
 `CONTRIBUTING.md`, which do not follow upstream's (as for entries 07, 154 and 219). The upstream `tsc/` tree
 (`62669f512552`) and `packages/typescript/` tree (`381f41f4c8e5`) are identical before and after the commit. This is
 an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 248. `29d4cade11` — Use exact files in virtual tsconfig for public API check test
+
+Upstream `29d4cade116320e292cb6e125beaa598ecd08f27` (#65767) changes only `packages/typescript/scripts/checkPublicApi.test.ts`,
+the test of upstream's own public-API lint script: each virtual package's `tsconfig.json` now lists its files
+exactly, so a library directory mounted from the host is not picked up as a root file, and a new test checks that.
+The script and its test are upstream's release tooling; `npm/sdk/sync-upstream.mjs` copies the SDK's sources, schemas
+and the API test files tsrs runs, not `scripts/`, and the server behaviour the test uses does not change. The upstream
+`tsc/` tree (`62669f512552`) is identical before and after the commit, and `sync-upstream.mjs --check` at this commit
+finds every copied file unchanged (only the recorded commit differs). This is an evidence-only entry and gets no gate
+of its own. The published pin is unchanged.

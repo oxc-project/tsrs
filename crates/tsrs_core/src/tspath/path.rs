@@ -715,8 +715,7 @@ fn simple_normalize_path(path: &str) -> Option<std::borrow::Cow<'_, str>> {
         let simplified = path.replace("/./", "/");
         let trimmed = simplified.strip_prefix("./").unwrap_or(&simplified);
         let changed_to_rooted = trimmed.len() != simplified.len() && trimmed.starts_with('/');
-        if !changed_to_rooted && !has_relative_path_segment(trimmed)
-        {
+        if !changed_to_rooted && !has_relative_path_segment(trimmed) {
             // If we trimmed a leading "./" and the path now starts with "/", we changed the meaning
             return Some(Cow::Owned(if trimmed.len() == simplified.len() {
                 simplified
@@ -787,18 +786,17 @@ fn dot_segment_at(p: &[u8], start: usize) -> bool {
 
 fn normalize_path_complex(path: &str) -> String {
     let root_length = get_root_length(path);
-    let mut normalized = if let Some(normalized) =
-        normalize_absolute_path_segments(path, root_length)
-    {
-        normalized
-    } else {
-        let length = path.len();
-        if length > root_length {
-            remove_trailing_directory_separators(path).to_string()
+    let mut normalized =
+        if let Some(normalized) = normalize_absolute_path_segments(path, root_length) {
+            normalized
         } else {
-            ensure_trailing_directory_separator(path)
-        }
-    };
+            let length = path.len();
+            if length > root_length {
+                remove_trailing_directory_separators(path).to_string()
+            } else {
+                ensure_trailing_directory_separator(path)
+            }
+        };
     if !normalized.is_empty()
         && has_trailing_directory_separator(path)
         && !has_trailing_directory_separator(&normalized)

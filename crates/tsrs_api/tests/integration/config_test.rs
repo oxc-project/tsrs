@@ -58,8 +58,10 @@ fn read_config_file_and_errors() {
 }
 
 // proto_test.go `TestDocumentIdentifierUnmarshalJSON` (upstream d51b64b7a): a URI document identifier is decoded as an
-// lsproto.DocumentUri, so it is normalized and validated like the language server's URIs. Error texts recorded from
-// Go at d51b64b7a. Paths are upstream's, on an in-memory file system.
+// lsproto.DocumentUri, so it is normalized and validated like the language server's URIs. Go checks the decoded URI
+// and `ToFileName`; here the decoded URI is what `DocumentUri::from_json_string` returns, and `ToFileName` is the
+// file `readConfigFile` reads, or names in TS5083. URIs, file names and error texts recorded from Go at d51b64b7a and
+// v7.1-rc, with this session's in-memory file system and `/` as the current directory. Paths are upstream's.
 #[test]
 fn uri_document_identifiers_are_normalized_and_validated() {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
@@ -74,6 +76,15 @@ fn uri_document_identifiers_are_normalized_and_validated() {
         run_external_code: false,
         content_mapper_spawner: None,
     });
+    let decode = |uri: &str| tsrs_lsproto::DocumentUri::from_json_string(uri).unwrap().0;
+    let read_config = |s: &Session, file: &str| {
+        json_text(&call(s, "readConfigFile", &format!(r#"{{"file":{file}}}"#)))
+    };
+    let cannot_read = |file: &str| {
+        format!(
+            r#"{{"config":{{}},"error":{{"pos":-1,"end":-1,"code":5083,"category":1,"text":"Cannot read file '{file}'."}}}}"#
+        )
+    };
     // "file:/abs/path" (one slash), "file:abs/path" (opaque) and "/abs/path" (no scheme) all name the file.
     for uri in [
         "file:///workspace/sub%20dir/tsconfig.json",
@@ -81,9 +92,45 @@ fn uri_document_identifiers_are_normalized_and_validated() {
         "file:workspace/sub%20dir/tsconfig.json",
         "/workspace/sub%20dir/tsconfig.json",
     ] {
-        let r = call(&s, "readConfigFile", &format!(r#"{{"file":{{"uri":{}}}}}"#, quote(uri)));
-        assert_eq!(get(&r, "config.compilerOptions.strict"), &Value::Bool(true), "{uri}");
+        assert_eq!(decode(uri), "file:///workspace/sub%20dir/tsconfig.json", "{uri}");
+        assert_eq!(
+            read_config(&s, &format!(r#"{{"uri":{}}}"#, quote(uri))),
+            r#"{"config":{"compilerOptions":{"strict":true}}}"#,
+            "{uri}"
+        );
     }
+    // Valid URIs that name no file here. Go's in-memory test file system panics reading `//server`, and so does
+    // tsrs's port, so the authority URI is read on the OS file system, where its TS5083 text was recorded from Go.
+    let dir = TempDir::new("docuri");
+    let os_session = session(&dir.dir(), false);
+    let remote = "vscode-remote://ssh-remote+host/workspace/file%20name.ts?query#fragment";
+    for (uri, decoded, file) in [
+        ("file://server/share/index.ts", "file://server/share/index.ts", "//server/share/index.ts"),
+        ("file://", "file:///", "/"),
+        (
+            "untitled:Untitled-1",
+            "untitled:Untitled-1",
+            "^/~ts-uri~/untitled/ts-nul-authority/Untitled-1",
+        ),
+        (
+            remote,
+            remote,
+            "^/~ts-uri~/vscode-remote/ssh-remote+host/workspace/~ts-uri-escape~66696c652532306e616d65003f717565727923667261676d656e74~.ts",
+        ),
+    ] {
+        assert_eq!(decode(uri), decoded, "{uri}");
+        let s = if file.starts_with("//") { &os_session } else { &s };
+        assert_eq!(
+            read_config(s, &format!(r#"{{"uri":{}}}"#, quote(uri))),
+            cannot_read(file),
+            "{uri}"
+        );
+    }
+    // A string is a file name, never a URI, so it is rooted at the current directory instead of reading the file.
+    assert_eq!(
+        read_config(&s, &quote("file:/workspace/sub%20dir/tsconfig.json")),
+        cannot_read("/file:/workspace/sub%20dir/tsconfig.json")
+    );
     for (uri, detail) in [
         ("file:///test%xx.ts", ""),
         ("file:workspace/file%xx.ts", ""),

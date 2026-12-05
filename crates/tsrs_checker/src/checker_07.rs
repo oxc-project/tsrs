@@ -1285,42 +1285,61 @@ impl Checker {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     fn is_const_context_ex(&mut self, node: P<Node>) -> (bool, Option<Option<P<Type>>>) {
-        let parent = node.parent().unwrap();
-        if ast::is_const_assertion(parent) || Self::is_inline_import_attributes(node) {
-            return (true, None);
-        }
+        let mut current = node;
+        let mut first = true;
         let mut node_contextual_type = None;
-        if self.is_valid_const_assertion_argument(node) {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::None);
-            node_contextual_type = Some(contextual_type);
-            if self.is_const_type_variable(contextual_type, 0) {
+        loop {
+            let parent = current.parent().unwrap();
+            if ast::is_const_assertion(parent) || Self::is_inline_import_attributes(current) {
                 return (true, node_contextual_type);
             }
+            if self.is_valid_const_assertion_argument(current) {
+                let contextual_type = self.get_contextual_type(current, ContextFlags::None);
+                if first {
+                    node_contextual_type = Some(contextual_type);
+                }
+                if self.is_const_type_variable(contextual_type, 0) {
+                    return (true, node_contextual_type);
+                }
+            }
+            first = false;
+            current = match parent.kind() {
+                Kind::ParenthesizedExpression
+                | Kind::ArrayLiteralExpression
+                | Kind::SpreadElement => parent,
+                Kind::PropertyAssignment
+                | Kind::ShorthandPropertyAssignment
+                | Kind::TemplateSpan => parent.parent().unwrap(),
+                _ => return (false, node_contextual_type),
+            };
         }
-        let result = (ast::is_parenthesized_expression(parent)
-            || ast::is_array_literal_expression(parent)
-            || ast::is_spread_element(parent))
-            && self.is_const_context(parent)
-            || (ast::is_property_assignment(parent)
-                || ast::is_shorthand_property_assignment(parent)
-                || ast::is_template_span(parent))
-                && self.is_const_context(parent.parent().unwrap());
-        (result, node_contextual_type)
     }
 
     // checker.go:13842
     fn is_inline_import_attributes(node: P<Node>) -> bool {
-        if !ast::is_object_literal_expression(node)
-            || !ast::is_property_assignment(node.parent().unwrap())
-            || node.parent().unwrap().initializer() != Some(node)
-        {
+        if node.kind() != Kind::ObjectLiteralExpression {
             return false;
         }
         let property = node.parent().unwrap();
-        let property_name = property.name().unwrap();
-        if (!ast::is_identifier(property_name) && !ast::is_string_literal_like(property_name))
-            || property_name.text() != "with"
-        {
+        if property.kind() != Kind::PropertyAssignment {
+            return false;
+        }
+        let prop = property.as_property_assignment();
+        if prop.initializer() != node {
+            return false;
+        }
+        let property_name = prop.name();
+        let is_with = match property_name.kind() {
+            Kind::Identifier => {
+                let ident = property_name.as_identifier();
+                ident.text_len() == 4 && ident.text() == "with"
+            }
+            Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
+                property_name.text() == "with"
+            }
+            _ => false,
+        };
+        if !is_with {
             return false;
         }
         let options = property.parent().unwrap();
@@ -1352,7 +1371,9 @@ impl Checker {
                 return true;
             }
             Kind::ParenthesizedExpression => {
-                return self.is_valid_const_assertion_argument(node.expression().unwrap());
+                return self.is_valid_const_assertion_argument(
+                    node.as_parenthesized_expression().expression(),
+                );
             }
             Kind::PrefixUnaryExpression => {
                 let op = node.as_prefix_unary_expression().operator;
@@ -1362,7 +1383,12 @@ impl Checker {
                     || op == Kind::PlusToken && arg.kind() == Kind::NumericLiteral;
             }
             Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
-                let expr = ast::skip_parentheses(node.expression().unwrap());
+                let raw_expr = if node.kind() == Kind::PropertyAccessExpression {
+                    node.as_property_access_expression().expression
+                } else {
+                    node.as_element_access_expression().expression
+                };
+                let expr = ast::skip_parentheses(raw_expr);
                 let mut symbol: Option<P<Symbol>> = None;
                 if ast::is_entity_name_expression(expr) {
                     symbol = self.resolve_entity_name(
@@ -1810,6 +1836,11 @@ impl Checker {
         check_mode: CheckMode,
     ) -> P<Type> {
         let t = self.check_expression_ex(node, check_mode);
+        if !tsrs_core::compat::go_compatible_history()
+            && !crate::checker_12::may_widen_in_mutable_location(t)
+        {
+            return t;
+        }
         let (is_const_context, node_contextual_type) = self.is_const_context_ex(node);
         if is_const_context {
             self.get_regular_type_of_literal_type(t)
@@ -3430,8 +3461,10 @@ impl Checker {
                 }
                 return target_file.is_some_and(|target_file| {
                     ast::is_json_source_file(target_file)
-                        || tspath::get_declaration_file_extension(target_file.file_name())
-                            == ".d.json.ts"
+                        || (tspath::remove_trailing_directory_separator(target_file.file_name())
+                            .ends_with(".d.json.ts")
+                            && tspath::get_declaration_file_extension(target_file.file_name())
+                                == ".d.json.ts")
                 });
             }
         }

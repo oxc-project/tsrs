@@ -65,12 +65,9 @@ clients load Node's modules through `process.getBuiltinModule`, so starting or c
 
 ## Versions
 
-Cargo and all ten npm packages share the TypeScript-aligned version `7.1.0-beta.tsrs1`. The prefix identifies
-TypeScript `7.1.0-beta`; `tsrs1` is the unpadded tsrs revision. The next fix is `7.1.0-beta.tsrs2`. Stable
-TypeScript `7.1.0` uses `7.1.0-tsrs1`. These are SemVer prereleases and publish under npm's `next` tag.
-
-SemVer compares `tsrsN` as text: `tsrs10` sorts before `tsrs9`. Release checks reject that transition, so after
-`tsrs9` a new TypeScript version is required for further sequential revisions.
+Cargo and all ten npm packages share one version. tsrs takes its major and minor from the pinned TypeScript release
+and keeps the patch number for itself: `7.1.0-rc.1` on TypeScript's RC `7.1.1-rc`, `7.1.0` on its first stable
+`7.1.2`, then `7.1.1` for the next tsrs fix or TypeScript patch. Releases publish under npm's `latest` tag.
 
 `cargo-release-oxc` manages the explicit published crate versions and their workspace dependency versions in
 `Cargo.toml`, along with the private root `package.json`. `npm/build.mjs` copies the same version into the main,
@@ -83,11 +80,10 @@ manifests expose the version and commit as `tsrs.typescriptVersion` and `tsrs.ty
 `tsrs --version` and `tsrs-wasm --version` report both the compiler compatibility version and the tsrs package version:
 
 ```
-Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs1, microsoft/TypeScript@3e9236361fa9)
+Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@3e9236361fa9)
 ```
 
-See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for nightly ordering, revision limits and
-migration from the previous `<tsrs version>-ts<TypeScript version>` format.
+See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for the full rules and earlier formats.
 
 Source builds default to `7.1.1-rc` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
 npm package version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
@@ -190,7 +186,7 @@ Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `ts
 ## Releasing
 
 Run [Prepare Release](../.github/workflows/prepare_release.yml) from `main` with the next version, such as
-`7.1.0-beta.tsrs2`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
+`7.1.0-rc.1`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
 validates crate archives and opens a PR with release notes in `docs/releases/<version>.md`.
 Merging the coordinated version bump triggers crate and npm publishing. For local commands and publisher setup,
 see [the release guide](../docs/RELEASING_CRATES.md).

@@ -27,7 +27,7 @@ jobs:
 
       - name: Source checks
         id: source-checks
-        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs
+        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs && node --test tools/release/test_*.mjs
         background: true
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0

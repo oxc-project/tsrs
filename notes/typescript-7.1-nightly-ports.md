@@ -8415,3 +8415,32 @@ built at this commit and a dev build of tsrs. A probe of `printNode` on three JS
 files print, and the bare lists fail in both printers with the same panic text. Compilation, conformance and
 Fourslash do not use the API decoder, so the gate should show no pass-list change. Gate: `g239-265968360`, or the
 next gated entry's; results in the batch 7 gate table at the end of this file.
+
+### 240. `091247c9f5` — Also track increasing type IDs for base constraint walks
+
+Upstream `091247c9f5f35a82a02699f2725d6b469c0ab1bf` (#65555) fixes base constraints of long chains of indexed
+accesses such as `T["a"]["a"]...["a"]` (ten levels, `T extends Box` with `interface Box { a: Box; b: string }`).
+`getResolvedBaseConstraint` (`checker/checker.go`) stops descending, after ten levels, at a type whose recursion
+identity is already on its stack; every link of such a chain shares `T`'s identity, so a walk that started deep
+enough gave up before reaching `Box`, and `x.b` and `y.b` reported TS2339 depending on what the checker had resolved
+before. Each stack frame (`baseConstraintFrame`) now also records the type's ID, and `repeatsInBaseConstraintWalk`
+counts a repeat only when the identity matches and the new type's ID is not lower: type IDs follow creation order, so
+an expanding instantiation (`Foo<T>` to `Foo<Foo<T>>`) has a higher ID and still stops, while a walk into a component
+type of the same identity moves to lower IDs and ends by itself. Upstream adds the compiler fixture
+`deepIndexedAccessChainConstraint.ts`; the four check-order variants of `deepIndexedAccessChainConstraintCheckOrder`
+lose their TS2339 errors and their `.types` and `.symbols` baselines change to match.
+
+tsrs follows in `get_resolved_base_constraint` (`crates/tsrs_checker/src/checker_13.rs`): its stack of frames, kept as
+a list through the callers' frames (`BaseConstraintStack`), now holds `BaseConstraintFrame { identity, id }`, and the
+new `repeats_in_base_constraint_walk` replaces the identity-only `contains`. Type IDs follow creation order in tsrs
+too, within each checker; a fast-mode fork numbers its types after those of the program it shares, so the comparison
+means the same there. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 5 variants of `deepIndexedAccessChainConstraint` and
+`deepIndexedAccessChainConstraintCheckOrder` pass every baseline they have in Go history and in fast mode; without
+the change all five fail their errors baseline and four their `.types` and `.symbols` baselines in both modes. The
+1,117 variants matching `constraint`, `indexed`, `recurs`, `deep`, `circular`, `generic` or `conditional`
+(case-insensitive) pass every baseline they have in both modes, and the 25 `tsrs_checker` integration tests and
+warnings-denied Clippy on `tsrs_checker` pass. The gate should gain the new fixture and the changed check-order
+variants in both histories and lose nothing. Gate: `g240-091247c9f`, or the next gated entry's; results in the batch
+7 gate table at the end of this file.

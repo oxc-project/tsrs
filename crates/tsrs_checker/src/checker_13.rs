@@ -1057,25 +1057,43 @@ impl Checker {
     }
 }
 
-/// Go's `stack` of `getResolvedBaseConstraint`: the recursion identities of the enclosing calls, as a list through
-/// their frames (Go appends to a slice; this needs no copy per level).
+// baseConstraintFrame records a type's recursion identity and type ID on the
+// getResolvedBaseConstraint stack.
+// checker.go:28533
+#[derive(Clone, Copy)]
+pub struct BaseConstraintFrame {
+    identity: RecursionId,
+    id: TypeId,
+}
+
+/// Go's `stack` of `getResolvedBaseConstraint`: the frames of the enclosing calls, as a list through their frames (Go
+/// appends to a slice; this needs no copy per level).
 #[derive(Clone, Copy, Default)]
 pub struct BaseConstraintStack<'a> {
     len: usize,
-    top: Option<&'a (RecursionId, BaseConstraintStack<'a>)>,
+    top: Option<&'a (BaseConstraintFrame, BaseConstraintStack<'a>)>,
 }
 
-impl BaseConstraintStack<'_> {
-    fn contains(self, identity: RecursionId) -> bool {
-        let mut at = self.top;
-        while let Some((id, rest)) = at {
-            if *id == identity {
-                return true;
-            }
-            at = rest.top;
+// repeatsInBaseConstraintWalk reports whether the candidate type shares a
+// recursion identity with a frame on stack and has an equal or higher type ID.
+// Type IDs are assigned in creation order: expanding instantiations
+// (Foo<T> -> Foo<Foo<T>>) create types with higher IDs, while walking into
+// component types with the same identity, such as the object type of an
+// indexed access (T["a"]["a"] -> T["a"]), moves to lower IDs and terminates.
+// checker.go:28544
+fn repeats_in_base_constraint_walk(
+    identity: RecursionId,
+    id: TypeId,
+    stack: BaseConstraintStack<'_>,
+) -> bool {
+    let mut at = stack.top;
+    while let Some((f, rest)) = at {
+        if f.identity == identity && id >= f.id {
+            return true;
         }
-        false
+        at = rest.top;
     }
+    false
 }
 
 // checker.go:26695
@@ -3783,9 +3801,11 @@ impl Checker {
         // yet triggered the deeply nested limiter. We have no test cases that actually get to 50 levels of
         // nesting, so it is effectively just a safety stop.
         let identity = get_recursion_identity(self, t);
-        if stack.len < 10 || stack.len < 50 && !stack.contains(identity) {
+        if stack.len < 10
+            || stack.len < 50 && !repeats_in_base_constraint_walk(identity, t.id, stack)
+        {
             let simplified = self.get_simplified_type(t, false /*writing*/);
-            let frame = (identity, stack);
+            let frame = (BaseConstraintFrame { identity, id: t.id }, stack);
             constraint = self.compute_base_constraint(
                 simplified,
                 BaseConstraintStack { len: stack.len + 1, top: Some(&frame) },

@@ -220,10 +220,14 @@ alphabetical order.
 | Option | Default |
 | --- | --- |
 | `--tsrs BIN` | `target/debug/tsrs` (used by `check` and `regressions`) |
-| `--work-dir DIR` | `bench/.work` |
+| `--work-dir DIR` | `tsrs-determinism-work` in the system temporary directory |
 | `--snapshots-dir DIR` | `tasks/determinism/snapshots` |
 | `--out-dir DIR` | `target/determinism` (`target/determinism/regressions` for the regression sweep) |
 | `--timeout SECONDS` | `900` |
 
 Relative paths are resolved from the repository root. Snapshot generation requires
-the root pnpm dependencies; `check` uses the committed reference provenance.
+the root pnpm dependencies; `check` uses the committed reference provenance. Keep the
+work directory outside the checkout, as CI does: a benchmark project under it resolves
+packages it does not declare from the repository's own `node_modules`. Storybook's
+`vite-plus/versions` import then finds tsrs's `vite-plus`, the `@ts-expect-error` above it
+goes unused, and the reference reports a TS2578 that the committed snapshot does not have.

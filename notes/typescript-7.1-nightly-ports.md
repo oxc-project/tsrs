@@ -7969,3 +7969,25 @@ modes with all baselines, the only difference is that JavaScript baseline moving
 both runs is entry 199's `enumMemberListModuleBlock` (see entry 221). The `tsrs_transformers` tests,
 warnings-denied Clippy on the crate and `cargo fmt --check` pass. Gate: `g222-6327ae166`, or the next gated entry's;
 results in the batch 7 gate table at the end of this file.
+
+### 223. `ff58cae186` — Check public API for export completeness, fix missing exports
+
+Upstream `ff58cae186b22de659bdf530156509475f73531a` (#65676) adds a lint step (`scripts/checkPublicApi.ts` with its
+test, wired into Hereby) that checks every type reachable from the JavaScript API package's entry points is
+exported, and fixes what it finds: the sync and async API modules export more types (path brands, compiler option
+enums, transport options, generator helper types, completion detail types and the snapshot operation helper types),
+and the classes clients receive but never construct (`Snapshot`, `Project`, `Program`, `Checker`, `LanguageService`,
+`Symbol`, `Signature`, `NodeHandle`, `ModuleResolver`, `BuildOrchestrator`, `RetainedSourceFile`, `DebugHandlers`,
+`Printer`) get private constructors behind `@internal` static `create` methods. A few helper types in `ast/is.ts`,
+`spanMap.ts`, `proto.ts` and the WebAssembly transport are exported too, and `generate-ts-ast.ts` follows for
+`is.generated.ts`. No Go code and no request changes.
+
+tsrs follows it by syncing the SDK copy (14 files; no tsrs patch touched). The check script and its test live under
+upstream's `scripts/` and are repository tooling, which the copy does not include. No tsrs-owned script or test
+constructs the classes that became private. No server change, no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the synced copy builds and its stripped declarations
+type-check (`npm/build.mjs --sdk-only`). Upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`,
+no trace) pass 1,163 of 1,166 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs.
+No compiler fixture or baseline changes, so the gate should show no conformance or Fourslash pass-list change. Gate:
+`g223-ff58cae18`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

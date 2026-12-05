@@ -160,12 +160,12 @@ impl Checker {
         if origin.is_none() && includes.intersects(TypeFlags::Union) {
             let named_unions = Self::add_named_unions(&[], types);
             let mut reduced_types: Vec<P<Type>> = Vec::new();
-            if (named_unions.len() > 1 || type_set.len() > 8)
-                && self.program.source_files_complete()
+            // CompareTypes only returns 0 for identical types, so membership is a pointer lookup.
+            // tsrs-only: with one named union and at most 8 constituents, and under a total order
+            // (`Program::source_files_complete`, where `contains_type` finds exactly the identical type), the binary
+            // searches give the same answers without building the set; without a total order only the set does.
+            if named_unions.len() > 1 || type_set.len() > 8 || !self.program.source_files_complete()
             {
-                // tsrs-only: under a total order `contains_type` finds exactly the identical type, so one set of the
-                // named unions' constituents answers every constituent's question; the binary searches, one per
-                // named union per constituent, were most of the `compare_types` calls on the 38k-file codebase.
                 let mut named: FxHashSet<P<Type>> = FxHashSet::default();
                 // Extend each known-length constituent slice so the set reserves before inserting.
                 for u in &named_unions {

@@ -8357,3 +8357,28 @@ pinned Fourslash tests matching template, super, tagged, parse, highlight and fi
 skips). The `tsrs_parser` tests, warnings-denied Clippy on the crate and `cargo fmt --check` pass. The gate should run
 Fourslash. Gate: `g237-a2287367f`, or the next gated entry's; results in the batch 7 gate table at the end of this
 file.
+
+### 238. `4b2efbfc27` — Build a set instead of binary searching for denormalized origins
+
+Upstream `4b2efbfc27503ef369659acc4290a85701d53d16` (#65619) speeds up `getUnionTypeWorker` (`checker/checker.go`)
+when a union is built from named unions (unions with an alias or an origin): to find the constituents that no named
+union contains, it now collects the named unions' constituents in a set once and looks each constituent up there,
+instead of a binary search into every named union per constituent, on the grounds that `CompareTypes` returns 0 only
+for identical types. Only `checker.go` changes, with no fixture or baseline.
+
+tsrs already did this, as a tsrs-only shortcut from https://github.com/oxc-project/tsrs/pull/299, when there are
+several named unions or more than 8 constituents, and only under a total order of types
+(`Program::source_files_complete`, false for the auto-import alias resolver, which loads files on demand and where
+`compare_types` can return 0 for two distinct types); otherwise it kept Go's binary searches. tsrs now follows Go's
+pointer membership in every case: the set is also used without a total order. The binary searches remain only for one
+named union with at most 8 constituents under a total order, where `contains_type` finds exactly the identical type
+and the answers are the set's (`crates/tsrs_checker/src/checker_13.rs`). Results change only for the alias resolver's
+checker, where they now match Go's. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the 1,312 variants matching `union`, `alias`, `origin`,
+`enum`, `literal` or `discriminat` (case-insensitive) pass every baseline they have in both modes (in fast mode
+`crossProductUnionIntersectionRepeatedPropDeclarationsNoOOM1` again hit the 60-second limit in the parallel run; see
+entry 217), the 25 `tsrs_checker` integration tests and warnings-denied Clippy on `tsrs_checker` pass, and the Go
+fourslash tests matching `autoimport`, `import` or `completion`, taken from this commit, run 216 groups with no
+failure. The gate should show no pass-list change. Gate: `g238-4b2efbfc2`, or the next gated entry's; results in the
+batch 7 gate table at the end of this file.

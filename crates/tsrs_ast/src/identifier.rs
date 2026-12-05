@@ -29,17 +29,14 @@ pub const NO_SOURCE_TEXT: u32 = u32::MAX;
 
 const SOURCE_TEXTS_CAP: usize = 1 << 20;
 
-struct SourceTextSlot {
-    ptr: AtomicPtr<u8>,
-    len: AtomicUsize,
-}
-
 // Zero-initialized, so untouched pages cost nothing. A text is registered by the thread that parses it, before any
 // identifier of it exists; other threads reach those identifiers only through the synchronization that hands them
 // the AST (end of the parse phase, the lazy JSDoc cache's lock), so relaxed accesses suffice.
-static SOURCE_TEXTS: [SourceTextSlot; SOURCE_TEXTS_CAP] = [const {
-    SourceTextSlot { ptr: AtomicPtr::new(std::ptr::null_mut()), len: AtomicUsize::new(0) }
-}; SOURCE_TEXTS_CAP];
+// Pointers and lengths live in separate arrays so `Identifier::text` packs 8 file pointers per cache line.
+static SOURCE_TEXT_PTRS: [AtomicPtr<u8>; SOURCE_TEXTS_CAP] =
+    [const { AtomicPtr::new(std::ptr::null_mut()) }; SOURCE_TEXTS_CAP];
+static SOURCE_TEXT_LENS: [AtomicUsize; SOURCE_TEXTS_CAP] =
+    [const { AtomicUsize::new(0) }; SOURCE_TEXTS_CAP];
 static SOURCE_TEXT_COUNT: AtomicU32 = AtomicU32::new(0);
 
 /// Registers a file's text for compact identifiers; `NO_SOURCE_TEXT` once the table is full (identifiers of later
@@ -50,9 +47,8 @@ pub fn register_source_text(text: &'static str) -> u32 {
     else {
         return NO_SOURCE_TEXT;
     };
-    let slot = &SOURCE_TEXTS[index as usize];
-    slot.ptr.store(text.as_ptr().cast_mut(), Relaxed);
-    slot.len.store(text.len(), Relaxed);
+    SOURCE_TEXT_PTRS[index as usize].store(text.as_ptr().cast_mut(), Relaxed);
+    SOURCE_TEXT_LENS[index as usize].store(text.len(), Relaxed);
     index
 }
 
@@ -60,15 +56,9 @@ pub fn register_source_text(text: &'static str) -> u32 {
 // pointer into freed memory. The index is not reused.
 pub fn unregister_source_text(index: u32) {
     if (index as usize) < SOURCE_TEXTS_CAP {
-        let slot = &SOURCE_TEXTS[index as usize];
-        slot.len.store(0, Relaxed);
-        slot.ptr.store(std::ptr::null_mut(), Relaxed);
+        SOURCE_TEXT_LENS[index as usize].store(0, Relaxed);
+        SOURCE_TEXT_PTRS[index as usize].store(std::ptr::null_mut(), Relaxed);
     }
-}
-
-#[inline]
-fn source_text_ptr(index: u32) -> *const u8 {
-    SOURCE_TEXTS[index as usize].ptr.load(Relaxed)
 }
 
 #[inline]
@@ -77,13 +67,12 @@ fn source_text_ptr(index: u32) -> *const u8 {
     reason = "from_utf8 re-validates the whole file text on every call: 291 G -> 1,247 G instructions, one checker (notes/lint-paydown-compiler.md)"
 )]
 fn source_text(index: u32) -> &'static str {
-    let slot = &SOURCE_TEXTS[index as usize];
     // SAFETY: the slot was stored from a `&'static str` by `register_source_text` (see the static's comment).
     unsafe {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(
             // Relaxed: the source text is published before readers run (see the static's comment).
-            slot.ptr.load(Relaxed),
-            slot.len.load(Relaxed),
+            SOURCE_TEXT_PTRS[index as usize].load(Relaxed),
+            SOURCE_TEXT_LENS[index as usize].load(Relaxed),
         ))
     }
 }
@@ -172,19 +161,46 @@ impl Identifier {
         if Self::mode(word) == MODE_TEXT {
             return self.stored_text();
         }
+        let Some(end) = self.node().end().source_offset() else {
+            return self.text_slow();
+        };
+        let index = if Self::mode(word) == MODE_SOURCE_FLOW {
+            let Some(flow) = slot_flow(word) else {
+                return self.text_slow();
+            };
+            flow.text_index()
+        } else {
+            (word & SLOT_MASK) as u32
+        };
+        let Some(slot) = SOURCE_TEXT_PTRS.get(index as usize) else {
+            return self.text_slow();
+        };
         let len = ((word >> LEN_SHIFT) & LEN_MAX) as usize;
-        let end =
-            self.node().end().expect_source("source identifiers have source positions") as usize;
-        debug_assert!(end <= source_text(Self::text_index(word)).len() && len <= end);
+        let end = end as usize;
+        debug_assert!(end <= source_text(index).len() && len <= end);
         // SAFETY: `new_source_identifier` checked that `end - len..end` is the token's text inside the registered
         // text (so in bounds and on char boundaries), and `Node::set_loc` keeps the end from changing (the range of a
         // node is written only there, or by the factory when it creates a node).
         unsafe {
             std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-                source_text_ptr(Self::text_index(word)).add(end - len),
+                // Relaxed: the source text is published before readers run (see `SOURCE_TEXT_PTRS`).
+                slot.load(Relaxed).add(end - len),
                 len,
             ))
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn text_slow(&self) -> &'static str {
+        let word = self.word.get();
+        if Self::mode(word) == MODE_TEXT {
+            return self.stored_text();
+        }
+        let _ = self.node().end().expect_source("source identifiers have source positions");
+        let index = Self::text_index(word);
+        let _ = &SOURCE_TEXT_PTRS[index as usize];
+        unreachable!()
     }
 
     /// `text().len()`, without forming the text (a compact identifier keeps its length in the word).

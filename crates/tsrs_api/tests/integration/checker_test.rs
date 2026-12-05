@@ -395,7 +395,7 @@ const MAIN_FILE: &str = "/p/main.ts";
 
 #[test]
 fn coverage_inventory_matches_pinned_proto_and_dispatch() {
-    assert_eq!(PINNED_METHODS.len(), 209);
+    assert_eq!(PINNED_METHODS.len(), 210);
     let mut seen = rustc_hash::FxHashSet::default();
     for row in PINNED_METHODS {
         assert!(seen.insert(row.method), "duplicate {}", row.method);
@@ -1756,6 +1756,50 @@ fn probe_lines() -> Vec<String> {
     emit("afterRelease.fileOwnedParent", s(&e));
     drop(emit);
     lines
+}
+
+// Upstream 6cefc2e81 (microsoft/TypeScript#65740): a union's denormalized origin (`origin` and `getOriginOfType`)
+// and a unique symbol type's escaped name, as probed from the Go server at that commit.
+#[test]
+fn union_origin_and_unique_symbol_escaped_name() {
+    const INDEX: &str = r#"
+export type Size = "small" | "medium" | "large";
+export declare const orNull: Size | null;
+export declare const plain: string | number;
+export declare const __key: unique symbol;
+"#;
+    let h = TestHost::new(&[
+        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        ("/p/index.ts", INDEX),
+    ]);
+    let file = "/p/index.ts";
+    let or_null = h.type_at(file, INDEX, "orNull");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &or_null)).len(), 4);
+    let origin = h.tid("getOriginOfType", "objectId", &or_null);
+    assert_eq!(num(&or_null, "origin"), num(&origin, "id"));
+    assert_eq!(h.type_string(&origin), "Size | null");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &origin)).len(), 2);
+    assert_eq!(field(&origin, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &origin), Value::Null);
+
+    let plain = h.type_at(file, INDEX, "plain");
+    assert_eq!(field(&plain, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &plain), Value::Null);
+
+    let key = h.type_at(file, INDEX, "__key");
+    let symbol_id = num(field(&key, "symbol"), "id");
+    assert_eq!(str_of(field(&key, "escapedName")), format!("__@__key@{symbol_id}"));
+    let keys: Vec<&str> = match &key {
+        Value::Object(o) => o.keys().map(AsRef::as_ref).collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(keys, ["id", "flags", "escapedName", "symbol"]);
+    // Not a union: Go's `AsUnionType` cast panics.
+    let err = h
+        .call("getOriginOfType", &h.sp(&format!(r#""objectId":{}"#, num(&key, "id"))))
+        .unwrap_err();
+    assert_eq!(err.kind, CheckerErrorKind::Internal);
+    assert_eq!(err.message, "panic: Invalid type cast");
 }
 
 fn regular_of(h: &TestHost, t: &Value) -> Value {

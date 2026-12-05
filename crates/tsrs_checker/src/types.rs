@@ -2067,6 +2067,13 @@ pub struct UniqueESSymbolType {
     pub(crate) name: Cell<&'static str>,
 }
 
+impl UniqueESSymbolType {
+    // types.go:1119
+    pub fn name(&self) -> &'static str {
+        self.name.get()
+    }
+}
+
 // ConstrainedType (type with computed base constraint)
 
 #[derive(Default)]
@@ -2909,8 +2916,9 @@ impl UnionType {
             self.union_rare_for_write().regular_type.set(t);
         }
     }
+    // types.go:1496
     #[inline]
-    pub(crate) fn origin(&self) -> Option<P<Type>> {
+    pub fn origin(&self) -> Option<P<Type>> {
         self.union_rare()?.origin.get()
     }
     #[inline]

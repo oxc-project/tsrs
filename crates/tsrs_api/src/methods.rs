@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through 88071f4e84b1517c58429b4e10908275824c225c (209 entries, same order).
+// tsc/internal/api/proto.go through 6cefc2e81833a015fd209ae28cda1a0d55894068 (210 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 209] = [
+pub const METHODS: [MethodInfo; 210] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -147,6 +147,7 @@ pub const METHODS: [MethodInfo; 209] = [
     MethodInfo { name: "getTargetOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getFreshTypeOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getRegularTypeOfType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getOriginOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getTypesOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getTypeParametersOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
@@ -531,6 +532,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getTargetOfType", Some("GetTypePropertyParams")),
     ("getFreshTypeOfType", Some("GetTypePropertyParams")),
     ("getRegularTypeOfType", Some("GetTypePropertyParams")),
+    ("getOriginOfType", Some("GetTypePropertyParams")),
     ("getTypesOfType", Some("GetTypePropertyParams")),
     ("getTypeParametersOfType", Some("GetTypePropertyParams")),
     ("getOuterTypeParametersOfType", Some("GetTypePropertyParams")),

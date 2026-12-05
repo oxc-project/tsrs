@@ -1142,6 +1142,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getTargetOfType"
         | "getFreshTypeOfType"
         | "getRegularTypeOfType"
+        | "getOriginOfType"
         | "getTypesOfType"
         | "getTypeParametersOfType"
         | "getOuterTypeParametersOfType"

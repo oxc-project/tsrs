@@ -83,6 +83,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTargetOfType" => ty::resolve_type_property(h, p, TypeProperty::Target),
         "getFreshTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::FreshType),
         "getRegularTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::RegularType),
+        "getOriginOfType" => ty::resolve_type_property(h, p, TypeProperty::Origin),
         "getTypesOfType" => ty::resolve_type_array_property(h, p, TypeArrayProperty::Types),
         "getTypeParametersOfType" => {
             ty::resolve_type_array_property(h, p, TypeArrayProperty::TypeParameters)
@@ -271,6 +272,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getTargetOfType",
     "getFreshTypeOfType",
     "getRegularTypeOfType",
+    "getOriginOfType",
     "getTypesOfType",
     "getTypeParametersOfType",
     "getOuterTypeParametersOfType",

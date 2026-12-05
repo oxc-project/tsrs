@@ -80,6 +80,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getTargetOfType", lane: Checker, status: Tested },
     Row { method: "getFreshTypeOfType", lane: Checker, status: Tested },
     Row { method: "getRegularTypeOfType", lane: Checker, status: Tested },
+    Row { method: "getOriginOfType", lane: Checker, status: Tested },
     Row { method: "getTypesOfType", lane: Checker, status: Tested },
     Row { method: "getTypeParametersOfType", lane: Checker, status: Tested },
     Row { method: "getOuterTypeParametersOfType", lane: Checker, status: Tested },

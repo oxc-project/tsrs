@@ -8072,3 +8072,34 @@ oracle and a dev build of tsrs. Marked risky because it changes the module resol
 show no conformance pass-list change (the new fixture is a skipped `runExternalCode` fixture) and the two changed
 `contentMapperInclusion` scenarios passing. Gate: `g225-6d32887ee`, or the next gated entry's; results in the batch 7
 gate table at the end of this file.
+
+### 226. `6cefc2e818` — [API] Union origin and unique symbols
+
+Upstream `6cefc2e81833a015fd209ae28cda1a0d55894068` (#65740) exposes two more pieces of type data through the
+API. `TypeResponse` gains `escapedName` (a unique symbol type's internal name, through
+`ast.EscapeAllInternalSymbolNames`, for example `__@__key@<symbol id>`) and `origin` (the id of the denormalized
+union, intersection or index type a union was built from, when the checker kept one), placed after `value` in the
+struct. A new checker method, `getOriginOfType` (`GetTypePropertyParams`, after `getRegularTypeOfType` in
+`proto.go`; `@gen-proto-nullable`), answers that origin type or null; on a type that is not a union, Go's
+`AsUnionType` cast panics ("Invalid type cast"). `checker/types.go` gains the exported `UniqueESSymbolType.Name()`
+and `UnionType.Origin()`. In the client, `Type.getOrigin()`, `isUniqueESSymbolType` and a `UniqueESSymbolType`
+interface with `escapedName`, and four new SDK tests (sync and async, one each for origins and unique symbols).
+
+tsrs follows it. `tsrs_checker` makes `UnionType::origin` public and adds `UniqueESSymbolType::name`.
+`tsrs_api`'s `type_response_base` (`checker/setup.rs`) writes `escapedName` and `origin`, which also join the
+response field order list in Go's position; `TypeProperty::Origin` in `handlers_types.rs` answers
+`getOriginOfType`, with Go's "Invalid type cast" panic text for a non-union (the existing wrong-kind methods keep
+their documented older wording; this one is new, so it takes Go's current text). `dispatch.rs`, `methods.rs` (210
+methods; the header names this commit), `PARAMS_TYPES`, `paramfields.rs`, the coverage table and the pinned-method
+count follow `proto.go`. A new `checker_test.rs` case checks an origin, its absence, the escaped name, the response's
+key order and the cast error against answers probed from the Go server at this commit. The SDK copy is synced (no
+tsrs patch touched). `docs/NODE_API.md`'s matrix has the row (210 methods, checker 147) and `docs/COMPATIBILITY.md`'s
+Node API row names it. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api` tests (192) and warnings-denied Clippy on
+`tsrs_checker` and `tsrs_api` pass. Upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`, no
+trace) pass 1,167 of 1,170 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs,
+including the four new ones, and a probe of origins, unique symbol names and the error cases gives the same answers on
+both servers. The checker change only reads existing type data. No compiler fixture or baseline changes, so the gate
+should show no conformance or Fourslash pass-list change. Gate: `g226-6cefc2e81`, or the next gated entry's; results
+in the batch 7 gate table at the end of this file.

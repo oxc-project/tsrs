@@ -123,6 +123,7 @@ pub enum TypeProperty {
     Target,
     FreshType,
     RegularType,
+    Origin,
     ThisType,
     ObjectType,
     IndexType,
@@ -152,6 +153,13 @@ fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<T
         TypeProperty::FreshType => tagged(t, TypeDataTag::Literal)?.as_literal_type().fresh_type(),
         TypeProperty::RegularType => {
             tagged(t, TypeDataTag::Literal)?.as_literal_type().regular_type()
+        }
+        // Go `t.AsUnionType()` (`castType`) panics on any other kind.
+        TypeProperty::Origin => {
+            if t.data_tag() != TypeDataTag::Union {
+                return Err(go_panic("Invalid type cast"));
+            }
+            t.as_union_type().origin()
         }
         TypeProperty::ThisType => interface_of(t)?.this_type(),
         TypeProperty::ObjectType => {

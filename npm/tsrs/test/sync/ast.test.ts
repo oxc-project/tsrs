@@ -46,6 +46,7 @@ import {
     getSynthesizedDeepClone,
     getSynthesizedDeepClones,
 } from "tsrs/ast/clone";
+import * as factory from "tsrs/ast/factory";
 import {
     cloneNode,
     createBinaryExpression,
@@ -62,7 +63,6 @@ import {
     createStringLiteral,
     createToken,
 } from "tsrs/ast/factory";
-import * as factory from "tsrs/ast/factory";
 import {
     visitEachChild,
     visitNode,

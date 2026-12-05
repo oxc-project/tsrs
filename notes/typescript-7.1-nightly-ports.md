@@ -7553,3 +7553,27 @@ at the `7.1.0-dev.20261202.1` pin: 89 path cases get identical answers from the 
 this, tsrs resolved relative and `${configDir}` paths against the session directory and dropped trailing slashes). No compiler fixture or baseline changes upstream, so the gate should show no
 conformance pass-list change. Gate: `g207-8e8b07711`, or the next gated entry's; results in the batch 7 gate table at
 the end of this file.
+
+### 208. `61cec26cec` — Update deps
+
+Upstream `61cec26cecb219188dab509a8ea80560e83018a4` (#65618) bumps upstream's npm and Go dependencies. dprint's
+TypeScript plugin 0.96 → 0.101 reformats a few SDK files (`src/ast/scanner.ts` and seven test files: line joins and an
+import moved, no code change) and `tools/scripts/tsc/generate-options.ts` (indentation only; its Go output does not
+change). `klauspost/compress` 1.20.3 → 1.20.5 recompresses the 13 runtime locale archives `tsc/internal/diagnostics/loc/*.json.gz`
+(same JSON inside; tsc uses that package only in the diagnostic generator, not to read them). Of the other Go modules
+tsc imports, `golang.org/x/text` 0.43 → 0.44 changes only `language/parse.go`'s 1000-subtag guard of
+`ParseAcceptLanguage`, which counts `_` as well as `-` (tsc calls `language.Parse`, and tsrs ignores `--locale`);
+`x/sync`'s errgroup is unchanged, and `x/sys` and `x/term` are OS plumbing. The rest (dprint, tar, playwright,
+tinybench, vsce, `tools/go.mod`, the lint and pipeline configs) has no tsrs counterpart. No compiler input changes.
+
+tsrs syncs the SDK with `sync-upstream.mjs` (eight files change, formatting only; no tsrs patch touched) and, as in
+entry 206, copies the 13 recompressed archives byte for byte, so `crates/tsrs_diagnostics/loc/` again matches
+upstream's blobs at this commit. tsrs's own `npm/package.json` keeps tinybench 6.2.2 for the copied `ast.bench.ts`
+(upstream's package now asks for 6.2.3, a patch release the copied tests do not depend on), like the other
+tooling versions it pins. No Rust code changes; no deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit (its npm dependencies reinstalled from upstream's new
+lockfile): the locale check validates the 13 pairs against the 2,247 Rust diagnostics, `sync-upstream.mjs --check`
+(215 files) passes, and upstream's Node API suites pass 1,117 of 1,120 tests with 3 todo on both the Go oracle built
+at this commit and a dev build of tsrs. No fixture or baseline changes, so the gate should show identical pass lists.
+Gate: `g208-61cec26ce`, or the next gated entry's; results in the batch 7 gate table at the end of this file.

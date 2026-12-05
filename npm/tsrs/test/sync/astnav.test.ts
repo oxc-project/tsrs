@@ -6,16 +6,16 @@
 // Source: test/async/astnav.test.ts
 // Regenerate: npm run generate (from packages/typescript)
 //
+import type {
+    Node,
+    SourceFile,
+} from "tsrs/ast";
 import {
     findNextToken,
     findPrecedingToken,
     formatSyntaxKind,
     getTokenAtPosition,
     getTouchingPropertyName,
-} from "tsrs/ast";
-import type {
-    Node,
-    SourceFile,
 } from "tsrs/ast";
 import { API } from "tsrs/sync";
 import assert from "node:assert";

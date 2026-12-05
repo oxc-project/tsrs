@@ -8782,3 +8782,20 @@ and the API test files tsrs runs, not `scripts/`, and the server behaviour the t
 `tsc/` tree (`62669f512552`) is identical before and after the commit, and `sync-upstream.mjs --check` at this commit
 finds every copied file unchanged (only the recorded commit differs). This is an evidence-only entry and gets no gate
 of its own. The published pin is unchanged.
+
+### 249. `11648117da` — Return declared type from getTypeAtLocation for names inside type references
+
+Upstream `11648117da05f21134904a088ab9e8c4cea926d2` (#65761) makes `getTypeAtLocation` answer for the name inside a
+type reference (`Foo` in `x: Foo`, `NS.Bar` and its `Bar`, and the same in an `implements` clause) with the declared
+type of the symbol it names, where it used to return the error type. `IsPartOfTypeNode` is true for such an
+identifier, qualified name or property access, so `getTypeOfNode` passes it to `getTypeFromTypeNode`, and
+`getTypeFromTypeNodeWorker` now has a case for those three kinds that looks up the symbol (`getSymbolAtLocation`,
+errors not ignored) and returns `getDeclaredTypeOfSymbol`, or the error type when there is no symbol. Editors and API
+clients that ask for the type at such a name see it. Upstream adds the Go test
+`TestGetTypeAtLocationOfTypeReferenceName`; no baseline changes.
+
+tsrs follows it: `get_type_from_type_node_worker` (`checker_11.rs`) gets the same case, with Go's comment. The Go
+test is mirrored in a new `crates/tsrs_compiler/tests/integration/checker_test.rs` (the checker crate cannot build a
+program in its own tests), with the same files, bundled libraries and assertions; it fails without the change.
+Validation on the dev box: that test and Clippy on `tsrs_checker` and `tsrs_compiler`. Gate: `g249-11648117d` (with
+entries 246-248); results in the batch 8 gate table at the end of this file.

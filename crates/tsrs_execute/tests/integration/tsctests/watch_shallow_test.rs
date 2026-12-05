@@ -604,14 +604,19 @@ fn watch_same_timestamp_edit() {
 // tsrs's own: `watch_same_timestamp_edit` for `-b --watch`. Go's build cycle reads every file again, and builds a
 // project whose last build reported errors whatever the file times (buildtask.go `getUpToDateStatus`), so an edit that
 // fixes the error and keeps the file's time clears it. Once the project built without errors, its outputs are newer
-// than the edited file, so Go finds it up to date and does not see the next such edit either.
+// than the edited file, so Go finds it up to date and does not see the next such edit, until an edit of another file
+// builds the project again and reads that file too.
 #[test]
 fn build_watch_same_timestamp_edit() {
     let sys = new_sys(
         "/app",
         &[
-            ("/app/tsconfig.json", r#"{"compilerOptions":{"composite":true},"files":["a.ts"]}"#),
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["a.ts","b.ts"]}"#,
+            ),
             ("/app/a.ts", r#"let n: number = "x";"#),
+            ("/app/b.ts", "let m = 1;"),
         ],
     );
     let mut w =
@@ -632,6 +637,12 @@ fn build_watch_same_timestamp_edit() {
         );
         assert!(!output.contains("TS2322"), "{content}\n{output}");
     }
+    w.write("/app/b.ts", "let m = 2;");
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/b.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
 }
 
 // tsrs's own. Go's directory rule (`filterRelevantChanges`) keeps the event of a new directory under a watch that the

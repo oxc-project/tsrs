@@ -1261,6 +1261,7 @@ impl Orchestrator {
                 let task = self.get_task(&path);
                 task.reset_config(self, &path);
                 task.set_watch_changes(None);
+                task.forget_unbuilt_watch_changes();
                 task.built.reset();
                 task.done.reset();
             }
@@ -1387,7 +1388,7 @@ impl Orchestrator {
             let path = self.to_path(config);
             let task = self.get_task(&path);
             task.built_program.store(false, std::sync::atomic::Ordering::SeqCst);
-            task.set_watch_changes(None);
+            task.defer_watch_changes();
             if self.task_config_changed(&task, &normalized_paths) {
                 task.reset_config(self, &path);
                 *needs_config_update = true;

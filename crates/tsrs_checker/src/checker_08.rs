@@ -2936,10 +2936,10 @@ impl Checker {
                     } else {
                         self.get_type_of_expression(location)
                     };
-                    let resolved_symbol =
-                        self.symbol_node_links
-                            .try_get_if_id_assigned(location)
-                            .and_then(|links| links.resolved_symbol.get());
+                    let resolved_symbol = self
+                        .symbol_node_links
+                        .try_get_if_id_assigned(location)
+                        .and_then(|links| links.resolved_symbol.get());
                     if self.get_export_symbol_of_value_symbol_if_exported(resolved_symbol)
                         == Some(symbol)
                     {

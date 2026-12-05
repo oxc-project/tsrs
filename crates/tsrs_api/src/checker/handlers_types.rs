@@ -20,10 +20,11 @@ fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> 
     Setup::new(host, p.u64("snapshot")?, p.project()?)
 }
 
-// Wrong-kind requests: pinned Go does not validate these; the handler panics and the ipc connection
+// Wrong-kind requests: Go does not validate these; the handler panics and the ipc connection
 // (or batchRequests) recovers it as `panic: <value>\n<stack>`. The checks below reproduce the same
-// failure class and first line (recorded in testdata/go_probe/go_shapes_b85298b6.jsonl) without
-// actually panicking (no stack is attached).
+// failure class and the first line Go gave before upstream f3a9375b5 (recorded in
+// testdata/go_probe/go_shapes_b85298b6.jsonl) without actually panicking (no stack is attached). Pinned Go's
+// first line is now `Invalid type cast`, a known difference (docs/NODE_API.md, Session boundary).
 pub fn go_panic(message: impl std::fmt::Display) -> CheckerError {
     CheckerError { kind: CheckerErrorKind::Internal, message: format!("panic: {message}") }
 }

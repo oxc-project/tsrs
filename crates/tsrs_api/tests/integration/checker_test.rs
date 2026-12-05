@@ -756,8 +756,9 @@ fn structured_type_shapes_tuple_mapped_conditional_literal() {
     assert_eq!(h.type_string(&regular), "\"hi\"");
     let base = h.ok("getBaseTypeOfLiteralType", &h.sp(&format!(r#""type":{}"#, num(&lit, "id"))));
     assert_eq!(h.type_string(&base), "string");
-    // Wrong-kind property requests fail like pinned Go's recovered panics (same first line), without
-    // actually panicking the server.
+    // Wrong-kind property requests fail with the first panic line Go gave before upstream f3a9375b5, without
+    // actually panicking the server. Pinned Go now panics with `Invalid type cast`; tsrs keeps the earlier line on
+    // purpose (docs/NODE_API.md, Session boundary, known differences).
     let err = h
         .call("getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
         .unwrap_err();

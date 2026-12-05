@@ -1838,6 +1838,7 @@ impl Checker {
         let t = self.check_expression_ex(node, check_mode);
         if !tsrs_core::compat::go_compatible_history()
             && !crate::checker_12::may_widen_in_mutable_location(t)
+            && self.mutable_location_has_no_contextual_type(node)
         {
             return t;
         }
@@ -1859,6 +1860,34 @@ impl Checker {
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::None);
             self.get_widened_literal_like_type_for_contextual_type(t, instantiated)
         }
+    }
+
+    /// True when `get_contextual_type(node, ContextFlags::None)` is already cached as `None`
+    /// via its enclosing object/array literal, so skipping `is_const_context_ex` and contextual
+    /// widening when `!may_widen_in_mutable_location(t)` cannot skip any contextual type
+    /// resolution side effects (such as reverse-mapped member resolution on circular literals).
+    #[inline]
+    fn mutable_location_has_no_contextual_type(&self, node: P<Node>) -> bool {
+        if self.find_contextual_node(node, true).is_some() {
+            return false;
+        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        let container = match parent.kind() {
+            Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
+                if parent.type_node().is_some() {
+                    return false;
+                }
+                parent.parent()
+            }
+            Kind::ArrayLiteralExpression => Some(parent),
+            _ => None,
+        };
+        container.is_some_and(|container| {
+            self.find_contextual_node(container, true)
+                .is_some_and(|index| self.contextual_infos[index].t.is_none())
+        })
     }
 
     // checker.go:14125

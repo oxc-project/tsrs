@@ -8,11 +8,21 @@ fn keys_and_classes() {
         diagnostic_keys(exp),
         vec!["(,) error TS5023".to_string(), "a.ts(1,5) error TS2322".to_string()]
     );
-    assert_eq!(classify(Some(exp), act), Class::Codes);
-    assert_eq!(classify(Some(exp), exp), Class::Pass);
+    assert_eq!(classify(Some(exp.as_bytes()), act), Class::Codes);
+    assert_eq!(classify(Some(exp.as_bytes()), exp), Class::Pass);
     assert_eq!(classify(None, NO_CONTENT), Class::Pass);
-    assert_eq!(classify(Some(NO_CONTENT), NO_CONTENT), Class::Codes);
+    assert_eq!(classify(Some(NO_CONTENT.as_bytes()), NO_CONTENT), Class::Codes);
     assert_eq!(classify(None, act), Class::Fail);
+}
+
+/// Go compares a reference's raw bytes (regexInvalidUtf8WithUnicodeFlag's baselines have the byte 0x80). tsrs reads
+/// that byte as U+FFFD, and its output must not match the reference by decoding the reference the same way.
+#[test]
+fn a_reference_that_is_not_utf8_is_compared_as_bytes() {
+    let reference: &[u8] = b"/\x80/u;\r\n";
+    let lossy = "/\u{FFFD}/u;\r\n";
+    assert_eq!(reference_text(reference), lossy);
+    assert_ne!(classify(Some(reference), lossy), Class::Pass);
 }
 
 /// Go's `DiffText` (github.com/peter-evans/patience): with no line unique to both texts and no common first or last

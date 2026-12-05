@@ -100,23 +100,27 @@ fn fast_baseline_path(suite: &str, file: &str) -> Option<PathBuf> {
     (default_fast && path.is_file()).then_some(path)
 }
 
-pub(crate) fn read_reference_baseline(suite: &str, name: &str) -> Option<String> {
-    std::fs::read(reference_baseline_path(suite, name))
-        .ok()
-        .map(|b| tsrs_core::utf8::from_utf8_lossy(&b).into_owned())
+// Reference baselines are read as bytes and compared byte for byte, as Go's baseline.go does (`baseline_matches`).
+pub(crate) fn read_reference_baseline(suite: &str, name: &str) -> Option<Vec<u8>> {
+    std::fs::read(reference_baseline_path(suite, name)).ok()
 }
 
-// The reference `.types` / `.symbols` baseline (`ext` = "types" | "symbols").
-pub(crate) fn read_reference_extra_baseline(suite: &str, name: &str, ext: &str) -> Option<String> {
+// The reference `.types`, `.symbols`, `.js`, `.js.map` or `.sourcemap.txt` baseline (`ext` without the dot).
+pub(crate) fn read_reference_extra_baseline(suite: &str, name: &str, ext: &str) -> Option<Vec<u8>> {
     let file = format!("{name}.{ext}");
     let path = fast_baseline_path(suite, &file)
         .unwrap_or_else(|| testdata_path().join("baselines/reference").join(suite).join(file));
-    let text = std::fs::read(path).ok().map(|b| tsrs_core::utf8::from_utf8_lossy(&b).into_owned());
+    let bytes = std::fs::read(path).ok();
     if ext == "js" && crate::compile::dts_only_mode() {
-        let block = extract_dts_block(text.as_deref().unwrap_or(""));
-        return (block != crate::baseline::NO_CONTENT).then_some(block);
+        // A reference that isn't UTF-8 is compared whole, so it still can't match.
+        let text = match String::from_utf8(bytes.unwrap_or_default()) {
+            Ok(text) => text,
+            Err(error) => return Some(error.into_bytes()),
+        };
+        let block = extract_dts_block(&text);
+        return (block != crate::baseline::NO_CONTENT).then(|| block.into_bytes());
     }
-    text
+    bytes
 }
 
 // The `.d.ts` outputs of a `.js` baseline (DoJSEmitBaseline writes them as the last run of `//// [name]` sections

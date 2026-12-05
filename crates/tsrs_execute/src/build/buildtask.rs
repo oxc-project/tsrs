@@ -18,7 +18,6 @@ use tsrs_incremental::{
     is_build_info_file_name_default_library,
 };
 use tsrs_tsoptions::ParsedCommandLine;
-use tsrs_vfs::FS;
 
 use super::compilerhost::CompilerHostImpl;
 use super::host::IncrementalHost;
@@ -178,6 +177,10 @@ pub struct BuildTask {
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
     watch_changes: Mutex<Option<Vec<(Path, tsrs_fswatch::EventKind)>>>,
+    // tsrs-only, watch mode: the changed paths of earlier cycles in which the task built no program (it was up to date,
+    // as after an edit that kept the file's time), or None after an event overflow. Go reads every file again in the
+    // task's next build; `single_changed_file` checks that these did not change.
+    unbuilt_watch_changes: Mutex<Option<FxHashMap<Path, tsrs_fswatch::EventKind>>>,
     // tsrs-only, watch mode: the task built a program this cycle (reset by the orchestrator each cycle).
     pub(crate) built_program: AtomicBool,
 }
@@ -220,6 +223,7 @@ impl BuildTask {
             watch_full_build: Mutex::new(None),
             watch_incremental: Mutex::new(None),
             watch_changes: Mutex::new(None),
+            unbuilt_watch_changes: Mutex::new(Some(FxHashMap::default())),
             built_program: AtomicBool::new(false),
         }
     }
@@ -679,8 +683,11 @@ impl BuildTask {
         orchestrator: &Orchestrator,
         previous: &'static tsrs_compiler::Program,
         compiler_host: &Arc<dyn tsrs_compiler::CompilerHost>,
+        changes: Option<&[(Path, tsrs_fswatch::EventKind)]>,
+        unbuilt: Option<&FxHashMap<Path, tsrs_fswatch::EventKind>>,
     ) -> Option<&'static tsrs_compiler::Program> {
-        let changed = self.single_changed_file(orchestrator, previous, compiler_host.fs())?;
+        let changed =
+            self.single_changed_file(orchestrator, previous, &**compiler_host, changes?, unbuilt?)?;
         // The config of a referenced project was read again since `previous` was built (`reset_config`, or a new file
         // list): `reuse_program` keeps the references and the diagnostics of `previous`, so build a new program, which
         // checks the references again (Go `verifyProjectReferences`) and maps their outputs with the new config.
@@ -708,18 +715,34 @@ impl BuildTask {
     //
     // A directory that was moved away is not seen: its path no longer exists, and an editor's temporary files without
     // an extension (vim's `4913`) look the same. A module it resolved to stays resolved until the next full build.
+    //
+    // The paths of cycles in which the task built nothing (`unbuilt`) count too: a file of `previous` among them is
+    // reused only if it still has the tree `previous` has (it was read again: `get_watch_source_file`).
     fn single_changed_file(
         &self,
         orchestrator: &Orchestrator,
         previous: &'static tsrs_compiler::Program,
-        fs: &dyn FS,
+        compiler_host: &dyn tsrs_compiler::CompilerHost,
+        changes: &[(Path, tsrs_fswatch::EventKind)],
+        unbuilt: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> Option<Path> {
-        let changes = self.watch_changes.lock().unwrap().take()?;
         // A one-file edit changes the file and its ancestors; more is a checkout or a generator, which a full build
         // handles, and which would make the ancestor check below quadratic.
-        if changes.len() > MAX_ONE_FILE_CHANGES {
+        if changes.len() + unbuilt.len() > MAX_ONE_FILE_CHANGES {
             return None;
         }
+        let mut changes: Vec<(&Path, tsrs_fswatch::EventKind, bool)> =
+            changes.iter().map(|(path, kind)| (path, *kind, false)).collect();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "the loop below does not depend on the order"
+        )]
+        for (path, kind) in unbuilt {
+            if !changes.iter().any(|(changed, _, _)| *changed == path) {
+                changes.push((path, *kind, true));
+            }
+        }
+        let fs = compiler_host.fs();
         if self
             .up_stream
             .lock()
@@ -743,9 +766,16 @@ impl BuildTask {
             })
             .collect();
         let mut changed = None;
-        for (path, kind) in &changes {
-            if previous.get_source_file_by_path(path).is_some() {
-                if *kind == tsrs_fswatch::EventKind::DELETE
+        for &(path, kind, earlier) in &changes {
+            if let Some(file) = previous.get_source_file_by_path(path) {
+                if earlier
+                    && kind != tsrs_fswatch::EventKind::DELETE
+                    && file.content_mapper().is_empty()
+                    && compiler_host.get_source_file(file.parse_options().clone()) == Some(file)
+                {
+                    continue;
+                }
+                if kind == tsrs_fswatch::EventKind::DELETE
                     || changed.replace(path.clone()).is_some()
                 {
                     return None;
@@ -755,7 +785,7 @@ impl BuildTask {
             if output_dirs
                 .iter()
                 .any(|dir| tspath::contains_path(dir.as_str(), path.as_str(), compare))
-                || changes.iter().any(|(other, _)| {
+                || changes.iter().any(|&(other, _, _)| {
                     other != path && tspath::contains_path(path.as_str(), other.as_str(), compare)
                 })
             {
@@ -771,6 +801,22 @@ impl BuildTask {
     // tsrs-only (watch mode): the changed paths that made the task's inputs out of date (`single_changed_file`).
     pub(crate) fn set_watch_changes(&self, changes: Option<Vec<(Path, tsrs_fswatch::EventKind)>>) {
         *self.watch_changes.lock().unwrap() = changes;
+    }
+
+    // tsrs-only (watch mode), as a cycle starts: the changes of the last cycle, which a build would have taken, are
+    // changes the task has not built.
+    pub(crate) fn defer_watch_changes(&self) {
+        let Some(changes) = self.watch_changes.lock().unwrap().take() else {
+            return;
+        };
+        if let Some(unbuilt) = self.unbuilt_watch_changes.lock().unwrap().as_mut() {
+            unbuilt.extend(changes);
+        }
+    }
+
+    // tsrs-only (watch mode): after an event overflow, the changes are not known; the next build is a full one.
+    pub(crate) fn forget_unbuilt_watch_changes(&self) {
+        *self.unbuilt_watch_changes.lock().unwrap() = None;
     }
 
     // buildtask.go:821
@@ -854,8 +900,18 @@ impl BuildTask {
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
         );
-        let reused = previous
-            .and_then(|previous| self.reuse_watch_program(orchestrator, previous, &compiler_host));
+        // Every build takes the cycle's changes; those of earlier cycles stay until a program is built.
+        let changes = self.watch_changes.lock().unwrap().take();
+        let unbuilt = self.unbuilt_watch_changes.lock().unwrap().clone();
+        let reused = previous.and_then(|previous| {
+            self.reuse_watch_program(
+                orchestrator,
+                previous,
+                &compiler_host,
+                changes.as_deref(),
+                unbuilt.as_ref(),
+            )
+        });
         let mut regions = None;
         let program = reused.map_or_else(
             || {
@@ -880,6 +936,10 @@ impl BuildTask {
             Ok,
         );
         let Ok(program) = program else {
+            if let Some(changes) = changes {
+                self.set_watch_changes(Some(changes));
+                self.defer_watch_changes();
+            }
             self.set_exit_status(ExitStatus::Cancelled);
             return;
         };
@@ -888,6 +948,7 @@ impl BuildTask {
             // Bind before any checker exists: single-threaded, the first checker would bind the files in its region,
             // and later cycles reuse the parsed files (host.rs `get_watch_source_file`).
             program.bind_source_files();
+            *self.unbuilt_watch_changes.lock().unwrap() = Some(FxHashMap::default());
         }
         compile_times.parse_time = parse_start.elapsed();
         let changes_compute_start = tsc::DiagnosticTimer::new(

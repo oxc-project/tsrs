@@ -1162,6 +1162,7 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
         | "getTemplateTypeOfMappedType"
         | "getTrueTypeOfConditionalType"
         | "getFalseTypeOfConditionalType"
+        | "getRootOfConditionalType"
         | "getNonNullableType"
         | "getApparentPropertiesOfType"
         | "getApparentType"

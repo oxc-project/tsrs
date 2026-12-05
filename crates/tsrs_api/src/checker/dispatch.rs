@@ -117,6 +117,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTemplateTypeOfMappedType" => {
             ty::resolve_type_property(h, p, TypeProperty::MappedTemplateType)
         }
+        "getRootOfConditionalType" => ty::get_root_of_conditional_type(h, p),
 
         "getTypeParametersOfSignature" => ty::get_type_parameters_of_signature(h, p),
         "getTypeArgumentsForResolvedSignature" => {
@@ -290,6 +291,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getConstraintTypeOfMappedType",
     "getNameTypeOfMappedType",
     "getTemplateTypeOfMappedType",
+    "getRootOfConditionalType",
     "getTypeParametersOfSignature",
     "getTypeArgumentsForResolvedSignature",
     "getParametersOfSignature",

@@ -8225,3 +8225,41 @@ Only that file changes: the rest of the upstream `tsc/` tree and the `packages/t
 identical before and after the commit, so no compiler, SDK, fixture or generated input changes. This is an
 evidence-only entry and the commit gets no gate of its own; the next gate covers this commit's upstream tree. The
 published pin is unchanged.
+
+### 233. `c4c1873e1f` — Add ConditionalTypeRoot to API
+
+Upstream `c4c1873e1fcf41948c52e0b16090b815d065dbcd` (#65739) exposes a conditional type's root, the data shared by
+every instantiation of one conditional type node. `TypeResponse` gains `conditionalRootNode` (`omitempty`, after
+`extendsType` in the struct): the handle of the conditional type node, which `newTypeResponse` sets for every type
+with the `Conditional` flag. A new checker method, `getRootOfConditionalType` (`GetTypePropertyParams`, after
+`getTemplateTypeOfMappedType` in `proto.go`), answers a `ConditionalTypeRootResponse`: `checkType` and `extendsType`
+(full type responses), `isDistributive`, and the omitempty `inferTypeParameters`, `outerTypeParameters` and `alias`
+(`TypeAliasResponse`: a full symbol response and omitempty `typeArguments`). A type without the `Conditional` flag
+is a client error, "type N is not conditional", checked after the type handle resolves. The session factors the
+type-list conversion into `checkerSetup.newTypeResponses` (nil for an empty list), and `checker/types.go` gains the
+exported `ConditionalRoot` accessors and `ConditionalType.Root()`. In the client, `ConditionalType.getRoot()` (with
+a generator form), the `ConditionalTypeRoot` and `TypeAlias` interfaces (the root's `node` is the type's
+`conditionalRootNode`), the protocol types, and new SDK tests (one sync, one async and a generator parity case).
+
+tsrs follows it. `tsrs_checker` adds the `ConditionalRoot` accessors and `ConditionalType::root`. `tsrs_api`'s
+`type_response` (`checker/setup.rs`) writes `conditionalRootNode`, which joins the response field order list in
+Go's position; `get_root_of_conditional_type` in `handlers_types.rs` builds the root response in Go's field order,
+omitting empty lists and a missing alias, with Go's client error. `dispatch.rs`, `methods.rs` (211 methods; the
+header names this commit), `PARAMS_TYPES`, `paramfields.rs`, the coverage table and the pinned-method count follow
+`proto.go`. A new `checker_test.rs` case checks the node handle, the type response's key order, the root of a plain,
+an `infer` and a non-distributive conditional type, and the error for a literal type against answers probed from the
+Go server at this commit. The recorded Go session shapes gain `conditionalRootNode` on the conditional type: a Go
+recording at this commit (`regen.sh`) differs from one at its parent in that line only, which is now
+`go_shapes_c4c1873e_cond.jsonl`, read last by `session_responses_match_go_with_overrides`; that test's header comment
+also now names the kind-number file entry 203 added. The SDK copy is synced (no tsrs patch touched).
+`docs/NODE_API.md`'s matrix has the row (211 methods, checker 148) and `docs/COMPATIBILITY.md`'s Node API row names
+it. No deviation from Go. The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api` tests (193) and warnings-denied Clippy on
+`tsrs_checker` and `tsrs_api` pass. Upstream's Node API suites (`run-upstream.mjs --suite all --source-commit`, no
+trace) pass 1,169 of 1,172 tests with 3 todo on both the Go oracle built at this commit and a dev build of tsrs,
+including the new ones, and a probe of three conditional roots, a type response and the two error cases (a
+non-conditional type, an unknown handle) gives byte-identical answers on both servers. The checker change only reads
+existing type data. No compiler fixture or baseline changes, so the gate should show no conformance or Fourslash
+pass-list change. Gate: `g233-c4c1873e1`, or the next gated entry's; results in the batch 7 gate table at the end of
+this file.

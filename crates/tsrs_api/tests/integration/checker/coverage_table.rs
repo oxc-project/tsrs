@@ -98,6 +98,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getConstraintTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getNameTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getTemplateTypeOfMappedType", lane: Checker, status: Tested },
+    Row { method: "getRootOfConditionalType", lane: Checker, status: Tested },
     Row { method: "getTypeParametersOfSignature", lane: Checker, status: Tested },
     Row { method: "getTypeArgumentsForResolvedSignature", lane: Checker, status: Tested },
     Row { method: "getParametersOfSignature", lane: Checker, status: Tested },

@@ -206,6 +206,11 @@ impl<'h> Setup<'h> {
             o.nonzero("nameType", nt as f64);
             o.nonzero("templateType", tt as f64);
         }
+        if t.flags().intersects(TypeFlags::Conditional)
+            && let Some(node) = t.as_conditional_type().root().and_then(|root| root.node())
+        {
+            o.set("conditionalRootNode", Value::String(self.sd.host.node_handle(node)?));
+        }
         if tsrs_checker::is_tuple_type_target(t) {
             let infos = t.as_tuple_type().element_infos();
             if infos.iter().any(|info| info.labeled_declaration().is_some()) {
@@ -501,6 +506,7 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
     "indexType",
     "checkType",
     "extendsType",
+    "conditionalRootNode",
     "baseType",
     "substConstraint",
     "typeParameter",

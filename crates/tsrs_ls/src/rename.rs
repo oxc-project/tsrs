@@ -486,10 +486,7 @@ impl LanguageService {
         let mut without_index = String::new();
         let specifier_text = specifier.text();
         if !specifier_text.ends_with("/index") && !specifier_text.ends_with("/index.js") {
-            let candidate = tspath::remove_file_extension(file_name);
-            if let Some(trimmed) = candidate.strip_suffix("/index") {
-                without_index = trimmed.to_string();
-            }
+            without_index = try_remove_index_file_name(file_name);
         }
 
         let mut display_name = file_name.to_string();
@@ -637,6 +634,20 @@ impl LanguageService {
 
         new_text.to_string()
     }
+}
+
+// rename.go:346
+pub fn try_remove_index_file_name(file_name: &str) -> String {
+    if tspath::remove_file_extension(&tspath::get_base_file_name_cow(file_name)) == "index" {
+        let (root, relative) = file_name.split_at(tspath::get_root_length(file_name));
+        if (root == "/" || tspath::is_dynamic_file_name(root))
+            && tspath::remove_file_extension(relative) == "index"
+        {
+            return String::new();
+        }
+        return tspath::get_directory_path(file_name);
+    }
+    String::new()
 }
 
 // rename.go:423

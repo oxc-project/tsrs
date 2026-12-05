@@ -62,7 +62,10 @@ pub use findallreferences::{
 pub use host::*;
 pub use jsdoc::{JSDocTagInfo, get_symbol_documentation_comment, get_symbol_jsdoc_tags};
 pub use languageservice::*;
-pub use rename::{RenameInfo, client_supports_document_changes, client_supports_will_rename_files};
+pub use rename::{
+    RenameInfo, client_supports_document_changes, client_supports_will_rename_files,
+    try_remove_index_file_name,
+};
 pub use semantictokens::semantic_tokens_legend;
 pub use signaturehelp::{SIGNATURE_HELP_RETRIGGER_CHARACTERS, SIGNATURE_HELP_TRIGGER_CHARACTERS};
 pub use symbols::provide_workspace_symbols;

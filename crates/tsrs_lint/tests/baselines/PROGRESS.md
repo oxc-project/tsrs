@@ -12,7 +12,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | await-thenable | Updated to a871e687 |
 | consistent-return | Updated to 0a392960 |
 | consistent-type-exports | Updated to 2570759c |
-| dot-notation | Updated to 13886a9e |
+| dot-notation | Updated to 7d27be54 |
 | no-array-delete | Updated to Go HEAD |
 | no-base-to-string | Updated to cf7d3e9a |
 | no-confusing-void-expression | Updated to ebed7309 |

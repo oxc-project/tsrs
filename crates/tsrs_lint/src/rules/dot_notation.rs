@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use regex::{Regex, RegexBuilder};
 
 use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
-use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
@@ -502,15 +501,15 @@ impl DotNotation {
                 return true;
             }
         }
-        if symbol.is_none() && index_access {
+        // `x.name` is TS4111 exactly when an index signature applies to `name`;
+        // a key-type flag check misses keys such as `string & {}`.
+        if symbol.is_none()
+            && index_access
+            && let Some((name, _)) = get_computed_property_value(property)
+        {
             let t = context.checker.get_type_at_location(access.expression);
             let object = context.checker.get_non_nullable_type(t);
-            if context
-                .checker
-                .get_index_infos_of_type(object)
-                .iter()
-                .any(|info| info.key_type().flags().intersects(TypeFlags::StringLike))
-            {
+            if context.checker.get_applicable_index_info_for_name(object, name).is_some() {
                 return true;
             }
         }

@@ -287,8 +287,10 @@ fn run(settings: &Settings, mode: &str, names: &[String]) -> Result<()> {
         None
     };
     println!("determinism: {} projects, max={} checkers", inputs.len(), settings.max);
+    let per_project = if mode == "check" { ASSIGNMENTS.len() * 2 * REPETITIONS } else { 1 };
+    let expected_cases = inputs.len() * per_project;
     let mut cases = Vec::new();
-    summary(settings, mode, inputs.len(), &cases)?;
+    summary(settings, mode, expected_cases, &cases)?;
     for input in &inputs {
         if let Err(error) = prepare(settings, input) {
             report(&mut cases, input, "prepare", Some(error.to_string()));
@@ -297,7 +299,7 @@ fn run(settings: &Settings, mode: &str, names: &[String]) -> Result<()> {
         } else {
             check_project(settings, input, &mut cases)?;
         }
-        summary(settings, mode, inputs.len(), &cases)?;
+        summary(settings, mode, expected_cases, &cases)?;
     }
     let failed = cases.iter().filter(|case| !case.passed).count();
     println!("determinism: {} cases, {failed} failed; {}", cases.len(), settings.out.display());
@@ -329,18 +331,13 @@ fn prepare(settings: &Settings, input: &Input) -> Result<()> {
     Ok(())
 }
 
-fn summary(settings: &Settings, mode: &str, projects: usize, cases: &[Case]) -> Result<()> {
-    let per_project = match mode {
-        "check" => ASSIGNMENTS.len() * 2 * REPETITIONS,
-        "regressions" => 1 + 2 * (REPETITIONS + regressions::SEEDS),
-        _ => 1,
-    };
+fn summary(settings: &Settings, mode: &str, expected_cases: usize, cases: &[Case]) -> Result<()> {
     write_json(
         &settings.out.join("summary.json"),
         &serde_json::json!({
             "mode": mode,
             "max_checkers": settings.max,
-            "expected_cases": projects * per_project,
+            "expected_cases": expected_cases,
             "cases": cases,
         }),
     )

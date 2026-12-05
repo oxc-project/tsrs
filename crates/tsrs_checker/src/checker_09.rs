@@ -2556,24 +2556,28 @@ impl Checker {
     pub(crate) fn get_effective_property_name_for_property_name_node(
         &mut self,
         node: P<Node>,
-    ) -> (String, bool) {
+    ) -> (std::borrow::Cow<'static, str>, bool) {
         let name = get_property_name_for_property_name_node(node);
         if name != INTERNAL_SYMBOL_NAME_MISSING {
-            return (name.into_owned(), true);
+            return (name, true);
         }
         if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.computed_name_links.get(node);
             if !links.has_name.get().is_unknown() {
-                return (links.name.get().to_string(), links.has_name.get().is_true());
+                return (
+                    std::borrow::Cow::Borrowed(links.name.get()),
+                    links.has_name.get().is_true(),
+                );
             }
             let expr_type = self.get_type_of_expression(node.expression().unwrap());
             let (name, exists) = Self::try_get_name_from_type(expr_type);
-            links.name.set(alloc_str(&name));
+            let interned = alloc_str(&name);
+            links.name.set(interned);
             links.has_name.set(bool_to_tristate(exists));
-            return (name, exists);
+            return (std::borrow::Cow::Borrowed(interned), exists);
         }
-        (String::new(), false)
+        (std::borrow::Cow::Borrowed(""), false)
     }
 
     // checker.go:19066

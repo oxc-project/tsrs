@@ -4216,22 +4216,37 @@ pub(crate) fn compare_types_equal(s: P<Type>, t: P<Type>) -> Ternary {
 
 impl Checker {
     // checker.go:28176
+    #[inline]
     pub(crate) fn mark_property_as_referenced(
         &mut self,
         prop: P<Symbol>,
         node_for_check_write_only: Option<P<Node>>,
         is_self_type_access: bool,
     ) {
-        let Some(value_declaration) =
-            prop.value_declaration().filter(|_| prop.flags().intersects(SymbolFlags::ClassMember))
-        else {
+        if !prop.flags().intersects(SymbolFlags::ClassMember) {
+            return;
+        }
+        let Some(value_declaration) = prop.value_declaration() else {
             return;
         };
         let has_private_modifier = has_modifier(value_declaration, ModifierFlags::Private);
-        let has_private_identifier = value_declaration.name().is_some_and(is_private_identifier);
-        if !has_private_modifier && !has_private_identifier {
+        if !has_private_modifier
+            && (prop.name().as_bytes().first() != Some(&INTERNAL_SYMBOL_NAME_PREFIX_BYTE)
+                || !value_declaration.name().is_some_and(is_private_identifier))
+        {
             return;
         }
+        self.mark_property_as_referenced_slow(prop, node_for_check_write_only, is_self_type_access);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn mark_property_as_referenced_slow(
+        &mut self,
+        prop: P<Symbol>,
+        node_for_check_write_only: Option<P<Node>>,
+        is_self_type_access: bool,
+    ) {
         if node_for_check_write_only.is_some_and(is_write_only_access)
             && !prop.flags().intersects(SymbolFlags::SetAccessor)
         {

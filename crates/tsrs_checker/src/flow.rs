@@ -4586,15 +4586,15 @@ impl Checker {
     }
 
     // flow.go:2688
-    fn has_parent_with_assignments_marked(&mut self, node: P<Node>) -> bool {
+    fn has_parent_with_assignments_marked(&self, node: P<Node>) -> bool {
         ast::find_ancestor(node.parent(), |node| {
             ast::is_function_or_source_file(node)
                 && self
                     .node_links
-                    .get(node)
-                    .flags
-                    .get()
-                    .intersects(NodeCheckFlags::AssignmentsMarked)
+                    .try_get(node)
+                    .is_some_and(|links| {
+                        links.flags.get().intersects(NodeCheckFlags::AssignmentsMarked)
+                    })
         })
         .is_some()
     }
@@ -4607,36 +4607,25 @@ impl Checker {
     // only a single walk over the AST).
     // flow.go:2700
     pub(crate) fn mark_node_assignments_worker(&mut self, node: P<Node>) -> bool {
-        match node.kind() {
+        let kind = node.kind();
+        match kind {
             Kind::Identifier => {
-                let assignment_kind = get_assignment_target_kind(node);
-                if assignment_kind != AssignmentKind::None {
-                    let symbol = self.get_resolved_symbol(node);
-                    if Self::is_parameter_or_mutable_local_variable(symbol) {
-                        let links = self.marked_assignment_symbol_links.get(symbol);
-                        let pos = links.last_assignment_pos.get();
-                        if pos != LastAssignmentPosition::BeyondAll {
-                            let referencing_function =
-                                ast::find_ancestor(node, ast::is_function_or_source_file);
-                            let declaring_function = ast::find_ancestor(
-                                symbol.value_declaration(),
-                                ast::is_function_or_source_file,
-                            );
-                            if referencing_function == declaring_function {
-                                links.last_assignment_pos.set(LastAssignmentPosition::Position(
-                                    Self::extend_assignment_position(
-                                        Some(node),
-                                        symbol.value_declaration().unwrap(),
-                                    ),
-                                ));
-                            } else {
-                                links.last_assignment_pos.set(LastAssignmentPosition::BeyondAll);
-                            }
-                        }
-                        if assignment_kind == AssignmentKind::Definite {
-                            links.has_definite_assignment.set(true);
-                        }
-                    }
+                if matches!(
+                    node.parent().unwrap().kind(),
+                    Kind::BinaryExpression
+                        | Kind::PrefixUnaryExpression
+                        | Kind::PostfixUnaryExpression
+                        | Kind::ForInStatement
+                        | Kind::ForOfStatement
+                        | Kind::ParenthesizedExpression
+                        | Kind::ArrayLiteralExpression
+                        | Kind::SpreadElement
+                        | Kind::NonNullExpression
+                        | Kind::SpreadAssignment
+                        | Kind::ShorthandPropertyAssignment
+                        | Kind::PropertyAssignment
+                ) {
+                    self.mark_identifier_assignment(node);
                 }
                 return false;
             }
@@ -4668,15 +4657,210 @@ impl Checker {
             Kind::InterfaceDeclaration
             | Kind::TypeAliasDeclaration
             | Kind::JSTypeAliasDeclaration
-            | Kind::EnumDeclaration => {
+            | Kind::EnumDeclaration
+            | Kind::ImportDeclaration
+            | Kind::ImportEqualsDeclaration
+            | Kind::TypeParameter => {
                 return false;
             }
+            Kind::Block => {
+                for &stmt in node.as_block().statements.nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            Kind::ExpressionStatement => {
+                self.mark_node_assignments_worker(node.as_expression_statement().expression);
+                return false;
+            }
+            Kind::ReturnStatement => {
+                if let Some(expr) = node.as_return_statement().expression() {
+                    self.mark_node_assignments_worker(expr);
+                }
+                return false;
+            }
+            Kind::IfStatement => {
+                let stmt = node.as_if_statement();
+                self.mark_node_assignments_worker(stmt.expression);
+                self.mark_node_assignments_worker(stmt.then_statement);
+                if let Some(else_stmt) = stmt.else_statement {
+                    self.mark_node_assignments_worker(else_stmt);
+                }
+                return false;
+            }
+            Kind::VariableStatement => {
+                let list = node.as_variable_statement().declaration_list;
+                for &decl in list.as_variable_declaration_list().declarations.nodes() {
+                    self.mark_node_assignments_worker(decl);
+                }
+                return false;
+            }
+            Kind::VariableDeclarationList => {
+                for &decl in node.as_variable_declaration_list().declarations.nodes() {
+                    self.mark_node_assignments_worker(decl);
+                }
+                return false;
+            }
+            Kind::VariableDeclaration => {
+                let decl = node.as_variable_declaration();
+                if decl.name.kind() != Kind::Identifier {
+                    self.mark_node_assignments_worker(decl.name);
+                }
+                if let Some(init) = decl.initializer() {
+                    self.mark_node_assignments_worker(init);
+                }
+                return false;
+            }
+            Kind::PropertyAccessExpression => {
+                self.mark_node_assignments_worker(node.as_property_access_expression().expression);
+                return false;
+            }
+            Kind::ElementAccessExpression => {
+                let access = node.as_element_access_expression();
+                self.mark_node_assignments_worker(access.expression);
+                self.mark_node_assignments_worker(access.argument_expression);
+                return false;
+            }
+            Kind::BinaryExpression => {
+                let bin = node.as_binary_expression();
+                self.mark_node_assignments_worker(bin.left);
+                self.mark_node_assignments_worker(bin.right.get());
+                return false;
+            }
+            Kind::CallExpression => {
+                let call = node.as_call_expression();
+                self.mark_node_assignments_worker(call.expression);
+                for &arg in call.arguments.nodes() {
+                    self.mark_node_assignments_worker(arg);
+                }
+                return false;
+            }
+            Kind::NewExpression => {
+                let new_expr = node.as_new_expression();
+                self.mark_node_assignments_worker(new_expr.expression);
+                if let Some(args) = new_expr.arguments {
+                    for &arg in args.nodes() {
+                        self.mark_node_assignments_worker(arg);
+                    }
+                }
+                return false;
+            }
+            Kind::ParenthesizedExpression => {
+                self.mark_node_assignments_worker(node.as_parenthesized_expression().expression());
+                return false;
+            }
+            Kind::NonNullExpression => {
+                self.mark_node_assignments_worker(node.as_non_null_expression().expression());
+                return false;
+            }
+            Kind::AsExpression => {
+                self.mark_node_assignments_worker(node.as_as_expression().expression);
+                return false;
+            }
+            Kind::SatisfiesExpression => {
+                self.mark_node_assignments_worker(node.as_satisfies_expression().expression);
+                return false;
+            }
+            Kind::ConditionalExpression => {
+                let cond = node.as_conditional_expression();
+                self.mark_node_assignments_worker(cond.condition);
+                self.mark_node_assignments_worker(cond.when_true);
+                self.mark_node_assignments_worker(cond.when_false);
+                return false;
+            }
+            Kind::PrefixUnaryExpression => {
+                self.mark_node_assignments_worker(node.as_prefix_unary_expression().operand);
+                return false;
+            }
+            Kind::PostfixUnaryExpression => {
+                self.mark_node_assignments_worker(node.as_postfix_unary_expression().operand);
+                return false;
+            }
+            Kind::AwaitExpression => {
+                self.mark_node_assignments_worker(node.as_await_expression().expression);
+                return false;
+            }
+            Kind::ArrayLiteralExpression => {
+                for &elem in node.as_array_literal_expression().elements.nodes() {
+                    self.mark_node_assignments_worker(elem);
+                }
+                return false;
+            }
+            Kind::ObjectLiteralExpression => {
+                for &prop in node.as_object_literal_expression().properties.nodes() {
+                    self.mark_node_assignments_worker(prop);
+                }
+                return false;
+            }
+            Kind::PropertyAssignment => {
+                let prop = node.as_property_assignment();
+                let name = prop.name();
+                if name.kind() == Kind::ComputedPropertyName {
+                    self.mark_node_assignments_worker(name);
+                }
+                self.mark_node_assignments_worker(prop.initializer());
+                return false;
+            }
+            Kind::CaseBlock => {
+                for &clause in node.as_case_block().clauses.nodes() {
+                    self.mark_node_assignments_worker(clause);
+                }
+                return false;
+            }
+            Kind::CaseClause => {
+                let clause = node.as_case_clause();
+                self.mark_node_assignments_worker(clause.expression);
+                for &stmt in clause.statements().nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            Kind::DefaultClause => {
+                for &stmt in node.as_default_clause().statements().nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            _ if kind <= Kind::LAST_TOKEN => return false,
             _ => {}
         }
         if ast::is_type_node(node) {
             return false;
         }
-        node.for_each_child(&mut |child| self.mark_node_assignments(child))
+        node.for_each_child(&mut |child| self.mark_node_assignments_worker(child))
+    }
+
+    #[inline(never)]
+    fn mark_identifier_assignment(&mut self, node: P<Node>) {
+        let assignment_kind = get_assignment_target_kind(node);
+        if assignment_kind != AssignmentKind::None {
+            let symbol = self.get_resolved_symbol(node);
+            if Self::is_parameter_or_mutable_local_variable(symbol) {
+                let links = self.marked_assignment_symbol_links.get(symbol);
+                let pos = links.last_assignment_pos.get();
+                if pos != LastAssignmentPosition::BeyondAll {
+                    let referencing_function =
+                        ast::find_ancestor(node, ast::is_function_or_source_file);
+                    let declaring_function = ast::find_ancestor(
+                        symbol.value_declaration(),
+                        ast::is_function_or_source_file,
+                    );
+                    if referencing_function == declaring_function {
+                        links.last_assignment_pos.set(LastAssignmentPosition::Position(
+                            Self::extend_assignment_position(
+                                Some(node),
+                                symbol.value_declaration().unwrap(),
+                            ),
+                        ));
+                    } else {
+                        links.last_assignment_pos.set(LastAssignmentPosition::BeyondAll);
+                    }
+                }
+                if assignment_kind == AssignmentKind::Definite {
+                    links.has_definite_assignment.set(true);
+                }
+            }
+        }
     }
 
     // Extend the position of the given assignment target node to the end of any intervening variable statement,

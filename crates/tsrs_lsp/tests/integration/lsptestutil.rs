@@ -323,7 +323,6 @@ impl LSPClient {
     }
 
     // lspclient.go:327
-    #[expect(dead_code, reason = "Ported from lspclient.go; no test calls it yet.")]
     pub fn set_compiler_options_for_inferred_projects(
         &self,
         options: Option<tsrs_core::P<tsrs_core::CompilerOptions>>,

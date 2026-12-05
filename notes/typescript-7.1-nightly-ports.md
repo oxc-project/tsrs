@@ -8702,3 +8702,11 @@ rest of that commit's effect was taken back on purpose: batch 1's pin move set `
 `7.1.0-dev`, main's value, when the pin moved to a main nightly. The version string the RC uses comes with entry 255.
 It appears in this batch's list only because the release branch is not an ancestor of batch 7's pin. Nothing changes;
 this is an evidence-only entry and gets no gate. The published pin is unchanged.
+
+### 243. `3e9236361f` — Merge main into `release-7.1` (`v7.1-beta`)
+
+Upstream `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` is the beta tag, the merge of entry 242 with main at `d7d39da5c4`;
+it has no conflict-resolution edits. tsrs recorded it as entry 4 of `notes/typescript-7.1-beta-ports.md` (tsrs
+`2bae8723`, an ancestor of `main`), and batch 1 started from it. Like entry 242 it is listed here only because the
+release branch is not an ancestor of batch 7's pin. Nothing changes; this is an evidence-only entry and gets no gate.
+The published pin is unchanged.

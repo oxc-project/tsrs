@@ -14,7 +14,7 @@ use tsrs_diagnostics::Message;
 impl Checker {
     // checker.go:21769
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn get_union_or_intersection_property(
+    pub fn get_union_or_intersection_property(
         &mut self,
         t: P<Type>,
         name: &str,

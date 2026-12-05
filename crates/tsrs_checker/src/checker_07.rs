@@ -2176,7 +2176,7 @@ impl Checker {
 
     // checker.go:14305
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_symbol(&mut self, flags: SymbolFlags, name: &'static str) -> P<Symbol> {
+    pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'static str) -> P<Symbol> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
         let s = Symbol::new(flags | SymbolFlags::Transient, name);
@@ -2201,7 +2201,7 @@ impl Checker {
 
     // checker.go:14313
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_symbol_ex(
+    pub fn new_symbol_ex(
         &mut self,
         flags: SymbolFlags,
         name: &'static str,

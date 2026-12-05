@@ -94,3 +94,27 @@ fn node_handles_identify_exact_source_files() {
         );
     }
 }
+
+// Node handles in errors are quoted with Go's %q, which escapes a NUL as `\x00` and U+2028 as `\u2028`; Rust's `{:?}`
+// would print `\0` and `\u{2028}`. Expected text from Go's resolveNodeHandle at the pinned commit.
+#[test]
+fn node_handle_errors_quote_the_handle_like_go() {
+    let dir = TempDir::new("nodehandlequote");
+    let index = dir.write("index.ts", "export const x = 1;");
+    let s = session(&dir.dir(), false);
+    let (_snapshot, program) = create_program(&s, &index);
+    for (handle, expected) in [
+        (
+            "\0.#1",
+            r#"api: client error: invalid node handle "\x00.#1": strconv.ParseUint: parsing "\x00": invalid syntax"#,
+        ),
+        ("1.#\0", r#"api: client error: invalid node handle "1.#\x00""#),
+        (
+            "\u{2028}.#1",
+            r#"api: client error: invalid node handle "\u2028.#1": strconv.ParseUint: parsing "\u2028": invalid syntax"#,
+        ),
+        ("1\u{7f}", r#"api: client error: invalid node handle "1\x7f""#),
+    ] {
+        assert_eq!(s.resolve_node_handle(program, handle).unwrap_err().to_string(), expected);
+    }
+}

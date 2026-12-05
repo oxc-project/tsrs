@@ -7,7 +7,9 @@
 
 use tsrs_ast::*;
 use tsrs_core::arena::Region;
-use tsrs_core::{LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_str, tspath};
+use tsrs_core::{
+    LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_slice, alloc_str, tspath,
+};
 
 use crate::format::*;
 use crate::positionmap::PositionMap;
@@ -39,9 +41,6 @@ pub enum DecodeError {
     MissingChild,
     InvalidSourceFileName(String),
     Unsupported(Kind),
-    /// Input on which the pinned Go decoder panics (the server recovers and returns `panic: <message>`); the
-    /// Rust decoder fails at the same point instead of decoding more than Go can.
-    GoDecoderPanic(String),
 }
 
 // Go reads positions as int32, so a position with the sign bit set is a negative (synthesized) one.
@@ -76,7 +75,6 @@ impl std::fmt::Display for DecodeError {
             DecodeError::MissingChild => write!(f, "missing required child"),
             DecodeError::InvalidSourceFileName(s) => write!(f, "invalid source file name {s:?}"),
             DecodeError::Unsupported(k) => write!(f, "{k:?} cannot be decoded"),
-            DecodeError::GoDecoderPanic(m) => write!(f, "{m}"),
         }
     }
 }
@@ -437,6 +435,19 @@ impl<'a> Decoder<'a> {
 
     pub(crate) fn single_node_list_child(&self, child_indices: &[usize]) -> Option<P<NodeList>> {
         self.lists[*child_indices.first()?]
+    }
+
+    /// Go's generated decoder for a raw node list (`SyntaxList`, `JSDocTypeLiteral`): every child node in order. Go
+    /// appends a missing one as nil; it is a decode error here, as for other required children.
+    pub(crate) fn raw_node_list(
+        &self,
+        child_indices: &[usize],
+    ) -> Result<&'static [P<Node>], DecodeError> {
+        let nodes = child_indices
+            .iter()
+            .map(|&ci| from_node(self.nodes[ci]))
+            .collect::<Result<Vec<P<Node>>, DecodeError>>()?;
+        Ok(alloc_slice(&nodes))
     }
 
     // ── hand-written extended data (Go decodeExtendedData_*) ──

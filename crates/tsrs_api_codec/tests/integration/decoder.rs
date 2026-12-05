@@ -173,6 +173,62 @@ fn decode_non_source_file_node() {
     assert!(decode_source_file(&bytes).is_err());
 }
 
+/// Go `TestDecodeNodes_RawNodeLists`: a `SyntaxList` or `JSDocTypeLiteral` with zero, one or two children decodes
+/// with every child in order and re-encodes to the same bytes.
+#[test]
+fn decode_nodes_raw_node_lists() {
+    const NAMES: [&str; 2] = ["a", "b"];
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let f = NodeFactory::default();
+    for kind in [Kind::SyntaxList, Kind::JSDocTypeLiteral] {
+        for count in 0..=NAMES.len() {
+            let children: Vec<_> = NAMES[..count]
+                .iter()
+                .map(|&text| {
+                    let name = f.new_identifier(text);
+                    if kind == Kind::JSDocTypeLiteral {
+                        let tag_name = f.new_identifier("property");
+                        let kind = Kind::JSDocPropertyTag;
+                        f.new_jsdoc_parameter_or_property_tag(
+                            kind, tag_name, name, false, None, true, None,
+                        )
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            let children = tsrs_core::alloc_slice(&children);
+            let node = if kind == Kind::SyntaxList {
+                f.new_syntax_list(children)
+            } else {
+                f.new_jsdoc_type_literal(children, true)
+            };
+            let (buf, _) = encode_node(node, None).unwrap();
+            let decoded = decode_nodes(&buf).unwrap();
+            let root = decoded.root();
+            let decoded_children = if kind == Kind::SyntaxList {
+                root.as_syntax_list().children()
+            } else {
+                assert!(root.as_jsdoc_type_literal().is_array_type());
+                root.as_jsdoc_type_literal().jsdoc_property_tags()
+            };
+            let texts: Vec<&str> = decoded_children
+                .iter()
+                .map(|child| match kind {
+                    Kind::JSDocTypeLiteral => {
+                        child.as_jsdoc_parameter_or_property_tag().name().text()
+                    }
+                    _ => child.text(),
+                })
+                .collect();
+            assert_eq!(texts, NAMES[..count], "{kind:?} with {count} children");
+            let (reencoded, _) = encode_node(root, None).unwrap();
+            assert_eq!(reencoded, buf, "{kind:?} with {count} children");
+        }
+    }
+}
+
 #[test]
 fn decode_rejects_malformed_input_without_panicking() {
     assert!(matches!(decode_nodes(&[]), Err(DecodeError::TooShort(0))));

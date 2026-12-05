@@ -1,11 +1,11 @@
 {
   "server": {
     "source": "microsoft/TypeScript",
-    "commit": "b9f8778ca044b5cd5c97e047ce11e5dc695ce987",
+    "commit": "265968360de01b8a3d3a9789f7c9edd0d9cc628b",
     "build": "cd ts-ref/tsc && GOWORK=off go build ./cmd/tsc",
     "go": "go version go1.27.4 linux/arm64",
     "version": "Version 7.1.0-dev",
-    "sha256": "ed17fd3e0aaf67b2a8f42b775ba1b0d66bc342c23b4906cc77217509d7b7e132"
+    "sha256": "c19c22e786b620adc0d21845b06ea5fe06f9d942ea2459838feae971bcdfd1b6"
   },
   "client": {
     "package": "tsrs@0.0.0-set-by-npm-build"

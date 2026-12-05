@@ -21,19 +21,14 @@ use crate::session::Session;
 use crate::wire::{Params, s};
 
 /// The base64 and decoding steps of Go `handleFormatNodeForInsertion`.
-///
-/// A Go decoder panic surfaces like the Go server's recovered panic.
 fn decode(encoded: &str) -> ApiResult<DecodedNode> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
-    decode_nodes(&data).map_err(decode_error)
+    decode_nodes(&data).map_err(|e| decode_error(&e))
 }
 
-fn decode_error(e: DecodeError) -> ApiError {
-    match e {
-        DecodeError::GoDecoderPanic(m) => ApiError::internal(format!("panic: {m}")),
-        e => ApiError::client(format!("failed to decode AST: {e}")),
-    }
+fn decode_error(e: &DecodeError) -> ApiError {
+    ApiError::client(format!("failed to decode AST: {e}"))
 }
 
 /// proto.go `PrintEmitNode`: the emit flags and synthetic comments a client attaches to one node (by index).
@@ -151,10 +146,10 @@ fn original_nodes(v: &Value) -> ApiResult<OrderedMap<i64, Option<PrintOriginalNo
 
 /// Go `decodePrintNode`.
 ///
-/// A Go decoder panic surfaces like the Go server's recovered panic. The emit context is created when the decoder
-/// reports the first node, so it lives in the decoded tree's region and is freed with it. A decoded node takes its
-/// entry in `originals` as its original when the kinds match, except a source file, which stays its own original so
-/// that emit flags the client set on it are not hidden behind the cached file.
+/// The emit context is created when the decoder reports the first node, so it lives in the decoded tree's region
+/// and is freed with it. A decoded node takes its entry in `originals` as its original when the kinds match, except
+/// a source file, which stays its own original so that emit flags the client set on it are not hidden behind the
+/// cached file.
 pub fn decode_print_node(
     encoded: &str,
     emit_nodes: &OrderedMap<i64, Option<PrintEmitNode>>,
@@ -213,7 +208,7 @@ pub fn decode_print_node(
             }
         }),
     )
-    .map_err(decode_error)?;
+    .map_err(|e| decode_error(&e))?;
     if used_emit_nodes != emit_nodes.len() {
         return Err(ApiError::client("emitNodes had indices outside of the actual parsed nodes"));
     }

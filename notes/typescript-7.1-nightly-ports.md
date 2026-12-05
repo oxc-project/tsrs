@@ -8382,3 +8382,36 @@ entry 217), the 25 `tsrs_checker` integration tests and warnings-denied Clippy o
 fourslash tests matching `autoimport`, `import` or `completion`, taken from this commit, run 216 groups with no
 failure. The gate should show no pass-list change. Gate: `g238-4b2efbfc2`, or the next gated entry's; results in the
 batch 7 gate table at the end of this file.
+
+### 239. `265968360d` — Append decoded AST children into reserved list storage
+
+Upstream `265968360de01b8a3d3a9789f7c9edd0d9cc628b` (#65750) fixes the API decoder for raw node lists, the two node
+kinds whose children are a plain node slice rather than a `NodeList` (`SyntaxList.Children` and
+`JSDocTypeLiteral.JSDocPropertyTags`). `allocNodeSlice` returns a zero-length slice with the capacity reserved, but
+the generated `createChildrenNode` assigned the children by index, so decoding any non-empty raw list panicked with
+"index out of range [0] with length 0" (the server recovered it as a `panic:` error): `printNode` of a file whose
+JSDoc has an `@typedef {Object}` with `@property` tags failed. The decoder now appends each child, the generator
+(`generate-encoder.ts`) emits the same, and a new Go test, `TestDecodeNodes_RawNodeLists`, round-trips a
+`SyntaxList` and a `JSDocTypeLiteral` with zero, one and two children.
+
+tsrs follows it. Its decoder reproduced the old panic on purpose (`DecodeError::GoDecoderPanic`, which `tsrs_api`
+turned into Go's `panic:` error). `gen-codec.ts` now emits a call to a new `Decoder::raw_node_list`, which collects
+the child nodes in order; where Go would append a nil child, it is `DecodeError::MissingChild`, as for every other
+required child. Nothing else produced `GoDecoderPanic`, so the variant and its mapping in `tsrs_api`'s `printing.rs`
+are gone. A new `decode_nodes_raw_node_lists` test ports Go's. The codec goldens are re-recorded from Go at this
+commit (`oracle.mjs`, `goprobe.sh`): besides the server stamp in `manifest.json`, `jsdoc_tags.js` now decodes in Go,
+its re-encoding is a `.bin` (was `.err`) that tsrs matches byte for byte, and printing it fails later in Go's printer
+("unhandled statement: KindJSImportDeclaration", as its client-encoded twin already did; tsrs's printer stops at the
+same statement). Upstream changes nothing under `packages/typescript`, so the SDK copy stays at `c4c1873e1`.
+`crates/tsrs_api_codec/README.md` still describes the old panic. No deviation from Go beyond the missing-child error.
+The published pin is unchanged.
+
+Validation, on the dev box with `ts-ref` at this commit: the `tsrs_api_codec` tests (21, the one ignored as before)
+and `tsrs_api` tests (193) and warnings-denied Clippy on both crates pass. Upstream's Node API suites
+(`run-upstream.mjs --suite all --source-commit`, no trace) pass 1,169 of 1,172 tests with 3 todo on both the Go oracle
+built at this commit and a dev build of tsrs. A probe of `printNode` on three JS files with JSDoc type literals (an
+`@typedef {Object}` with `@property` tags, nested `@param` tags, an empty `@typedef`) and on client-built
+`SyntaxList` and `JSDocTypeLiteral` nodes with zero to two children gives the same answers on both servers: the
+files print, and the bare lists fail in both printers with the same panic text. Compilation, conformance and
+Fourslash do not use the API decoder, so the gate should show no pass-list change. Gate: `g239-265968360`, or the
+next gated entry's; results in the batch 7 gate table at the end of this file.

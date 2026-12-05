@@ -243,6 +243,12 @@ output sanitizer of `tsctests/sys.go`. Watch scenarios (`tscWatch/`, `tsbuildWat
 Go's mock watch backend (`tsctests/mockwatch.rs`); content-mapper scenarios use the in-process test mappers of
 `tsrs_contentmappertest`.
 
+CI's workspace tests dump the scenarios first and set `TSCTESTS_REQUIRE_DUMP`, so the test fails without them. Every
+scenario must give Go's reference baseline byte for byte, except those listed with a reason in
+`tsctests/known-failures.txt`; the test also fails when a listed scenario passes, so the list cannot go stale. Each
+scenario runs in a child process of the test binary: thread arenas are never freed, and the 772 scenarios in one
+process ran out of the compressed-pointer address range on Linux.
+
 ## Validation
 
 Build the CLI and conformance runner as described in [CONTRIBUTING.md](../CONTRIBUTING.md), then run:

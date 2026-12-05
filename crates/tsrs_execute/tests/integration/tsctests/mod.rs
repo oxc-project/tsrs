@@ -6,10 +6,12 @@
 // ts-ref/tsc/testdata/baselines/reference/<tsc|tsbuild>/<scenario>/<name>.js.
 //
 //   tools/oracle/tsctests/dump.sh                      # once (needs Go), writes target/tsctests-dump
-//   cargo test --release -p tsrs_execute tsctests -- --nocapture
+//   cargo test --profile ci -p tsrs_execute --test integration tsctests::tsctests -- --exact --nocapture
 //   TSCTESTS_FILTER=<substring> ...                    # only matching baselines
 //
-// Results: target/tsctests-results/{pass,fail,crash}.txt and the actual baselines of failures under
+// The test fails on a failure or crash that known-failures.txt does not list, and on a listed scenario that passes.
+// Without a dump it passes with a note, unless TSCTESTS_REQUIRE_DUMP is set (CI). Results:
+// target/tsctests-results/{pass,fail,crash}.txt and the actual baselines of failures under
 // target/tsctests-results/local/. Content-mapper scenarios run with the in-process test mappers (tsrs_contentmappertest).
 
 mod cancellation_test;
@@ -438,10 +440,44 @@ fn collect(dir: &FsPath, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Set by CI: without a dump the test fails instead of passing with nothing checked.
+const REQUIRE_DUMP: &str = "TSCTESTS_REQUIRE_DUMP";
+/// Set on the child process that replays one scenario: the scenario file, and where to write its baseline.
+const CHILD_SCENARIO: &str = "TSCTESTS_SCENARIO";
+const CHILD_ACTUAL: &str = "TSCTESTS_ACTUAL";
+
+/// `known-failures.txt`: scenario baseline -> why it differs from Go's reference. `## <reason>` starts a group.
+fn known_failures(root: &FsPath) -> Vec<(String, String)> {
+    let path = root.join("crates/tsrs_execute/tests/integration/tsctests/known-failures.txt");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut reason = None;
+    let mut known = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(r) = line.strip_prefix("## ") {
+            reason = Some(r.to_string());
+        } else if !line.is_empty() && !line.starts_with('#') {
+            let reason = reason.clone().unwrap_or_else(|| panic!("{line}: no `## <reason>` above it"));
+            known.push((line.to_string(), reason));
+        }
+    }
+    known
+}
+
 #[test]
 fn tsctests() {
     // The baselines are tsgo's output: keep Go's check history (tsrs_core::compat).
     tsrs_core::compat::use_go_history_for_tsgo_baselines();
+    if let Ok(scenario) = std::env::var(CHILD_SCENARIO) {
+        let test: &'static Scenario = Box::leak(Box::new(load_scenario(FsPath::new(&scenario))));
+        let actual = std::thread::Builder::new()
+            .stack_size(512 << 20)
+            .spawn(move || run_scenario(test))
+            .unwrap()
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+        std::fs::write(std::env::var(CHILD_ACTUAL).unwrap(), actual).unwrap();
+        return;
+    }
     let root = repo_root();
     let dump = std::env::var("TSCTESTS_DUMP")
         .map_or_else(|_| root.join("target/tsctests-dump"), PathBuf::from);
@@ -453,75 +489,82 @@ fn tsctests() {
     collect(&dump.join("tsbuildWatch"), &mut files);
     files.sort();
     if files.is_empty() {
+        assert!(
+            std::env::var_os(REQUIRE_DUMP).is_none(),
+            "tsctests: {REQUIRE_DUMP} is set and there are no scenarios under {} (run tools/oracle/tsctests/dump.sh)",
+            dump.display()
+        );
         eprintln!(
             "tsctests: no scenarios under {} (run tools/oracle/tsctests/dump.sh)",
             dump.display()
         );
         return;
     }
-    let scenarios: Vec<Scenario> =
-        files.iter().map(|f| load_scenario(f)).filter(|s| s.baseline.contains(&filter)).collect();
+    let scenarios: Vec<(PathBuf, Scenario)> = files
+        .into_iter()
+        .map(|f| {
+            let s = load_scenario(&f);
+            (f, s)
+        })
+        .filter(|(_, s)| s.baseline.contains(&filter))
+        .collect();
     let results_dir = root.join("target/tsctests-results");
     let _ = std::fs::remove_dir_all(&results_dir);
-    std::fs::create_dir_all(&results_dir).unwrap();
+    std::fs::create_dir_all(results_dir.join("actual")).unwrap();
     let results: Mutex<Vec<(String, &'static str)>> = Mutex::new(Vec::new());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let jobs = std::env::var("TSCTESTS_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(8);
-    let prev_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    let exe = std::env::current_exe().unwrap();
+    // Each scenario runs in a process of its own: thread arenas are never freed, so the 772 scenarios in one process
+    // run out of the compressed-pointer address range, and an abort or stack overflow ends only its own scenario.
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(test) = scenarios.get(i) else { break };
-                    // SAFETY: scenarios stays immutable and alive until every scoped worker ends; the inner thread is joined below.
-                    let test_ref: &'static Scenario =
-                        unsafe { &*std::ptr::from_ref::<Scenario>(test) };
-                    let outcome = std::thread::Builder::new()
-                        .stack_size(512 << 20)
-                        .spawn(move || std::panic::catch_unwind(|| run_scenario(test_ref)))
-                        .unwrap()
-                        .join()
+                    let Some((file, test)) = scenarios.get(i) else { break };
+                    let actual_path = results_dir.join("actual").join(i.to_string());
+                    let output = std::process::Command::new(&exe)
+                        .args(["tsctests::tsctests", "--exact", "--nocapture", "--test-threads", "1"])
+                        .env(CHILD_SCENARIO, file)
+                        .env(CHILD_ACTUAL, &actual_path)
+                        .output()
                         .unwrap();
                     let reference = tsrs_core::utf8::read_to_string(
                         root.join("ts-ref/tsc/testdata/baselines/reference").join(&test.baseline),
                     )
                     .ok();
-                    let class = match outcome {
-                        Ok(actual) => {
-                            if reference.as_deref() == Some(actual.as_str()) {
-                                "pass"
-                            } else {
-                                let local = results_dir.join("local").join(&test.baseline);
-                                std::fs::create_dir_all(local.parent().unwrap()).unwrap();
-                                std::fs::write(local, actual).unwrap();
-                                "fail"
-                            }
-                        }
-                        Err(payload) => {
-                            let msg = payload
-                                .downcast_ref::<String>()
-                                .cloned()
-                                .or_else(|| {
-                                    payload
-                                        .downcast_ref::<&str>()
-                                        .map(std::string::ToString::to_string)
-                                })
-                                .unwrap_or_default();
-                            let local =
-                                results_dir.join("local").join(format!("{}.crash", test.baseline));
+                    let class = if output.status.success() {
+                        let actual = std::fs::read_to_string(&actual_path).unwrap();
+                        if reference.as_deref() == Some(actual.as_str()) {
+                            "pass"
+                        } else {
+                            let local = results_dir.join("local").join(&test.baseline);
                             std::fs::create_dir_all(local.parent().unwrap()).unwrap();
-                            std::fs::write(local, msg).unwrap();
-                            "crash"
+                            std::fs::write(local, actual).unwrap();
+                            "fail"
                         }
+                    } else {
+                        let local =
+                            results_dir.join("local").join(format!("{}.crash", test.baseline));
+                        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+                        std::fs::write(
+                            local,
+                            format!(
+                                "{}\n{}",
+                                output.status,
+                                String::from_utf8_lossy(&output.stderr)
+                            ),
+                        )
+                        .unwrap();
+                        "crash"
                     };
                     results.lock().unwrap().push((test.baseline.clone(), class));
                 }
             });
         }
     });
-    std::panic::set_hook(prev_hook);
+    let _ = std::fs::remove_dir_all(results_dir.join("actual"));
     let mut results = results.into_inner().unwrap();
     results.sort();
     let mut summary = String::new();
@@ -536,4 +579,31 @@ fn tsctests() {
         }
     }
     eprintln!("tsctests:\n{summary}results in {}", results_dir.display());
+
+    let known: Vec<(String, String)> = known_failures(&root)
+        .into_iter()
+        .filter(|(name, _)| name.contains(&filter))
+        .collect();
+    let mut problems = Vec::new();
+    let mut last_reason = "";
+    for (name, reason) in &known {
+        match results.iter().find(|r| &r.0 == name).map(|r| r.1) {
+            Some("fail") => {
+                if last_reason != reason {
+                    eprintln!("tsctests: known differences: {reason}");
+                    last_reason = reason;
+                }
+                eprintln!("  {name}");
+            }
+            Some("pass") => problems.push(format!("{name} passes; remove it from known-failures.txt")),
+            Some(class) => problems.push(format!("{name}: {class}, listed as a known failure ({reason})")),
+            None => problems.push(format!("{name} is in known-failures.txt but not in the dump")),
+        }
+    }
+    for (name, class) in &results {
+        if *class != "pass" && !known.iter().any(|(k, _)| k == name) {
+            problems.push(format!("{name}: unexpected {class} (target/tsctests-results/local)"));
+        }
+    }
+    assert!(problems.is_empty(), "tsctests:\n{}", problems.join("\n"));
 }

@@ -8915,3 +8915,12 @@ output of the regression fixture `async-generator-invalid-thenable-yield` (#1091
 Validation on the dev box: `asyncGeneratorInvalidThenable` passes its error, `.types`, `.symbols` and JavaScript
 baselines in Go history and with `--fast`, and the CLI test passes. Gate: `g256-8a8b103d5` (with entries 253-255);
 results in the batch 8 gate table at the end of this file.
+
+### 257. `7528064209` — Pick #65779 (Temporarily disable 1ES SDL ESLint) into release-7.1
+
+Upstream `75280642094620aaa7fa01077be1f456d0178655` (#65780), the `v7.1-rc` tag, cherry-picks a change to five of
+upstream's Azure pipeline definitions (compliance, the TypeScript and VS Code extension builds and publishes): the
+1ES template's SDL ESLint scan is turned off because its npm install is broken. tsrs has no copy of those pipelines.
+The upstream `tsc/` tree (`3b6f92e68142`) and `packages/typescript/` tree (`4d5b3cafe731`) are identical before and
+after the commit. This is an evidence-only entry and gets no gate of its own. The published pin is unchanged here; the
+next commit moves it to this tag.

@@ -1,4 +1,4 @@
-// @generated from tsc/internal/api/proto.go at microsoft/TypeScript f5a247c0ca4e. One row per Method constant.
+// @generated from tsc/internal/api/proto.go at microsoft/TypeScript 23091b541b89. One row per Method constant.
 // Lane: Checker = owned by the checker lane; Ls = language-service backed (unassigned, needs core decision); Other = owned by another lane.
 use crate::checker::coverage_types::{Lane::*, Row, Status::*};
 
@@ -10,6 +10,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getSymbolOfDeclaration", lane: Other, status: NotOwned },
     Row { method: "batchRequests", lane: Other, status: NotOwned },
     Row { method: "initialize", lane: Other, status: NotOwned },
+    Row { method: "getDefaultFormatCodeSettings", lane: Other, status: NotOwned },
     Row { method: "createSnapshot", lane: Other, status: NotOwned },
     Row { method: "updateSnapshot", lane: Other, status: NotOwned },
     Row { method: "getCurrentLanguageServerSnapshot", lane: Other, status: NotOwned },
@@ -22,6 +23,9 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "createModuleResolver", lane: Other, status: NotOwned },
     Row { method: "releaseModuleResolver", lane: Other, status: NotOwned },
     Row { method: "resolveModuleName", lane: Other, status: NotOwned },
+    Row { method: "resolveTypeReferenceDirective", lane: Other, status: NotOwned },
+    Row { method: "getEffectiveTypeRoots", lane: Other, status: NotOwned },
+    Row { method: "getTsBuildInfoEmitOutputFilePath", lane: Other, status: NotOwned },
     Row { method: "parseCommandLine", lane: Other, status: NotOwned },
     Row { method: "readConfigFile", lane: Other, status: NotOwned },
     Row { method: "parseConfigFileTextToJson", lane: Other, status: NotOwned },
@@ -76,6 +80,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getTargetOfType", lane: Checker, status: Tested },
     Row { method: "getFreshTypeOfType", lane: Checker, status: Tested },
     Row { method: "getRegularTypeOfType", lane: Checker, status: Tested },
+    Row { method: "getOriginOfType", lane: Checker, status: Tested },
     Row { method: "getTypesOfType", lane: Checker, status: Tested },
     Row { method: "getTypeParametersOfType", lane: Checker, status: Tested },
     Row { method: "getOuterTypeParametersOfType", lane: Checker, status: Tested },
@@ -93,6 +98,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getConstraintTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getNameTypeOfMappedType", lane: Checker, status: Tested },
     Row { method: "getTemplateTypeOfMappedType", lane: Checker, status: Tested },
+    Row { method: "getRootOfConditionalType", lane: Checker, status: Tested },
     Row { method: "getTypeParametersOfSignature", lane: Checker, status: Tested },
     Row { method: "getTypeArgumentsForResolvedSignature", lane: Checker, status: Tested },
     Row { method: "getParametersOfSignature", lane: Checker, status: Tested },

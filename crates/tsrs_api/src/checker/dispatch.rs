@@ -83,6 +83,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTargetOfType" => ty::resolve_type_property(h, p, TypeProperty::Target),
         "getFreshTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::FreshType),
         "getRegularTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::RegularType),
+        "getOriginOfType" => ty::resolve_type_property(h, p, TypeProperty::Origin),
         "getTypesOfType" => ty::resolve_type_array_property(h, p, TypeArrayProperty::Types),
         "getTypeParametersOfType" => {
             ty::resolve_type_array_property(h, p, TypeArrayProperty::TypeParameters)
@@ -116,6 +117,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTemplateTypeOfMappedType" => {
             ty::resolve_type_property(h, p, TypeProperty::MappedTemplateType)
         }
+        "getRootOfConditionalType" => ty::get_root_of_conditional_type(h, p),
 
         "getTypeParametersOfSignature" => ty::get_type_parameters_of_signature(h, p),
         "getTypeArgumentsForResolvedSignature" => {
@@ -271,6 +273,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getTargetOfType",
     "getFreshTypeOfType",
     "getRegularTypeOfType",
+    "getOriginOfType",
     "getTypesOfType",
     "getTypeParametersOfType",
     "getOuterTypeParametersOfType",
@@ -288,6 +291,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getConstraintTypeOfMappedType",
     "getNameTypeOfMappedType",
     "getTemplateTypeOfMappedType",
+    "getRootOfConditionalType",
     "getTypeParametersOfSignature",
     "getTypeArgumentsForResolvedSignature",
     "getParametersOfSignature",

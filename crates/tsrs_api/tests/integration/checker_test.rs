@@ -395,7 +395,7 @@ const MAIN_FILE: &str = "/p/main.ts";
 
 #[test]
 fn coverage_inventory_matches_pinned_proto_and_dispatch() {
-    assert_eq!(PINNED_METHODS.len(), 205);
+    assert_eq!(PINNED_METHODS.len(), 211);
     let mut seen = rustc_hash::FxHashSet::default();
     for row in PINNED_METHODS {
         assert!(seen.insert(row.method), "duplicate {}", row.method);
@@ -1756,6 +1756,140 @@ fn probe_lines() -> Vec<String> {
     emit("afterRelease.fileOwnedParent", s(&e));
     drop(emit);
     lines
+}
+
+// Upstream 6cefc2e81 (microsoft/TypeScript#65740): a union's denormalized origin (`origin` and `getOriginOfType`)
+// and a unique symbol type's escaped name, as probed from the Go server at that commit.
+#[test]
+fn union_origin_and_unique_symbol_escaped_name() {
+    const INDEX: &str = r#"
+export type Size = "small" | "medium" | "large";
+export declare const orNull: Size | null;
+export declare const plain: string | number;
+export declare const __key: unique symbol;
+"#;
+    let h = TestHost::new(&[
+        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        ("/p/index.ts", INDEX),
+    ]);
+    let file = "/p/index.ts";
+    let or_null = h.type_at(file, INDEX, "orNull");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &or_null)).len(), 4);
+    let origin = h.tid("getOriginOfType", "objectId", &or_null);
+    assert_eq!(num(&or_null, "origin"), num(&origin, "id"));
+    assert_eq!(h.type_string(&origin), "Size | null");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &origin)).len(), 2);
+    assert_eq!(field(&origin, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &origin), Value::Null);
+
+    let plain = h.type_at(file, INDEX, "plain");
+    assert_eq!(field(&plain, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &plain), Value::Null);
+
+    let key = h.type_at(file, INDEX, "__key");
+    let symbol_id = num(field(&key, "symbol"), "id");
+    assert_eq!(str_of(field(&key, "escapedName")), format!("__@__key@{symbol_id}"));
+    let keys: Vec<&str> = match &key {
+        Value::Object(o) => o.keys().map(AsRef::as_ref).collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(keys, ["id", "flags", "escapedName", "symbol"]);
+    // Not a union: Go's `AsUnionType` cast panics.
+    let err = h
+        .call("getOriginOfType", &h.sp(&format!(r#""objectId":{}"#, num(&key, "id"))))
+        .unwrap_err();
+    assert_eq!(err.kind, CheckerErrorKind::Internal);
+    assert_eq!(err.message, "panic: Invalid type cast");
+}
+
+// Upstream c4c1873e1 (microsoft/TypeScript#65739): a conditional type's `conditionalRootNode` and
+// getRootOfConditionalType, as probed from the Go server at that commit.
+#[test]
+fn conditional_type_root() {
+    const INDEX: &str = r"
+export type IsString<T> = T extends string ? true : false;
+export type Unwrap<T> = T extends Promise<infer U> ? U : T;
+export type NonDist<T> = [T] extends [string] ? 1 : 2;
+export declare const lit: 1;
+";
+    let h = TestHost::new(&[
+        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        ("/p/index.ts", INDEX),
+    ]);
+    let file = "/p/index.ts";
+    let declared = |name: &str| {
+        let symbol = h.symbol_at(file, INDEX, name);
+        h.ok(
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&symbol))),
+        )
+    };
+    let keys = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Object(o) => o.keys().map(ToString::to_string).collect(),
+            _ => unreachable!(),
+        }
+    };
+
+    let is_string = declared("IsString");
+    let check_name = tsrs_astnav::get_touching_property_name(
+        h.program().get_source_file(file).unwrap(),
+        u32::try_from(INDEX.find("T extends string").unwrap()).unwrap(),
+    );
+    let conditional = check_name.parent().unwrap().parent().unwrap();
+    assert!(tsrs_ast::is_conditional_type_node(conditional));
+    assert_eq!(
+        str_of(field(&is_string, "conditionalRootNode")),
+        h.node_handle(conditional).unwrap()
+    );
+    assert_eq!(
+        keys(&is_string),
+        [
+            "id",
+            "flags",
+            "checkType",
+            "extendsType",
+            "conditionalRootNode",
+            "aliasTypeArguments",
+            "aliasSymbol"
+        ]
+    );
+    let root = h.tid("getRootOfConditionalType", "objectId", &is_string);
+    assert_eq!(
+        keys(&root),
+        ["checkType", "extendsType", "isDistributive", "outerTypeParameters", "alias"]
+    );
+    assert_eq!(h.type_string(field(&root, "checkType")), "T");
+    assert_eq!(h.type_string(field(&root, "extendsType")), "string");
+    assert_eq!(field(&root, "isDistributive"), &Value::Bool(true));
+    let outer = arr(field(&root, "outerTypeParameters"));
+    assert_eq!(outer.len(), 1);
+    // The type response lists alias type arguments by id.
+    assert_eq!(field(&outer[0], "id"), &arr(field(&is_string, "aliasTypeArguments"))[0]);
+    let alias = field(&root, "alias");
+    assert_eq!(str_of(field(field(alias, "symbol"), "name")), "IsString");
+    assert_eq!(num(&arr(field(alias, "typeArguments"))[0], "id"), num(&outer[0], "id"));
+
+    let unwrap = h.tid("getRootOfConditionalType", "objectId", &declared("Unwrap"));
+    let infer = arr(field(&unwrap, "inferTypeParameters"));
+    assert_eq!(infer.iter().map(|t| h.type_string(t)).collect::<Vec<_>>(), ["U"]);
+    assert_eq!(h.type_string(field(&unwrap, "extendsType")), "Promise<U>");
+    assert_eq!(field(&unwrap, "isDistributive"), &Value::Bool(true));
+
+    let non_dist = h.tid("getRootOfConditionalType", "objectId", &declared("NonDist"));
+    assert_eq!(field(&non_dist, "isDistributive"), &Value::Bool(false));
+    assert_eq!(h.type_string(field(&non_dist, "checkType")), "[T]");
+    assert_eq!(h.type_string(field(&non_dist, "extendsType")), "[string]");
+
+    let lit = h.type_at(file, INDEX, "lit");
+    assert_eq!(field(&lit, "conditionalRootNode"), &Value::Null);
+    let err = h
+        .call("getRootOfConditionalType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("api: client error: type {} is not conditional", num(&lit, "id"))
+    );
 }
 
 fn regular_of(h: &TestHost, t: &Value) -> Value {

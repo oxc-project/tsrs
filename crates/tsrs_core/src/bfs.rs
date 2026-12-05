@@ -32,8 +32,8 @@ impl<K: Hash + Eq, N> BreadthFirstSearchLevel<'_, K, N> {
         self.level.shift_remove(key);
     }
 
-    pub fn range(&self, mut f: impl FnMut(&N) -> bool) {
-        self.level.values().all(|&job| f(&self.jobs[job].node));
+    pub fn range(&self, mut f: impl FnMut(&K, &N) -> bool) {
+        self.level.iter().all(|(key, &job)| f(key, &self.jobs[job].node));
     }
 }
 

@@ -10,8 +10,8 @@ use tsrs_core::{CompilerOptions, P, ResolutionMode};
 use crate::packagejson::{self, InfoCache, InfoCacheEntry};
 use crate::resolver::{DefaultResolver, ParsedPatterns, ResolverOptions, try_parse_patterns};
 use crate::types::{
-    ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule, ResolvedProjectReference,
-    ResolvedTypeReferenceDirective,
+    ContentMapperFileMatcher, ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule,
+    ResolvedProjectReference, ResolvedTypeReferenceDirective,
 };
 
 pub type ModeAwareCache<T> = HashMap<ModeAwareCacheKey, T, FxBuildHasher>;
@@ -183,6 +183,7 @@ impl SharedModuleResolutionCache {
             is_external_library_import: resolved.is_external_library_import,
             is_custom_resolution: resolved.is_custom_resolution,
             alternate_result: copy(resolved.alternate_result),
+            unclaimed_content_mapper_file: copy(resolved.unclaimed_content_mapper_file),
         });
         self.cache.set(key, entry);
     }
@@ -192,7 +193,7 @@ impl SharedModuleResolutionCache {
 ///
 /// Two resolvers with equal keys resolve every `ModuleResolutionCacheKey` the same way, so they can share a
 /// `SharedModuleResolutionCache`. Covers the compiler options module resolution reads and those TypeScript marks
-/// `affectsModuleResolution`, and the resolver's own settings, except the config file and output directories: only
+/// `affectsModuleResolution`, and the resolver's own settings (with its content mapper includes), except the config file and output directories: only
 /// `exports` and `imports` targets outside `node_modules` depend on those (outDir can map them back to the sources),
 /// and such a resolution is not shared (`read_project_layout`). Project references are not covered (their redirects
 /// change the host): the caller keys them, with `disableSourceOfProjectReferenceRedirect`. The host's current directory
@@ -234,7 +235,13 @@ pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
                 o.force_consistent_casing_in_file_names,
             ),
             (o.max_node_module_js_depth, o.jsx, o.jsx_import_source.as_str()),
-            (&opts.typings_location, &opts.project_name, &opts.extra_extensions),
+            (
+                &opts.typings_location,
+                &opts.project_name,
+                &opts.extra_extensions,
+                opts.content_mapper_file_matcher
+                    .map(ContentMapperFileMatcher::resolution_inputs_key),
+            ),
         )
     )
 }
@@ -303,6 +310,7 @@ pub struct ResolutionData {
     pub(crate) typings_location: String,
     pub(crate) project_name: String,
     pub(crate) extra_extensions: Vec<String>,
+    pub(crate) content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
 
     pub(crate) package_json_info_cache: P<InfoCache>,
 }
@@ -320,6 +328,7 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> P<ResolutionData
         typings_location: opts.typings_location,
         project_name: opts.project_name,
         extra_extensions: opts.extra_extensions,
+        content_mapper_file_matcher: opts.content_mapper_file_matcher,
         package_json_info_cache,
     })
 }
@@ -332,6 +341,7 @@ impl ResolutionData {
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
+            content_mapper_file_matcher: self.content_mapper_file_matcher,
             package_json_info_cache: P::new(self.package_json_info_cache.clone_cache()),
         })
     }

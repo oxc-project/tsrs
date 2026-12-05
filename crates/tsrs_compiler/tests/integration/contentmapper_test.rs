@@ -1118,14 +1118,16 @@ fn test_content_mapper_symlinked_package() {
     let real: &[&str] = &["packages/lib"];
     let logical_then_real: &[&str] = &["node_modules/@scope/lib", "packages/lib"];
     let real_then_logical: &[&str] = &["packages/lib", "node_modules/@scope/lib"];
-    for (name, include_specs, want_filtered, preserve_symlinks) in [
-        ("logical include", Some(logical), false, false),
-        ("unchanged association", None, false, false),
-        ("realpath mapper", Some(real), true, false),
-        ("logical then real include", Some(logical_then_real), true, false),
-        ("real then logical include", Some(real_then_logical), true, false),
-        ("preserved logical include", Some(logical), true, true),
-        ("preserved real include", Some(real), false, true),
+    for (name, include_specs, want_filtered, preserve_symlinks, no_fallback) in [
+        ("logical include", Some(logical), false, false, false),
+        ("unchanged association", None, false, false, false),
+        ("realpath mapper", Some(real), true, false, false),
+        ("sole realpath mapper", Some(real), true, false, true),
+        ("logical then real include", Some(logical_then_real), true, false, false),
+        ("real then logical include", Some(real_then_logical), true, false, false),
+        ("preserved logical include", Some(logical), true, true, false),
+        ("sole preserved logical include", Some(logical), true, true, true),
+        ("preserved real include", Some(real), false, true, false),
     ] {
         // A root and both package and relative imports must share the same loaded path.
         let (data_path, direct_import) = if preserve_symlinks {
@@ -1148,7 +1150,10 @@ fn test_content_mapper_symlinked_package() {
             ],
             true,
         ));
-        let mut mappers = vec![include_mapper("fallback", "fallback", &[".vue"], None, &[])];
+        let mut mappers = Vec::new();
+        if !no_fallback {
+            mappers.push(include_mapper("fallback", "fallback", &[".vue"], None, &[]));
+        }
         let mut expected = 0;
         if let Some(specs) = include_specs {
             mappers.push(include_mapper(
@@ -1159,7 +1164,7 @@ fn test_content_mapper_symlinked_package() {
                 &[],
             ));
             if want_filtered {
-                expected = 1;
+                expected = mappers.len() - 1;
             }
         }
         let program = include_program(
@@ -1201,6 +1206,59 @@ fn test_content_mapper_symlinked_package() {
             "{name}"
         );
     }
+}
+
+// contentmapper_test.go:150
+#[test]
+fn test_content_mapper_symlinked_package_declaration_fallback() {
+    // The include matches only the symlink path, but the package import loads the realpath,
+    // so resolution must fall back to the declaration file.
+    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
+        [
+            (
+                "/project/main.ts",
+                vfstest::MapFile::from(
+                    r#"import { value } from "@scope/lib/data.vue"; export const n: number = value;"#,
+                ),
+            ),
+            ("/project/node_modules/@scope/lib", vfstest::symlink("/project/packages/lib")),
+            (
+                "/project/packages/lib/package.json",
+                vfstest::MapFile::from(r#"{"name": "@scope/lib", "version": "1.0.0"}"#),
+            ),
+            ("/project/packages/lib/data.vue", vfstest::MapFile::from("<template />")),
+            (
+                "/project/packages/lib/data.d.vue.ts",
+                vfstest::MapFile::from("export declare const value: number;"),
+            ),
+        ],
+        true,
+    ));
+    let program = include_program(
+        &fs,
+        CompilerOptions {
+            no_lib: Tristate::True,
+            module: ModuleKind::PRESERVE,
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            allow_arbitrary_extensions: Tristate::True,
+            ..Default::default()
+        },
+        &["/project/main.ts"],
+        "/project",
+        vec![include_mapper(
+            "filtered",
+            "filtered",
+            &[".vue"],
+            Some(include(&["node_modules/@scope/lib"])),
+            &[],
+        )],
+        Some(fake_host(|file_name, _| panic!("unexpected transform of {file_name}"))),
+    );
+    assert!(program.get_source_file("/project/packages/lib/data.d.vue.ts").is_some());
+    assert!(program.get_source_file("/project/packages/lib/data.vue").is_none());
+    assert_eq!(program.get_program_diagnostics().len(), 0);
+    let main = program.get_source_file("/project/main.ts").unwrap();
+    assert_eq!(program.get_semantic_diagnostics(&Context::default(), Some(main)).len(), 0);
 }
 
 // contentmapper_test.go:142
@@ -1510,39 +1568,40 @@ fn test_content_mapper_overlapping_extension_declaration_round_trip() {
 #[test]
 fn test_content_mapper_excluded_resolution() {
     let native: Option<Vec<String>> = Some(vec![".native".to_string(), String::new()]);
-    for (name, target, include_specs, root_dirs, suffixes) in [
+    for (name, target, include_specs, root_dirs, suffixes, mapped) in [
         (
-            "excluded file blocks declaration fallback",
-            "/project/src/blob.vue",
+            "excluded file allows declaration fallback",
+            "/project/src/blob.d.vue.ts",
             &["elsewhere"][..],
             None,
             None,
+            false,
         ),
-        ("empty include", "/project/src/blob.vue", &[][..], None, None),
+        ("empty include", "/project/src/blob.d.vue.ts", &[][..], None, None, false),
         (
-            "excluded suffix blocks included file",
-            "/project/src/blob.native.vue",
+            "excluded suffix allows included file",
+            "/project/src/blob.vue",
             &["**/blob.vue"][..],
             None,
             native,
+            true,
         ),
         (
-            "excluded root blocks included root",
-            "/project/src/blob.vue",
+            "excluded root allows included root",
+            "/project/generated/blob.vue",
             &["generated"][..],
             Some(vec!["/project/src".to_string(), "/project/generated".to_string()]),
             None,
+            true,
         ),
     ] {
         let mut files = vec![
             ("/project/src/main.ts", r#"import "./blob.vue";"#),
             ("/project/src/blob.vue", "<template />"),
+            ("/project/src/blob.native.vue", "<template />"),
             ("/project/src/blob.d.vue.ts", "export {};"),
             ("/project/generated/blob.vue", "<template />"),
         ];
-        if !files.iter().any(|(path, _)| *path == target) {
-            files.push((target, "<template />"));
-        }
         if root_dirs.is_some() {
             files.retain(|(path, _)| *path != "/project/src/blob.d.vue.ts");
         }
@@ -1556,28 +1615,26 @@ fn test_content_mapper_excluded_resolution() {
                 root_dirs,
                 module_suffixes: suffixes,
                 out_dir: "/dist".to_string(),
+                allow_arbitrary_extensions: Tristate::True,
                 ..Default::default()
             },
             &["/project/src/main.ts"],
             "/project",
             vec![include_mapper("mapper", "", &[".vue"], Some(include(include_specs)), &[])],
-            Some(fake_host(|file_name, _| {
-                panic!("unexpected transform of {file_name}");
+            Some(fake_host(move |file_name, _| {
+                assert!(mapped, "{name}: unexpected transform of {file_name}");
+                assert_eq!(file_name, target, "{name}");
+                Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))
             })),
         );
         let main = program.get_source_file("/project/src/main.ts").unwrap();
         let resolved = program.get_resolved_module_from_module_specifier(main, main.imports()[0]);
         let resolved = resolved.expect(name);
         assert_eq!(resolved.resolved_file_name, target, "{name}");
-        assert!(resolved.resolved_using_extra_extensions, "{name}");
+        assert_eq!(resolved.resolved_using_extra_extensions, mapped, "{name}");
         let diags = program.get_include_processor_diagnostics(main);
-        assert_eq!(diags.len(), 1, "{name}: {diags:?}");
-        assert_eq!(
-            diags[0].code(),
-            diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE.code(),
-            "{name}"
-        );
-        assert!(program.get_source_file(resolved.resolved_file_name).is_none(), "{name}");
+        assert_eq!(diags.len(), 0, "{name}: {diags:?}");
+        assert!(program.get_source_file(resolved.resolved_file_name).is_some(), "{name}");
         assert_eq!(program.get_syntactic_diagnostics(&Context::default(), None).len(), 0, "{name}");
         emit_to_fs(program);
         assert!(!fs.file_exists("/dist/blob.js"), "{name}");

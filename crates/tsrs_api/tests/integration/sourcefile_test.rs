@@ -134,6 +134,13 @@ fn get_symbol_of_declaration_uses_cached_file_node_index() {
     assert_eq!(get(&from_declaration, "name"), get(&symbol, "name"));
     assert_eq!(get(&from_declaration, "reference"), get(&symbol, "reference"));
 
+    // A node without a binder symbol (the function body) answers null instead of an error.
+    let sd = s.snapshot_data(snapshot).unwrap();
+    let source = sd.get_program(tsrs_project::Handle(project)).unwrap().get_source_file(&file);
+    let body = source.unwrap().statements().nodes()[0].body().unwrap();
+    let body_index = tsrs_api_codec::build_node_index_table(source.unwrap().get()).get_index(body);
+    assert_eq!(call(&s, "getSymbolOfDeclaration", &lookup(body_index)), Value::Null);
+
     let zero = call_err(&s, "getSymbolOfDeclaration", &lookup(0));
     assert!(zero.contains("declaration node index 0 is out of range"), "{zero}");
     let outside = call_err(&s, "getSymbolOfDeclaration", &lookup(u32::MAX));

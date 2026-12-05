@@ -421,6 +421,17 @@ impl Parser {
     }
 
     fn parse_type_operator_or_higher(&mut self) -> P<Node> {
+        // A dot after a contextual type prefix starts a qualified name.
+        if is_contextual_type_prefix_keyword(self.token)
+            && self.look_ahead(Parser::next_token_is_dot)
+        {
+            return self.do_in_context(
+                NodeFlags::DisallowConditionalTypesContext,
+                false,
+                Parser::parse_postfix_type_or_higher,
+            );
+        }
+
         let operator = self.token;
         match operator {
             Kind::KeyOfKeyword | Kind::UniqueKeyword | Kind::ReadonlyKeyword => {
@@ -819,9 +830,13 @@ impl Parser {
     }
 
     pub(crate) fn create_missing_identifier(&mut self) -> P<Node> {
-        let node = self.new_identifier("");
         let pos = self.node_pos();
-        self.finish_node(node, pos)
+        self.create_missing_identifier_at(pos)
+    }
+
+    pub(crate) fn create_missing_identifier_at(&mut self, pos: u32) -> P<Node> {
+        let node = self.new_identifier("");
+        self.finish_node_with_end(node, pos, pos)
     }
 
     pub(crate) fn parse_private_identifier(&mut self) -> P<Node> {
@@ -2292,4 +2307,12 @@ impl Parser {
     pub(crate) fn parse_expression_allow_in(&mut self) -> P<Node> {
         self.do_in_context(NodeFlags::DisallowInContext, false, Parser::parse_expression)
     }
+}
+
+// parser.go:2806
+fn is_contextual_type_prefix_keyword(token: Kind) -> bool {
+    matches!(
+        token,
+        Kind::KeyOfKeyword | Kind::UniqueKeyword | Kind::ReadonlyKeyword | Kind::InferKeyword
+    )
 }

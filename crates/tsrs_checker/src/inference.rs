@@ -847,30 +847,21 @@ impl Checker {
         target: P<Type>,
     ) {
         if source.flags().intersects(TypeFlags::Conditional) {
-            let source_check_type = get_non_distributed_type_parameter(
-                source.as_conditional_type().check_type().unwrap(),
-            )
-            .unwrap();
+            let source = self.get_non_distributed_conditional_type(source);
             self.infer_from_types(
                 n,
-                source_check_type,
+                source.as_conditional_type().check_type().unwrap(),
                 target.as_conditional_type().check_type().unwrap(),
             );
-            let source_extends_type = get_non_distributed_type_parameter(
-                source.as_conditional_type().extends_type().unwrap(),
-            )
-            .unwrap();
             self.infer_from_types(
                 n,
-                source_extends_type,
+                source.as_conditional_type().extends_type().unwrap(),
                 target.as_conditional_type().extends_type().unwrap(),
             );
             let source_true_type = self.get_true_type_from_conditional_type(source);
-            let source_true_type = get_non_distributed_type_parameter(source_true_type).unwrap();
             let target_true_type = self.get_true_type_from_conditional_type(target);
             self.infer_from_types(n, source_true_type, target_true_type);
             let source_false_type = self.get_false_type_from_conditional_type(source);
-            let source_false_type = get_non_distributed_type_parameter(source_false_type).unwrap();
             let target_false_type = self.get_false_type_from_conditional_type(target);
             self.infer_from_types(n, source_false_type, target_false_type);
         } else {

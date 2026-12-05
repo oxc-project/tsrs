@@ -505,7 +505,7 @@ impl Printer {
         let n = node.as_binary_expression();
         let (mut left_prec, mut right_prec) = Self::get_binary_expression_precedence(node);
         let emitted_left = skip_partially_emitted_expressions(n.left());
-        if node_is_synthesized(emitted_left)
+        if is_synthesized_for_emit(emitted_left)
             && emitted_left.kind() == Kind::BinaryExpression
             && mixing_binary_operators_requires_parentheses(
                 n.operator_token().kind(),
@@ -515,7 +515,7 @@ impl Printer {
             left_prec = OperatorPrecedence::HIGHEST;
         }
         let emitted_right = skip_partially_emitted_expressions(n.right());
-        if node_is_synthesized(emitted_right)
+        if is_synthesized_for_emit(emitted_right)
             && emitted_right.kind() == Kind::BinaryExpression
             && mixing_binary_operators_requires_parentheses(
                 n.operator_token().kind(),
@@ -766,11 +766,8 @@ impl Printer {
     }
 
     fn has_synthetic_leading_comment_introducing_new_line(&self, node: P<Node>) -> bool {
-        !self.emit_context.emit_flags(node).intersects(EmitFlags::NoLeadingComments)
-            && self.emit_context.any_synthetic_leading_comment(
-                node,
-                Self::synthetic_leading_comment_will_emit_new_line,
-            )
+        self.emit_context
+            .any_synthetic_leading_comment(node, Self::synthetic_leading_comment_will_emit_new_line)
     }
 
     fn will_emit_leading_new_line(&self, node: P<Node>) -> bool {

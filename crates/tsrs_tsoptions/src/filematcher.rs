@@ -16,6 +16,8 @@ pub struct FileMatcher {
     mappers: Arc<[Mapper]>,
     includes: Vec<Option<SpecMatcher>>,
     use_case_sensitive_file_names: bool,
+    // The directory the includes are relative to, for `resolution_inputs_key`.
+    base_directory: String,
 }
 
 // filematcher.go:15
@@ -35,7 +37,12 @@ pub fn new_file_matcher(
             )
         })
         .collect();
-    FileMatcher { mappers, includes, use_case_sensitive_file_names }
+    FileMatcher {
+        mappers,
+        includes,
+        use_case_sensitive_file_names,
+        base_directory: base_directory.to_string(),
+    }
 }
 
 impl FileMatcher {
@@ -80,21 +87,47 @@ impl FileMatcher {
         (fallback, longest_extension)
     }
 
-    // IsUnclaimed reports whether a registered extension matches but no mapper claims the file.
-    // filematcher.go:63
-    pub fn is_unclaimed(&self, file_name: &str) -> bool {
-        for mapper in self.mappers.iter() {
-            if !longest_extension_of(
+    // HasRegisteredExtension reports whether any mapper registers the file's extension.
+    // filematcher.go:64
+    pub fn has_registered_extension(&self, file_name: &str) -> bool {
+        self.mappers.iter().any(|mapper| {
+            !longest_extension_of(
                 file_name,
                 &mapper.definition.extensions,
                 self.use_case_sensitive_file_names,
             )
             .is_empty()
-            {
-                return self.get_mapper_for_file_name(file_name).is_none();
-            }
+        })
+    }
+
+    // IsUnclaimed reports whether a registered extension matches but no mapper claims the file.
+    // filematcher.go:76
+    pub fn is_unclaimed(&self, file_name: &str) -> bool {
+        self.has_registered_extension(file_name)
+            && self.get_mapper_for_file_name(file_name).is_none()
+    }
+}
+
+impl tsrs_module::ContentMapperFileMatcher for FileMatcher {
+    fn has_registered_extension(&self, file_name: &str) -> bool {
+        FileMatcher::has_registered_extension(self, file_name)
+    }
+
+    fn is_unclaimed(&self, file_name: &str) -> bool {
+        FileMatcher::is_unclaimed(self, file_name)
+    }
+
+    // The mappers' extensions and includes, and what the includes are matched against.
+    fn resolution_inputs_key(&self) -> String {
+        if self.mappers.is_empty() {
+            return String::new();
         }
-        false
+        let mappers: Vec<_> = self
+            .mappers
+            .iter()
+            .map(|m| (&m.definition.extensions, m.definition.include.as_deref()))
+            .collect();
+        format!("{:?}", (&self.base_directory, self.use_case_sensitive_file_names, mappers))
     }
 }
 

@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e (205 entries, same order).
+// tsc/internal/api/proto.go through c4c1873e1fcf41948c52e0b16090b815d065dbcd (211 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 205] = [
+pub const METHODS: [MethodInfo; 211] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -41,6 +41,11 @@ pub const METHODS: [MethodInfo; 205] = [
     MethodInfo { name: "getSymbolOfDeclaration", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "batchRequests", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "initialize", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "getDefaultFormatCodeSettings",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
     MethodInfo { name: "createSnapshot", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "updateSnapshot", owner: Owner::Core, status: Status::Supported },
     MethodInfo {
@@ -57,6 +62,17 @@ pub const METHODS: [MethodInfo; 205] = [
     MethodInfo { name: "createModuleResolver", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseModuleResolver", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "resolveModuleName", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "resolveTypeReferenceDirective",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
+    MethodInfo { name: "getEffectiveTypeRoots", owner: Owner::Core, status: Status::Supported },
+    MethodInfo {
+        name: "getTsBuildInfoEmitOutputFilePath",
+        owner: Owner::Core,
+        status: Status::Supported,
+    },
     MethodInfo { name: "parseCommandLine", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "readConfigFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "parseConfigFileTextToJson", owner: Owner::Core, status: Status::Supported },
@@ -131,6 +147,7 @@ pub const METHODS: [MethodInfo; 205] = [
     MethodInfo { name: "getTargetOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getFreshTypeOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getRegularTypeOfType", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getOriginOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getTypesOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo { name: "getTypeParametersOfType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
@@ -172,6 +189,7 @@ pub const METHODS: [MethodInfo; 205] = [
         owner: Owner::Checker,
         status: Status::Partial,
     },
+    MethodInfo { name: "getRootOfConditionalType", owner: Owner::Checker, status: Status::Partial },
     MethodInfo {
         name: "getTypeParametersOfSignature",
         owner: Owner::Checker,
@@ -446,6 +464,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getCachedSourceFile", Some("GetCachedSourceFileParams")),
     ("getSymbolOfDeclaration", Some("GetSymbolOfDeclarationParams")),
     ("initialize", None),
+    ("getDefaultFormatCodeSettings", None),
     ("createSnapshot", Some("CreateSnapshotParams")),
     ("updateSnapshot", Some("UpdateSnapshotParams")),
     ("getCurrentLanguageServerSnapshot", Some("GetCurrentLanguageServerSnapshotParams")),
@@ -458,6 +477,9 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("createModuleResolver", Some("CreateModuleResolverParams")),
     ("releaseModuleResolver", Some("ReleaseModuleResolverParams")),
     ("resolveModuleName", Some("ResolveModuleNameParams")),
+    ("resolveTypeReferenceDirective", Some("ResolveTypeReferenceDirectiveParams")),
+    ("getEffectiveTypeRoots", Some("CompilerOptionsParams")),
+    ("getTsBuildInfoEmitOutputFilePath", Some("CompilerOptionsParams")),
     ("parseCommandLine", Some("ParseCommandLineParams")),
     ("readConfigFile", Some("ReadConfigFileParams")),
     ("parseConfigFileTextToJson", Some("ParseConfigFileTextToJsonParams")),
@@ -511,6 +533,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getTargetOfType", Some("GetTypePropertyParams")),
     ("getFreshTypeOfType", Some("GetTypePropertyParams")),
     ("getRegularTypeOfType", Some("GetTypePropertyParams")),
+    ("getOriginOfType", Some("GetTypePropertyParams")),
     ("getTypesOfType", Some("GetTypePropertyParams")),
     ("getTypeParametersOfType", Some("GetTypePropertyParams")),
     ("getOuterTypeParametersOfType", Some("GetTypePropertyParams")),
@@ -530,6 +553,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getTemplateTypeOfMappedType", Some("GetTypePropertyParams")),
     ("getTrueTypeOfConditionalType", Some("GetTypePropertyParams")),
     ("getFalseTypeOfConditionalType", Some("GetTypePropertyParams")),
+    ("getRootOfConditionalType", Some("GetTypePropertyParams")),
     ("getTypeParametersOfSignature", Some("GetSignaturePropertyParams")),
     ("getTypeArgumentsForResolvedSignature", Some("GetSignaturePropertyParams")),
     ("getParametersOfSignature", Some("GetSignaturePropertyParams")),

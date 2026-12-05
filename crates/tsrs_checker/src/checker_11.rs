@@ -1765,13 +1765,25 @@ impl Checker {
         // Shared graph: a fork's table for a frozen target holds only what the fork added; the seed's
         // entries are read through.
         let from_seed = self.object_type_instantiations.base_get(&target).and_then(|m| m.get(&key));
-        let instantiations =
-            self.object_type_instantiations.own.entry(target).or_insert_with(|| {
-                let initial_key =
-                    get_type_instantiation_key(type_parameters, target.alias().into(), false);
-                PackedMap::from_one(initial_key, target)
-            });
-        let mut result = instantiations.get(&key).or(from_seed);
+        let own = if let Some(instantiations) = self.object_type_instantiations.own.get(&target) {
+            instantiations.get(&key)
+        } else {
+            // The identity instantiation isn't the declared type itself when the type is declared in a
+            // distributive context, as instantiation maps distributed type parameters back to their
+            // non-distributed form.
+            let instantiations =
+                if self.is_in_distributive_context(declaration, None /*symbol*/) {
+                    PackedMap::default()
+                } else {
+                    let initial_key =
+                        get_type_instantiation_key(type_parameters, target.alias().into(), false);
+                    PackedMap::from_one(initial_key, target)
+                };
+            let own = instantiations.get(&key);
+            self.object_type_instantiations.own.insert(target, instantiations);
+            own
+        };
+        let mut result = own.or(from_seed);
         if result.is_none() {
             let too_complex_before = self.too_complex_reports;
             let new_alias = new_alias.alias();
@@ -2140,6 +2152,7 @@ impl Checker {
     // checker.go:22949
     pub(crate) fn get_homomorphic_type_variable(&mut self, t: P<Type>) -> Option<P<Type>> {
         let constraint_type = self.get_constraint_type_from_mapped_type(t);
+        let constraint_type = self.get_actual_type_variable(constraint_type).unwrap();
         if constraint_type.flags().intersects(TypeFlags::Index) {
             let type_variable = self
                 .get_actual_type_variable(constraint_type.as_index_type().target().unwrap())
@@ -2971,26 +2984,44 @@ impl Checker {
     fn get_distributed_type_parameter(&mut self, node: P<Node>, t: P<Type>) -> P<Type> {
         if t.flags().intersects(TypeFlags::TypeParameter)
             && !t.as_type_parameter().is_distributed.get()
+            && self.is_in_distributive_context(node, t.symbol())
         {
-            let mut n = node.parent();
-            while let Some(nn) = n {
-                if is_statement(nn) {
-                    break;
-                }
-                if is_conditional_type_node(nn) {
-                    let check_type_node = nn.as_conditional_type_node().check_type;
-                    if is_simple_identifier_type_reference(check_type_node)
-                        && Some(self.get_symbol_from_type_reference(check_type_node)) == t.symbol()
-                    {
-                        // If node is contained in a distributive conditional type for the given type parameter,
-                        // return the distributed form of the type parameter.
-                        return self.get_distributed_type_from_type_parameter(t);
-                    }
-                }
-                n = nn.parent();
-            }
+            // If node is contained in a distributive conditional type for the given type parameter,
+            // return the distributed form of the type parameter.
+            return self.get_distributed_type_from_type_parameter(t);
         }
         t
+    }
+
+    // Returns true if the node is, or is contained in, a distributive conditional type for the given type
+    // parameter symbol, or for any type parameter when symbol is nil. Types declared in such a context may
+    // reference distributed type parameters, so their identity instantiation isn't the declared type itself
+    // (instantiation maps distributed type parameters back to their non-distributed form).
+    // checker.go:23912
+    pub(crate) fn is_in_distributive_context(
+        &mut self,
+        node: P<Node>,
+        symbol: Option<P<Symbol>>,
+    ) -> bool {
+        let mut n = Some(node);
+        while let Some(nn) = n {
+            if is_statement(nn) {
+                break;
+            }
+            if is_conditional_type_node(nn) {
+                let check_type_node = nn.as_conditional_type_node().check_type;
+                if is_simple_identifier_type_reference(check_type_node) {
+                    let s = self.get_symbol_from_type_reference(check_type_node);
+                    if s.flags().intersects(SymbolFlags::TypeParameter)
+                        && (symbol.is_none() || Some(s) == symbol)
+                    {
+                        return true;
+                    }
+                }
+            }
+            n = nn.parent();
+        }
+        false
     }
 
     // checker.go:23460
@@ -3003,6 +3034,31 @@ impl Checker {
             distributed_type.as_type_parameter().constraint.set(Some(t));
         }
         tp.distributed_type.get().unwrap()
+    }
+
+    // Returns the given conditional type with references to the distributed form of its check type parameter
+    // mapped back to the non-distributed form. This is the identity instantiation of the conditional type,
+    // which is cached in the instantiation map of the conditional type's root.
+    // checker.go:23938
+    pub(crate) fn get_non_distributed_conditional_type(&mut self, t: P<Type>) -> P<Type> {
+        let check_type = t.as_conditional_type().check_type().unwrap();
+        let type_parameter = get_non_distributed_type_parameter(check_type).unwrap();
+        if type_parameter == check_type {
+            return t;
+        }
+        let key =
+            CachedTypeKey { kind: CachedTypeKind::NonDistributedConditionalType, type_id: t.id };
+        if let Some(&cached) = self.cached_types.get(&key) {
+            return cached;
+        }
+        let result =
+            self.instantiate_type(t, Some(new_simple_type_mapper(type_parameter, type_parameter)));
+        debug_assert!(
+            result.flags().intersects(TypeFlags::Conditional),
+            "Identity instantiation of a conditional type should remain deferred"
+        );
+        self.cached_types.insert(key, result);
+        result
     }
 }
 

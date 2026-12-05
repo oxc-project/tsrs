@@ -6,6 +6,7 @@ mod progress_test;
 mod server_apisession_test;
 mod server_contentmapper_internal_test;
 mod server_contentmapper_test;
+mod server_documenthighlight_test;
 mod server_flakydiagnostics_test;
 mod server_progress_test;
 mod server_projectinfo_test;

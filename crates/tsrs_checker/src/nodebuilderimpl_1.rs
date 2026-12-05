@@ -1188,7 +1188,7 @@ impl NodeBuilderImpl {
                 &literal_text,
                 symbol_name.as_bytes()[0] == b'\'',
             ));
-        } else if jsnum::from_string(&symbol_name).string() == symbol_name {
+        } else if jsnum::is_numeric_literal_name(&symbol_name) {
             // TODO: the follwing in strada would assert if the number is negative, but no such assertion exists here
             // Moreover, what's even guaranteeing the name *isn't* -1 here anyway? Needs double-checking.
             let ctx = self.ctx();
@@ -1255,11 +1255,11 @@ impl NodeBuilderImpl {
                     _ => String::new(),
                 };
                 if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
-                    && !is_numeric_literal_name(&name)
+                    && !jsnum::is_numeric_literal_name(&name)
                 {
                     return checker::Checker::value_to_string(value.unwrap());
                 }
-                if is_numeric_literal_name(&name) && name.starts_with('-') {
+                if jsnum::is_numeric_literal_name(&name) && name.starts_with('-') {
                     return format!("[{name}]");
                 }
                 return name;

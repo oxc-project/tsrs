@@ -123,6 +123,7 @@ pub enum TypeProperty {
     Target,
     FreshType,
     RegularType,
+    Origin,
     ThisType,
     ObjectType,
     IndexType,
@@ -152,6 +153,13 @@ fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<T
         TypeProperty::FreshType => tagged(t, TypeDataTag::Literal)?.as_literal_type().fresh_type(),
         TypeProperty::RegularType => {
             tagged(t, TypeDataTag::Literal)?.as_literal_type().regular_type()
+        }
+        // Go `t.AsUnionType()` (`castType`) panics on any other kind.
+        TypeProperty::Origin => {
+            if t.data_tag() != TypeDataTag::Union {
+                return Err(go_panic("Invalid type cast"));
+            }
+            t.as_union_type().origin()
         }
         TypeProperty::ThisType => interface_of(t)?.this_type(),
         TypeProperty::ObjectType => {
@@ -185,6 +193,37 @@ fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<T
             tagged(t, TypeDataTag::Mapped)?.as_mapped_type().template_type()
         }
     })
+}
+
+/// Go `handleGetRootOfConditionalType`.
+pub fn get_root_of_conditional_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+    let mut s = setup(host, p)?;
+    let id = p.u32("objectId")?;
+    let t = s.resolve_type(id)?;
+    if !t.flags().intersects(TypeFlags::Conditional) {
+        return Err(CheckerError::client(format!("type {id} is not conditional")));
+    }
+    let root = t.as_conditional_type().root().expect("a conditional type has a root");
+    let mut o = super::json::Obj::new();
+    o.set("checkType", s.opt_type_response(root.check_type())?);
+    o.set("extendsType", s.opt_type_response(root.extends_type())?);
+    o.set("isDistributive", Value::Bool(root.is_distributive()));
+    // `omitempty` lists.
+    if !root.infer_type_parameters().is_empty() {
+        o.set("inferTypeParameters", s.types_response(root.infer_type_parameters())?);
+    }
+    if !root.outer_type_parameters().is_empty() {
+        o.set("outerTypeParameters", s.types_response(root.outer_type_parameters())?);
+    }
+    if let Some(alias) = root.alias() {
+        let mut a = super::json::Obj::new();
+        a.set("symbol", s.opt_symbol_response(alias.symbol())?);
+        if !alias.type_arguments().is_empty() {
+            a.set("typeArguments", s.types_response(alias.type_arguments())?);
+        }
+        o.set("alias", a.build());
+    }
+    Ok(o.build())
 }
 
 /// Go `resolveTypePropertyOfType`.

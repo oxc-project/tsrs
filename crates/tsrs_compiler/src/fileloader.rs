@@ -243,6 +243,7 @@ pub(crate) fn process_all_program_files(
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
         extra_extensions: content_mapper_extensions.clone(),
+        content_mapper_file_matcher: Some(opts.config.get().content_mapper_file_matcher()),
         package_json_cache: None,
         shared_module_resolution_cache: None,
     };

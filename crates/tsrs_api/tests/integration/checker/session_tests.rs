@@ -10,6 +10,10 @@
 // exact-source f0accfdf recording, is in go_shapes_f0accfdf_layouts.jsonl and replaces the 6b2907c5 line.
 // Upstream ead7bcee (bundled lib text without the blank line after the copyright notice) changes the lib
 // files' content hashes in that response; an exact-source ead7bcee recording is in go_shapes_ead7bcee_libs.jsonl.
+// Upstream 01f1a759 (syntax kinds renumbered without the immediate keyword) changes the kind numbers in node
+// handles; go_shapes_01f1a759_kinds.jsonl holds the lines of an exact-source recording that differ from its
+// parent's. Upstream c4c1873e1 (`conditionalRootNode` on conditional type responses) changes one response;
+// go_shapes_c4c1873e_cond.jsonl holds it, the only line of an exact-source recording that differs from its parent's.
 //
 // Compared as JSON values after one normalization: ids that are per-process or per-checker counters
 // (type / signature / symbol ids, source-file node ids, also inside node handles, project handles) are
@@ -63,6 +67,14 @@ const GO_SHAPES_MEMBER_LAYOUTS: &str = include_str!(concat!(
 const GO_SHAPES_LIB_TEXT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/checker/testdata/go_probe/go_shapes_ead7bcee_libs.jsonl"
+));
+const GO_SHAPES_KIND_NUMBERS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_01f1a759_kinds.jsonl"
+));
+const GO_SHAPES_CONDITIONAL_ROOT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_c4c1873e_cond.jsonl"
 ));
 
 const ID_KEYS: &[&str] = &[
@@ -893,6 +905,8 @@ fn session_responses_match_go_with_overrides() {
         GO_SHAPES_PROJECT_HANDLES,
         GO_SHAPES_MEMBER_LAYOUTS,
         GO_SHAPES_LIB_TEXT,
+        GO_SHAPES_KIND_NUMBERS,
+        GO_SHAPES_CONDITIONAL_ROOT,
     ]
     .into_iter()
     .flat_map(str::lines)

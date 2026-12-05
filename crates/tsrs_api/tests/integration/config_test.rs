@@ -1,4 +1,5 @@
 use crate::common::*;
+use tsrs_api::{Handler, Response};
 use tsrs_core::json::Value;
 
 #[test]
@@ -706,4 +707,159 @@ fn unknown_enum_values_and_go_int_options_match_go() {
 
 fn json_text(v: &tsrs_core::json::Value) -> String {
     tsrs_core::json::marshal(v).unwrap()
+}
+
+/// session.go `handleGetEffectiveTypeRoots` and `handleGetTsBuildInfoEmitOutputFilePath` get `core.CompilerOptions`
+/// decoded straight from the request, so path options keep the client's text (no resolution against the session
+/// directory, `${configDir}` or trailing-slash handling) and Go's rooted-path assertions panic on what is not rooted
+/// and normalized. Expected answers are the pinned Go server's (`typescript@7.1.0-dev.20261202.1`); only the first
+/// type-root case depends on the session directory.
+#[test]
+fn effective_type_roots_and_build_info_path_keep_options_as_sent() {
+    let dir = TempDir::new("optpaths");
+    let s = session(&dir.dir(), false);
+    let answer = |method: &str, options: &str| {
+        let params = format!(r#"{{"compilerOptions":{options}}}"#);
+        match s.handle_request(method, params.as_bytes()) {
+            Ok(Response::Json(text)) => text,
+            Ok(r) => panic!("{method}: unexpected binary response {r:?}"),
+            Err(e) => e.to_string(),
+        }
+    };
+    // Every ancestor of the session directory, nearest first.
+    let cwd = dir.dir();
+    let segments: Vec<&str> = cwd.split('/').filter(|segment| !segment.is_empty()).collect();
+    let expected: Vec<String> = (0..=segments.len())
+        .rev()
+        .map(|n| {
+            let ancestor = segments[..n].join("/");
+            if ancestor.is_empty() {
+                r#""/node_modules/@types""#.to_string()
+            } else {
+                format!(r#""/{ancestor}/node_modules/@types""#)
+            }
+        })
+        .collect();
+    let from_cwd = format!("[{}]", expected.join(","));
+    assert_eq!(answer("getEffectiveTypeRoots", "{}"), from_cwd);
+    assert_eq!(answer("getEffectiveTypeRoots", "null"), from_cwd);
+    for (options, go) in [
+        (r#"{"typeRoots":["types"]}"#, r#"["types"]"#),
+        (r#"{"typeRoots":["/custom/types/"]}"#, r#"["/custom/types/"]"#),
+        (r#"{"typeRoots":["${configDir}/types"]}"#, r#"["${configDir}/types"]"#),
+        (
+            r#"{"typeRoots":["./types","../up/types/","a\\b","/x//y/../z",""]}"#,
+            r#"["./types","../up/types/","a\\b","/x//y/../z",""]"#,
+        ),
+        (r#"{"typeRoots":[]}"#, "[]"),
+        (
+            r#"{"configFilePath":"/p/a/b/tsconfig.json"}"#,
+            r#"["/p/a/b/node_modules/@types","/p/a/node_modules/@types","/p/node_modules/@types","/node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"/p//q/../tsconfig.json"}"#,
+            r#"["/p//q/../node_modules/@types","/p//q/node_modules/@types","/p/node_modules/@types","/node_modules/@types"]"#,
+        ),
+        (r#"{"configFilePath":"c:\\p\\tsconfig.json"}"#, r#"["c:\\node_modules/@types"]"#),
+        (
+            r#"{"configFilePath":"//server/share/a/tsconfig.json"}"#,
+            r#"["//server/share/a/node_modules/@types","//server/share/node_modules/@types","//server/node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"file:///p/tsconfig.json"}"#,
+            r#"["file:///p/node_modules/@types","file:///node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"p/tsconfig.json"}"#,
+            "panic: cannot resolve from an empty directory name",
+        ),
+        (
+            r#"{"configFilePath":"${configDir}/tsconfig.json"}"#,
+            "panic: cannot resolve from an empty directory name",
+        ),
+        (
+            r#"{"configFilePath":"file:///p?q/tsconfig.json"}"#,
+            "panic: path must not contain a URL query or fragment",
+        ),
+    ] {
+        assert_eq!(answer("getEffectiveTypeRoots", options), go, "{options}");
+    }
+    let e = call_err(&s, "getEffectiveTypeRoots", r#"{"compilerOptions":{"module":"nodenext"}}"#);
+    assert!(e.contains("unmarshal JSON string into Go core.ModuleKind"), "{e}");
+
+    let c = r#""configFilePath":"/p/tsconfig.json""#;
+    for (options, go) in [
+        ("{}".to_string(), "null"),
+        (r#"{"incremental":true}"#.to_string(), "null"),
+        (r#"{"tsBuildInfoFile":"cache/build.tsbuildinfo"}"#.to_string(), "null"),
+        (format!(r#"{{"build":false,{c}}}"#), "null"),
+        (format!(r#"{{"build":true,{c}}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"composite":true,{c}}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (r#"{"incremental":true,"tsBuildInfoFile":"build.tsbuildinfo"}"#.to_string(), r#""build.tsbuildinfo""#),
+        (r#"{"incremental":true,"tsBuildInfoFile":"out/"}"#.to_string(), r#""out/""#),
+        (
+            r#"{"incremental":true,"tsBuildInfoFile":"${configDir}/b.tsbuildinfo"}"#.to_string(),
+            r#""${configDir}/b.tsbuildinfo""#,
+        ),
+        (r#"{"incremental":true,"tsBuildInfoFile":"a\\b.tsbuildinfo"}"#.to_string(), r#""a\\b.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out/"}}"#), r#""/out/tsconfig.tsbuildinfo""#),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"dist"}}"#),
+            "panic: path must be rooted and normalized: dist/tsconfig.tsbuildinfo",
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"${{configDir}}/dist"}}"#),
+            "panic: path must be rooted and normalized: ${configDir}/dist/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"p/tsconfig.json"}"#.to_string(),
+            "panic: path must be rooted and normalized: p/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"c:\\p\\tsconfig.json","outDir":"dist"}"#.to_string(),
+            "panic: path must be rooted",
+        ),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out","rootDir":"/p/src"}}"#), r#""/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out","rootDir":"/"}}"#), r#""/out/p/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"dist","rootDir":"src"}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (
+            r#"{"incremental":true,"configFilePath":"p/tsconfig.json","outDir":"/out","rootDir":"p"}"#.to_string(),
+            r#""/out/tsconfig.tsbuildinfo""#,
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"C:\\out","rootDir":"/p/src"}}"#),
+            r"panic: path must be rooted and normalized: C:\tsconfig.tsbuildinfo",
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"file:///out?q"}}"#),
+            "panic: path must not contain a URL query or fragment",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"/p/a?b.json","outDir":"file:///out"}"#.to_string(),
+            "panic: relative URL path must not contain a query or fragment",
+        ),
+        (r#"{"incremental":true,"configFilePath":"/p/..","outDir":"/out"}"#.to_string(), r#""/.tsbuildinfo""#),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"/out/./x"}}"#),
+            "panic: path must be rooted and normalized: /out/./x/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"/p/sub/../tsconfig.json","outDir":"/out","rootDir":"/p"}"#.to_string(),
+            "panic: path must be rooted and normalized: /out/sub/../tsconfig.tsbuildinfo",
+        ),
+    ] {
+        assert_eq!(answer("getTsBuildInfoEmitOutputFilePath", &options), go, "{options}");
+    }
+}
+
+/// session.go `handleGetDefaultFormatCodeSettings`, as the pinned Go server answers (payload ignored: `noParams`).
+#[test]
+fn default_format_code_settings_match_go() {
+    let dir = TempDir::new("fmtdefaults");
+    let s = session(&dir.dir(), false);
+    let go = r#"{"baseIndentSize":0,"convertTabsToSpaces":true,"indentSize":4,"indentStyle":"smart","newLineCharacter":"\n","tabSize":4,"trimTrailingWhitespace":true,"indentSwitchCase":true,"insertSpaceAfterCommaDelimiter":true,"insertSpaceAfterConstructor":false,"insertSpaceAfterFunctionKeywordForAnonymousFunctions":false,"insertSpaceAfterKeywordsInControlFlowStatements":true,"insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces":true,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis":false,"insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces":false,"insertSpaceAfterSemicolonInForStatements":true,"insertSpaceBeforeAndAfterBinaryOperators":true,"insertSpaceBeforeFunctionParenthesis":false,"placeOpenBraceOnNewLineForControlBlocks":false,"placeOpenBraceOnNewLineForFunctions":false,"semicolons":"ignore"}"#;
+    for params in ["", "null", "{}", r#"{"x":1}"#, "5"] {
+        let r = call(&s, "getDefaultFormatCodeSettings", params);
+        assert_eq!(tsrs_core::json::marshal(&r).unwrap(), go, "{params}");
+    }
 }

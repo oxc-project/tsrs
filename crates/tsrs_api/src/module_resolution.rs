@@ -18,6 +18,7 @@ use tsrs_project::ModuleResolverFactory;
 use tsrs_vfs::FS;
 
 use crate::handler::{ApiError, ApiResult, ClientConn};
+use crate::resolution::type_ref_response;
 use crate::session::Session;
 use crate::wire::{DocumentIdentifier, Obj, Params, b, s, strings};
 
@@ -149,6 +150,7 @@ struct ResolverOptionsTemplate {
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
+    content_mapper_file_matcher: Option<&'static dyn tsrs_module::ContentMapperFileMatcher>,
 }
 
 impl ResolverOptionsTemplate {
@@ -158,6 +160,7 @@ impl ResolverOptionsTemplate {
             typings_location: o.typings_location.clone(),
             project_name: o.project_name.clone(),
             extra_extensions: o.extra_extensions.clone(),
+            content_mapper_file_matcher: o.content_mapper_file_matcher,
         }
     }
     fn with_options(&self, compiler_options: P<CompilerOptions>) -> ResolverOptions<'static> {
@@ -165,6 +168,7 @@ impl ResolverOptionsTemplate {
         o.typings_location.clone_from(&self.typings_location);
         o.project_name.clone_from(&self.project_name);
         o.extra_extensions.clone_from(&self.extra_extensions);
+        o.content_mapper_file_matcher = self.content_mapper_file_matcher;
         o
     }
 }
@@ -327,6 +331,29 @@ fn mode_from(v: &Value, what: &str) -> ApiResult<Option<ResolutionMode>> {
         }
         _ => Err(ApiError::invalid_request(format!("{what}: resolutionMode must be a number"))),
     }
+}
+
+/// Go `parseResolutionMode`.
+fn parse_resolution_mode(mode: &Value) -> ApiResult<ResolutionMode> {
+    let value = match mode {
+        Value::Null => return Ok(ModuleKind::NONE),
+        Value::Number(n) => ModuleKind(*n as i32),
+        _ => return Err(ApiError::invalid_request("resolutionMode must be a number")),
+    };
+    if value != ModuleKind::NONE && value != ModuleKind::COMMON_JS && value != ModuleKind::ESM {
+        return Err(ApiError::client(format!("invalid resolutionMode {value:?}")));
+    }
+    Ok(value)
+}
+
+/// Go `moduleResolutionTraceToStrings`.
+fn module_resolution_trace_to_strings(trace: &[DiagAndArgs]) -> Vec<String> {
+    trace
+        .iter()
+        .map(|t| {
+            tsrs_diagnostics::localize(Some(t.message), tsrs_diagnostics::Key::default(), &t.args)
+        })
+        .collect()
 }
 
 /// Go `NewPackageId` (nil when the package has no name).
@@ -567,26 +594,86 @@ impl Session {
         if module_name.is_empty() {
             return Err(ApiError::client("moduleName is empty"));
         }
-        let data = self.registration(p.u64("resolver")?)?;
-        let mode = mode_from(p.get("resolutionMode"), "request")?.unwrap_or(ModuleKind::NONE);
+        let mode = parse_resolution_mode(p.get("resolutionMode"))?;
         let cwd = self.current_directory().to_string();
         let dir = p.document("containingDirectory")?;
         let containing_directory =
             tspath::get_normalized_absolute_path(&dir.to_absolute_file_name(&cwd), &cwd);
-        let snapshot = p.u64("snapshot")?;
-        let in_progress = p.u64("inProgressSnapshot")?;
-        if snapshot != 0 && in_progress != 0 {
+        let result = self.with_module_resolver_for_request(
+            p.u64("resolver")?,
+            p.u64("snapshot")?,
+            p.u64("inProgressSnapshot")?,
+            |resolver| {
+                resolver.resolve_module_name_from_directory(
+                    module_name,
+                    &containing_directory,
+                    mode,
+                )
+            },
+        )?;
+        let (resolved, trace) = result.map_err(ApiError::internal)?;
+        let trace = module_resolution_trace_to_strings(&trace);
+        Ok(Obj::new()
+            .set("resolvedModule", resolved_module_response(&resolved))
+            .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
+            .build())
+    }
+
+    pub(crate) fn handle_resolve_type_reference_directive(&self, p: Params) -> ApiResult<Value> {
+        let type_reference_directive_name = p.str("typeReferenceDirectiveName")?;
+        if type_reference_directive_name.is_empty() {
+            return Err(ApiError::client("typeReferenceDirectiveName is empty"));
+        }
+        let containing_file = p.document("containingFile")?;
+        if matches!(&containing_file, DocumentIdentifier::FileName(f) if f.is_empty()) {
+            return Err(ApiError::client("containingFile is empty"));
+        }
+        let mode = parse_resolution_mode(p.get("resolutionMode"))?;
+        let containing_file = containing_file.to_file_name(self.current_directory());
+        let (resolved, trace) = self.with_module_resolver_for_request(
+            p.u64("resolver")?,
+            p.u64("snapshot")?,
+            p.u64("inProgressSnapshot")?,
+            |resolver| {
+                resolver.resolve_type_reference_directive(
+                    type_reference_directive_name,
+                    &containing_file,
+                    mode,
+                    None,
+                )
+            },
+        )?;
+        let trace = module_resolution_trace_to_strings(&trace);
+        Ok(Obj::new()
+            .set_omitempty("resolvedTypeReferenceDirective", type_ref_response(Some(resolved)))
+            .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
+            .build())
+    }
+
+    /// Go `moduleResolverForRequest`. The resolver can borrow a host that lives on this frame (issue #646), so it
+    /// is handed to `f` instead of returned.
+    fn with_module_resolver_for_request<R>(
+        &self,
+        id: u64,
+        snapshot: u64,
+        in_progress_snapshot: u64,
+        f: impl FnOnce(&dyn Resolver) -> R,
+    ) -> ApiResult<R> {
+        let data = self.registration(id)?;
+        if snapshot != 0 && in_progress_snapshot != 0 {
             return Err(ApiError::client("snapshot and inProgressSnapshot are mutually exclusive"));
         }
+        let cwd = self.current_directory().to_string();
 
         // Resolver host for this call: the resolver borrows it, so it lives on this frame until the resolver is
         // dropped (issue #646).
         let call_host: FsHost;
         let _sd_pin;
-        let mut resolver: Box<dyn Resolver + '_> = if in_progress != 0 {
-            let ctx = self.module_resolvers.contexts.lock().unwrap().get(&in_progress).cloned();
+        let mut resolver: Box<dyn Resolver + '_> = if in_progress_snapshot != 0 {
+            let ctx =
+                self.module_resolvers.contexts.lock().unwrap().get(&in_progress_snapshot).cloned();
             let ctx = ctx.ok_or_else(|| {
-                ApiError::client(format!("in-progress snapshot {in_progress} not found"))
+                ApiError::client(format!("in-progress snapshot {in_progress_snapshot} not found"))
             })?;
             let mut resolvers = ctx.resolvers.lock().unwrap();
             let r = Arc::clone(resolvers.entry(data.id).or_insert_with(|| {
@@ -596,6 +683,7 @@ impl Session {
             Box::new(SharedResolver(r))
         } else {
             let mut extra_extensions = Vec::new();
+            let mut content_mapper_file_matcher = None;
             let fs: Arc<dyn FS> = if snapshot != 0 {
                 let sd = self.snapshot_data(snapshot)?;
                 let fs = sd.snapshot.fs();
@@ -607,6 +695,8 @@ impl Session {
                     )
                 {
                     extra_extensions = config.content_mapper_extensions();
+                    content_mapper_file_matcher = Some(config.get().content_mapper_file_matcher()
+                        as &'static dyn tsrs_module::ContentMapperFileMatcher);
                 }
                 _sd_pin = sd;
                 fs
@@ -616,6 +706,7 @@ impl Session {
             call_host = FsHost { fs, cwd: cwd.clone() };
             let mut options = ResolverOptions::new(&call_host, data.compiler_options);
             options.extra_extensions = extra_extensions;
+            options.content_mapper_file_matcher = content_mapper_file_matcher;
             Box::new(tsrs_module::new_resolver(options))
         };
         if !data.callback.is_empty() {
@@ -627,7 +718,7 @@ impl Session {
                 conn,
                 current_directory: cwd,
                 snapshot,
-                context_id: in_progress,
+                context_id: in_progress_snapshot,
                 fallback: resolver,
             });
         }
@@ -635,23 +726,8 @@ impl Session {
             resolver =
                 Box::new(StaticResolver { fallback: resolver, resolutions: Arc::clone(res) });
         }
-        let result =
-            resolver.resolve_module_name_from_directory(module_name, &containing_directory, mode);
+        let result = f(&*resolver);
         drop(resolver);
-        let (resolved, trace) = result.map_err(ApiError::internal)?;
-        let trace: Vec<String> = trace
-            .iter()
-            .map(|t| {
-                tsrs_diagnostics::localize(
-                    Some(t.message),
-                    tsrs_diagnostics::Key::default(),
-                    &t.args,
-                )
-            })
-            .collect();
-        Ok(Obj::new()
-            .set("resolvedModule", resolved_module_response(&resolved))
-            .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
-            .build())
+        Ok(result)
     }
 }

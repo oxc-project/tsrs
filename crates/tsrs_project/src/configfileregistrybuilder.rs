@@ -40,7 +40,7 @@ pub struct ConfigFileRegistryBuilder {
     custom_config_file_name: String,
 
     base: Arc<ConfigFileRegistry>,
-    configs: dirty::SyncMap<Path, ConfigFileEntry>,
+    pub(crate) configs: dirty::SyncMap<Path, ConfigFileEntry>,
     config_file_names: dirty::Map<Path, ConfigFileNames>,
     custom_config_file_name_changed: bool,
     // Go: contentMappersMu + allConfiguredContentMappers.

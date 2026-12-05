@@ -178,6 +178,27 @@ impl Relater {
             }
             return Ternary::FALSE;
         }
+        if original_target.flags().intersects(TypeFlags::TemplateLiteral)
+            && self.rel() != c.identity_relation
+            && c.is_definitely_not_related_to_template_literal(
+                original_source,
+                original_target.as_template_literal_type(),
+                self.rel(),
+            )
+        {
+            if report_errors {
+                let source = c.get_normalized_type(original_source, false /*writing*/);
+                self.report_error_results(
+                    c,
+                    original_source,
+                    original_target,
+                    source,
+                    original_target,
+                    head_message,
+                );
+            }
+            return Ternary::FALSE;
+        }
         // Normalize the source and target types: Turn fresh literal types into regular literal types,
         // turn deferred type references into regular type references, simplify indexed access and
         // conditional types, and resolve substitution types to either the substitution (on the source
@@ -1772,29 +1793,29 @@ impl Relater {
                     }
                 }
             } else if source.flags().intersects(TypeFlags::Conditional) {
-                let source_conditional = source.as_conditional_type();
-                let target_conditional = target.as_conditional_type();
-                if source_conditional.root.get().unwrap().is_distributive.get()
-                    == target_conditional.root.get().unwrap().is_distributive.get()
+                if source.as_conditional_type().root.get().unwrap().is_distributive.get()
+                    == target.as_conditional_type().root.get().unwrap().is_distributive.get()
                 {
+                    let s = c.get_non_distributed_conditional_type(source);
+                    let t = c.get_non_distributed_conditional_type(target);
                     result = self.is_related_to(
                         c,
-                        source_conditional.check_type.get().unwrap(),
-                        target_conditional.check_type.get().unwrap(),
+                        s.as_conditional_type().check_type.get().unwrap(),
+                        t.as_conditional_type().check_type.get().unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
                     if result != Ternary::FALSE {
                         result &= self.is_related_to(
                             c,
-                            source_conditional.extends_type.get().unwrap(),
-                            target_conditional.extends_type.get().unwrap(),
+                            s.as_conditional_type().extends_type.get().unwrap(),
+                            t.as_conditional_type().extends_type.get().unwrap(),
                             RecursionFlags::Both,
                             false, /*reportErrors*/
                         );
                         if result != Ternary::FALSE {
-                            let source_true = c.get_true_type_from_conditional_type(source);
-                            let target_true = c.get_true_type_from_conditional_type(target);
+                            let source_true = c.get_true_type_from_conditional_type(s);
+                            let target_true = c.get_true_type_from_conditional_type(t);
                             result &= self.is_related_to(
                                 c,
                                 source_true,
@@ -1803,8 +1824,8 @@ impl Relater {
                                 false, /*reportErrors*/
                             );
                             if result != Ternary::FALSE {
-                                let source_false = c.get_false_type_from_conditional_type(source);
-                                let target_false = c.get_false_type_from_conditional_type(target);
+                                let source_false = c.get_false_type_from_conditional_type(s);
+                                let target_false = c.get_false_type_from_conditional_type(t);
                                 result &= self.is_related_to(
                                     c,
                                     source_false,
@@ -2545,11 +2566,16 @@ impl Relater {
                 return Ternary::MAYBE;
             }
             if target.flags().intersects(TypeFlags::Conditional) {
+                // The constituent types of an uninstantiated distributive conditional type reference the distributed
+                // form of the check type parameter. Normalize both sides to their non-distributed form such that the
+                // comparison doesn't depend on whether either side has been instantiated.
+                let s = c.get_non_distributed_conditional_type(source);
+                let t = c.get_non_distributed_conditional_type(target);
                 // Two conditional types 'T1 extends U1 ? X1 : Y1' and 'T2 extends U2 ? X2 : Y2' are related if
                 // one of T1 and T2 is related to the other, U1 and U2 are identical types, X1 is related to X2,
                 // and Y1 is related to Y2.
-                let source_conditional = source.as_conditional_type();
-                let target_conditional = target.as_conditional_type();
+                let source_conditional = s.as_conditional_type();
+                let target_conditional = t.as_conditional_type();
                 let source_params =
                     source_conditional.root.get().unwrap().infer_type_parameters.get();
                 let mut source_extends = source_conditional.extends_type.get().unwrap();
@@ -2591,9 +2617,9 @@ impl Relater {
                         false,
                     ) != Ternary::FALSE)
                 {
-                    let source_true = c.get_true_type_from_conditional_type(source);
+                    let source_true = c.get_true_type_from_conditional_type(s);
                     let source_true = c.instantiate_type(source_true, mapper);
-                    let target_true = c.get_true_type_from_conditional_type(target);
+                    let target_true = c.get_true_type_from_conditional_type(t);
                     result = self.is_related_to(
                         c,
                         source_true,
@@ -2602,8 +2628,8 @@ impl Relater {
                         report_errors,
                     );
                     if result != Ternary::FALSE {
-                        let source_false = c.get_false_type_from_conditional_type(source);
-                        let target_false = c.get_false_type_from_conditional_type(target);
+                        let source_false = c.get_false_type_from_conditional_type(s);
+                        let target_false = c.get_false_type_from_conditional_type(t);
                         result &= self.is_related_to(
                             c,
                             source_false,
@@ -3534,7 +3560,7 @@ impl Relater {
         {
             let name = target_prop.name();
             if !target_prop.flags().intersects(SymbolFlags::Prototype)
-                && (!numeric_names_only || is_numeric_literal_name(name) || name == "length")
+                && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
                 && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
             {
                 let source_prop = match found.get(i) {

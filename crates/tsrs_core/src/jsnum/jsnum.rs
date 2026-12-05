@@ -220,11 +220,12 @@ impl Number {
         // This won't exactly match every engine (V8's fdlibm-compiled pow can
         // round halfway ties differently), but will always be within 1 ULP
         // (unit in the last place, i.e. the least significant bit of the result).
+        // The upper bound is exclusive because MaxInt64 rounds to 2^63 as a float64.
+        // (Go writes 2^63 as the literal 0x1p63.)
         if b >= i64::MIN as f64
-            && b <= i64::MAX as f64
+            && b < 9_223_372_036_854_775_808.0
             && b == b.trunc()
-            && e >= 0.0
-            && e <= i64::MAX as f64
+            && (0.0..9_223_372_036_854_775_808.0).contains(&e)
             && e == e.trunc()
             && !e.is_infinite()
         {

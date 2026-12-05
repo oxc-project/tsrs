@@ -2067,6 +2067,13 @@ pub struct UniqueESSymbolType {
     pub(crate) name: Cell<&'static str>,
 }
 
+impl UniqueESSymbolType {
+    // types.go:1119
+    pub fn name(&self) -> &'static str {
+        self.name.get()
+    }
+}
+
 // ConstrainedType (type with computed base constraint)
 
 #[derive(Default)]
@@ -2909,8 +2916,9 @@ impl UnionType {
             self.union_rare_for_write().regular_type.set(t);
         }
     }
+    // types.go:1496
     #[inline]
-    pub(crate) fn origin(&self) -> Option<P<Type>> {
+    pub fn origin(&self) -> Option<P<Type>> {
         self.union_rare()?.origin.get()
     }
     #[inline]
@@ -3059,6 +3067,7 @@ pub struct IndexedAccessType {
     pub(crate) object_type: Cell<Option<P<Type>>>,
     pub(crate) index_type: Cell<Option<P<Type>>>,
     pub(crate) access_flags: Cell<AccessFlags>, // Only includes AccessFlags.Persistent
+    pub(crate) resolved_constraint: OvCell<Option<P<Type>>>,
 }
 embeds!(IndexedAccessType, constrained_type, ConstrainedType);
 
@@ -3137,6 +3146,38 @@ pub struct ConditionalRoot {
     pub(crate) alias: Cell<Option<P<TypeAlias>>>,
 }
 
+// types.go:1591
+impl ConditionalRoot {
+    #[inline]
+    pub fn node(&self) -> Option<P<Node>> {
+        self.node.get()
+    }
+    #[inline]
+    pub fn check_type(&self) -> Option<P<Type>> {
+        self.check_type.get()
+    }
+    #[inline]
+    pub fn extends_type(&self) -> Option<P<Type>> {
+        self.extends_type.get()
+    }
+    #[inline]
+    pub fn is_distributive(&self) -> bool {
+        self.is_distributive.get()
+    }
+    #[inline]
+    pub fn infer_type_parameters(&self) -> &'static [P<Type>] {
+        self.infer_type_parameters.get()
+    }
+    #[inline]
+    pub fn outer_type_parameters(&self) -> &'static [P<Type>] {
+        self.outer_type_parameters.get()
+    }
+    #[inline]
+    pub fn alias(&self) -> Option<P<TypeAlias>> {
+        self.alias.get()
+    }
+}
+
 #[derive(Default)]
 pub struct ConditionalType {
     constrained_type: ConstrainedType,
@@ -3154,6 +3195,10 @@ pub struct ConditionalType {
 embeds!(ConditionalType, constrained_type, ConstrainedType);
 
 impl ConditionalType {
+    #[inline]
+    pub fn root(&self) -> Option<P<ConditionalRoot>> {
+        self.root.get()
+    }
     #[inline]
     pub fn check_type(&self) -> Option<P<Type>> {
         self.check_type.get()

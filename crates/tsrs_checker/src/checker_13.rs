@@ -160,12 +160,12 @@ impl Checker {
         if origin.is_none() && includes.intersects(TypeFlags::Union) {
             let named_unions = Self::add_named_unions(&[], types);
             let mut reduced_types: Vec<P<Type>> = Vec::new();
-            if (named_unions.len() > 1 || type_set.len() > 8)
-                && self.program.source_files_complete()
+            // CompareTypes only returns 0 for identical types, so membership is a pointer lookup.
+            // tsrs-only: with one named union and at most 8 constituents, and under a total order
+            // (`Program::source_files_complete`, where `contains_type` finds exactly the identical type), the binary
+            // searches give the same answers without building the set; without a total order only the set does.
+            if named_unions.len() > 1 || type_set.len() > 8 || !self.program.source_files_complete()
             {
-                // tsrs-only: under a total order `contains_type` finds exactly the identical type, so one set of the
-                // named unions' constituents answers every constituent's question; the binary searches, one per
-                // named union per constituent, were most of the `compare_types` calls on the 38k-file codebase.
                 let mut named: FxHashSet<P<Type>> = FxHashSet::default();
                 // Extend each known-length constituent slice so the set reserves before inserting.
                 for u in &named_unions {
@@ -1057,25 +1057,43 @@ impl Checker {
     }
 }
 
-/// Go's `stack` of `getResolvedBaseConstraint`: the recursion identities of the enclosing calls, as a list through
-/// their frames (Go appends to a slice; this needs no copy per level).
+// baseConstraintFrame records a type's recursion identity and type ID on the
+// getResolvedBaseConstraint stack.
+// checker.go:28533
+#[derive(Clone, Copy)]
+pub struct BaseConstraintFrame {
+    identity: RecursionId,
+    id: TypeId,
+}
+
+/// Go's `stack` of `getResolvedBaseConstraint`: the frames of the enclosing calls, as a list through their frames (Go
+/// appends to a slice; this needs no copy per level).
 #[derive(Clone, Copy, Default)]
 pub struct BaseConstraintStack<'a> {
     len: usize,
-    top: Option<&'a (RecursionId, BaseConstraintStack<'a>)>,
+    top: Option<&'a (BaseConstraintFrame, BaseConstraintStack<'a>)>,
 }
 
-impl BaseConstraintStack<'_> {
-    fn contains(self, identity: RecursionId) -> bool {
-        let mut at = self.top;
-        while let Some((id, rest)) = at {
-            if *id == identity {
-                return true;
-            }
-            at = rest.top;
+// repeatsInBaseConstraintWalk reports whether the candidate type shares a
+// recursion identity with a frame on stack and has an equal or higher type ID.
+// Type IDs are assigned in creation order: expanding instantiations
+// (Foo<T> -> Foo<Foo<T>>) create types with higher IDs, while walking into
+// component types with the same identity, such as the object type of an
+// indexed access (T["a"]["a"] -> T["a"]), moves to lower IDs and terminates.
+// checker.go:28544
+fn repeats_in_base_constraint_walk(
+    identity: RecursionId,
+    id: TypeId,
+    stack: BaseConstraintStack<'_>,
+) -> bool {
+    let mut at = stack.top;
+    while let Some((f, rest)) = at {
+        if f.identity == identity && id >= f.id {
+            return true;
         }
-        false
+        at = rest.top;
     }
+    false
 }
 
 // checker.go:26695
@@ -1159,13 +1177,31 @@ impl Checker {
                     includes |= TypeFlags::IncludesMissingType;
                     t = self.undefined_type;
                 }
-                if type_set.insert(t)
-                    && t.flags().intersects(TypeFlags::Unit)
-                    && includes.intersects(TypeFlags::Unit)
+                // Go `if !typeSet.contains(t) { ...; typeSet.add(t) }`; outside the unit case that is one `insert`.
+                if !(t.flags().intersects(TypeFlags::Unit) && includes.intersects(TypeFlags::Unit))
                 {
+                    type_set.insert(t);
+                } else if !type_set.contains(t) {
+                    // An enum member is a subtype of the plain literal with the same value.
+                    if flags.intersects(TypeFlags::EnumLiteral) {
+                        if let Some(literal) = self.get_matching_non_enum_literal(t)
+                            && type_set.replace(literal, t)
+                        {
+                            return includes | flags & TypeFlags::IncludesMask;
+                        }
+                    } else if flags.intersects(TypeFlags::StringOrNumberLiteral)
+                        && includes.intersects(TypeFlags::EnumLiteral)
+                    {
+                        for &existing in &type_set.values {
+                            if self.get_matching_non_enum_literal(existing) == Some(t) {
+                                return includes;
+                            }
+                        }
+                    }
                     // We have seen two distinct unit types which means we should reduce to an
                     // empty intersection. Adding TypeFlags.NonPrimitive causes that to happen.
                     includes |= TypeFlags::NonPrimitive;
+                    type_set.add(t);
                 }
             }
             includes |= flags & TypeFlags::IncludesMask;
@@ -1316,11 +1352,11 @@ impl Checker {
     /// tsrs-only: the `result` list of `intersect_unions_of_primitive_types` without a binary search per member into
     /// `checked`, `result` and every union. Requires `compare_types` to be a total order: then `contains_type` finds
     /// exactly the identical type, so whether union `i` contains a type is bit `i` of a per-type mask, and Go's loop
-    /// keeps a member iff its mask, or'ed with the mask of the type `each_union_contains` also accepts for it, has every
-    /// bit. Each union adds its new kept members in its own (sorted) order, so merging those runs gives the list Go's
-    /// sorted inserts build. Go's loop keeps only `missingType` when both it and `undefinedType` qualify, relying on them
-    /// sorting first; None (run Go's loop) for more than 64 unions or when another undefined, any or unknown type
-    /// could sort before them.
+    /// keeps a member iff its mask, or'ed with the masks of the types `each_union_contains` also accepts for it (the
+    /// primitive containing a literal, an enum member's plain literal), has every bit. Each union adds its new kept
+    /// members in its own (sorted) order, so merging those runs gives the list Go's sorted inserts build. Go's loop
+    /// keeps only `missingType` when both it and `undefinedType` qualify, relying on them sorting first; None (run Go's
+    /// loop) for more than 64 unions or when another undefined, any or unknown type could sort before them.
     fn intersect_primitive_unions_by_membership(
         &mut self,
         union_types: &[P<Type>],
@@ -1363,6 +1399,7 @@ impl Checker {
                     mask(self.missing_type)
                 } else {
                     self.primitive_containing_literal(t, true /*matchSymbol*/).map_or(0, mask)
+                        | self.get_matching_non_enum_literal(t).map_or(0, mask)
                 };
                 if m | also == all {
                     result.push(t);
@@ -1388,12 +1425,15 @@ impl Checker {
     }
 
     // Check that the given type has a match in every union. A given type is matched by
-    // an identical type, and a literal type is additionally matched by its corresponding
-    // primitive type, and missingType is matched by undefinedType (and vice versa).
-    // checker.go:26866
+    // an identical type, a literal type by its corresponding primitive type, an enum member
+    // by its plain literal, and missingType by undefinedType (and vice versa).
+    // checker.go:27423
     fn each_union_contains(&mut self, union_types: &[P<Type>], t: P<Type>) -> bool {
+        let literal = self.get_matching_non_enum_literal(t);
         for &u in union_types {
-            if !self.union_contains_type(u, t, true /*matchSymbol*/) {
+            if !self.union_contains_type(u, t, true /*matchSymbol*/)
+                && literal.is_none_or(|literal| !contains_type(self, u.types(), literal))
+            {
                 return false;
             }
         }
@@ -1460,11 +1500,8 @@ impl Checker {
             if let Some(fixed) = self.intersect_literal_types(&others) {
                 for &s in types[j].types() {
                     let t = if s.flags().intersects(TypeFlags::Literal) {
-                        if self.get_regular_type_of_literal_type(s) == fixed {
-                            fixed
-                        } else {
-                            self.never_type
-                        }
+                        let regular = self.get_regular_type_of_literal_type(s);
+                        self.intersect_regular_literal_types(fixed, regular)
                     } else {
                         constituents[j] = s;
                         self.get_intersection_type_ex(&constituents, flags, AliasArg::None)
@@ -1504,8 +1541,9 @@ impl Checker {
     }
 
     /// tsrs-only: `get_intersection_type_ex` of literal types, which creates and caches nothing: their common regular
-    /// type, or never for two distinct ones (distinct unit types). None when one is not a literal type. A literal
-    /// crossed with a union of thousands of literals spent most of its time building one-element type sets.
+    /// type, an enum member when the others are its plain literal, or never for two distinct ones (distinct unit
+    /// types). None when one is not a literal type. A literal crossed with a union of thousands of literals spent most
+    /// of its time building one-element type sets.
     fn intersect_literal_types(&mut self, types: &[P<Type>]) -> Option<P<Type>> {
         let mut common = None;
         for &t in types {
@@ -1513,13 +1551,29 @@ impl Checker {
                 return None;
             }
             let regular = self.get_regular_type_of_literal_type(t);
-            if common.is_some_and(|c| c != regular) {
-                common = Some(self.never_type);
-            } else if common.is_none() {
-                common = Some(regular);
-            }
+            common = Some(match common {
+                None => regular,
+                Some(c) => self.intersect_regular_literal_types(c, regular),
+            });
         }
         common
+    }
+
+    /// tsrs-only: what `add_type_to_intersection` reduces the regular literal types `a` (or never) and `b` to: `a`
+    /// when they are the same type or `a` is never, the enum member when one is an enum member and the other its plain
+    /// literal (in either order), and never otherwise.
+    fn intersect_regular_literal_types(&self, a: P<Type>, b: P<Type>) -> P<Type> {
+        if a == b || a == self.never_type {
+            return a;
+        }
+        let a_is_member = a.flags().intersects(TypeFlags::EnumLiteral);
+        if a_is_member != b.flags().intersects(TypeFlags::EnumLiteral) {
+            let (member, plain) = if a_is_member { (a, b) } else { (b, a) };
+            if self.get_matching_non_enum_literal(member) == Some(plain) {
+                return member;
+            }
+        }
+        self.never_type
     }
 }
 
@@ -2319,6 +2373,7 @@ impl Checker {
                 return links.resolved_type.get().unwrap();
             }
             let t = self.check_expression(node.expression().unwrap());
+            let t = self.get_regular_type_of_literal_type(t);
             links.resolved_type.set(Some(t));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
@@ -2981,7 +3036,7 @@ impl Checker {
                 return Some(prop_type);
             }
             if every_type(self, object_type, |_, t| is_tuple_type(t))
-                && is_numeric_literal_name(&prop_name)
+                && jsnum::is_numeric_literal_name(&prop_name)
             {
                 let index = jsnum::from_string(&prop_name);
                 if let Some(access_node) = access_node
@@ -3624,7 +3679,7 @@ fn index_type_less_than(c: &mut Checker, index_type: P<Type>, limit: usize) -> b
     every_type(c, index_type, |_, t| {
         if t.flags().intersects(TypeFlags::StringOrNumberLiteral) {
             let prop_name = get_property_name_from_type(t);
-            if is_numeric_literal_name(&prop_name) {
+            if jsnum::is_numeric_literal_name(&prop_name) {
                 let index = jsnum::from_string(&prop_name);
                 return index >= jsnum::Number(0.0) && index < jsnum::Number(limit as f64);
             }
@@ -3746,9 +3801,11 @@ impl Checker {
         // yet triggered the deeply nested limiter. We have no test cases that actually get to 50 levels of
         // nesting, so it is effectively just a safety stop.
         let identity = get_recursion_identity(self, t);
-        if stack.len < 10 || stack.len < 50 && !stack.contains(identity) {
+        if stack.len < 10
+            || stack.len < 50 && !repeats_in_base_constraint_walk(identity, t.id, stack)
+        {
             let simplified = self.get_simplified_type(t, false /*writing*/);
-            let frame = (identity, stack);
+            let frame = (BaseConstraintFrame { identity, id: t.id }, stack);
             constraint = self.compute_base_constraint(
                 simplified,
                 BaseConstraintStack { len: stack.len + 1, top: Some(&frame) },
@@ -3786,6 +3843,7 @@ impl Checker {
                     self.structured_type_base_constraints.insert(t, constraint);
                 }
             }
+            self.log_window_constraint(WindowConstraint::Base(t));
         }
         constraint
     }

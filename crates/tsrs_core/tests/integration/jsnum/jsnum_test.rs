@@ -282,6 +282,42 @@ fn test_exponentiate() {
         (Number(-1.0), inf(1), nan()),
         (Number(-1.0), inf(-1), nan()),
         (Number(1.0), nan(), nan()),
+        // Go writes these as 0x1p63, 0x1p126, 0x1p189 and 0x1.fffffffffffffp62.
+        (
+            number_from_bits(0x43e0_0000_0000_0000),
+            Number(1.0),
+            number_from_bits(0x43e0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0x43e0_0000_0000_0000),
+            Number(2.0),
+            number_from_bits(0x47d0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0x43e0_0000_0000_0000),
+            Number(3.0),
+            number_from_bits(0x4bc0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0xc3e0_0000_0000_0000),
+            Number(1.0),
+            number_from_bits(0xc3e0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0xc3e0_0000_0000_0000),
+            Number(2.0),
+            number_from_bits(0x47d0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0xc3e0_0000_0000_0000),
+            Number(3.0),
+            number_from_bits(0xcbc0_0000_0000_0000),
+        ),
+        (
+            number_from_bits(0x43df_ffff_ffff_ffff),
+            Number(1.0),
+            number_from_bits(0x43df_ffff_ffff_ffff),
+        ),
         // Cases where math.Pow diverges from V8 by >1 ULP.
         // Expected values are the correctly-rounded IEEE 754 results
         // computed via exact integer arithmetic (big.Int).

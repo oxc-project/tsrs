@@ -1949,8 +1949,8 @@ impl Checker {
                 };
                 c.map_type(t, |c, t| {
                     if c.maybe_type_of_kind(t, TypeFlags::Instantiable) {
-                        let constraint = c.get_base_constraint_of_type(t);
-                        if constraint.is_none() || is_related(c, n, constraint.unwrap()) {
+                        let constraint = c.get_base_constraint_of_type(t).unwrap_or(c.unknown_type);
+                        if is_related(c, n, constraint) {
                             return Some(c.get_intersection_type(&[t, n]));
                         }
                     }

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, TokenFlags};
 use tsrs_checker::{Checker, ContextFlags, LiteralValue, Type};
 use tsrs_compiler::Program;
 use tsrs_core::PathSubstitutions;
@@ -26,10 +26,12 @@ use tsrs_tsoptions as tsoptions;
 use crate::astnav;
 use crate::completions::*;
 use crate::languageservice::LanguageService;
-use crate::lsutil::{ScriptElementKind, ScriptElementKindModifier};
+use crate::lsutil::{
+    self, QuotePreference, ScriptElementKind, ScriptElementKindModifier, UserPreferences,
+};
 use crate::utilities::{
     TrackerValue, get_contextual_type_from_parent, is_in_comment, is_in_string,
-    new_case_clause_tracker, skip_constraint,
+    map_lone_surrogates, new_case_clause_tracker, skip_constraint,
 };
 
 // string_completions.go:30
@@ -92,7 +94,7 @@ impl LanguageService {
                 self.get_program(),
                 checker,
             );
-            return self.convert_path_completions(ctx, completion, file, position);
+            return self.convert_path_completions(ctx, completion, None, file, position);
         }
         if is_in_string(file, position, context_token) {
             let context_token = context_token?;
@@ -137,7 +139,13 @@ impl LanguageService {
         let optional_replacement_range =
             self.create_range_from_string_literal_like_content(file, context_token, position);
         if completion.from_paths.is_some() {
-            return self.convert_path_completions(ctx, completion.from_paths, file, position);
+            return self.convert_path_completions(
+                ctx,
+                completion.from_paths,
+                Some(context_token),
+                file,
+                position,
+            );
         } else if let Some(completion) = completion.from_properties {
             let mut data = CompletionDataData::new(file.as_node());
             data.symbols = completion.symbols;
@@ -174,31 +182,48 @@ impl LanguageService {
                 ..Default::default()
             });
         } else if let Some(completion) = completion.from_types {
-            let quote_char = if context_token.kind() == Kind::NoSubstitutionTemplateLiteral {
-                QuoteChar::Backtick
-            } else if context_token.text().starts_with('\'') {
-                QuoteChar::SingleQuote
-            } else {
-                QuoteChar::DoubleQuote
-            };
+            let quote_char = string_completion_quote_char(context_token);
+            let is_jsx_attribute = ast::is_jsx_attribute(context_token.parent().unwrap());
             let mut items: Vec<CompletionItem> = completion
                 .types
                 .iter()
-                .map(|&t| {
-                    let name = printer::escape_string(string_literal_value(t), quote_char);
+                .filter_map(|&t| {
+                    let value = string_literal_value(t);
+                    let mut name = map_lone_surrogates(value, str::to_string);
+                    let mut insert_text = String::new();
+                    let mut filter_text = String::new();
+                    let mut replacement_span = self.get_replacement_range_for_context_token(
+                        file,
+                        Some(context_token),
+                        position,
+                    );
+                    if !is_jsx_attribute {
+                        name = printer::escape_string(value, quote_char);
+                    } else if !jsx_attribute_string_can_contain(value, quote_char as u8) {
+                        // JSX attribute strings have no escape sequences, so replace the
+                        // string with an expression container holding the value.
+                        if ast::is_unterminated_literal(context_token) {
+                            return None;
+                        }
+                        let (lsp_range, fidelity) =
+                            self.create_lsp_range_from_node(context_token, file);
+                        if !fidelity.is_exact() {
+                            return None;
+                        }
+                        replacement_span = Some(lsp_range);
+                        insert_text =
+                            jsx_expression_container_text(file, self.user_preferences(), value);
+                        filter_text = format!("{}{name}", char::from(quote_char as u8));
+                    }
                     let lsp_item = Self::create_lsp_completion_item(
                         ctx,
                         &name,
-                        "", /*insertText*/
-                        "", /*filterText*/
+                        &insert_text,
+                        &filter_text,
                         SORT_TEXT_LOCATION_PRIORITY,
                         ScriptElementKind::String,
                         ScriptElementKindModifier::None,
-                        self.get_replacement_range_for_context_token(
-                            file,
-                            Some(context_token),
-                            position,
-                        ),
+                        replacement_span,
                         None, /*commitCharacters*/
                         None, /*labelDetails*/
                         file,
@@ -212,7 +237,7 @@ impl LanguageService {
                         None,  /*additionalTextEdits*/
                         None,  /*detail*/
                     );
-                    CompletionItem::new(lsp_item)
+                    Some(CompletionItem::new(lsp_item))
                 })
                 .collect();
             let default_commit_characters =
@@ -234,12 +259,85 @@ impl LanguageService {
         }
         None
     }
+}
 
-    // string_completions.go:206
+// JSX attribute strings have no escape sequences and their character references
+// are decoded only during emit, so values containing the quote character, a
+// possible character reference, or a lone surrogate must be written as an
+// expression instead.
+// string_completions.go:225
+fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.contains(&quote_char) {
+        return false;
+    }
+    if let Some(amp) = bytes.iter().position(|&b| b == b'&')
+        && bytes[amp..].contains(&b';')
+    {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        let (ch, size) = stringutil::decode_js_string_rune_bytes(&bytes[i..]);
+        if stringutil::is_surrogate(ch) || ch == 0xFFFD /* utf8.RuneError */ && size == 1 {
+            return false;
+        }
+        i += size;
+    }
+    true
+}
+
+// string_completions.go:242
+fn jsx_expression_container_text(
+    file: P<SourceFile>,
+    preferences: &UserPreferences,
+    value: &str,
+) -> String {
+    let mut quote_char = QuoteChar::DoubleQuote;
+    if lsutil::get_quote_preference(file, preferences) == QuotePreference::Single {
+        quote_char = QuoteChar::SingleQuote;
+    }
+    let q = char::from(quote_char as u8);
+    format!("{{{q}{}{q}}}", printer::escape_string(value, quote_char))
+}
+
+// string_completions.go:250
+pub(crate) fn jsx_attribute_initializer_text(
+    file: P<SourceFile>,
+    preferences: &UserPreferences,
+    value: &str,
+) -> String {
+    let (mut quote_char, mut other_quote_char) = (b'"', b'\'');
+    if lsutil::get_quote_preference(file, preferences) == QuotePreference::Single {
+        (quote_char, other_quote_char) = (other_quote_char, quote_char);
+    }
+    for q in [quote_char, other_quote_char] {
+        if jsx_attribute_string_can_contain(value, q) {
+            let q = char::from(q);
+            return format!("{q}{value}{q}");
+        }
+    }
+    jsx_expression_container_text(file, preferences, value)
+}
+
+// string_completions.go:263
+pub(crate) fn string_completion_quote_char(context_token: P<Node>) -> QuoteChar {
+    if context_token.kind() == Kind::NoSubstitutionTemplateLiteral {
+        return QuoteChar::Backtick;
+    }
+    if context_token.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote) {
+        return QuoteChar::SingleQuote;
+    }
+    QuoteChar::DoubleQuote
+}
+
+impl LanguageService {
+    // string_completions.go:273
     fn convert_path_completions(
         &self,
         ctx: &Context,
         completion: Option<PathCompletions>,
+        context_token: Option<P<Node>>,
         file: P<SourceFile>,
         position: u32,
     ) -> Option<CompletionList> {
@@ -254,10 +352,20 @@ impl LanguageService {
                 if !path_completion.name.ends_with(&path_completion.extension) {
                     detail += &path_completion.extension;
                 }
+                let mut insert_text = String::new();
+                if let Some(context_token) = context_token {
+                    let escaped = printer::escape_string(
+                        &path_completion.name,
+                        string_completion_quote_char(context_token),
+                    );
+                    if escaped != path_completion.name {
+                        insert_text = escaped;
+                    }
+                }
                 let lsp_item = Self::create_lsp_completion_item(
                     ctx,
                     &path_completion.name,
-                    "", /*insertText*/
+                    &insert_text,
                     "", /*filterText*/
                     SORT_TEXT_LOCATION_PRIORITY,
                     path_completion.kind,
@@ -463,9 +571,9 @@ impl LanguageService {
                 }
                 let named_imports_or_exports = specifier.parent().unwrap();
                 let module_specifier = if named_imports_or_exports.kind() == Kind::NamedImports {
-                    named_imports_or_exports.parent().unwrap().parent()
+                    named_imports_or_exports.parent().unwrap().parent().unwrap().module_specifier()
                 } else {
-                    named_imports_or_exports.parent()
+                    named_imports_or_exports.parent().unwrap().module_specifier()
                 };
                 let module_specifier = module_specifier?;
                 let module_specifier_symbol =
@@ -717,10 +825,9 @@ impl LanguageService {
         program: &'static Program,
         checker: &mut Checker,
     ) -> Option<StringLiteralCompletions> {
-        let text_start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/) + 1;
         let replacement_span = self.path_completion_replacement_span(
             file,
-            get_directory_fragment_range(node.text(), text_start),
+            get_directory_fragment_range_of_literal(file, node),
         )?;
         let name_and_kinds = self
             .get_string_literal_completions_from_module_names_worker(file, node, program, checker);
@@ -801,6 +908,40 @@ fn get_directory_fragment_range(text: &str, text_start: u32) -> Option<TextRange
     let offset = u32::try_from(offset).expect("path fragment offset exceeds u32");
     let length = u32::try_from(length).expect("path fragment length exceeds u32");
     Some(TextRange::new(text_start + offset, text_start + offset + length))
+}
+
+// Like getDirectoryFragmentRange, but measures the fragment in the source text
+// of a string literal, whose escape sequences may differ in length from their values.
+// string_completions.go:739
+fn get_directory_fragment_range_of_literal(
+    file: P<SourceFile>,
+    node: P<Node>,
+) -> Option<TextRange> {
+    let start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
+    let mut end = node.end().expect_source("parsed nodes have source positions");
+    if !ast::is_unterminated_literal(node) {
+        end -= 1;
+    }
+    let raw_text = &file.text()[start as usize + 1..(start + 1).max(end) as usize];
+    let text = node.text();
+    if raw_text == text {
+        return get_directory_fragment_range(text, start + 1);
+    }
+    let index = text.as_bytes().iter().rposition(|&b| is_any_directory_separator(char::from(b)));
+    let mut offset = 0;
+    if let Some(index) = index {
+        offset = scanner::get_string_literal_source_offset(
+            raw_text,
+            index + 1,
+            node.kind() == Kind::NoSubstitutionTemplateLiteral,
+        )?;
+    }
+    if offset == raw_text.len() {
+        return None;
+    }
+    let offset = u32::try_from(offset).expect("path fragment offset exceeds u32");
+    let raw_len = u32::try_from(raw_text.len()).expect("path fragment length exceeds u32");
+    Some(TextRange::new(start + 1 + offset, start + 1 + raw_len))
 }
 
 impl LanguageService {
@@ -2728,6 +2869,9 @@ impl LanguageService {
             }
             _ => {}
         }
+        // Triple-slash directive values cannot contain their own quote character.
+        let quote_char = prefix.as_bytes()[prefix.len() - 1];
+        names.retain(|name| !name.name.as_bytes().contains(&quote_char));
 
         Some(PathCompletions { entries: to_path_completions(names), replacement_span })
     }

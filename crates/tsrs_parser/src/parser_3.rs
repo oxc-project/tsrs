@@ -1617,7 +1617,7 @@ impl Parser {
         expression
     }
 
-    fn next_token_is_dot(&mut self) -> bool {
+    pub(crate) fn next_token_is_dot(&mut self) -> bool {
         self.next_token() == Kind::DotToken
     }
 
@@ -1640,6 +1640,31 @@ impl Parser {
             let start_pos = self.node_pos();
             let type_arguments = self.try_parse_type_arguments_in_expression();
             if type_arguments.is_some() {
+                if self.is_template_start_of_tagged_template() {
+                    // A template following `super<...>` parses as a tagged template whose tag is a recovered
+                    // `super.` property access. End the property access at `super` with a missing identifier
+                    // at `startPos`, and place the type arguments on the tagged template so they stay inside
+                    // the AST with non-overlapping ranges. Only the missing member access is reported, as for
+                    // `super` followed by a template without type arguments.
+                    self.parse_error_at_current_token(
+                        &diagnostics::X_SUPER_MUST_BE_FOLLOWED_BY_AN_ARGUMENT_LIST_OR_MEMBER_ACCESS,
+                        &[],
+                    );
+                    let name = self.create_missing_identifier_at(start_pos);
+                    let node = self.factory.new_property_access_expression(
+                        expression,
+                        None, /*questionDotToken*/
+                        name,
+                        NodeFlags::None,
+                    );
+                    let access = self.finish_node_with_end(node, pos, start_pos);
+                    return self.parse_tagged_template_rest(
+                        pos,
+                        access,
+                        None, /*questionDotToken*/
+                        type_arguments,
+                    );
+                }
                 let end = self.node_pos();
                 self.parse_error_at(
                     start_pos,
@@ -1647,11 +1672,9 @@ impl Parser {
                     &diagnostics::X_SUPER_MAY_NOT_USE_TYPE_ARGUMENTS,
                     &[],
                 );
-                if !self.is_template_start_of_tagged_template() {
-                    let node =
-                        self.factory.new_expression_with_type_arguments(expression, type_arguments);
-                    expression = self.finish_node(node, pos);
-                }
+                let node =
+                    self.factory.new_expression_with_type_arguments(expression, type_arguments);
+                expression = self.finish_node(node, pos);
             }
         }
         if self.token == Kind::OpenParenToken

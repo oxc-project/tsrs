@@ -132,7 +132,6 @@ keywords! {
     "function" => FunctionKeyword,
     "get" => GetKeyword,
     "if" => IfKeyword,
-    "immediate" => ImmediateKeyword,
     "implements" => ImplementsKeyword,
     "import" => ImportKeyword,
     "in" => InKeyword,
@@ -3579,6 +3578,44 @@ pub fn get_shebang(text: &str) -> &str {
 
     let end = scan_shebang_trivia(text, 0);
     &text[..end as usize]
+}
+
+// GetStringLiteralSourceOffset returns the offset in contents, the source text
+// between the delimiters of a string or no-substitution template literal, at
+// which the first valueOffset bytes of the literal's value end. It returns None
+// if that point is inside an escape sequence or past the end of the value.
+// scanner.go:2562
+pub fn get_string_literal_source_offset(
+    contents: &'static str,
+    value_offset: usize,
+    is_template: bool,
+) -> Option<usize> {
+    let mut s = Scanner::new();
+    s.set_text(contents);
+    let mut value = 0;
+    while value < value_offset && (s.state.pos as usize) < contents.len() {
+        if contents.as_bytes()[s.state.pos as usize] == b'\\' {
+            value += s
+                .scan_escape_sequence(
+                    EscapeSequenceScanningFlags::String | EscapeSequenceScanningFlags::ReportErrors,
+                )
+                .len();
+        } else if is_template && contents.as_bytes()[s.state.pos as usize] == b'\r' {
+            // Template values normalize CR and CRLF to LF.
+            s.state.pos += 1;
+            if s.char() == Some(b'\n') {
+                s.state.pos += 1;
+            }
+            value += 1;
+        } else {
+            s.state.pos += 1;
+            value += 1;
+        }
+    }
+    if value != value_offset {
+        return None;
+    }
+    Some(s.state.pos as usize)
 }
 
 pub fn get_scanner_for_source_file(source_file: P<SourceFile>, pos: u32) -> Scanner {

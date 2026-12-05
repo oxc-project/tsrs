@@ -159,10 +159,6 @@ pub struct SessionUtils {
     fs_from_file_map: Arc<tsrs_vfs::iovfs::IoVFS<vfstest::MapFS>>,
     fs: Arc<dyn FS>,
     client: Arc<ClientMock>,
-    #[expect(
-        dead_code,
-        reason = "Retained with the Go test helper record; the currently ported tests do not inspect this field."
-    )]
     logger: Arc<dyn LogCollector>,
 }
 
@@ -224,11 +220,7 @@ impl SessionUtils {
         &self.fs
     }
 
-    #[expect(
-        dead_code,
-        reason = "Part of the Go project-test helper API; the currently ported cases do not call this accessor."
-    )]
-    fn logs(&self) -> String {
+    pub(crate) fn logs(&self) -> String {
         self.logger.string()
     }
 }

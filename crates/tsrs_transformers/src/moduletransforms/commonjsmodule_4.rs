@@ -614,7 +614,10 @@ impl CommonJSModuleTransformer {
                     emit_context.assign_comment_and_source_map_ranges(expression, node);
                 }
 
-                expression = f.new_comma_expression(expression, n.operand.clone_node(f));
+                expression = f.new_comma_expression(
+                    expression,
+                    self.visitor().visit_node(Some(n.operand.clone_node(f))).unwrap(),
+                );
                 emit_context.assign_comment_and_source_map_ranges(expression, node);
 
                 for export_name in exported_names {

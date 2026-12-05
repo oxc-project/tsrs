@@ -698,6 +698,32 @@ fn test_parenthesize_array_literal() {
     check_emit(None, file, "[(a, b)];").unwrap();
 }
 
+// printer_test.go: TestEmitTrailingArrayHoles
+#[test]
+fn test_emit_trailing_array_holes() {
+    let f = NodeFactory::default();
+    let one = f.new_numeric_literal("1", TokenFlags::None);
+    let hole = f.new_omitted_expression();
+    let array =
+        f.new_array_literal_expression(f.new_node_list(vec![one, hole]), false /*multiLine*/);
+    let statement1 = f.new_expression_statement(array);
+    let a = f.new_binding_element(None, None, Some(f.new_identifier("a")), None);
+    let binding_hole = f.new_binding_element(None, None, None, None);
+    let pattern =
+        f.new_binding_pattern(Kind::ArrayBindingPattern, f.new_node_list(vec![a, binding_hole]));
+    let declaration = f.new_variable_declaration(
+        pattern,
+        None, /*exclamationToken*/
+        None, /*typeNode*/
+        Some(f.new_identifier("b")),
+    );
+    let list =
+        f.new_variable_declaration_list(f.new_node_list(vec![declaration]), NodeFlags::Const);
+    let statement2 = f.new_variable_statement(None, list);
+    let file = synthetic_source_file(&f, vec![statement1, statement2]);
+    check_emit(None, file, "[1, ,];\nconst [a, ,] = b;").unwrap();
+}
+
 #[test]
 fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
     let tests: &[(&str, Kind, Kind, &str, &str)] = &[

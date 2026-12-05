@@ -737,7 +737,7 @@ impl Checker {
             self.error(Some(name), &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME, &[]);
         } else {
             let text = ast::get_text_of_property_name(name);
-            if is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
+            if jsnum::is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
                 self.error(
                     Some(name),
                     &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME,
@@ -914,7 +914,9 @@ impl Checker {
                     {
                         let name = argument_expression.text();
                         let member = root_symbol.exports().and_then(|exports| exports.lookup(name));
-                        if let Some(member) = member {
+                        if let Some(member) = member
+                            && member.flags().intersects(SymbolFlags::EnumMember)
+                        {
                             if let Some(location) = location {
                                 return self.evaluate_enum_member(expr, member, location);
                             }
@@ -1261,14 +1263,19 @@ impl Checker {
             )));
             if !outer_type_parameters.is_empty() {
                 root.instantiations.make();
-                root.instantiations.set(
-                    get_conditional_type_key(
-                        outer_type_parameters,
-                        None,  /*alias*/
-                        false, /*forConstraint*/
-                    ),
-                    links.resolved_type.get().unwrap(),
-                );
+                // The identity instantiation isn't the declared type itself when the type is declared in a
+                // distributive context, as instantiation maps distributed type parameters back to their
+                // non-distributed form.
+                if !self.is_in_distributive_context(node, None /*symbol*/) {
+                    root.instantiations.set(
+                        get_conditional_type_key(
+                            outer_type_parameters,
+                            None,  /*alias*/
+                            false, /*forConstraint*/
+                        ),
+                        links.resolved_type.get().unwrap(),
+                    );
+                }
             }
         }
         links.resolved_type.get().unwrap()
@@ -3015,6 +3022,19 @@ pub(crate) fn get_boolean_literal_value(t: P<Type>) -> bool {
 }
 
 impl Checker {
+    // Look up the plain literal that contains this enum member without creating a new type.
+    // checker.go:26383
+    pub(crate) fn get_matching_non_enum_literal(&self, t: P<Type>) -> Option<P<Type>> {
+        if t.flags().intersects(TypeFlags::EnumLiteral) {
+            if t.flags().intersects(TypeFlags::StringLiteral) {
+                return self.string_literal_types.get(get_string_literal_value(t));
+            } else if t.flags().intersects(TypeFlags::NumberLiteral) {
+                return self.number_literal_types.get(&get_number_literal_value(t)).copied();
+            }
+        }
+        None
+    }
+
     // checker.go:25832
     fn get_enum_literal_type(
         &mut self,

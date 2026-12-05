@@ -23,8 +23,8 @@ use crate::packagejson::{
 };
 use crate::scratch::{PathBuffer, with_path_buffer};
 use crate::types::{
-    Extensions, NodeResolutionFeatures, PackageId, ResolutionHost, ResolvedModule,
-    ResolvedProjectReference, ResolvedTypeReferenceDirective, Resolver,
+    ContentMapperFileMatcher, Extensions, NodeResolutionFeatures, PackageId, ResolutionHost,
+    ResolvedModule, ResolvedProjectReference, ResolvedTypeReferenceDirective, Resolver,
 };
 use crate::util::{
     INFERRED_TYPES_CONTAINING_FILE, compare_pattern_keys, is_applicable_versioned_types_key,
@@ -299,6 +299,9 @@ struct ResolutionState<'r> {
     // target outside node_modules, which outDir can map back to the sources), which `module_resolution_inputs_key`
     // leaves out: such a resolution is not shared with other programs.
     read_project_layout: bool,
+    // unclaimedCandidate is the first existing file skipped because its content mapper
+    // extension is outside every mapper's include.
+    unclaimed_candidate: String,
 }
 
 fn new_resolution_state<'r>(
@@ -331,6 +334,7 @@ fn new_resolution_state<'r>(
         resolved_package_directory: false,
         diagnostics: Vec::new(),
         read_project_layout: false,
+        unclaimed_candidate: String::new(),
     };
 
     if is_type_reference_directive {
@@ -405,6 +409,8 @@ pub struct ResolverOptions<'h> {
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
+    /// Go `ContentMapperFileMatcher`: files of a registered extension that no mapper's include claims are skipped.
+    pub content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
     pub package_json_cache: Option<P<InfoCache>>,
     /// Resolutions shared with other programs whose `module_resolution_inputs_key` matches.
     pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
@@ -421,6 +427,7 @@ impl<'h> ResolverOptions<'h> {
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
+            content_mapper_file_matcher: None,
             package_json_cache: None,
             shared_module_resolution_cache: None,
         }
@@ -671,7 +678,7 @@ impl DefaultResolver<'_> {
             );
         }
 
-        let result: ResolvedModule;
+        let mut result: ResolvedModule;
         let read_project_layout;
         match module_resolution {
             ModuleResolutionKind::NODE16
@@ -688,6 +695,10 @@ impl DefaultResolver<'_> {
                     trace_builder,
                 );
                 result = state.resolve_node_like();
+                if !result.is_resolved() && !state.unclaimed_candidate.is_empty() {
+                    result.unclaimed_content_mapper_file =
+                        tsrs_core::alloc_str(&state.unclaimed_candidate);
+                }
                 trace_builder = state.tracer.take();
                 read_project_layout = state.read_project_layout;
             }
@@ -939,6 +950,7 @@ impl<'r> ResolutionState<'r> {
             resolved_package_directory: false,
             diagnostics: Vec::new(),
             read_project_layout: false,
+            unclaimed_candidate: String::new(),
         }
     }
 
@@ -2133,18 +2145,16 @@ impl<'r> ResolutionState<'r> {
     ) -> ResolvedModule {
         let is_external_library_import =
             resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
-        if self.compiler_options.preserve_symlinks != Tristate::True
-            && is_external_library_import
-            && !tspath::is_external_module_name_relative(&self.name)
+        if is_external_library_import
+            && let Some(r) = resolved.as_mut()
+            && r.original_path.is_empty()
+            && self.should_resolve_symlink(&r.path)
         {
-            let r = resolved.as_mut().unwrap();
-            if r.original_path.is_empty() {
-                let (original_path, resolved_file_name) =
-                    self.get_original_and_resolved_file_name(&r.path);
-                if !original_path.is_empty() {
-                    r.path = resolved_file_name;
-                    r.original_path = original_path;
-                }
+            let (original_path, resolved_file_name) =
+                self.get_original_and_resolved_file_name(&r.path);
+            if !original_path.is_empty() {
+                r.path = resolved_file_name;
+                r.original_path = original_path;
             }
         }
         self.create_resolved_module(resolved, is_external_library_import)
@@ -2753,8 +2763,8 @@ impl<'r> ResolutionState<'r> {
                 continue_searching()
             }
             _ => {
-                let is_extra_extension =
-                    self.resolver.extra_extensions.iter().any(|e| e == original_extension);
+                let is_extra_extension = self.extensions.intersects(Extensions::TypeScript)
+                    && self.resolver.extra_extensions.iter().any(|e| e == original_extension);
                 if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let mut resolved = self.try_extension(original_extension, extensionless, false);
@@ -2873,8 +2883,26 @@ impl<'r> ResolutionState<'r> {
         })
     }
 
+    // shouldResolveSymlink reports whether a module resolved at fileName is loaded under its realpath.
+    fn should_resolve_symlink(&self, file_name: &str) -> bool {
+        self.compiler_options.preserve_symlinks != Tristate::True
+            && file_name.contains("/node_modules/")
+            && !tspath::is_external_module_name_relative(&self.name)
+    }
+
     fn try_file_lookup(&mut self, file_name: &str) -> bool {
         if self.fs().file_exists(file_name) {
+            if let Some(unclaimed) = self.unclaimed_content_mapper_file(file_name) {
+                trace!(
+                    self.tracer,
+                    diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE,
+                    unclaimed
+                );
+                if self.unclaimed_candidate.is_empty() {
+                    self.unclaimed_candidate = unclaimed;
+                }
+                return false;
+            }
             trace!(
                 self.tracer,
                 diagnostics::FILE_0_EXISTS_USE_IT_AS_A_NAME_RESOLUTION_RESULT,
@@ -2884,6 +2912,22 @@ impl<'r> ResolutionState<'r> {
         }
         trace!(self.tracer, diagnostics::FILE_0_DOES_NOT_EXIST, file_name);
         false
+    }
+
+    // unclaimedContentMapperFile returns the path the existing file would be loaded under if no
+    // content mapper's include claims it. Includes match the loaded path, which is the realpath
+    // when resolution resolves symlinks.
+    fn unclaimed_content_mapper_file(&mut self, file_name: &str) -> Option<String> {
+        let matcher = self.resolver.content_mapper_file_matcher?;
+        if !matcher.has_registered_extension(file_name) {
+            return None;
+        }
+        let file_name = if self.should_resolve_symlink(file_name) {
+            self.real_path(file_name)
+        } else {
+            file_name.to_string()
+        };
+        matcher.is_unclaimed(&file_name).then_some(file_name)
     }
 
     fn load_node_module_from_directory(

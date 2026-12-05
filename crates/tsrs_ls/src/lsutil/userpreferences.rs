@@ -1445,7 +1445,7 @@ fn serialize_field(field: FieldRef<'_>) -> Option<Value> {
         FieldRef::Bool(b) => Some(Value::Bool(*b)),
         // Go reflect.Int kind.
         FieldRef::Int(i) => serialize_int(*i),
-        FieldRef::IndentStyle(i) => serialize_int(i.0),
+        FieldRef::IndentStyle(i) => serialize_string(i.as_str()),
         // Zero ("") means "unset"; omit it for the same reason as int above.
         FieldRef::String(s) => serialize_string(s),
         FieldRef::SemicolonPreference(s) => serialize_string(s.as_str()),

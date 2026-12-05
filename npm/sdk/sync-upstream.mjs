@@ -37,6 +37,7 @@ const PATCHES = {
 // except ast.bench.ts, which ast.test.ts imports.
 const TEST_FILES = [
     "test/testUtils.ts",
+    "test/astPredicates.test.ts",
     "test/timingDump.test.ts",
     "test/diagnosticFormatter.test.ts",
     "test/encoder.test.ts",
@@ -86,7 +87,7 @@ function editTest(rel, text, packageName) {
     if (count > 0) edits.push([new RegExp(`(["'])${UPSTREAM_NAME}(?=/|["'])`, "g"), `$1${packageName}`, count]);
     if (rel === "test/sync/astnav.test.ts" || rel === "test/async/astnav.test.ts") {
         // Upstream reads compiler fixtures from its repo root; here they come from the ignored pinned checkout.
-        edits.push([/^const repoRoot = resolve\(import\.meta\.dirname!, "\.\.", "\.\.", "\.\.", "\.\."\);$/gm, `const repoRoot = resolve(import.meta.dirname!, "..", "..", "..", "..", "ts-ref");`, 1]);
+        edits.push([/^const repoRoot = resolve\(import\.meta\.dirname(!?), "\.\.", "\.\.", "\.\.", "\.\."\);$/gm, `const repoRoot = resolve(import.meta.dirname$1, "..", "..", "..", "..", "ts-ref");`, 1]);
     }
     if (rel === "test/sync/api.testUtils.ts" || rel === "test/async/api.testUtils.ts") {
         // TS_API_TEST_WASM runs the suites on upstream's WebAssembly build (test/wasm.ts, the separate
@@ -97,6 +98,10 @@ function editTest(rel, text, packageName) {
     if (rel === "test/sync/ast.test.ts" || rel === "test/sync/ast.bench.ts") {
         // Upstream points at its repo build (built/local/tsc); use the package's own binary resolution instead.
         edits.push([/^\s*tsserverPath: fileURLToPath\(new URL\(`\.\.\/\.\.\/\.\.\/\.\.\/built\/local\/tsc[^\n]*\n/gm, "", 1]);
+    }
+    if (rel === "test/astPredicates.test.ts") {
+        // The same, one directory up: both of the file's API constructions name upstream's repo build.
+        edits.push([/^\s*tsserverPath: fileURLToPath\(new URL\(`\.\.\/\.\.\/\.\.\/built\/local\/tsc[^\n]*\n/gm, "", 2]);
     }
     for (const [pattern, replacement, expected] of edits) {
         const found = (text.match(pattern) ?? []).length;

@@ -1550,7 +1550,7 @@ impl Checker {
                         return_context.inferences.get(),
                         return_source_type,
                         inference_target_type,
-                        InferencePriority::NONE,
+                        InferencePriority::RETURN_TYPE,
                         false,
                     );
                     if return_context

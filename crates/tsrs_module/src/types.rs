@@ -103,6 +103,20 @@ pub struct ResolvedModule {
     pub is_external_library_import: bool,
     pub is_custom_resolution: bool,
     pub alternate_result: &'static str,
+    /// A file found during a failed resolution that was skipped because its content mapper extension is outside
+    /// every mapper's include.
+    pub unclaimed_content_mapper_file: &'static str,
+}
+
+/// Go `*contentmapper.FileMatcher` as module resolution reads it. `tsrs_tsoptions` owns the matcher (and depends on
+/// this crate), so it implements this trait; a resolver without one is Go's nil matcher.
+pub trait ContentMapperFileMatcher: Send + Sync {
+    /// Go `HasRegisteredExtension`: whether any mapper registers the file's extension.
+    fn has_registered_extension(&self, file_name: &str) -> bool;
+    /// Go `IsUnclaimed`: whether a registered extension matches but no mapper claims the file.
+    fn is_unclaimed(&self, file_name: &str) -> bool;
+    /// What decides this matcher's answers (empty when it has no mappers), for `module_resolution_inputs_key`.
+    fn resolution_inputs_key(&self) -> String;
 }
 
 impl ResolvedModule {

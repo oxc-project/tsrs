@@ -75,6 +75,7 @@ mod print_node {
                     trailing_comments: comments.clone(),
                 }),
             )]),
+            &OrderedMap::default(),
         )
         .unwrap();
         let _scope = decoded.region().enter();
@@ -87,8 +88,11 @@ mod print_node {
 
     #[test]
     fn decode_print_node_rejects_null_emit_node() {
-        let Err(err) = decode_print_node(&encode_print_node_for_test(), &emit_nodes([(1, None)]))
-        else {
+        let Err(err) = decode_print_node(
+            &encode_print_node_for_test(),
+            &emit_nodes([(1, None)]),
+            &OrderedMap::default(),
+        ) else {
             panic!("a null emit node must be rejected");
         };
         assert_eq!(err.kind, ErrorKind::ClientError);
@@ -99,6 +103,7 @@ mod print_node {
         let Err(err) = decode_print_node(
             &encode_print_node_for_test(),
             &emit_nodes([(1 << 20, Some(PrintEmitNode::default()))]),
+            &OrderedMap::default(),
         ) else {
             panic!("an emit node index outside the tree must be rejected");
         };
@@ -128,6 +133,7 @@ mod print_node {
                 let Err(err) = decode_print_node(
                     &encode_print_node_for_test(),
                     &emit_nodes([(1, Some(emit_node))]),
+                    &OrderedMap::default(),
                 ) else {
                     panic!("{name}/{position}: an invalid comment kind must be rejected");
                 };
@@ -136,14 +142,62 @@ mod print_node {
         }
     }
 
+    // A decoded node takes the parsed node it was created from as its original when the kinds match; a decoded
+    // source file stays its own original.
+    #[test]
+    fn decode_print_node_sets_originals_of_matching_kinds() {
+        let parsed = tsrs_parser::parse_source_file(
+            SourceFileParseOptions {
+                file_name: "/original.ts".to_string(),
+                path: Path::new("/original.ts".to_string()),
+                external_module_indicator_options:
+                    tsrs_ast::parseoptions::ExternalModuleIndicatorOptions::default(),
+            },
+            "foo(1);",
+            ScriptKind::TS,
+        );
+        let statement = parsed.statements.nodes()[0];
+        // Index 1 is the encoded statement and index 2 its call expression.
+        let originals: OrderedMap<i64, P<Node>> =
+            [(1, statement), (2, statement)].into_iter().collect();
+        let (decoded, emit_context) = decode_print_node(
+            &encode_statement_for_test("foo(1);"),
+            &OrderedMap::default(),
+            &originals,
+        )
+        .unwrap();
+        let _scope = decoded.region().enter();
+        let root = decoded.root();
+        assert_eq!(emit_context.original(root), Some(statement));
+        let call = root.as_expression_statement().expression;
+        assert_eq!(call.kind(), Kind::CallExpression);
+        assert_eq!(emit_context.original(call), None);
+
+        let (data, _) = tsrs_api_codec::encode_source_file(parsed.get()).unwrap();
+        let originals: OrderedMap<i64, P<Node>> = std::iter::once((1, parsed.as_node())).collect();
+        let (decoded, emit_context) = decode_print_node(
+            &tsrs_api::checker::base64_encode(&data),
+            &OrderedMap::default(),
+            &originals,
+        )
+        .unwrap();
+        let _scope = decoded.region().enter();
+        assert_eq!(decoded.root().kind(), Kind::SourceFile);
+        assert_eq!(emit_context.original(decoded.root()), None);
+    }
+
     // printStatementWithComments decodes a statement the way handlePrintNode does, lets the caller
     // attach synthetic comments to one of its nodes, and prints it without a source file.
     fn print_statement_with_comments(
         text: &str,
         attach: impl FnOnce(P<Node>, P<EmitContext>),
     ) -> String {
-        let (decoded, emit_context) =
-            decode_print_node(&encode_statement_for_test(text), &OrderedMap::default()).unwrap();
+        let (decoded, emit_context) = decode_print_node(
+            &encode_statement_for_test(text),
+            &OrderedMap::default(),
+            &OrderedMap::default(),
+        )
+        .unwrap();
         let _scope = decoded.region().enter();
         let node = decoded.root();
         attach(node, emit_context);
@@ -226,6 +280,113 @@ mod print_node {
             },
         );
         assert_eq!(output, "function f() { return (\n// comment\na).b; }");
+    }
+}
+
+// Go's answers to printNode's originalFiles and originalNodes, probed against the Go server built at upstream
+// b9f8778ca: originals naming a file outside originalFiles are a client error found before the data is decoded,
+// and originals whose files are not cached are skipped. A `None` text is the documented wording difference of
+// `print_node_emit_nodes_decode_like_go` (no number literal or reason, unqualified slice element types).
+#[test]
+fn print_node_original_nodes_like_go() {
+    let dir = crate::common::TempDir::new("printoriginals");
+    let s = crate::common::session(&dir.dir(), false);
+    let parsed = tsrs_parser::parse_source_file(
+        tsrs_ast::SourceFileParseOptions {
+            file_name: "/test.ts".to_string(),
+            path: tsrs_core::tspath::Path::new("/test.ts".to_string()),
+            external_module_indicator_options:
+                tsrs_ast::parseoptions::ExternalModuleIndicatorOptions::default(),
+        },
+        "foo(/* arg */ 1); // trailing\n",
+        tsrs_core::ScriptKind::TS,
+    );
+    let (data, _) =
+        tsrs_api_codec::encode_node(parsed.statements.nodes()[0], Some(parsed.get())).unwrap();
+    let data = crate::common::quote(&tsrs_api::checker::base64_encode(&data));
+    let uncached = r#"{"fileName":"/test.ts","path":"/test.ts","contentHash":"00000000000000000000000000000000","parseOptionsKey":"0","scriptKind":3,"nodeId":"1"}"#;
+    let printed = tsrs_core::json::Value::String("foo(1);".to_string());
+    for extra in [
+        r#""originalNodes":{"1":null}"#.to_string(),
+        r#""originalFiles":[null],"originalNodes":{"1":{"file":0,"index":1}}"#.to_string(),
+        format!(r#""originalFiles":[{uncached}],"originalNodes":{{"1":{{"file":0,"index":1}}}}"#),
+    ] {
+        let r = crate::common::call(&s, "printNode", &format!(r#"{{"data":{data},{extra}}}"#));
+        assert_eq!(r, printed, "{extra}");
+    }
+    let client = "api: client error: ";
+    let decode = "api: invalid request: failed to unmarshal *api.PrintNodeParams: json: ";
+    for (params, go) in [
+        (
+            format!(r#"{{"data":{data},"originalNodes":{{"1":{{"file":0,"index":1}}}}}}"#),
+            Some(format!("{client}original node 1 references file 0 outside of originalFiles")),
+        ),
+        (
+            format!(
+                r#"{{"data":{data},"originalFiles":[{uncached}],"originalNodes":{{"1":{{"file":1,"index":1}}}}}}"#
+            ),
+            Some(format!("{client}original node 1 references file 1 outside of originalFiles")),
+        ),
+        (
+            format!(
+                r#"{{"data":{data},"originalFiles":null,"originalNodes":{{"1":{{"file":0,"index":1}}}}}}"#
+            ),
+            Some(format!("{client}original node 1 references file 0 outside of originalFiles")),
+        ),
+        (
+            r#"{"data":"!!","originalNodes":{"1":{"file":3,"index":1}}}"#.to_string(),
+            Some(format!("{client}original node 1 references file 3 outside of originalFiles")),
+        ),
+        (format!(r#"{{"data":{data},"originalFiles":1}}"#), None),
+        (
+            format!(r#"{{"data":{data},"originalFiles":[1]}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON number into Go api.SourceFileDescriptor within "/originalFiles/0""#
+            )),
+        ),
+        (
+            format!(r#"{{"data":{data},"originalFiles":[{{"fileName":1}}]}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON number into Go tspath.RootedFilePath within "/originalFiles/0/fileName""#
+            )),
+        ),
+        (
+            format!(r#"{{"data":{data},"originalNodes":[]}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON array into Go map[int]*api.PrintOriginalNode within "/originalNodes""#
+            )),
+        ),
+        (
+            format!(r#"{{"data":{data},"originalNodes":{{"a":{{}}}}}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON string "a" into Go int within "/originalNodes/a": invalid syntax"#
+            )),
+        ),
+        (
+            format!(r#"{{"data":{data},"originalNodes":{{"1":1}}}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON number into Go api.PrintOriginalNode within "/originalNodes/1""#
+            )),
+        ),
+        (
+            format!(r#"{{"data":{data},"originalNodes":{{"1":{{"file":"x"}}}}}}"#),
+            Some(format!(
+                r#"{decode}cannot unmarshal JSON string into Go uint32 within "/originalNodes/1/file""#
+            )),
+        ),
+        (format!(r#"{{"data":{data},"originalNodes":{{"1":{{"file":0,"index":-1}}}}}}"#), None),
+        (
+            format!(r#"{{"data":{data},"originalNodes":{{"1":{{"file":0,"index":4294967296}}}}}}"#),
+            None,
+        ),
+    ] {
+        let e = crate::common::call_err(&s, "printNode", &params);
+        match go {
+            Some(go) => assert_eq!(e, go, "{params}"),
+            None => {
+                assert!(e.starts_with(&format!("{decode}cannot unmarshal JSON ")), "{params}: {e}");
+            }
+        }
     }
 }
 

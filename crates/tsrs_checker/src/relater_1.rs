@@ -4474,6 +4474,64 @@ impl Checker {
         source_start[..start_len] != target_start[..start_len] || source_suffix != target_suffix
     }
 
+    // isDefinitelyNotRelatedToTemplateLiteral reports whether source cannot be related to the
+    // template literal type target, using only the literal text spans of both types. It must
+    // return true only when isTypeMatchedByTemplateLiteralType(source, target) would return false
+    // and no other branch of the relation could succeed.
+    // relater.go:2376
+    pub(crate) fn is_definitely_not_related_to_template_literal(
+        &self,
+        source: P<Type>,
+        target: &'static TemplateLiteralType,
+        relation: P<Relation>,
+    ) -> bool {
+        let target_texts = target.texts();
+        let last = target_texts.len() - 1;
+        let target_start = target_texts[0];
+        let target_end = target_texts[last];
+        if source.flags().intersects(TypeFlags::StringLiteral) {
+            let value = get_string_literal_value(source);
+            if value.len() < target_start.len() + target_end.len()
+                || !value.starts_with(target_start)
+                || !value.ends_with(target_end)
+            {
+                return true;
+            }
+            // Each non-empty middle text span of the target must occur, in order, in the
+            // remaining source text.
+            let middle = &value[target_start.len()..value.len() - target_end.len()];
+            let mut pos = 0;
+            for &delim in &target_texts[1..last] {
+                if !delim.is_empty() {
+                    let Some(d) = middle[pos..].find(delim) else {
+                        return true;
+                    };
+                    pos += d + delim.len();
+                }
+            }
+            return false;
+        }
+        if source.flags().intersects(TypeFlags::TemplateLiteral) {
+            let s = source.as_template_literal_type();
+            if relation == self.comparable_relation {
+                return Self::template_literal_types_definitely_unrelated(s, target);
+            }
+            let source_texts = s.texts();
+            let source_start = source_texts[0];
+            let source_end = source_texts[source_texts.len() - 1];
+            if source_start.starts_with(target_start) && source_end.ends_with(target_end) {
+                return false;
+            }
+            // Only reject concrete sources; placeholders that are type variables or other
+            // instantiable types can relate through other paths.
+            return s.types().iter().all(|t| {
+                t.flags().intersects(TypeFlags::Primitive)
+                    && !t.flags().intersects(TypeFlags::Instantiable)
+            });
+        }
+        false
+    }
+
     // relater.go:2365
     pub(crate) fn is_type_matched_by_template_literal_type(
         &mut self,

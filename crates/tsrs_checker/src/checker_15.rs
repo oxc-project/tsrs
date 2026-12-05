@@ -1066,7 +1066,10 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
-        if is_tuple_type(t) && is_numeric_literal_name(name) && jsnum::from_string(name).0 >= 0.0 {
+        if is_tuple_type(t)
+            && jsnum::is_numeric_literal_name(name)
+            && jsnum::from_string(name).0 >= 0.0
+        {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
                 t.target_tuple_type().fixed_length.get(),
@@ -1366,7 +1369,7 @@ impl Checker {
                     // the 'boolean' type from the contextual type such that contextually typed boolean
                     // literals actually end up widening to 'boolean' (see #48363).
                     let t = self.instantiate_instantiable_types(contextual_type, return_mapper);
-                    if !t.flags().intersects(TypeFlags::AnyOrUnknown) {
+                    if !t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Never) {
                         if t.flags().intersects(TypeFlags::Union)
                             && contains_type(self, t.types(), self.regular_false_type)
                             && contains_type(self, t.types(), self.regular_true_type)

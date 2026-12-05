@@ -206,6 +206,11 @@ impl<'h> Setup<'h> {
             o.nonzero("nameType", nt as f64);
             o.nonzero("templateType", tt as f64);
         }
+        if t.flags().intersects(TypeFlags::Conditional)
+            && let Some(node) = t.as_conditional_type().root().and_then(|root| root.node())
+        {
+            o.set("conditionalRootNode", Value::String(self.sd.host.node_handle(node)?));
+        }
         if tsrs_checker::is_tuple_type_target(t) {
             let infos = t.as_tuple_type().element_infos();
             if infos.iter().any(|info| info.labeled_declaration().is_some()) {
@@ -377,6 +382,8 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
     let mut value = Value::Null;
     let mut object_flags = 0u32;
     let mut is_tuple = false;
+    let mut escaped_name = String::new();
+    let mut origin = 0u32;
     let mut target = 0u32;
     let mut late = Obj::new();
     if flags.intersects(TypeFlags::Freshable) {
@@ -421,7 +428,13 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
             );
             late.nonzero("thisType", iface.this_type().map_or(0.0, |x| x.id().0 as f64));
         }
+    } else if flags.intersects(TypeFlags::UniqueESSymbol) {
+        escaped_name =
+            tsrs_ast::escape_all_internal_symbol_names(t.as_unique_es_symbol_type().name());
     } else if flags.intersects(TypeFlags::UnionOrIntersection) {
+        if flags.intersects(TypeFlags::Union) {
+            origin = t.as_union_type().origin().map_or(0, |x| x.id().0);
+        }
         // types omitted; fetched via separate request
     } else if flags.intersects(TypeFlags::Index) {
         target = t.as_index_type().target().map_or(0, |x| x.id().0);
@@ -462,6 +475,8 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
     if !matches!(value, Value::Null) {
         o.set("value", value);
     }
+    o.str_nonempty("escapedName", &escaped_name);
+    o.nonzero("origin", origin as f64);
     o.nonzero("target", target as f64);
     if let Some(alias) = t.alias() {
         late.ids("aliasTypeArguments", alias.type_arguments().iter().map(|x| x.id().0 as f64));
@@ -477,6 +492,8 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
     "objectFlags",
     "isTupleType",
     "value",
+    "escapedName",
+    "origin",
     "target",
     "typeParameters",
     "outerTypeParameters",
@@ -489,6 +506,7 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
     "indexType",
     "checkType",
     "extendsType",
+    "conditionalRootNode",
     "baseType",
     "substConstraint",
     "typeParameter",

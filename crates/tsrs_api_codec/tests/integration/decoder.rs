@@ -36,7 +36,9 @@ fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
     assert_eq!(sf.text().as_bytes(), &original[..], "{name}: text");
     let expected_kind = tsrs_core::ensure_script_kind_from_file_name(name);
     assert_eq!(sf.script_kind(), expected_kind, "{name}: scriptKind");
-    let (re, _) = encode_node(root, None).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
+    // Like gen/goprobe: the decoded file is its own source file, so re-encoding maps its (UTF-8) positions back to
+    // the wire's UTF-16 offsets.
+    let (re, _) = encode_source_file(sf).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
     if let Some(d) = diff_lines(&structural(bytes, false), &structural(&re, false)) {
         return Err(format!("{name} ({what}): {d}"));
     }
@@ -84,10 +86,34 @@ fn decoded_tree_shape() {
     let import = stmts[0].as_import_declaration();
     assert_eq!(import.module_specifier.text(), "bar");
     assert_eq!(sf.end_of_file_token.kind(), Kind::EndOfFile);
-    // Positions are the wire (UTF-16) positions, as in Go's decoder.
+    // basic.ts is ASCII, so the decoded positions are the wire's.
     assert_eq!(
         (stmts[1].pos().source_offset(), stmts[1].end().source_offset()),
         (Some(26), Some(82))
+    );
+}
+
+/// Encoded positions are UTF-16 offsets into the root source file's text; Go's decoder maps them to UTF-8 byte
+/// offsets. A subtree encoding has no text to map through and keeps them.
+#[test]
+fn decode_maps_source_file_positions_to_utf8() {
+    let text = "const café = \"😀\";\nlet b = 1;\n";
+    let (_region, file) = parse_like_server("unicode.ts", text);
+    let parsed = file.statements.nodes()[1];
+    let (encoded, _) = encode_source_file(file.get()).unwrap();
+    let decoded = decode_source_file(&encoded).unwrap();
+    let statement = decoded.root().as_source_file().statements.nodes()[1];
+    assert_eq!(statement.loc(), parsed.loc());
+    assert_eq!(decoded.root().end(), file.as_node().end());
+
+    let (encoded, _) = encode_node(parsed, Some(file.get())).unwrap();
+    let decoded = decode_nodes(&encoded).unwrap();
+    let utf16 = |pos: tsrs_core::TextPos| {
+        text[..pos.source_offset().unwrap() as usize].encode_utf16().count() as u32
+    };
+    assert_eq!(
+        (decoded.root().pos().source_offset(), decoded.root().end().source_offset()),
+        (Some(utf16(parsed.pos())), Some(utf16(parsed.end())))
     );
 }
 
@@ -145,6 +171,62 @@ fn decode_non_source_file_node() {
     let (re, _) = encode_node(decoded.root(), None).unwrap();
     assert_eq!(structural(&bytes, true), structural(&re, true));
     assert!(decode_source_file(&bytes).is_err());
+}
+
+/// Go `TestDecodeNodes_RawNodeLists`: a `SyntaxList` or `JSDocTypeLiteral` with zero, one or two children decodes
+/// with every child in order and re-encodes to the same bytes.
+#[test]
+fn decode_nodes_raw_node_lists() {
+    const NAMES: [&str; 2] = ["a", "b"];
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let f = NodeFactory::default();
+    for kind in [Kind::SyntaxList, Kind::JSDocTypeLiteral] {
+        for count in 0..=NAMES.len() {
+            let children: Vec<_> = NAMES[..count]
+                .iter()
+                .map(|&text| {
+                    let name = f.new_identifier(text);
+                    if kind == Kind::JSDocTypeLiteral {
+                        let tag_name = f.new_identifier("property");
+                        let kind = Kind::JSDocPropertyTag;
+                        f.new_jsdoc_parameter_or_property_tag(
+                            kind, tag_name, name, false, None, true, None,
+                        )
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            let children = tsrs_core::alloc_slice(&children);
+            let node = if kind == Kind::SyntaxList {
+                f.new_syntax_list(children)
+            } else {
+                f.new_jsdoc_type_literal(children, true)
+            };
+            let (buf, _) = encode_node(node, None).unwrap();
+            let decoded = decode_nodes(&buf).unwrap();
+            let root = decoded.root();
+            let decoded_children = if kind == Kind::SyntaxList {
+                root.as_syntax_list().children()
+            } else {
+                assert!(root.as_jsdoc_type_literal().is_array_type());
+                root.as_jsdoc_type_literal().jsdoc_property_tags()
+            };
+            let texts: Vec<&str> = decoded_children
+                .iter()
+                .map(|child| match kind {
+                    Kind::JSDocTypeLiteral => {
+                        child.as_jsdoc_parameter_or_property_tag().name().text()
+                    }
+                    _ => child.text(),
+                })
+                .collect();
+            assert_eq!(texts, NAMES[..count], "{kind:?} with {count} children");
+            let (reencoded, _) = encode_node(root, None).unwrap();
+            assert_eq!(reencoded, buf, "{kind:?} with {count} children");
+        }
+    }
 }
 
 #[test]

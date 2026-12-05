@@ -7,6 +7,7 @@ use tsrs_lsp::lspwatcher::WatcherBackend;
 use tsrs_lsp::lspwatcher::new;
 use tsrs_lsp::lspwatcher::new_with_backend;
 use tsrs_lsp::lspwatcher::root_from_glob_for_test;
+use tsrs_lsp::lspwatcher::watch_root_for_test;
 
 use rustc_hash::FxHashMap;
 use tsrs_core::tspath;
@@ -159,7 +160,7 @@ fn watcher_kind_filter() {
     w.close();
 }
 
-// lspwatcher_test.go:150
+// lspwatcher_test.go:155
 #[test]
 fn root_from_glob_cases() {
     for (pattern, want) in [
@@ -167,8 +168,35 @@ fn root_from_glob_cases() {
         ("/abs/path/", "/abs/path"),
         ("/abs/path/?.ts", "/abs/path"),
         ("/abs/path/{a,b}/*", "/abs/path"),
+        ("/abs/path/../shared/*", "/abs/shared"),
     ] {
         assert_eq!(root_from_glob_for_test(pattern), want, "rootFromGlob({pattern:?})");
+    }
+}
+
+// lspwatcher_test.go:174
+#[test]
+fn watch_root_from_relative_pattern() {
+    let base_uri = lsproto::URI("file:///workspace/project".to_string());
+    for (pattern, want) in [
+        ("**/*", "/workspace/project"),
+        ("src/**/*", "/workspace/project/src"),
+        ("../shared/*", "/workspace/shared"),
+    ] {
+        let watcher = lsproto::FileSystemWatcher {
+            glob_pattern: lsproto::PatternOrRelativePattern {
+                relative_pattern: Some(lsproto::RelativePattern {
+                    base_uri: lsproto::WorkspaceFolderOrURI {
+                        uri: Some(base_uri.clone()),
+                        ..Default::default()
+                    },
+                    pattern: pattern.to_string(),
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(watch_root_for_test(&watcher).as_deref(), Some(want), "watchRoot({pattern:?})");
     }
 }
 

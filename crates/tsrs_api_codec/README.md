@@ -46,8 +46,8 @@ kind-alias deconfliction). `--check` fails if the checked-in files are stale. Th
 
 ## Verification
 
-The checked-in goldens were recorded with `ts-ref` at source commit `1b86397ef5651ec53c36e3e60409f8d86c24e004`,
-the Go server built from that revision with Go 1.27.0, and the `npm/tsrs` JavaScript client built from the SDK
+The checked-in goldens were recorded with `ts-ref` at source commit `75280642094620aaa7fa01077be1f456d0178655`,
+the Go server built from that revision with Go 1.27.4, and the `npm/tsrs` JavaScript client built from the SDK
 copy at that commit. `tests/golden/manifest.json` records the source SHA, Go version, executable
 sha256 and client package. To refresh them, verify and build the current Cargo-pinned Go reference using
 [the reference workflow](../../CONTRIBUTING.md#reference-compiler), build the matching local SDK, then run
@@ -58,8 +58,8 @@ TSRS_CODEC_TSC="$PWD/target/reference/tsgo" TSRS_CODEC_ORACLE=npm/tsrs vp run ge
 vp run gen:codec-probe
 ```
 
-`cargo test -p tsrs_api_codec` (`TSRS_CODEC_ORACLE=npm/tsrs` enables the Node test,
-`TSRS_CODEC_TSC=<reference tsc>` additionally its live printNode check):
+`cargo test -p tsrs_api_codec` (the Node test is ignored by default: run it with `TSRS_CODEC_ORACLE=npm/tsrs` and
+`-- --ignored`, and `TSRS_CODEC_TSC=<reference tsc>` additionally runs its live printNode check):
 
 * `golden_compat`: the Rust encoding of each of the 12 public fixtures (`tests/fixtures`: TS, TSX, `.d.ts`,
   checked JS with every JSDoc tag form, BOM + CRLF + astral identifiers, escapes producing WTF-8 lone

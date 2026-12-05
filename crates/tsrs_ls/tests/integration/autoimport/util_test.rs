@@ -3,7 +3,7 @@ use tsrs_vfs::vfstest;
 
 use tsrs_ls::autoimport::util::{get_package_realpath_funcs, word_indices};
 
-// util_test.go:11
+// util_test.go:12
 #[test]
 fn test_word_indices() {
     let tests: &[(&str, &[&str])] = &[
@@ -48,7 +48,7 @@ fn leak_fs(fs: impl FS + 'static) -> &'static dyn FS {
     Box::leak(Box::new(fs))
 }
 
-// util_test.go:99
+// util_test.go:101
 // TestGetPackageRealpathFuncs_FollowsNodeModulesSymlinks tests that toRealpath correctly
 // follows symlinks for files outside the package directory (e.g. node_modules entries).
 #[test]
@@ -57,14 +57,24 @@ fn test_get_package_realpath_funcs_follows_node_modules_symlinks() {
         [
             ("/symlink-bin/pkg", vfstest::symlink("/real/bin/pkg")),
             ("/real/bin/pkg/index.d.ts", "export declare const a: number;".into()),
+            ("/real/bin/pkg/node_modules/.package-lock.json", "{}".into()),
             ("/real/bin/pkg/node_modules/dep", vfstest::symlink("/real/dep")),
+            ("/real/bin/pkg/node_modules/@scope/dep", vfstest::symlink("/real/scoped-dep")),
             ("/real/dep/index.d.ts", "export declare const b: number;".into()),
             ("/real/dep/src/utils/helper.d.ts", "export declare const c: number;".into()),
+            ("/real/scoped-dep/index.d.ts", "export declare const d: number;".into()),
         ],
         true,
     ));
 
     let (to_realpath, _) = get_package_realpath_funcs(fs, "/symlink-bin/pkg");
+
+    // Files directly within node_modules must not seed a cache entry that
+    // prevents a later package-root directory from following its symlink.
+    assert_eq!(
+        to_realpath("/real/bin/pkg/node_modules/.package-lock.json"),
+        "/real/bin/pkg/node_modules/.package-lock.json"
+    );
 
     // Files inside the package should be converted via string replacement (fast path).
     assert_eq!(
@@ -73,12 +83,38 @@ fn test_get_package_realpath_funcs_follows_node_modules_symlinks() {
         "package files should be converted via prefix replacement"
     );
 
+    // A sibling whose name starts with the package name is not inside the package.
+    assert_eq!(
+        to_realpath("/symlink-bin/pkg2/index.d.ts"),
+        "/symlink-bin/pkg2/index.d.ts",
+        "sibling package paths must not use prefix replacement"
+    );
+
     // Files outside the package (e.g. node_modules symlinks) should be resolved via
     // fs.Realpath so the cache key is the canonical realpath, not the symlink path.
     assert_eq!(
         to_realpath("/real/bin/pkg/node_modules/dep/index.d.ts"),
         "/real/dep/index.d.ts",
         "node_modules symlinks must be followed so the same file gets a consistent cache key"
+    );
+
+    // The module resolver also uses toRealpath while traversing directories.
+    assert_eq!(
+        to_realpath("/real/bin/pkg/node_modules/dep"),
+        "/real/dep",
+        "package-root directories should follow their node_modules symlink"
+    );
+
+    // Walking the scope directory first must not seed a cache entry that
+    // prevents a nested scoped package from following its symlink.
+    assert_eq!(
+        to_realpath("/real/bin/pkg/node_modules/@scope"),
+        "/real/bin/pkg/node_modules/@scope"
+    );
+    assert_eq!(
+        to_realpath("/real/bin/pkg/node_modules/@scope/dep"),
+        "/real/scoped-dep",
+        "scoped package-root directories should follow their node_modules symlink"
     );
 
     // Files in subdirectories of an already-resolved external package should
@@ -90,7 +126,7 @@ fn test_get_package_realpath_funcs_follows_node_modules_symlinks() {
     );
 }
 
-// util_test.go:153
+// util_test.go:197
 #[test]
 fn test_get_package_realpath_funcs_duplicate_cache_keys() {
     let fs = leak_fs(vfstest::from_map(
@@ -125,7 +161,7 @@ fn test_get_package_realpath_funcs_duplicate_cache_keys() {
     );
 }
 
-// util_test.go:192
+// util_test.go:237
 #[test]
 fn test_get_package_realpath_funcs_non_symlinked_package_with_symlinked_deps() {
     let fs = leak_fs(vfstest::from_map(

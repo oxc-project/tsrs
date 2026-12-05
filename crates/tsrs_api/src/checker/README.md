@@ -118,8 +118,9 @@ What `Tested` does **not** mean yet (open gaps, for the integration lead):
   (`go_shapes_ed4807212c_docid.jsonl`, `go_shapes_6b2907c5_handles.jsonl`, then
   `go_shapes_f0accfdf_layouts.jsonl` for member order, `go_shapes_ead7bcee_libs.jsonl` for the lib files'
   content hashes, `go_shapes_01f1a759_kinds.jsonl` for the renumbered syntax kinds in node handles and
-  `go_shapes_c4c1873e_cond.jsonl` for the conditional type root node). All 84 match after
-  normalizing per-process counters: type, signature and symbol ids, source-file node ids (also inside node
+  `go_shapes_c4c1873e_cond.jsonl` for the conditional type root node). 15 of these recorded answers are not
+  pinned Go's: the malformed requests NODE_API.md lists as known differences keep their earlier answers. All 84
+  match after normalizing per-process counters: type, signature and symbol ids, source-file node ids (also inside node
   handles), project handles, and the symbol id embedded in `__@iterator@<id>` names. The rest of node
   handles, content hashes, flags and error texts are compared as is. It pins:
   * **encoding/json v2 rules.** `omitempty` drops only null, "", [] and {}; `omitzero` also drops 0 and

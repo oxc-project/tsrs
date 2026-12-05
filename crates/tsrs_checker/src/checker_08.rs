@@ -3018,6 +3018,21 @@ impl Checker {
             let t = self.get_widened_literal_type(t);
             return self.get_widened_type(t);
         }
+        // A variance check needs the field's type. Checking the constructor arguments here can
+        // ask for the same class's variance and turn this field into a circular 'any'.
+        if !self.variance_stack.is_empty()
+            && declaration.kind() == Kind::PropertyDeclaration
+            && declaration.type_node().is_none()
+            && !is_optional_declaration(declaration)
+            && let Some(init) = declaration.initializer()
+            && init.kind() == Kind::NewExpression
+            && !init.type_arguments().is_empty()
+            && tsrs_core::fast::enabled()
+            && !tsrs_core::compat::go_compatible_history()
+            && let Some(instance) = self.explicit_constructor_instance_for_variance(init)
+        {
+            return instance;
+        }
         // Handle variable, parameter or property
         if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::Type) {
             return self.report_circularity_error(symbol);
@@ -3092,6 +3107,45 @@ impl Checker {
             return self.report_circularity_error(symbol);
         }
         result
+    }
+
+    /// A concrete class with a public constructor always constructs its instance type. Only
+    /// read type arguments that refer to bare type parameters. Checking the
+    /// field's declaration still checks the whole initializer, including constraints and values.
+    fn explicit_constructor_instance_for_variance(&mut self, init: P<Node>) -> Option<P<Type>> {
+        let name = init.expression().filter(|&n| is_identifier(n))?;
+        let class = self.resolve_entity_name(name, SymbolFlags::Value, true, false, None)?;
+        let decl = class.value_declaration()?;
+        if !is_class_declaration(decl) || has_syntactic_modifier(decl, ModifierFlags::Abstract) {
+            return None;
+        }
+        let ctor = find_constructor_declaration(decl)?;
+        if has_syntactic_modifier(ctor, ModifierFlags::Private | ModifierFlags::Protected) {
+            return None;
+        }
+        let target = self.get_declared_type_of_class_or_interface(class);
+        let interface = target.as_interface_type();
+        if interface.outer_type_parameter_count.get() != 0
+            || interface.type_parameters().len() != init.type_arguments().len()
+        {
+            return None;
+        }
+        let mut args = Vec::with_capacity(init.type_arguments().len());
+        for &arg in init.type_arguments() {
+            if arg.kind() != Kind::TypeReference || !arg.type_arguments().is_empty() {
+                return None;
+            }
+            let name = arg.as_type_reference_node().type_name;
+            if !is_identifier(name) {
+                return None;
+            }
+            let parameter = self.resolve_entity_name(name, SymbolFlags::Type, true, false, None)?;
+            if !parameter.flags().intersects(SymbolFlags::TypeParameter) {
+                return None;
+            }
+            args.push(self.get_declared_type_of_symbol(parameter));
+        }
+        Some(self.create_type_reference(target, &args))
     }
 
     // Return the type associated with a variable, parameter, or property declaration. In the simple case this is the type

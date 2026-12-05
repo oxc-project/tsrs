@@ -1222,7 +1222,9 @@ impl Checker {
                 }
                 self.check_expression_cached(left.expression().unwrap());
                 let sym =
-                    self.symbol_node_links.get(left.expression().unwrap()).resolved_symbol.get();
+                    self.symbol_node_links
+                        .try_get_if_id_assigned(left.expression().unwrap())
+                        .and_then(|links| links.resolved_symbol.get());
                 if let Some(sym) = sym
                     && !candidates.contains(&sym)
                 {

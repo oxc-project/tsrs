@@ -8850,3 +8850,12 @@ Validation on the dev box: `tsrs_ast` (37) and `tsrs_api_codec` (22, including t
 change) tests, Clippy on both crates, and all 22 Node API suite files, 1,176 tests (1,173 pass, 3 upstream `todo`),
 against Go built at this commit and against tsrs. Gate: `g252-872ef782e` (with entries 250 and 251); results in the
 batch 8 gate table at the end of this file.
+
+### 253. `db0cce3525` — Rehash recently modified codegen inputs
+
+Upstream `db0cce35250e173f9b5d98568ecab69bfa73f9f4` (#65770) fixes the input fingerprint cache of upstream's own
+code generators (`tools/scripts/gen/utils.mts`): a file modified less than two seconds before it was hashed is hashed
+again next time instead of trusting its unchanged timestamps, with tests in `generatedFile.test.mts`. tsrs's
+generators (`tools/gen-check.sh`) do not use that script. The upstream `tsc/` tree (`b97436d3ab9c`) and
+`packages/typescript/` tree (`4d5b3cafe731`) are identical before and after the commit. This is an evidence-only entry
+and gets no gate of its own. The published pin is unchanged.

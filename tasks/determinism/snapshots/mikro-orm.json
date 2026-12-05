@@ -1,12 +1,12 @@
 {
   "format_version": 1,
-  "typescript_commit": "f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e",
+  "typescript_commit": "23091b541b898c22c9695f72b417bdb631261c37",
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-dev.20261120.1",
+    "version": "7.1.0-dev.20261202.1",
     "native_package": "@typescript/typescript-linux-arm64",
-    "native_version": "7.1.0-dev.20261120.1",
-    "binary_sha256": "3d2f96c508ddbc64ff659f707a9c565ce2e6e5a8961669cfc135bd97b93d6712"
+    "native_version": "7.1.0-dev.20261202.1",
+    "binary_sha256": "576b38e07feb21e95f357e02c5bd86dfe261b8e13cea168041fb23aae0958079"
   },
   "input": {
     "overlay": null,
@@ -21,7 +21,6 @@
   },
   "exit_code": 2,
   "diagnostics": [
-    "tests/helpers.ts(6,17): error TS2883: The inferred type of 'mockLogger' cannot be named without a reference to 'Procedure' from '../node_modules/vitest/dist/chunks/config.d.BxjInJat'. This is likely not portable. A type annotation is necessary.",
-    "tests/helpers.ts(6,97): error TS2883: The inferred type of 'mock' cannot be named without a reference to 'Procedure' from '../node_modules/vitest/dist/chunks/config.d.BxjInJat'. This is likely not portable. A type annotation is necessary."
+    "tests/features/non-pk-relation-target/target-key-edge-cases.sqlite.test.ts(123,56): error TS2589: Type instantiation is excessively deep and possibly infinite."
   ]
 }

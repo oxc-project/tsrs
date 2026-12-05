@@ -7,7 +7,7 @@ Install the beta with `pnpm add -D tsrs@7.1.0-beta.tsrs3`. `require("tsrs")` exp
 
 The package also ships TypeScript 7's programmatic API, copied from microsoft/TypeScript
 `packages/typescript` under the same subpaths as the `typescript` 7 package. Both the compiler and SDK follow
-`f5a247c0ca4e` (`typescript@7.1.0-dev.20261120.1`; published 7.1.0-beta.tsrsN releases follow the beta's
+`23091b541b89` (`typescript@7.1.0-dev.20261202.1`; published 7.1.0-beta.tsrsN releases follow the beta's
 `3e9236361fa9`); [`UPSTREAM.json`](../npm/tsrs/UPSTREAM.json) records the copied SDK revision
 and adaptations.
 
@@ -86,7 +86,7 @@ of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the dis
 ## Implementation and status
 
 Port of the TypeScript 7 native API through the workspace `Cargo.toml` pin
-`f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
+`23091b541b898c22c9695f72b417bdb631261c37`: server side `tsc/internal/api` + `tsc/internal/ipc`, client
 side `packages/typescript/src/{api,ast}` exported as `sync` and `async`. The wire
 format, method names, params and response schemas follow the ported Go revision; tsrs does not define its own
 protocol or a one-shot CLI wrapper, and it is not compatible with TS5 `createProgram` objects.
@@ -97,8 +97,8 @@ means a core Rust test against a real compiler session exercises it; `partial` m
 and dispatched but only covered by the upstream Node suites, component-level checks, or has a documented
 divergence. Unimplemented methods return an explicit `api: unsupported: ...` error, never a fake success.
 
-The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,137/1,137 passing tests on both tsgo and tsrs at the pin,
-with successful responses for 198 of 205 methods. Methods absent from that suite need separate evidence;
+The [recorded SDK inventory](../npm/sdk/METHODS.md) has 1,246/1,246 passing tests on both tsgo and tsrs at the pin,
+with successful responses for 204 of 211 methods. Methods absent from that suite need separate evidence;
 passing client assertions alone does not establish byte-level response parity. See
 [API validation](NODE_API_VALIDATION.md) for the oracle comparison and historical runs.
 
@@ -195,7 +195,7 @@ The transport does not depend on `tsrs_api`. It defines its own handler/conn tra
 `<path>` is a named pipe restricted to the current user. The spawned sync client gives its
 Windows pipe a random 128-bit suffix. LSP `custom/initializeAPISession` returns the same private pipe transport for an API session over the language
 server's project session; an API-client disconnect releases its resources, and an explicit LSP shutdown stops pending
-and connected sessions. Like pinned Go (`f5a247c0ca4e`), LSP EOF or context cancellation alone does not stop a
+and connected sessions. Like pinned Go (`23091b541b89`), LSP EOF or context cancellation alone does not stop a
 pending API accept. Its listener remains until explicitly stopped or the process exits, and the private Unix socket
 directory survives process exit. See the [LSP known gaps](LSP.md#known-gaps).
 `getCurrentLanguageServerSnapshot` flushes pending editor changes and applies the API client's opens, closes and
@@ -251,12 +251,12 @@ Core provides (stable API for the checker lane):
 
 ## Coverage matrix
 
-The ported protocol has 211 `Method` constants (core 63, checker 148): the pin's 205, the three resolution utility
-methods upstream `8e8b07711` (microsoft/TypeScript#65591) adds, `getDefaultFormatCodeSettings` from upstream
+The pinned protocol has 211 `Method` constants (core 63, checker 148): the previous pin's 205, the three resolution
+utility methods upstream `8e8b07711` (microsoft/TypeScript#65591) adds, `getDefaultFormatCodeSettings` from upstream
 `88071f4e8` (microsoft/TypeScript#65586), `getOriginOfType` from upstream `6cefc2e81` (microsoft/TypeScript#65740) and
-`getRootOfConditionalType` from upstream `c4c1873e1` (microsoft/TypeScript#65739). The pin's 205 are the previous pin's 190, the nine node
-builder and formatting methods upstream `6d76d1307` (microsoft/TypeScript#65585) adds and the six checker queries
-upstream `f5a247c0c` (microsoft/TypeScript#65589) adds. Those 190 are the 189 of the pin before them
+`getRootOfConditionalType` from upstream `c4c1873e1` (microsoft/TypeScript#65739). Those 205 are the 190 of the pin
+before them, the nine node builder and formatting methods upstream `6d76d1307` (microsoft/TypeScript#65585) adds and
+the six checker queries upstream `f5a247c0c` (microsoft/TypeScript#65589) adds. Those 190 are the 189 of the pin before them
 and `getProgramStatistics`, which upstream `ee71fb304` (microsoft/TypeScript#64988) adds. Those 189 are the 177 of the pin
 before, the 11 checker methods upstream `fdcfaff94` (microsoft/TypeScript#65037) adds and `parseConfigFileTextToJson`
 from upstream `e68e56403` (microsoft/TypeScript#65328). Kept in sync with `crates/tsrs_api/src/methods.rs`.
@@ -289,8 +289,8 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol (or `nu
 | 19 | `releaseModuleResolver` | core | supported | module_resolution_test |
 | 20 | `resolveModuleName` | core | supported | module_resolution_test (standalone, snapshot-scoped callback); inProgressSnapshot path exercised only via callbacks during program build |
 | 21 | `resolveTypeReferenceDirective` | core | supported | module_resolution_test (type roots with a trace, Go's invalid requests); upstream sync/async API cases (conditional exports and modes, snapshot and in-progress snapshot file systems), added with upstream `8e8b07711` |
-| 22 | `getEffectiveTypeRoots` | core | supported | config_test (session directory ancestors, config file directory, rooted `typeRoots`); predecode_test (Go's compiler option decode errors); upstream sync/async API cases, added with upstream `8e8b07711` |
-| 23 | `getTsBuildInfoEmitOutputFilePath` | core | supported | config_test (incremental, composite and build options with `outDir`, `rootDir` and `tsBuildInfoFile`); upstream sync/async API cases, added with upstream `8e8b07711` |
+| 22 | `getEffectiveTypeRoots` | core | supported | config_test (paths kept as sent: session directory ancestors, config file directory ancestors, `typeRoots` returned unchanged, Go's panics for an unrooted result); predecode_test (Go's compiler option decode errors); upstream sync/async API cases, added with upstream `8e8b07711` |
+| 23 | `getTsBuildInfoEmitOutputFilePath` | core | supported | config_test (incremental, composite and build options with `outDir`, `rootDir` and `tsBuildInfoFile` kept as sent, Go's panics for an unrooted result); upstream sync/async API cases, added with upstream `8e8b07711` |
 | 24 | `parseCommandLine` | core | supported | config_test |
 | 25 | `readConfigFile` | core | supported | config_test |
 | 26 | `parseConfigFileTextToJson` | core | supported | config_test (comments and trailing commas, parse errors, non-object root, file name rooted at the session directory, Go's `ToRootedFilePath` panics answered as errors); upstream sync/async API cases, added with upstream `e68e56403` |

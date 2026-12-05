@@ -101,7 +101,7 @@ which creates missing directories (iovfs `write_file_ensuring_dir`); the harness
 in-memory test FS. `Program::emit` is called by the CLI (`tsrs_execute::tsc::emit`, unless `--listFilesOnly`;
 under `noEmit` it returns early in `handle_no_emit_options`), by the incremental builder for shape signatures
 (`EmitOnlyBuilderSignature`, `tsrs_incremental`), by the Node API (`emit`, emit to string / selected files,
-`transpile`) and by the harness under `--baselines js`.
+`transpile`) and by the conformance harness, for every test.
 
 ### Source maps
 
@@ -136,9 +136,9 @@ checker count and input order; see [the remaining history dependencies](../notes
 ### Incremental programs
 
 The CLI runs `performIncrementalCompilation` for incremental
-projects (reads and writes `.tsbuildinfo`, described below). The `--baselines js` harness wraps the `@incremental` test
+projects (reads and writes `.tsbuildinfo`, described below). The conformance harness wraps the `@incremental` test
 variants in `incremental.NewProgram` like Go's `createProgram` (with `testBuildInfoReader`), through
-`compiler.ProgramLike`; the default mode keeps the plain program.
+`compiler.ProgramLike`.
 
 ## Incremental compilation and builds
 

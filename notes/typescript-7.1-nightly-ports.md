@@ -8799,3 +8799,11 @@ test is mirrored in a new `crates/tsrs_compiler/tests/integration/checker_test.r
 program in its own tests), with the same files, bundled libraries and assertions; it fails without the change.
 Validation on the dev box: that test and Clippy on `tsrs_checker` and `tsrs_compiler`. Gate: `g249-11648117d` (with
 entries 246-248); results in the batch 8 gate table at the end of this file.
+
+### 250. `0e60ff96aa` — Make release maintenance parameters optional when run manually
+
+Upstream `0e60ff96aa65aa4bc07d86e98967272c12cdd1e8` (#65768) gives the string parameters of
+`tools/pipelines/release-maintenance.yml` a one-space default instead of an empty one, so the pipeline can be queued
+by hand without filling them in. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`d45d54614906`) and
+`packages/typescript/` tree (`df6a881ceb2a`) are identical before and after the commit. This is an evidence-only
+entry and gets no gate of its own. The published pin is unchanged.

@@ -8762,3 +8762,12 @@ steps of `tools/pipelines/release-maintenance.yml`, upstream's Azure pipeline th
 branches. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`62669f512552`) and `packages/typescript/`
 tree (`381f41f4c8e5`) are identical before and after the commit, so no compiler, SDK, fixture or generated input
 changes. This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 247. `b78e06c2ff` — Remove overly-strong agent validation instructions
+
+Upstream `b78e06c2ff3858dff7a7da72dd8c2601a28d2226` (#65758) removes from upstream's `AGENTS.md` the instruction that
+coding agents must run `npx hereby validate` (or `--all` after tool changes) at the end of every session; the
+`--api` advice stays. These are rules for working in upstream's repository; tsrs has its own `AGENTS.md` and
+`CONTRIBUTING.md`, which do not follow upstream's (as for entries 07, 154 and 219). The upstream `tsc/` tree
+(`62669f512552`) and `packages/typescript/` tree (`381f41f4c8e5`) are identical before and after the commit. This is
+an evidence-only entry and gets no gate of its own. The published pin is unchanged.

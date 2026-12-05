@@ -211,8 +211,11 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
 
 #[test]
 fn test_conflict_marker_line_start() {
-    // tsrs decodes source text with invalid UTF-8 lossily, so the scanner sees U+FFFD where Go's test has the
-    // invalid bytes.
+    // Go's "invalid UTF-8 byte" (prefix "\xff") and "invalid UTF-8 after line feed" (prefix "\n\xff\xfe")
+    // cases put raw invalid bytes before the marker, which sends isConflictMarkerTrivia down the
+    // utf8.DecodeLastRuneInString error path (RuneError with size 1). tsrs cannot reach that path:
+    // is_conflict_marker_trivia takes a &str, which cannot hold invalid UTF-8, and tsrs decodes a source
+    // file's invalid bytes to U+FFFD before scanning. These two cases pass that U+FFFD text instead.
     let invalid_byte = String::from_utf8_lossy(b"\xff").into_owned();
     let invalid_after_line_feed = String::from_utf8_lossy(b"\n\xff\xfe").into_owned();
     let tests: [(&str, &str, bool); 18] = [
@@ -288,11 +291,14 @@ fn test_reg_exp_literal_replacement_character_in_class_range() {
     assert_eq!(fffd.len(), 3);
 
     let tests = [
-        ("range ending in literal U+FFFD", format!(r"export const r = /[￹-{fffd}]/;")),
-        ("range ending in literal U+FFFD with u flag", format!(r"export const r = /[￹-{fffd}]/u;")),
-        ("escaped U+FFFD range end", r"export const r = /[￹-�]/;".to_string()),
+        ("range ending in literal U+FFFD", format!(r"export const r = /[\uFFF9-{fffd}]/;")),
+        (
+            "range ending in literal U+FFFD with u flag",
+            format!(r"export const r = /[\uFFF9-{fffd}]/u;"),
+        ),
+        ("escaped U+FFFD range end", r"export const r = /[\uFFF9-\uFFFD]/;".to_string()),
         ("lone literal U+FFFD", format!("export const r = /{fffd}/;")),
-        ("range starting with literal U+FFFD", format!(r"export const r = /[{fffd}-￿]/;")),
+        ("range starting with literal U+FFFD", format!(r"export const r = /[{fffd}-\uFFFF]/;")),
     ];
 
     for (name, text) in tests {

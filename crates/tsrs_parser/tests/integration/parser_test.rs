@@ -151,13 +151,32 @@ fn test_parse_dynamic_source_phase_import() {
     assert!(file.external_module_indicator.get().is_none());
 }
 
+// parser_test.go: TestParseEscapedDynamicImportPhase
 #[test]
 fn test_parse_escaped_dynamic_import_phase() {
-    for source in ["import.d\\u0065fer('./a.js');", "import.s\\u006furce('./a.wasm');"] {
+    for (source, phase_name) in [
+        ("import.d\\u0065fer(\"./a.js\");", "defer"),
+        ("import.s\\u006furce(\"./a.wasm\");", "source"),
+    ] {
         let file = parse(source);
-        assert_eq!(file.diagnostics().len(), 1, "{source}");
-        let call = file.statements().nodes()[0].as_expression_statement().expression();
-        assert!(tsrs_ast::is_import_call(call), "{source}");
+        assert_eq!(file.diagnostics().len(), 1, "{phase_name}");
+        assert_eq!(
+            file.diagnostics()[0].code(),
+            tsrs_diagnostics::KEYWORDS_CANNOT_CONTAIN_ESCAPE_CHARACTERS.code(),
+            "{phase_name}"
+        );
+        assert_eq!(file.statements().nodes().len(), 1, "{phase_name}");
+
+        let statement = file.statements().nodes()[0];
+        assert!(tsrs_ast::is_expression_statement(statement), "{phase_name}");
+
+        let call = statement.as_expression_statement().expression();
+        assert!(tsrs_ast::is_call_expression(call), "{phase_name}");
+        assert!(tsrs_ast::is_import_call(call), "{phase_name}");
+
+        let meta_property = call.expression().unwrap();
+        assert!(tsrs_ast::is_meta_property(meta_property), "{phase_name}");
+        assert_eq!(meta_property.text(), phase_name);
         assert!(file.as_node().flags().contains(NodeFlags::PossiblyContainsDynamicImport));
         assert!(!file.as_node().flags().contains(NodeFlags::PossiblyContainsImportMeta));
     }

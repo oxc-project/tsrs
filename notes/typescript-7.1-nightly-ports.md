@@ -8754,3 +8754,11 @@ tsrs had copied the same flag: `type_parameters_to_type_parameter_declarations` 
 `tsrs_checker`, and the SDK's `api.test.ts` suites (909 tests, including both changed tests) pass against Go built at
 this commit and against tsrs. Gate: `g245-510df88ad` (with entry 244); results in the batch 8 gate table at the end of
 this file.
+
+### 246. `3256233e6b` — Use the work disk for temp files in release maintenance
+
+Upstream `3256233e6b25fbd2cebd3b5cacf134671fdc1949` (#65765) sets `TMPDIR` to the agent's temp directory for two
+steps of `tools/pipelines/release-maintenance.yml`, upstream's Azure pipeline that syncs and publishes release
+branches. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`62669f512552`) and `packages/typescript/`
+tree (`381f41f4c8e5`) are identical before and after the commit, so no compiler, SDK, fixture or generated input
+changes. This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.

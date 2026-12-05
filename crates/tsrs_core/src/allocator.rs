@@ -15,3 +15,14 @@ pub fn init_mimalloc() {
     // SAFETY: PR_SET_THP_DISABLE takes integer arguments only and changes nothing but this process's THP flag.
     unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, zero, zero, zero, zero) };
 }
+
+/// Transparent huge pages for every arena chunk of a one-shot lint run (`tsrs --lint`, `tsrs-lint`).
+///
+/// A lint run keeps what it parses until it exits, so region slabs get the huge-page advice of large thread-arena
+/// chunks (`reserve::advise_huge_slabs`). `TSRS_LINT_HUGE_PAGES=0` keeps 4 KiB slabs. Call before the run allocates.
+pub fn huge_pages_for_lint() {
+    #[cfg(all(target_os = "linux", compressed_ptrs))]
+    if std::env::var_os("TSRS_LINT_HUGE_PAGES").is_none_or(|value| value != "0") {
+        crate::reserve::advise_huge_slabs();
+    }
+}

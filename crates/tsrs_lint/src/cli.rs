@@ -10,6 +10,7 @@ use crate::{engine, payload, protocol};
 /// Enables the fast preset unless `TSRS_FAST=0`.
 /// `args` excludes the program name (and `--lint`). Returns the exit status.
 pub fn main(args: Vec<String>) -> i32 {
+    tsrs_core::allocator::huge_pages_for_lint();
     tsrs_core::fast::set_enabled(std::env::var_os("TSRS_FAST").is_none_or(|value| value != "0"));
     let result = std::thread::Builder::new()
         .name("tsrs-lint".into())

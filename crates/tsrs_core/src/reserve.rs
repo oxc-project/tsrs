@@ -8,11 +8,25 @@
 //!
 //! Linux: thread-arena chunks from 2 MiB up (`alloc_chunk` with `huge`) are whole, aligned 2 MiB blocks advised
 //! with `MADV_HUGEPAGE`, so the kernel backs them with transparent huge pages where THP is `madvise` or `always`
-//! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages.
+//! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages, except after
+//! `advise_huge_slabs` (one-shot lint runs).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Every chunk is advised for transparent huge pages, not only `huge` ones (`advise_huge_slabs`).
+static HUGE_SLABS: AtomicBool = AtomicBool::new(false);
+
+/// From now on, advises every chunk for transparent huge pages on Linux, region slabs included.
+///
+/// For one-shot runs that keep what they parse until they exit (`tsrs --lint`): most of their memory is fresh slabs,
+/// and faulting it in 4 KiB at a time cost a small project's lint run about 12% of its CPU. Releasing part of a
+/// huge page splits it, which these runs rarely do before exit; long-lived processes keep 4 KiB slabs so that
+/// released memory goes back to the system.
+pub fn advise_huge_slabs() {
+    HUGE_SLABS.store(true, Ordering::Relaxed);
+}
 
 /// Handles count units of `1 << UNIT_SHIFT` bytes, so every `P` target is 8-aligned.
 pub(crate) const UNIT_SHIFT: u32 = 3;
@@ -126,7 +140,7 @@ fn commit(p: *mut u8, len: usize, huge: bool) {
     // Before `mprotect`, so the range joins an advised read-write neighbour instead of splitting it again. A release
     // (`decommit`) replaces the mapping and drops the advice; the next commit of the range gives it again.
     #[cfg(target_os = "linux")]
-    if huge {
+    if huge || HUGE_SLABS.load(Ordering::Relaxed) {
         // SAFETY: `p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does
         // nothing where THP is `never`, and either way the chunk works with 4 KiB pages.
         unsafe { libc::madvise(p.cast(), len, libc::MADV_HUGEPAGE) };

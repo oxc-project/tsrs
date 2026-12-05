@@ -1,8 +1,8 @@
 # Differences from pinned TypeScript
 
 This page records known differences from the Go implementation of TypeScript at the commit pinned in
-[`Cargo.toml`](../Cargo.toml), currently [`23091b541b89`](https://github.com/microsoft/TypeScript/tree/23091b541b898c22c9695f72b417bdb631261c37/tsc)
-(`typescript@7.1.0-dev.20261202.1`). It covers changed defaults, unsupported features and
+[`Cargo.toml`](../Cargo.toml), currently [`752806420946`](https://github.com/microsoft/TypeScript/tree/75280642094620aaa7fa01077be1f456d0178655/tsc)
+(`typescript@7.1.1-rc`). It covers changed defaults, unsupported features and
 remaining parity gaps. These are comparisons with that pinned compiler, not with TypeScript 5/6 or a newer nightly.
 The [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) summarizes support and conformance.
 
@@ -44,7 +44,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | Parallel parsing | Goroutines scheduled by the Go runtime | A thread pool of `min(available parallelism, 32)`, overridden by a positive `RAYON_NUM_THREADS`; `--singleThreaded` disables parallel parsing. With more than one builder, `--build` parses a loader round of fewer than 128 files on the builder thread |
 | Incremental startup | Reads tsbuildinfo, then builds the program | Both at once on two threads, unless `--singleThreaded` |
 | tsbuildinfo contents | tsgo's fields | tsgo's fields plus `tsrsVersion`, the tsrs build that wrote the file (release, TypeScript commit and tsrs commit). A cache from another build or from tsgo gets a fresh check, as tsgo does for another TypeScript version; a build that cannot name its tsrs commit checks everything every time. Opt-in modes add `tsrsPerformance`; canonical history also adds `tsrsCanonicalCheckSignature` and `tsrsInterfaceFiles`. Changing history or lazy members invalidates incompatible cached diagnostics |
-| `--version` | `Version <TypeScript version>` | Appends `(tsrs <release>, microsoft/TypeScript@<commit>)`. Unstamped source builds use `7.1.0-dev`; npm builds use the pinned package version on both sides |
+| `--version` | `Version <TypeScript version>` | Appends `(tsrs <release>, microsoft/TypeScript@<commit>)`. Unstamped source builds use `7.1.1-rc`; npm builds use the pinned package version on both sides |
 | `--init` | Writes a tsconfig.json | `error: --init is not supported by tsrs.` on stderr, exit status 5, no file written |
 | `--help`, `--all`, `-b --help` | Full option help | A version line and short usage, exit status 0 |
 | No tsconfig.json and no files | Version and full help, exit status 1 | Version and one usage line, exit status 1 |
@@ -212,7 +212,7 @@ library files matched. Probes with source-built binaries on macOS covered help, 
 locale handling, statistics, incremental metadata, tracing, profiling, non-UTF-8 arguments and API startup errors. Direct Go/Rust
 probes confirmed the unknown `moduleDetection` and tsbuildinfo enum conversions. Platform-specific watcher
 behavior, runtime scheduling and the remaining server/API details were checked in source. The current
-source pin is `23091b541b89` (`7.1.0-dev.20261202.1`); its broader conformance evidence is in the
+source pin is `752806420946` (`7.1.1-rc`); its broader conformance evidence is in the
 [recorded suite results](COMPATIBILITY.md#conformance), [source-upgrade log](../notes/typescript-623-ports.md),
 [beta follow-up log](../notes/typescript-7.1-beta-ports.md) and
 [nightly catch-up log](../notes/typescript-7.1-nightly-ports.md).

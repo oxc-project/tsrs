@@ -171,7 +171,13 @@ impl DocumentIdentifier {
                 "DocumentIdentifier: expected string or object, got null",
             )),
             Value::Object(o) => match o.get("uri") {
-                Some(Value::String(u)) if !u.is_empty() => Ok(DocumentIdentifier::Uri(u.clone())),
+                // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
+                Some(Value::String(u)) if !u.is_empty() => {
+                    match tsrs_lsproto::DocumentUri::from_json_string(u) {
+                        Ok(uri) => Ok(DocumentIdentifier::Uri(uri.0)),
+                        Err(err) => Err(ApiError::invalid_request(err)),
+                    }
+                }
                 Some(_) => Err(ApiError::invalid_request(
                     "DocumentIdentifier: uri must be a non-empty string",
                 )),

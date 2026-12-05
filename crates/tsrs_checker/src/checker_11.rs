@@ -2803,6 +2803,14 @@ impl Checker {
             Kind::ConditionalType => self.get_type_from_conditional_type_node(node),
             Kind::InferType => self.get_type_from_infer_type_node(node),
             Kind::ImportType => self.get_type_from_import_type_node(node),
+            Kind::Identifier | Kind::QualifiedName | Kind::PropertyAccessExpression => {
+                // These aren't valid TypeNodes, but we treat them as such because `IsPartOfTypeNode` returns `true` for them
+                // when they name a type. Callers should first ensure the node is a type expression by calling `IsPartOfTypeNode`.
+                match self.get_symbol_at_location(node, false /*ignoreErrors*/) {
+                    Some(symbol) => self.get_declared_type_of_symbol(symbol),
+                    None => self.error_type,
+                }
+            }
             _ => self.error_type,
         }
     }

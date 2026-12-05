@@ -2,12 +2,13 @@
 
 This log records the move from the `v7.1-beta` tag (`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`) to the
 `typescript@7.1.0-dev.20261202.1` nightly (`23091b541b898c22c9695f72b417bdb631261c37`): 241 upstream commits, ported in
-upstream order with one tsrs commit per upstream commit, as in [the source-upgrade log](typescript-623-ports.md). Each
-tsrs commit carries an `Upstream-Commit` trailer; upstream changes that need no Rust code get an evidence-only commit
-that adds their entry here. The work lands in seven stacked batches, each ending on a published nightly so its output
-can be checked against Microsoft's compiler build for that day:
+upstream order with one tsrs commit per upstream commit, as in [the source-upgrade log](typescript-623-ports.md), and
+then to the `typescript@7.1.1-rc` release candidate (the `v7.1-rc` tag, `75280642094620aaa7fa01077be1f456d0178655`):
+16 more. Each tsrs commit carries an `Upstream-Commit` trailer; upstream changes that need no Rust code get an
+evidence-only commit that adds their entry here. The work lands in eight batches, each ending on a published build so
+its output can be checked against Microsoft's compiler build for that day:
 
-| Batch | Ends at nightly | Upstream end commit | Commits |
+| Batch | Ends at | Upstream end commit | Commits |
 | --- | --- | --- | ---: |
 | 1 | `7.1.0-dev.20261030.1` | `0b0aeb31e416c280bcbef7d7734aa21e7d999cdd` | 36 |
 | 2 | `7.1.0-dev.20261103.1` | `042e0fb9574980bd67964165df295e629f834fe3` | 27 |
@@ -16,6 +17,7 @@ can be checked against Microsoft's compiler build for that day:
 | 5 | `7.1.0-dev.20261117.1` | `68672025cc6f01c845051d9f9b04200b0382942c` | 27 |
 | 6 | `7.1.0-dev.20261120.1` | `f5a247c0ca4e85f1f6ed304c71f149c9f6b3290e` | 45 |
 | 7 | `7.1.0-dev.20261202.1` | `23091b541b898c22c9695f72b417bdb631261c37` | 45 |
+| 8 | `7.1.1-rc` | `75280642094620aaa7fa01077be1f456d0178655` | 16 |
 
 Within a batch the published pin (Cargo metadata, npm dependency, benchmark snapshots) stays on the previous nightly;
 only the ignored `ts-ref` checkout advances to each ported commit. The batch's last commit moves the pin.
@@ -8683,3 +8685,361 @@ panics with Go's text, byte-identical to the published Go server on 89 requests 
 itself wrong, as Go panics there). Not changed: the 13 locales' new TS2884 translations stay unused because tsrs
 ignores `--locale`, as documented (206, like entry 185). `createModuleResolver` also decodes its compiler options
 with the paths resolved; it predates this batch, was not checked against Go here, and is left for a follow-up.
+
+## Batch 8: `7.1.0-dev.20261202.1` → `7.1.1-rc`
+
+Batch 8 moves the pin from the last nightly of batch 7 to the 7.1 release candidate, the `v7.1-rc` tag
+`75280642094620aaa7fa01077be1f456d0178655` on upstream's `release-7.1` branch, published as `typescript@7.1.1-rc`.
+`git rev-list --reverse --topo-order 23091b541..75280642` lists 16 commits. Because batch 7's pin is a main commit and
+the tag is on the release branch, the list starts with the two beta commits of that branch (entries 242 and 243),
+which tsrs has carried since the beta. Then come ten main commits that the release branch merged (entries 244-253),
+the merge itself (254), the version bump (255) and two cherry-picks (256, 257).
+
+### 242. `942a59d308` — Bump version to 7.1.0-beta
+
+Upstream `942a59d3081b005869bc2938953520b3f22b4702` is the release branch's first commit: it sets
+`tsc/internal/core/version.go` to `7.1.0-beta` and the release version in `Herebyfile.mjs`. tsrs ported it before this
+catch-up began, as entry 1 of `notes/typescript-7.1-beta-ports.md` (tsrs `f0cea148`, an ancestor of `main`), and the
+rest of that commit's effect was taken back on purpose: batch 1's pin move set `crates/tsrs_core/src/version.rs` back to
+`7.1.0-dev`, main's value, when the pin moved to a main nightly. The version string the RC uses comes with entry 255.
+It appears in this batch's list only because the release branch is not an ancestor of batch 7's pin. Nothing changes;
+this is an evidence-only entry and gets no gate. The published pin is unchanged.
+
+### 243. `3e9236361f` — Merge main into `release-7.1` (`v7.1-beta`)
+
+Upstream `3e9236361fa97a9e6c685f4833ac457ae2d8c50a` is the beta tag, the merge of entry 242 with main at `d7d39da5c4`;
+it has no conflict-resolution edits. tsrs recorded it as entry 4 of `notes/typescript-7.1-beta-ports.md` (tsrs
+`2bae8723`, an ancestor of `main`), and batch 1 started from it. Like entry 242 it is listed here only because the
+release branch is not an ancestor of batch 7's pin. Nothing changes; this is an evidence-only entry and gets no gate.
+The published pin is unchanged.
+
+### 244. `d51b64b7aa` — Normalize URI-valued DocumentIdentifier inputs
+
+Upstream `d51b64b7aa28fd2813f19aa6571bd486ccb53ceb` (#65646) makes the API decode the `uri` of a `{ uri }` document
+identifier as an `lsproto.DocumentUri`, so it gets the language server's URI normalization and validation instead of
+being taken as given: `file:/a.ts`, `file:a.ts` and `/a.ts` all become `file:///a.ts`, and a malformed URI is an
+invalid request. A client that passes such a URI to a module resolver or a snapshot request now gets the file it
+named. In `lsproto.unmarshalURI`, a `file` URI no longer keeps the single slash after the scheme (`OmitHost` is
+cleared), and an opaque path (`file:a%20b.ts`) is unescaped with `url.PathUnescape`, its escape errors reported as
+an invalid URI. Upstream adds Go tests for both and sync and async SDK tests that resolve modules through the four
+URI spellings.
+
+tsrs follows it. `tsrs_lsproto`'s `unmarshal_uri` keeps decoding the JSON string and leaves the rest to a new
+`normalize_uri`, which clears `omit_host` and unescapes an opaque path with a port of `url.PathUnescape`; the API calls
+it through `DocumentUri::from_json_string`. The three places that decode a document identifier (`wire.rs` for the
+core methods, `checker/params.rs` for the checker methods and `predecode.rs`, which checks every request's params the
+way Go decodes them) now normalize the URI and, for a bad one, give Go's text,
+`cannot unmarshal into Go lsproto.DocumentUri within "<pointer>": invalid URI "<uri>"`, recorded from Go built at this
+commit for bad escapes in hierarchical, opaque and non-file URIs, a `file:////` path and a bad URI in a list. The
+SDK copy is synced at this commit (the new sync and async tests). Upstream's new `TestUnmarshalURI` cases are added
+to `lsp_json_test.rs`, and `config_test.rs` gets `uri_document_identifiers_are_normalized_and_validated`, which
+mirrors the new `TestDocumentIdentifierUnmarshalJSON` cases through a real session on an in-memory file system
+with upstream's `/workspace/...` paths: four spellings of a URI read the same `tsconfig.json`, and the bad URIs give
+Go's errors. The protocol oracle's inputs (`tools/oracle/lsproto`)
+have no single-slash or opaque `file` URI, so its recorded answers do not move; the pin move reruns it.
+
+Validation on the dev box: `tsrs_lsproto` 42 and `tsrs_api` 194 integration tests, Clippy on both crates, and the
+SDK's `api.test.ts` suites (909 tests) pass against Go built at this commit and against tsrs. Gate: the next gated
+entry's (`g245-510df88ad`); results in the batch 8 gate table at the end of this file.
+
+### 245. `510df88ada` — Fix NodeBuilder porting bug
+
+Upstream `510df88ada37d984c5d3c3b1110db426bfb68144` (#65753) fixes a flag in the Go port of the node builder:
+`typeParametersToTypeParameterDeclarations` tested the target symbol for `SymbolFlagsAlias` (an import alias) where
+TypeScript's `typeParametersToTypeParameterDeclarations` tests `TypeAlias`, so a type alias got no type parameter
+declarations, for example from the API's `symbolToTypeParameterDeclarations` (which returned `undefined` for
+`type Alias<T extends string = "default", U = T>`). Upstream's sync and async SDK tests now check a type alias next to
+the interface, and a plain type alias, which still gets none. No compiler baseline changes.
+
+tsrs had copied the same flag: `type_parameters_to_type_parameter_declarations` (`nodebuilderimpl_1.rs`) now tests
+`SymbolFlags::TypeAlias`, as Go does. The SDK copy is synced at this commit. Validation on the dev box: Clippy on
+`tsrs_checker`, and the SDK's `api.test.ts` suites (909 tests, including both changed tests) pass against Go built at
+this commit and against tsrs. Gate: `g245-510df88ad` (with entry 244); results in the batch 8 gate table at the end of
+this file.
+
+### 246. `3256233e6b` — Use the work disk for temp files in release maintenance
+
+Upstream `3256233e6b25fbd2cebd3b5cacf134671fdc1949` (#65765) sets `TMPDIR` to the agent's temp directory for two
+steps of `tools/pipelines/release-maintenance.yml`, upstream's Azure pipeline that syncs and publishes release
+branches. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`62669f512552`) and `packages/typescript/`
+tree (`381f41f4c8e5`) are identical before and after the commit, so no compiler, SDK, fixture or generated input
+changes. This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 247. `b78e06c2ff` — Remove overly-strong agent validation instructions
+
+Upstream `b78e06c2ff3858dff7a7da72dd8c2601a28d2226` (#65758) removes from upstream's `AGENTS.md` the instruction that
+coding agents must run `npx hereby validate` (or `--all` after tool changes) at the end of every session; the
+`--api` advice stays. These are rules for working in upstream's repository; tsrs has its own `AGENTS.md` and
+`CONTRIBUTING.md`, which do not follow upstream's (as for entries 07, 154 and 219). The upstream `tsc/` tree
+(`62669f512552`) and `packages/typescript/` tree (`381f41f4c8e5`) are identical before and after the commit. This is
+an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 248. `29d4cade11` — Use exact files in virtual tsconfig for public API check test
+
+Upstream `29d4cade116320e292cb6e125beaa598ecd08f27` (#65767) changes only `packages/typescript/scripts/checkPublicApi.test.ts`,
+the test of upstream's own public-API lint script: each virtual package's `tsconfig.json` now lists its files
+exactly, so a library directory mounted from the host is not picked up as a root file, and a new test checks that.
+The script and its test are upstream's release tooling; `npm/sdk/sync-upstream.mjs` copies the SDK's sources, schemas
+and the API test files tsrs runs, not `scripts/`, and the server behaviour the test uses does not change. The upstream
+`tsc/` tree (`62669f512552`) is identical before and after the commit, and `sync-upstream.mjs --check` at this commit
+finds every copied file unchanged (only the recorded commit differs). This is an evidence-only entry and gets no gate
+of its own. The published pin is unchanged.
+
+### 249. `11648117da` — Return declared type from getTypeAtLocation for names inside type references
+
+Upstream `11648117da05f21134904a088ab9e8c4cea926d2` (#65761) makes `getTypeAtLocation` answer for the name inside a
+type reference (`Foo` in `x: Foo`, `NS.Bar` and its `Bar`, and the same in an `implements` clause) with the declared
+type of the symbol it names, where it used to return the error type. `IsPartOfTypeNode` is true for such an
+identifier, qualified name or property access, so `getTypeOfNode` passes it to `getTypeFromTypeNode`, and
+`getTypeFromTypeNodeWorker` now has a case for those three kinds that looks up the symbol (`getSymbolAtLocation`,
+errors not ignored) and returns `getDeclaredTypeOfSymbol`, or the error type when there is no symbol. Editors and API
+clients that ask for the type at such a name see it. Upstream adds the Go test
+`TestGetTypeAtLocationOfTypeReferenceName`; no baseline changes.
+
+tsrs follows it: `get_type_from_type_node_worker` (`checker_11.rs`) gets the same case, with Go's comment. The Go
+test is mirrored in a new `crates/tsrs_compiler/tests/integration/checker_test.rs` (the checker crate cannot build a
+program in its own tests), with the same files, bundled libraries and assertions; it fails without the change.
+Validation on the dev box: that test and Clippy on `tsrs_checker` and `tsrs_compiler`. Gate: `g249-11648117d` (with
+entries 246-248); results in the batch 8 gate table at the end of this file.
+
+### 250. `0e60ff96aa` — Make release maintenance parameters optional when run manually
+
+Upstream `0e60ff96aa65aa4bc07d86e98967272c12cdd1e8` (#65768) gives the string parameters of
+`tools/pipelines/release-maintenance.yml` a one-space default instead of an empty one, so the pipeline can be queued
+by hand without filling them in. tsrs has no copy of that pipeline. The upstream `tsc/` tree (`d45d54614906`) and
+`packages/typescript/` tree (`df6a881ceb2a`) are identical before and after the commit. This is an evidence-only
+entry and gets no gate of its own. The published pin is unchanged.
+
+### 251. `bac75107fd` — Script to fill out missing API functions
+
+Upstream `bac75107fdb246213b28b7ee1aa8a0f0cb09753b` (#64749) adds a report of how the new JavaScript API covers the
+TypeScript 6 API: `tools/scripts/gen/apiDiff.mts` compares TypeScript 6.0.3's `typescript.d.ts` with the SDK's
+public entry points and writes the methods without a counterpart to `tsc/testdata/apiDiff.txt`, skipping those that
+`tsc/testdata/apiDecisions.md` maps or triages (`apiDecisions.mts` reads that table), and `Herebyfile.mjs` runs it as
+`generate:api-diff` and at the end of `generate`. It is upstream's planning tool for the SDK; no server, SDK or
+compiler code changes. The upstream `tsc/internal/` tree (`2ec48092314e`) and `packages/typescript/` tree
+(`df6a881ceb2a`) are identical before and after the commit; the two new `tsc/testdata` files are outputs and inputs
+of the report, which nothing in tsrs reads (tsrs's own record of the SDK's method coverage is `npm/sdk/METHODS.md`).
+This is an evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 252. `872ef782e0` — Fix `isNameFirst` effect on Go VisitEachChild and RemoteNode.forEachChild
+
+Upstream `872ef782e0cc633089c1b13c3aee0e574ee82b59` (#65769) makes every traversal of a JSDoc `@param` or `@property`
+tag visit its children in source order. `ForEachChild` already visited the name before the type expression only when
+`IsNameFirst` is set (`@param x {string}`) and the type first otherwise (`@param {string} x`), but Go's
+`visitEachChild_JSDocParameterOrPropertyTag` always visited the name first, and so did the JavaScript client's
+`RemoteNode.forEachChild` and `childrenIter`, which follow the encoding's child order. Now `VisitEachChild` follows
+`IsNameFirst`; the API encoder keeps encoding the children in member order (tag name, name, type expression, comment,
+the order of the child property mask bits) through a new `visitChildrenInEncodingOrder`, used by `encodeTree` and
+`BuildNodeIndexTable`, so encodings and node indices do not change; and the SDK's generated `RemoteNode` hands the two
+tag kinds to the AST's hand-written `forEachChildOf…` and `yieldEachChildOf…` functions (generator
+`tools/scripts/tsc/generate-encoder.ts`). The encoder's documentation now says member order. Upstream adds Go tests
+for both orders (`TestVisitEachChildJSDocParameterTagOrder`, `TestDecodeNodes_JSDocParameterTag`), a client encoder
+test and sync and async API tests.
+
+tsrs follows it. `visit_each_child_jsdoc_parameter_or_property_tag` (`tsrs_ast/src/ast.rs`; `for_each_child` already
+followed `is_name_first`) visits the name and type expression in Go's order and checks the required children after
+both visits, as Go does. `tsrs_api_codec`'s encoder gets `visit_children_in_encoding_order`, used for the root and
+every node by the one walk that both `encode_tree` and `build_node_index_table` share, with the public `visit_node`
+for the three children and the `VisitNodes` hook for the comment, as in Go. The codec generator's comment on
+`children_property_mask` says member order, as Go's encoder now does (`generated.rs` regenerated; no code change).
+The SDK copy is synced at this commit (the generated `RemoteNode`, the encoder test and the API tests); tsrs's own
+patches still apply. The Go tests are mirrored: `visit_each_child_jsdoc_parameter_tag_order` in the AST crate's
+`deepclone_test.rs` (with Go's `getChildren` helper) and `decode_nodes_jsdoc_parameter_tag` in the codec's
+`decoder.rs`; each fails without its half of the change.
+
+Validation on the dev box: `tsrs_ast` (37) and `tsrs_api_codec` (22, including the Go golden encodings, which do not
+change) tests, Clippy on both crates, and all 22 Node API suite files, 1,176 tests (1,173 pass, 3 upstream `todo`),
+against Go built at this commit and against tsrs. Gate: `g252-872ef782e` (with entries 250 and 251); results in the
+batch 8 gate table at the end of this file.
+
+### 253. `db0cce3525` — Rehash recently modified codegen inputs
+
+Upstream `db0cce35250e173f9b5d98568ecab69bfa73f9f4` (#65770) fixes the input fingerprint cache of upstream's own
+code generators (`tools/scripts/gen/utils.mts`): a file modified less than two seconds before it was hashed is hashed
+again next time instead of trusting its unchanged timestamps, with tests in `generatedFile.test.mts`. tsrs's
+generators (`tools/gen-check.sh`) do not use that script. The upstream `tsc/` tree (`b97436d3ab9c`) and
+`packages/typescript/` tree (`4d5b3cafe731`) are identical before and after the commit. This is an evidence-only entry
+and gets no gate of its own. The published pin is unchanged.
+
+### 254. `0f2841184c` — Merge main into `release-7.1`
+
+Upstream `0f2841184c7904612fd1c24e5e7a5e366664c4be` merges main at entry 253 into the release branch at the beta tag
+(entry 243). `git show --remerge-diff` shows one conflict, in `Herebyfile.mjs`, resolved to the release branch's
+`typeScriptReleaseVersion` of `7.1.0-beta`; no Go or SDK code is touched by the resolution. Against entry 253 the merge
+differs only in that constant and in `tsc/internal/core/version.go`, which keeps the release branch's `7.1.0-beta`;
+the `packages/typescript/` tree is the same. So the merge brings entries 244-253 into the release branch and nothing
+else. tsrs takes none of the release branch's beta version: entry 255 sets the version the RC ships. This is an
+evidence-only entry and gets no gate of its own. The published pin is unchanged.
+
+### 255. `5987069e5c` — Bump version to 7.1.1-rc
+
+Upstream `5987069e5c3b266914de45ce0caeadc3871037ca` is the release branch's version bump for the release candidate:
+`tsc/internal/core/version.go` goes from `7.1.0-beta` to `7.1.1-rc`, and `Herebyfile.mjs`'s release version with it.
+The version is what `tsc --version` prints in a build that is not stamped with a package version, the `version` a
+`.tsbuildinfo` records, and the compiler version a `typesVersions` entry in `package.json` is matched against (Go's
+test harness replaces it with `FakeTSVersion`, so no baseline changes).
+
+tsrs had main's `7.1.0-dev` (batch 1's pin move took it back from the beta's), so `crates/tsrs_core/src/version.rs`
+now defaults to `7.1.1-rc`, the reverse of that step and the same kind of change as the beta port's entry 1;
+`version_major_minor` stays `7.1`. Two records taken from Go name the version and were taken again from Go built at
+this commit: the handcrafted module resolver oracle (`tools/oracle/module/main.go`, rerun on its 18 scenarios)
+changes only the four `typesVersions` trace arguments from `7.1.0-dev` to `7.1.1-rc`, and re-recording the Node API
+parity goldens (`run-upstream.mjs --record` with Go's `tsc`, which reports `Version 7.1.1-rc`) changes only the
+build information `version` in `tools/node-api/tests/golden/build.soft.json`; each file is byte-identical to the old
+one with the version substituted back. `docs/EMIT.md` and `docs/DEFAULTS.md` give the new source default. The npm
+packages stamp their own version, so the published pin's version moves in the pin commit at the end of the batch.
+
+Validation on the dev box: the dev CLI reports `Version 7.1.1-rc`; the `tsrs_core` (167), `tsrs_module` (55),
+`tsrs_incremental` (32), `tsrs_execute` (42) and `tsrs_cli` (127) tests and Clippy on `tsrs_core` pass, and the Node
+API build test has no soft mismatch on tsrs. Gate: `g256-8a8b103d5` (with entries 253-256); results in the batch 8
+gate table at the end of this file.
+
+### 256. `8a8b103d5a` — Pick #65398 (avoid crashing on invalid thenables in async generators) into release-7.1
+
+Upstream `8a8b103d5a1f9d11e9c37c8b3491ccd4b9b9cbf3` (#65773) cherry-picks main's #65398 into the release branch: in
+`checkAndAggregateYieldOperandTypes`, an async generator `yield` whose operand has no awaited type (an object with a
+callable `then` that is not a valid promise, TS1321) no longer adds a nil yield type. Go used to crash building the
+union when such a `yield` sat beside other yields (`yield { then() {} }; yield 1;`); now the other yields give the
+generator's yield type, and a generator whose yields are all invalid still gets `never`. The new compiler fixture
+`asyncGeneratorInvalidThenable` (eight generators, including a synchronous one and a `yield` whose result is used)
+records the errors, types and symbols.
+
+tsrs already behaved this way: its own #1091 (tsrs `47d7e414`) skipped the missing type in
+`check_and_aggregate_yield_operand_types` (`checker_10.rs`), the same check upstream now makes, and documented the
+crash as a difference from tsgo. The code is unchanged apart from the comment that described Go's old behaviour. The
+difference is gone, so `docs/COMPATIBILITY.md` now says tsgo gives the same yield type since the RC and names the new
+fixture. The CLI regression test `async_generator_missing_yield_type.rs` keeps its expected output, which had to be
+tsrs's while Go crashed: Go built at this commit prints it byte for byte (TS1321 and the TS2322 naming
+`AsyncGenerator<number, void, unknown>`), and the header now says so. Go at this commit also gives the expected
+output of the regression fixture `async-generator-invalid-thenable-yield` (#1091's, all-invalid generators) exactly.
+
+Validation on the dev box: `asyncGeneratorInvalidThenable` passes its error, `.types`, `.symbols` and JavaScript
+baselines in Go history and with `--fast`, and the CLI test passes. Gate: `g256-8a8b103d5` (with entries 253-255);
+results in the batch 8 gate table at the end of this file.
+
+### 257. `7528064209` — Pick #65779 (Temporarily disable 1ES SDL ESLint) into release-7.1
+
+Upstream `75280642094620aaa7fa01077be1f456d0178655` (#65780), the `v7.1-rc` tag, cherry-picks a change to five of
+upstream's Azure pipeline definitions (compliance, the TypeScript and VS Code extension builds and publishes): the
+1ES template's SDL ESLint scan is turned off because its npm install is broken. tsrs has no copy of those pipelines.
+The upstream `tsc/` tree (`3b6f92e68142`) and `packages/typescript/` tree (`4d5b3cafe731`) are identical before and
+after the commit. This is an evidence-only entry and gets no gate of its own. The published pin is unchanged here; the
+next commit moves it to this tag.
+
+### Pin move — `typescript@7.1.1-rc`
+
+The batch ends on the published release candidate `typescript@7.1.1-rc` (npm dist-tag `rc`), whose `gitHead` is the
+`v7.1-rc` tag `75280642094620aaa7fa01077be1f456d0178655` (entry 257), and moves the published pin to it, as batch 7's
+pin move did. Cargo's `[workspace.metadata.typescript]` names it (`version` and `nightly` are both `7.1.1-rc`: the
+`nightly` field holds the npm package built from the commit, which for a tagged prerelease is that version, as at the
+beta), and so do the root and `npm/` TypeScript dev dependencies, `bench/projects.json`'s `tsgo` and `reference` (no
+recipe changed) and the two files `tools/gen-release-version.mjs` writes from Cargo (the release stamp in
+`crates/tsrs_execute/src/release_generated.rs` and the `.tsbuildinfo` build identity in
+`crates/tsrs_incremental/src/release_generated.rs`); `tools/gen-check.sh` (9 generators) changes nothing else. The
+lockfile resolves the RC with its 21 native packages; their integrities match the npm registry's, and a frozen install
+succeeds. The RC and its native packages were published on 12-4 at 18:25 UTC, under pnpm's minimum release age, so
+pnpm added all 22 to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, as the beta needed two such exceptions;
+they can go once the packages are older. The SDK copy was last synced at `872ef782e` by entry 252, and no
+`packages/typescript/` file changes in entries 253-257, so `sync-upstream.mjs --source-commit` at the pin rewrites only
+the commit in `npm/tsrs/UPSTREAM.json`; `sync-upstream.mjs --check` matches its 215 files. `tools/port/generated.mjs
+--write` changes only the API inventory header: `proto.go` still has 211 methods. The root package version stays
+`7.1.0-beta.tsrs9`. Documents that name the current pin follow it (COMPATIBILITY, DEFAULTS, EMIT, LSP, NODE_API,
+NODE_API_VALIDATION and the codec and transport Node test oracles); the README files that name it are updated in a
+separate commit. COMPATIBILITY's Node API row and NODE_API and NODE_API_VALIDATION cite the SDK run below.
+
+Version string: entry 255 already moved the source default to `7.1.1-rc`. `build-published.mjs` builds a `noembed`
+CLI that reports `Version 7.1.1-rc (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@752806420946)`, and `version-check.mjs`
+passes against the published compiler (tsbuildinfo `version`, `typesVersions` selection, version and source stamps,
+library hash). No standard library file changes in this batch. The handcrafted module resolver oracle
+(`tools/oracle/module/main.go`), built at the pin and rerun on its 18 scenarios, gives the committed
+`crates/tsrs_module/testdata/oracle/expected.jsonl` byte for byte (entry 255 re-recorded it; no resolver code changes
+after that). Entry 244 changes upstream's `lsproto.unmarshalURI`, so the protocol codec oracle (`tools/oracle/lsproto`)
+was rebuilt at the pin: its type registry regenerates unchanged, Go gives the committed answers for all 6,872
+`oracle.txt` inputs (apart from json/v2's per-process choice between "cannot unmarshal" and "unable to unmarshal",
+which the test already ignores), and `filename.txt` is unchanged; the inputs contain no single-slash or opaque `file`
+URI, the cases entry 244 changes, which its own tests cover. The test runner oracle (`tools/oracle/testrunner/main.go`)
+still does not build at the pin (`tsoptions.CommandLineOption` has no `AffectsProgramStructure`), as before.
+
+Benchmark oracle snapshots: `tsrs_determinism snapshot` rewrote all 22 from the RC's Go compiler
+(`@typescript/typescript-linux-arm64@7.1.1-rc`), in CI's work directory (`/home/runner/work/_temp/determinism-work`)
+for the reasons batch 1's pin move gives, with the prepared catalog hard-linked there and the absolute symlinks of
+xstate's install pointed at the copy. All 22 cases passed, and every snapshot changes only `typescript_commit` and the
+reference provenance (version, native version, binary hash): no project's diagnostics or exit status move from batch
+7's nightly to the RC. On the same machine a `ci`-profile build of this commit passes `tsrs_determinism check` against
+the new snapshots in all 528 cases.
+
+Node API: the published oracle was installed with `tools/lib/typescript-reference.mjs --install-oracle` (it reports
+`Version 7.1.1-rc`), after the upstream client's dependencies were installed from upstream's lockfile at the pin. On
+Linux the upstream and parity suites, 1,176 tests in 22 files (1,172 at batch 7's pin; this batch's SDK tests add
+four), give 1,173 passes and 3 upstream `todo` tests on both the published Go compiler and the RC-stamped tsrs, with
+no failures and no skips. The published Go compiler now has no soft mismatch: the build information `version` that
+entry 255 re-recorded is the RC's on both the source-built and the published server. On tsrs the soft mismatches are
+the known ones (the unported profiling requests and the two oversized-payload transport cases). No golden changed here.
+`method-coverage.mjs --require-pass` against the published Go compiler and the RC-stamped tsrs passes 1,251 of 1,251
+SDK tests on both (1,246 at batch 7's pin), with responses for 204 of 211 methods on both, and every method's response
+counts are the same on both servers; `npm/sdk/METHODS.md` is regenerated (its header, the counts and 9 rows whose
+counts grew with the new tests). The RC's JavaScript client decodes tsrs's codec encodings like the Go server's (19
+encodings, 2,687 lines, no mismatch).
+
+Known Node API differences, unchanged: a fresh recording of the checker lane's Go probe at the pin (`regen.sh` with a
+clean TypeScript checkout at `75280642`, kept out of the tree) was put in place of the committed goldens, with the six
+override files emptied, and the `tsrs_api` tests run against it. The probe and flags tests pass, and the shape test
+differs in exactly the same 15 of 84 responses as before (14 wrong-kind requests answered with `panic: Invalid type
+cast`, and `getSymbolAtPosition` without `file` with `panic: path must not be empty`), which keep tsrs's earlier answers
+as `docs/NODE_API.md` lists. So the committed goldens still match Go at the pin everywhere else; entry 249's change to
+`getTypeAtLocation` does not reach the probe's requests.
+
+Checked on a Linux arm64 machine (this commit, ts-ref at `75280642`): `tools/gen-check.sh` (9 generators),
+`generated.mjs --check` and `sync-upstream.mjs --check` report no stale output; the dev CLI, test runner, determinism
+task, Fourslash server, `ci`-profile CLI and determinism task, and the `noembed` RC-stamped CLI build; `cargo check -p
+tsrs_wasm -p tsrs_lint --lib --target wasm32-wasip1` with the RC version stamp passes; the `tsrs_core` (167),
+`tsrs_execute` (42), `tsrs_api_transport` (38, including the pinned Node client round trip), `tsrs_module` (55),
+`tsrs_tsoptions` (87), `tsrs_api` (194, including the method inventory and the pinned Go differential),
+`tsrs_incremental` (32) and `tsrs_lsproto` (42) tests pass, as do `tsrs_cli`'s two build-identity tests. Fourslash at
+the new pin runs in the gate. Not run: the packed-package consumer smoke test, for the reason batch 1's pin move gives.
+Gate: `g258-pin-752806420`; results below.
+
+`g258-pin-752806420` gated this commit together with the README commit and passed every stage: 14,077 passes in Go
+history and 14,066 with `--fast` with no failure in any baseline and no pass list changed since `g256-8a8b103d5`,
+regressions, source lint, generated code (9 generators), Clippy, workspace 1,810, scenarios 741 of 772 with none lost,
+Fourslash with the RC's Go tests 4,215 passed and 408 skipped with none lost (upstream changes no Fourslash test in
+this batch), the SDK copy at `75280642`, and the Node API suites 1,173 of 1,176 on Go (built from ts-ref) and on tsrs.
+
+### Batch 8 gate table
+
+As in batches 6 and 7, the full gate ran every few entries. The batch was ported on one branch from `main`
+(`103145ba`, batch 7). The gate machine was new, so `b8-base-103145ba` first re-established the base pass lists on
+`main`; they equal batch 7's final gate. Every gate had `ts-ref` at the gated entry's upstream commit.
+
+| Gate | Entries | Passes (Go / fast) | Pass lists | Other stages |
+| --- | --- | ---: | --- | --- |
+| `b8-base-103145ba` | `main` | 14,076 / 14,065 | as batch 7's final gate | workspace 1,806; scenarios 741 of 772; Fourslash 4,215; Node API 1,169/1,172 |
+| `g245-510df88ad` | 242-245 | 14,076 / 14,065 | unchanged | workspace 1,807; Fourslash 4,215; Node API 1,171/1,174 |
+| `g249-11648117d` | 246-249 | 14,076 / 14,065 | unchanged | workspace 1,808; Fourslash 4,215 |
+| `g252-872ef782e` | 250-252 | 14,076 / 14,065 | unchanged | workspace 1,810; Fourslash 4,215; Node API 1,173/1,176 |
+| `g256-8a8b103d5` | 253-256 | 14,077 / 14,066 | +8: entry 256's new fixture `asyncGeneratorInvalidThenable` | workspace 1,810; Node API 1,173/1,176 |
+| `g258-pin-752806420` | 257, pin, README commit | 14,077 / 14,066 | unchanged | workspace 1,810; scenarios 741 of 772; Fourslash 4,215; Node API 1,173/1,176 |
+
+Node API counts are the same on Go (built from ts-ref) and tsrs at every gate that ran them (3 upstream `todo` tests).
+
+### Batch 8 catalog check
+
+Release builds on one AWS m8g.8xlarge, all 22 benchmark catalog projects (`-p <project> --noEmit --incremental false
+--pretty false`). The batch's code (all 16 entries; the pin commit changes only metadata and the release stamp)
+prints byte-identical diagnostics and exit codes to the published Go compiler `typescript@7.1.1-rc` on all 22
+projects, both in default mode and with `--fast`. Compared with batch 7's last check, no project's Types or
+Instantiations gap to Go moves (every change is 0.00 points), and Symbols equal Go's on 21 projects; lobehub has 2
+fewer single-threaded and 5 fewer with four checkers, as before. Against `main`, no project's output changes, and
+instructions are unchanged (geometric mean 0.00% in default mode and -0.00% with `--fast`, every project within
+0.02%); peak RSS moves +0.07% and +0.10%, within noise.
+
+### Batch 8 review
+
+An independent review by a model from another provider than the port's (Gemini 4 Neon) compared each commit with its
+Go commit and reported no high or medium findings and one low one; it found every port faithful (including the URI
+decode paths and error texts of entry 244 and the visit and encoding order of entry 252), the evidence-only entries'
+claims true, every re-recorded expectation changed only where Go's version or provenance changed, and no weakened test
+or skip list. Fixed in its entry: entry 244's API test built its URIs from the operating system's temporary directory,
+so on Windows (where that path is not a POSIX path) or with `%`, `#` or `?` in it, the four URI spellings would not
+name the file; it now runs on an in-memory file system with upstream's `/workspace/...` paths, as upstream's tests do.

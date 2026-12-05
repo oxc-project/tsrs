@@ -14,7 +14,7 @@ fn pinned_node_clients_round_trip() {
         .map_or_else(|| manifest.join("../../ts-ref"), PathBuf::from);
     let client = ts_ref.join("packages/typescript/src/api/sync/client.ts");
     let node_ok = Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success());
-    let commit = "23091b541b898c22c9695f72b417bdb631261c37";
+    let commit = "75280642094620aaa7fa01077be1f456d0178655";
     assert!(
         node_ok,
         "missing dependency: `node` (>= 22.6) is not on PATH. Install Node 24, or run the Rust-only tests with \

@@ -144,9 +144,24 @@ fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
 fn test_unmarshal_uri() {
     let tests = [
         ("file", "file:///test.ts", "file:///test.ts", false),
+        ("single slash file", "file:/test.ts", "file:///test.ts", false),
+        ("escaped single slash file", "file:/file%20name.ts", "file:///file%20name.ts", false),
         ("untitled", "untitled:Untitled-1", "untitled:Untitled-1", false),
         ("empty file path", "file://", "file:///", false),
         ("relative file path", "file:test.ts", "file:///test.ts", false),
+        (
+            "escaped opaque file path",
+            "file:workspace/file%20name.ts",
+            "file:///workspace/file%20name.ts",
+            false,
+        ),
+        (
+            "escaped percent in opaque file path",
+            "file:workspace/file%2520name.ts",
+            "file:///workspace/file%2520name.ts",
+            false,
+        ),
+        ("invalid opaque file escape", "file:workspace/file%xx.ts", "", true),
         ("missing scheme", "/test.ts", "file:///test.ts", false),
         ("invalid escape", "file:///test%xx.ts", "", true),
         ("path without authority", "file:////server/share", "", true),

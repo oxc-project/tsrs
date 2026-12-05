@@ -173,6 +173,36 @@ fn decode_non_source_file_node() {
     assert!(decode_source_file(&bytes).is_err());
 }
 
+/// Go `TestDecodeNodes_JSDocParameterTag`: a `@param` tag with the type first and one with the name first encode
+/// their children in member order, so each decodes with its name and type expression in the right properties.
+#[test]
+fn decode_nodes_jsdoc_parameter_tag() {
+    let (_region, file) = parse_like_server(
+        "test.ts",
+        "/**\n * @param {string} a\n * @param b {number}\n */\nfunction f(a, b) {}",
+    );
+    let tags =
+        file.statements.nodes()[0].jsdoc(Some(file.get()))[0].as_jsdoc().tags.unwrap().nodes();
+    assert_eq!(tags.len(), 2);
+
+    for (i, &tag) in tags.iter().enumerate() {
+        let (bytes, _) = encode_node(tag, Some(file.get())).unwrap();
+        let decoded = decode_nodes(&bytes).unwrap();
+
+        let original = tag.as_jsdoc_parameter_or_property_tag();
+        let param = decoded.root().as_jsdoc_parameter_or_property_tag();
+        assert_eq!(param.is_name_first, i == 1);
+        assert_eq!(param.tag_name().text(), "param");
+        assert_eq!(param.name().text(), original.name().text());
+        let type_expression = param.type_expression.unwrap();
+        assert_eq!(type_expression.kind(), Kind::JSDocTypeExpression);
+        assert_eq!(
+            type_expression.type_node().unwrap().kind(),
+            original.type_expression.unwrap().type_node().unwrap().kind()
+        );
+    }
+}
+
 /// Go `TestDecodeNodes_RawNodeLists`: a `SyntaxList` or `JSDocTypeLiteral` with zero, one or two children decodes
 /// with every child in order and re-encodes to the same bytes.
 #[test]

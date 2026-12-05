@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use crate::common::*;
-use tsrs_api::{Handler, Response};
+use tsrs_api::{Handler, Response, Session, SessionOptions};
 use tsrs_core::json::Value;
+use tsrs_vfs::{FS, bundled, vfstest};
 
 #[test]
 fn initialize_and_unknown_methods() {
@@ -52,6 +55,54 @@ fn read_config_file_and_errors() {
     let r =
         call(&s, "readConfigFile", &format!("{{\"file\":{}}}", quote(&dir.path("missing.json"))));
     assert_eq!(get(&r, "error.code"), &Value::Number(5083.0));
+}
+
+// proto_test.go `TestDocumentIdentifierUnmarshalJSON` (upstream d51b64b7a): a URI document identifier is decoded as an
+// lsproto.DocumentUri, so it is normalized and validated like the language server's URIs. Error texts recorded from
+// Go at d51b64b7a. Paths are upstream's, on an in-memory file system.
+#[test]
+fn uri_document_identifiers_are_normalized_and_validated() {
+    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
+        [("/workspace/sub dir/tsconfig.json", r#"{ "compilerOptions": { "strict": true } }"#)],
+        true,
+    )));
+    let s = Session::new(SessionOptions {
+        cwd: "/".to_string(),
+        default_library_path: bundled::lib_path(),
+        fs,
+        binary_responses: false,
+        run_external_code: false,
+        content_mapper_spawner: None,
+    });
+    // "file:/abs/path" (one slash), "file:abs/path" (opaque) and "/abs/path" (no scheme) all name the file.
+    for uri in [
+        "file:///workspace/sub%20dir/tsconfig.json",
+        "file:/workspace/sub%20dir/tsconfig.json",
+        "file:workspace/sub%20dir/tsconfig.json",
+        "/workspace/sub%20dir/tsconfig.json",
+    ] {
+        let r = call(&s, "readConfigFile", &format!(r#"{{"file":{{"uri":{}}}}}"#, quote(uri)));
+        assert_eq!(get(&r, "config.compilerOptions.strict"), &Value::Bool(true), "{uri}");
+    }
+    for (uri, detail) in [
+        ("file:///test%xx.ts", ""),
+        ("file:workspace/file%xx.ts", ""),
+        ("vscode-remote://host/test%xx.ts", ""),
+        ("file:////server/share", ": path cannot start with // without an authority"),
+    ] {
+        let e = call_err(&s, "readConfigFile", &format!(r#"{{"file":{{"uri":{}}}}}"#, quote(uri)));
+        assert_eq!(
+            e,
+            format!(
+                "api: invalid request: failed to unmarshal *api.ReadConfigFileParams: json: cannot unmarshal into Go lsproto.DocumentUri within \"/file\": invalid URI \"{uri}\"{detail}"
+            )
+        );
+    }
+    let e = call_err(&s, "readConfigFile", r#"{"file":{"uri":null}}"#);
+    assert_eq!(
+        e,
+        "api: invalid request: failed to unmarshal *api.ReadConfigFileParams: json: cannot unmarshal into Go api.DocumentIdentifier within \"/file\": DocumentIdentifier: uri must be a non-empty string"
+    );
 }
 
 #[test]

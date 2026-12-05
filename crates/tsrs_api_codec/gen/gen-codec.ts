@@ -219,7 +219,8 @@ function genGetNodeDataType() {
 }
 
 function genGetChildrenPropertyMask() {
-    w("/// Go `getChildrenPropertyMask`: one bit per encoded child property, in visitor order.");
+    w("/// Go `getChildrenPropertyMask`: one bit per encoded child property, in member order (the visitor order too,");
+    w("/// except for `JSDocParameterTag` and `JSDocPropertyTag`, whose visitor order depends on `IsNameFirst`).");
     w("pub fn children_property_mask(node: P<Node>) -> u8 {");
     w("    match node.kind() {");
     for (const node of api.nodes()) {

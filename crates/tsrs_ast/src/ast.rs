@@ -2980,9 +2980,17 @@ pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     n: P<Node>,
     v: &mut NodeVisitor,
 ) -> P<Node> {
-    let tag_name = required_child(v.visit_node_hooked(Some(node.tag_name())));
-    let name = required_child(v.visit_node_hooked(Some(node.name)));
-    let type_expression = v.visit_node_hooked(node.type_expression);
+    let tag_name = v.visit_node_hooked(Some(node.tag_name()));
+    let (name, type_expression);
+    if node.is_name_first {
+        name = v.visit_node_hooked(Some(node.name));
+        type_expression = v.visit_node_hooked(node.type_expression);
+    } else {
+        type_expression = v.visit_node_hooked(node.type_expression);
+        name = v.visit_node_hooked(Some(node.name));
+    }
+    let tag_name = required_child(tag_name);
+    let name = required_child(name);
     let comment = v.visit_nodes_hooked(node.comment());
     v.factory.update_jsdoc_parameter_or_property_tag(
         n,

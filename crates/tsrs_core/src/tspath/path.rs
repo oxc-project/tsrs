@@ -163,7 +163,7 @@ pub fn combine_paths_into(result: &mut String, first_path: &str, paths: &[&str])
     // Each absolute path replaces everything before it, so start from the last one without normalizing what it
     // replaces (`first_path` is often the current directory).
     let is_absolute = |p: &str| {
-        if p.as_bytes().contains(&b'\\') {
+        if has_backslash(p) {
             get_root_length(&normalize_slashes(p)) != 0
         } else {
             get_root_length(p) != 0
@@ -184,9 +184,7 @@ pub fn combine_paths_into(result: &mut String, first_path: &str, paths: &[&str])
             continue;
         }
         let trailing_path = normalize_slashes_cow(trailing_path);
-        if result.is_empty() || get_root_length(&trailing_path) != 0 {
-            // `trailingPath` is absolute.
-            result.clear();
+        if result.is_empty() {
             result.push_str(&trailing_path);
         } else {
             if !has_trailing_directory_separator(result) {
@@ -392,8 +390,13 @@ pub fn get_path_from_path_components<S: AsRef<str>>(path_components: &[S]) -> St
     result
 }
 
+#[inline]
+fn has_backslash(path: &str) -> bool {
+    memchr::memchr(b'\\', path.as_bytes()).is_some()
+}
+
 pub fn normalize_slashes(path: &str) -> String {
-    if !path.as_bytes().contains(&b'\\') {
+    if !has_backslash(path) {
         return path.to_string();
     }
     path.replace('\\', "/")
@@ -401,7 +404,7 @@ pub fn normalize_slashes(path: &str) -> String {
 
 /// `normalize_slashes` without a copy when the path has no backslash (every path on POSIX).
 fn normalize_slashes_cow(path: &str) -> std::borrow::Cow<'_, str> {
-    if !path.as_bytes().contains(&b'\\') {
+    if !has_backslash(path) {
         return std::borrow::Cow::Borrowed(path);
     }
     std::borrow::Cow::Owned(path.replace('\\', "/"))
@@ -686,16 +689,48 @@ pub fn has_relative_path_segment(p: &str) -> bool {
     // after a slash, so only a slash followed by '/' or '.' can start one. Module resolution normalizes paths of
     // ~100 bytes and many short segments, so this looks for such pairs eight bytes at a time (seven slash
     // positions per word) instead of calling memchr per segment, and checks each candidate exactly.
-    const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
-    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
-    // The high bit of each zero byte of `x`, and possibly of a 0x01 byte just above one (checked exactly below).
-    let zero_bytes = |x: u64| x.wrapping_sub(ONES) & !x & HIGHS;
     let p = p.as_bytes();
     let n = p.len();
     if p.first() == Some(&b'.') && dot_segment_at(p, 0) {
         return true;
     }
     let mut i = 0;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        if n >= 16 {
+            // SAFETY: target_feature = "neon" is enabled by cfg, and `i + 16 <= n` guarantees
+            // 16 readable bytes at `p.as_ptr().add(i)`.
+            unsafe {
+                use std::arch::aarch64::{
+                    vandq_u8, vceqq_u8, vdupq_n_u8, vextq_u8, vld1q_u8, vmaxvq_u8, vorrq_u8,
+                };
+                let slash_v = vdupq_n_u8(b'/');
+                let dot_v = vdupq_n_u8(b'.');
+                let zero = vdupq_n_u8(0);
+                while i + 16 <= n {
+                    let chunk = vld1q_u8(p.as_ptr().add(i));
+                    let slashes = vceqq_u8(chunk, slash_v);
+                    let dots = vceqq_u8(chunk, dot_v);
+                    let next_slash_or_dot = vextq_u8::<1>(vorrq_u8(slashes, dots), zero);
+                    let pairs = vandq_u8(slashes, next_slash_or_dot);
+                    if vmaxvq_u8(pairs) != 0 {
+                        for j in i..i + 15 {
+                            if relative_segment_after(p, j) {
+                                return true;
+                            }
+                        }
+                    }
+                    i += 15;
+                }
+            }
+        }
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+    const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
+    const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);
+    // The high bit of each zero byte of `x`, and possibly of a 0x01 byte just above one (checked exactly below).
+    let zero_bytes = |x: u64| x.wrapping_sub(ONES) & !x & HIGHS;
     while i + 8 <= n {
         let word = u64::from_le_bytes(p[i..i + 8].try_into().unwrap());
         let slashes = zero_bytes(word ^ u64::from_ne_bytes([b'/'; 8]));
@@ -709,6 +744,7 @@ pub fn has_relative_path_segment(p: &str) -> bool {
             pairs &= pairs - 1;
         }
         i += 7;
+    }
     }
     (i..n.saturating_sub(1)).any(|i| relative_segment_after(p, i))
 }
@@ -733,7 +769,7 @@ fn dot_segment_at(p: &[u8], start: usize) -> bool {
 /// `normalize_path` borrowing from `path` when it is already normal (no backslash, no `.` or `..` segment, no
 /// repeated separator): a file name from the file system usually is.
 pub fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
-    if !path.as_bytes().contains(&b'\\')
+    if !has_backslash(path)
         && let Some(normalized) = simple_normalize_path(path)
     {
         return normalized;
@@ -744,7 +780,7 @@ pub fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
 pub fn normalize_path(path: &str) -> String {
     // normalize_slashes without copying a path that has no backslash (the common case; the result is copied once)
     let slashed;
-    let path: &str = if path.as_bytes().contains(&b'\\') {
+    let path: &str = if has_backslash(path) {
         slashed = path.replace('\\', "/");
         &slashed
     } else {
@@ -896,21 +932,32 @@ pub fn to_path_cow<'a>(
     if use_case_sensitive_file_names && is_rooted_disk_path(file_name) {
         return normalize_path_cow(file_name);
     }
-    let mut non_canonicalized_path = if is_rooted_disk_path(file_name) {
-        normalize_path(file_name)
+    let non_canonicalized_path = if is_rooted_disk_path(file_name) {
+        normalize_path_cow(file_name)
     } else {
-        get_normalized_absolute_path(file_name, base_path)
+        Cow::Owned(get_normalized_absolute_path(file_name, base_path))
     };
     if super::is_encoded_dynamic_file_name(&non_canonicalized_path) {
         return Cow::Owned(super::canonical_dynamic_uri_path(&non_canonicalized_path));
     }
     // get_canonical_file_name, reusing the owned string
     if use_case_sensitive_file_names {
-        return Cow::Owned(non_canonicalized_path);
+        return non_canonicalized_path;
     }
     if non_canonicalized_path.is_ascii() {
-        non_canonicalized_path.make_ascii_lowercase();
-        return Cow::Owned(non_canonicalized_path);
+        return match non_canonicalized_path {
+            Cow::Borrowed(s) => {
+                if s.as_bytes().iter().any(u8::is_ascii_uppercase) {
+                    Cow::Owned(s.to_ascii_lowercase())
+                } else {
+                    Cow::Borrowed(s)
+                }
+            }
+            Cow::Owned(mut s) => {
+                s.make_ascii_lowercase();
+                Cow::Owned(s)
+            }
+        };
     }
     Cow::Owned(to_file_name_lower_case(&non_canonicalized_path))
 }
@@ -1102,7 +1149,6 @@ pub fn get_base_file_name_cow(path: &str) -> std::borrow::Cow<'_, str> {
     // separator but not including any trailing directory separator.
     let (base_start, base_end) = {
         let trimmed = remove_trailing_directory_separator(&path);
-        let root_length = get_root_length(trimmed);
         let base_start = last_index_byte(trimmed, DIRECTORY_SEPARATOR)
             .map_or(root_length, |index| root_length.max(index + 1));
         (base_start, trimmed.len())

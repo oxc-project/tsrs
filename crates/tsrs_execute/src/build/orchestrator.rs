@@ -1180,7 +1180,7 @@ impl Orchestrator {
                 clippy::iter_over_hash_type,
                 reason = "builds a map; the order of each file's versions does not matter"
             )]
-            for (opts, &(file, mod_time)) in cache.iter() {
+            for (opts, &(file, mod_time, _)) in cache.iter() {
                 if changed_paths.contains_key(&opts.file_name) {
                     versions.entry(opts.file_name.clone()).or_default().push((file, mod_time));
                 }
@@ -1458,7 +1458,7 @@ impl Orchestrator {
             return;
         };
         let mut live: rustc_hash::FxHashSet<usize> =
-            cache.lock().unwrap().values().map(|(f, _)| f.addr()).collect();
+            cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
         let tasks: Vec<P<BuildTask>> = self.tasks.lock().unwrap().values().copied().collect();
         for task in tasks {
             task.add_live_watch_files(&mut live);
@@ -2028,6 +2028,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         resolved_references: ParseCache::default(),
         m_times: std::sync::RwLock::new(Arc::default()),
         watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
+        watch_writes: Mutex::new(FxHashMap::default()),
         watch_file_regions: crate::watchmem::FileRegions::default(),
     }));
     let _ = h.orchestrator.set(orchestrator);

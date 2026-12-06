@@ -2,7 +2,7 @@
 // harnessutil.TracerForBaselining.
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,18 +34,31 @@ const TRACE_END: &str = "!!! Trace end";
 pub struct TestClock {
     start: SystemTime,
     now: Mutex<Option<SystemTime>>,
+    // tsrs-only: no time passes, as on a file system that stores whole seconds when every write is in the same second.
+    frozen: AtomicBool,
 }
 
 impl TestClock {
     pub(crate) fn new() -> Arc<TestClock> {
-        Arc::new(TestClock { start: SystemTime::now(), now: Mutex::new(None) })
+        Arc::new(TestClock {
+            start: SystemTime::now(),
+            now: Mutex::new(None),
+            frozen: AtomicBool::new(false),
+        })
     }
 
     pub(crate) fn now(&self) -> SystemTime {
         let mut now = self.now.lock().unwrap();
+        if self.frozen.load(Ordering::SeqCst) {
+            return now.unwrap_or(self.start);
+        }
         let t = now.unwrap_or(self.start) + Duration::from_secs(1); // Simulate some time passing
         *now = Some(t);
         t
+    }
+
+    pub(crate) fn freeze(&self) {
+        self.frozen.store(true, Ordering::SeqCst);
     }
 }
 

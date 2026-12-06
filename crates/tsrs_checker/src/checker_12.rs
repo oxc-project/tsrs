@@ -2557,7 +2557,7 @@ impl Checker {
 
     // checker.go:25560
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_anonymous_type(
+    pub fn new_anonymous_type(
         &mut self,
         symbol: Option<P<Symbol>>,
         members: Option<P<SymbolTable>>,
@@ -2733,11 +2733,7 @@ impl Checker {
 
     // checker.go:25658
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_union_type(
-        &mut self,
-        object_flags: ObjectFlags,
-        types: &[P<Type>],
-    ) -> P<Type> {
+    pub fn new_union_type(&mut self, object_flags: ObjectFlags, types: &[P<Type>]) -> P<Type> {
         let data = UnionType::default();
         data.types.set(alloc_slice(types));
         self.new_type(TypeFlags::Union, object_flags, data)
@@ -2745,7 +2741,7 @@ impl Checker {
 
     // checker.go:25664
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_intersection_type(
+    pub fn new_intersection_type(
         &mut self,
         object_flags: ObjectFlags,
         types: &[P<Type>],

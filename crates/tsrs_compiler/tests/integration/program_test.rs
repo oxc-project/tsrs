@@ -27,7 +27,7 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
+pub fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     new_compiler_host("/", fs, "", None, None, None)
 }
@@ -145,7 +145,7 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
     }
 }
 
-fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
+pub fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
@@ -967,4 +967,184 @@ fn a_cancelled_split_check_stops_the_owner() {
     let _ = program.get_semantic_diagnostics(&ctx, None);
     println!("checked in {:?}", start.elapsed());
     timer.join().unwrap();
+}
+
+// A file system that records the paths `file_exists` is asked about and cancels the context at the first path that
+// starts with `cancel_at`.
+struct ProbeFs {
+    inner: Arc<dyn FS>,
+    cancel_at: &'static str,
+    cancel: tsrs_core::context::CancelFunc,
+    probes: Mutex<Vec<String>>,
+}
+
+impl FS for ProbeFs {
+    fn use_case_sensitive_file_names(&self) -> bool {
+        self.inner.use_case_sensitive_file_names()
+    }
+    fn file_exists(&self, path: &str) -> bool {
+        self.probes.lock().unwrap().push(path.to_string());
+        if path.starts_with(self.cancel_at) {
+            self.cancel.call();
+        }
+        self.inner.file_exists(path)
+    }
+    fn read_file(&self, path: &str) -> Option<String> {
+        self.inner.read_file(path)
+    }
+    fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.inner.write_file(path, data)
+    }
+    fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.inner.append_file(path, data)
+    }
+    fn remove(&self, path: &str) -> Result<(), String> {
+        self.inner.remove(path)
+    }
+    fn chtimes(
+        &self,
+        path: &str,
+        a_time: std::time::SystemTime,
+        m_time: std::time::SystemTime,
+    ) -> Result<(), String> {
+        self.inner.chtimes(path, a_time, m_time)
+    }
+    fn directory_exists(&self, path: &str) -> bool {
+        self.inner.directory_exists(path)
+    }
+    fn get_accessible_entries(&self, path: &str) -> tsrs_vfs::Entries {
+        self.inner.get_accessible_entries(path)
+    }
+    fn stat(&self, path: &str) -> Option<tsrs_vfs::FileInfo> {
+        self.inner.stat(path)
+    }
+    fn realpath(&self, path: &str) -> String {
+        self.inner.realpath(path)
+    }
+}
+
+// Loads `files` with a host whose file system cancels at the first `file_exists` of a path starting with
+// `cancel_at`, and returns the paths under `under` it was asked about.
+fn probes_until_cancelled(
+    files: &[(&str, &str)],
+    cancel_at: &'static str,
+    under: &str,
+    single_threaded: bool,
+) -> Vec<String> {
+    let (ctx, cancel) = Context::default().with_cancel();
+    let fs = Arc::new(ProbeFs {
+        inner: Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)),
+        cancel_at,
+        cancel,
+        probes: Mutex::new(Vec::new()),
+    });
+    let host = new_compiler_host("/", Arc::clone(&fs) as Arc<dyn FS>, "", None, None, None);
+    let mut opts = ProgramOptions::new(config_for(files), host);
+    if single_threaded {
+        opts.single_threaded = tsrs_core::Tristate::True;
+    } else {
+        // Rounds of two files or more go to the worker pool, which resolves a parsed file's imports ahead.
+        opts.single_threaded = tsrs_core::Tristate::False;
+    }
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    let probes = fs.probes.lock().unwrap();
+    probes.iter().filter(|p| p.starts_with(under)).cloned().collect()
+}
+
+// fileloader.go processAllProgramFiles: once the context is cancelled, the root files after the current one are not
+// looked up.
+#[test]
+fn root_file_lookups_stop_on_cancellation() {
+    let roots: Vec<String> = (0..8).map(|i| format!("r{i}.ts")).collect();
+    let config = format!(r#"{{"compilerOptions":{{"noLib":true,"types":[]}},"files":{roots:?}}}"#);
+    let mut files = vec![("/src/tsconfig.json", config.as_str())];
+    let paths: Vec<String> = roots.iter().map(|r| format!("/src/{r}")).collect();
+    files.extend(paths.iter().map(|p| (p.as_str(), "export {};")));
+    assert_eq!(probes_until_cancelled(&files, "/src/r", "/src/r", true), ["/src/r0.ts"]);
+}
+
+// fileloader.go resolveImportsAndModuleAugmentations checks the context before each module name; so does the
+// resolution a parallel round does ahead for a parsed file: once the first import's lookup cancels, no later import
+// is resolved.
+#[test]
+fn import_resolution_ahead_stops_on_cancellation() {
+    let imports = (0..8).map(|i| format!("import \"./m{i}\";\n")).collect::<Vec<_>>().concat();
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["a.ts","b.ts"]}"#,
+        ),
+        ("/src/a.ts", imports.as_str()),
+        ("/src/b.ts", "export {};"),
+    ];
+    let probes = probes_until_cancelled(&files, "/src/m0", "/src/m", false);
+    assert!(probes.iter().any(|p| p.starts_with("/src/m0")), "{probes:?}");
+    assert!(probes.iter().all(|p| p.starts_with("/src/m0")), "{probes:?}");
+}
+
+// A compiler host that cancels its context on the first resolution trace. The loader writes the traces of a task
+// after the walk that collects the files has passed its cancellation check for that task. Here the only traces are
+// those of the automatic type reference directives, the last task, so the cancellation is first seen by
+// `new_program`'s last check.
+struct CancelOnTraceHost {
+    inner: Arc<dyn CompilerHost>,
+    cancel: tsrs_core::context::CancelFunc,
+}
+
+impl CompilerHost for CancelOnTraceHost {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+    fn default_library_path(&self) -> &str {
+        self.inner.default_library_path()
+    }
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+    fn trace(&self, _msg: &'static tsrs_diagnostics::Message, _args: &[&dyn std::fmt::Display]) {
+        self.cancel.call();
+    }
+    fn get_source_file(
+        &self,
+        opts: tsrs_ast::SourceFileParseOptions,
+    ) -> Option<P<tsrs_ast::SourceFile>> {
+        self.inner.get_source_file(opts)
+    }
+    fn get_content_mapped_source_files(
+        &self,
+        parse_options: tsrs_ast::SourceFileParseOptions,
+        mapper: &tsrs_tsoptions::Mapper,
+    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+        self.inner.get_content_mapped_source_files(parse_options, mapper)
+    }
+    fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
+        self.inner.content_mapper_project()
+    }
+    fn get_resolved_project_reference(
+        &self,
+        file_name: &str,
+        path: Path,
+    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+        self.inner.get_resolved_project_reference(file_name, path)
+    }
+}
+
+// tsrs-only (Go leaves a cancelled program to the GC): a program cancelled after its files were collected is freed
+// before `new_program` returns, so nothing keeps its compiler host.
+#[test]
+fn a_program_cancelled_late_releases_its_host() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":["missing"],"traceResolution":true},"files":["a.ts"]}"#,
+        ),
+        ("/src/a.ts", "export {};"),
+    ];
+    let (ctx, cancel) = Context::default().with_cancel();
+    let host = Arc::new(CancelOnTraceHost { inner: host_for(&files), cancel });
+    let mut opts =
+        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+    opts.single_threaded = tsrs_core::Tristate::True;
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(Arc::strong_count(&host), 1, "the cancelled program still holds its host");
 }

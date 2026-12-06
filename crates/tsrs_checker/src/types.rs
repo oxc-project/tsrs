@@ -1626,7 +1626,7 @@ impl Type {
         self.data().as_interface_type().expect("as_interface_type: wrong type data")
     }
     #[inline]
-    pub(crate) fn as_union_or_intersection_type(&self) -> &'static UnionOrIntersectionType {
+    pub fn as_union_or_intersection_type(&self) -> &'static UnionOrIntersectionType {
         self.data()
             .as_union_or_intersection_type()
             .expect("as_union_or_intersection_type: wrong type data")
@@ -2840,7 +2840,7 @@ impl UnionOrIntersectionType {
     /// Go `t.propertyCacheWithoutObjectFunctionPropertyAugment` when `skip_object_function_property_augment`, else
     /// `t.propertyCache`.
     #[inline]
-    pub(crate) fn property_cache(
+    pub fn property_cache(
         &self,
         skip_object_function_property_augment: bool,
     ) -> Option<P<SymbolTable>> {
@@ -2853,7 +2853,7 @@ impl UnionOrIntersectionType {
     }
     /// `property_cache`, created empty if it is nil (Go `getSymbolTable(&cache)`).
     #[inline]
-    pub(crate) fn property_cache_for_write(
+    pub fn property_cache_for_write(
         &self,
         skip_object_function_property_augment: bool,
     ) -> P<SymbolTable> {

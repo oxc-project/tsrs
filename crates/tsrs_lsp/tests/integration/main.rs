@@ -4,6 +4,7 @@ mod lspwatcher_test;
 mod progress_test;
 #[cfg(unix)]
 mod server_apisession_test;
+mod server_autoimport_test;
 mod server_contentmapper_internal_test;
 mod server_contentmapper_test;
 mod server_documenthighlight_test;

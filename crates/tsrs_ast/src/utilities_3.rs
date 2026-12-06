@@ -1540,6 +1540,7 @@ pub fn has_type_arguments(node: P<Node>) -> bool {
 
 // Used by tsrs_ls (lscore).
 // utilities.go:1240
+#[inline]
 pub fn is_deprecated_declaration(declaration: P<Node>) -> bool {
     is_deprecated_declaration_with_cached_flags(declaration, get_combined_node_flags(declaration))
 }

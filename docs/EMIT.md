@@ -166,7 +166,8 @@ Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name it
 changes, ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its own, since another such build of
 the same release would write the same value: a source archive without Git or package metadata, a package of
 uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic ref to another branch.
-`--build --verbose` then reports that `tsrsVersion` as both the output's and the current version.
+`--build --verbose` then says the project is out of date because its `tsrsVersion` names no commit, instead of TS6381,
+which would show that version as both the output's and the current one.
 
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
 lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`

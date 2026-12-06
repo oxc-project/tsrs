@@ -4,7 +4,7 @@
 // the cache as a build that found no error in `a.ts`, which has one. With this build's `tsrsVersion` the cache is
 // reused and hides the error; with another build's, or none (tsgo's and older releases' files), `a.ts` is checked again.
 // A build that names no tsrs commit, such as one from a source archive, checks `a.ts` again even with its own
-// `tsrsVersion`.
+// `tsrsVersion`, and `--build --verbose` says that version names no commit.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -187,9 +187,17 @@ fn build_rebuilds_a_project_from_another_build() {
         write_clean_cache(&dir, written.as_deref());
         let (status_rebuilt, stdout) = tsrs(&dir, &["-b", ".", "--verbose"]);
         assert_eq!(status_rebuilt, status, "{stdout}");
-        let reported = written.as_deref().unwrap_or(&typescript);
+        // A build that names no tsrs commit says so rather than reporting its own version twice.
+        let reason = if written.as_deref() == Some(current.as_str()) {
+            format!("tsrs version '{current}' names no commit, so buildinfo files are never reused")
+        } else {
+            let reported = written.as_deref().unwrap_or(&typescript);
+            format!(
+                "output for it was generated with version '{reported}' that differs with current version '{current}'"
+            )
+        };
         assert!(
-            stdout.contains(&format!("Project 'tsconfig.json' is out of date because output for it was generated with version '{reported}' that differs with current version '{current}'")),
+            stdout.contains(&format!("Project 'tsconfig.json' is out of date because {reason}")),
             "{stdout}"
         );
         assert!(stdout.contains(ERROR), "{stdout}");

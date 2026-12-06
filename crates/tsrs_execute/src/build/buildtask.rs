@@ -14,7 +14,8 @@ use tsrs_core::collections::{Set, new_set_from_items};
 use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_incremental::{
-    BuildInfo, BuildInfoRootInfoReader, is_build_info_file_name_default_library,
+    BuildInfo, BuildInfoRootInfoReader, TSRS_VERSION, VersionMismatch,
+    is_build_info_file_name_default_library,
 };
 use tsrs_tsoptions::ParsedCommandLine;
 use tsrs_vfs::FS;
@@ -36,6 +37,12 @@ const SHARED_POOL_MIN_PARALLEL_ROUND: usize = 128;
 
 // tsrs-only (watch mode): the most changed paths a cycle can have and still reparse one file (`single_changed_file`).
 const MAX_ONE_FILE_CHANGES: usize = 256;
+
+// tsrs-only: `--build --verbose` reports this instead of TS6381 for `VersionMismatch::NamesNoCommit`, where TS6381
+// would show the build's own version twice.
+static TSRS_VERSION_NAMES_NO_COMMIT: Message = Message::ad_hoc(
+    "Project '{0}' is out of date because tsrs version '{1}' names no commit, so buildinfo files are never reused",
+);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum BuildKind {
@@ -1189,11 +1196,13 @@ impl BuildTask {
 
         // build info version
         if !build_info.is_valid_version() {
-            let (written, current) = build_info.version_mismatch();
-            return UpToDateStatus::with(
-                UpToDateStatusType::TsVersionOutputOfDate,
-                StatusData::Versions(written.to_string(), current),
-            );
+            let data = match build_info.version_mismatch(TSRS_VERSION) {
+                VersionMismatch::Differs(written, current) => {
+                    StatusData::Versions(written.to_string(), current.to_string())
+                }
+                VersionMismatch::NamesNoCommit => StatusData::NamesNoCommit,
+            };
+            return UpToDateStatus::with(UpToDateStatusType::TsVersionOutputOfDate, data);
         }
 
         // If a configured content mapper's identity has changed, files it produced may be stale.
@@ -1691,11 +1700,15 @@ impl BuildTask {
                 ));
             }
             UpToDateStatusType::TsVersionOutputOfDate => {
-                let (written, current) = status.versions();
-                self.report_status(diag(
-                    &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
-                    &[&config, &rel(written), &current],
-                ));
+                if matches!(status.data, StatusData::NamesNoCommit) {
+                    self.report_status(diag(&TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &TSRS_VERSION]));
+                } else {
+                    let (written, current) = status.versions();
+                    self.report_status(diag(
+                        &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
+                        &[&config, &rel(written), &current],
+                    ));
+                }
             }
             UpToDateStatusType::ForceBuild => self.report_status(diag(&diagnostics::PROJECT_0_IS_BEING_FORCIBLY_REBUILT, &[&config])),
             UpToDateStatusType::Solution => {

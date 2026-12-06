@@ -684,6 +684,17 @@ pub const TSRS_VERSION: &str = env!("TSRS_BUILD_VERSION");
 // Ends the identity of a build that cannot name its tsrs commit (build/identity.rs).
 const UNKNOWN_BUILD: &str = ".unknown";
 
+// Why a build rejects a build info's version (`BuildInfo::version_mismatch`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum VersionMismatch<'a> {
+    // The written and current versions: TypeScript's, as in Go, or the tsrs builds when only those differ. A file
+    // without `tsrsVersion` (tsgo's, or one from a release before it) gives its TypeScript version and the tsrs build.
+    Differs(&'a str, &'a str),
+    // The build names no tsrs commit and wrote the file itself. It reuses no build info, not even its own
+    // (`BuildInfo::written_by`), so both versions would be its own identity.
+    NamesNoCommit,
+}
+
 // Whether this build reuses build info it wrote itself. A build that cannot name its tsrs commit, such as one from a
 // source archive, reuses none, so a test of reuse from a file expects a fresh check from it.
 pub fn reuses_own_build_info() -> bool {
@@ -962,17 +973,16 @@ impl BuildInfo {
         self.tsrs_version == build && !build.ends_with(UNKNOWN_BUILD)
     }
 
-    // The written and current versions that `--build --verbose` reports when `is_valid_version` fails: TypeScript's,
-    // as in Go, or the tsrs builds when only those differ. A file without `tsrsVersion` (tsgo's, or one from a
-    // release before it) reports its TypeScript version against the current tsrs build. A build that names no commit
-    // reports its own identity on both sides.
-    pub fn version_mismatch(&self) -> (&str, &'static str) {
+    // What `--build --verbose` reports when `is_valid_version` fails for the tsrs build `build` (`TSRS_VERSION`).
+    pub fn version_mismatch<'a>(&'a self, build: &'a str) -> VersionMismatch<'a> {
         if self.version != tsrs_core::version() {
-            (&self.version, tsrs_core::version())
+            VersionMismatch::Differs(&self.version, tsrs_core::version())
         } else if self.tsrs_version.is_empty() {
-            (&self.version, TSRS_VERSION)
+            VersionMismatch::Differs(&self.version, build)
+        } else if self.tsrs_version == build && build.ends_with(UNKNOWN_BUILD) {
+            VersionMismatch::NamesNoCommit
         } else {
-            (&self.tsrs_version, TSRS_VERSION)
+            VersionMismatch::Differs(&self.tsrs_version, build)
         }
     }
 

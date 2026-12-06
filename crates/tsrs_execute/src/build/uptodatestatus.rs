@@ -85,7 +85,9 @@ pub enum StatusData {
     UpstreamErrors(UpstreamErrors),
     // tsrs: Go's TsVersionOutputOfDate data is the build info's `version`, reported against the current one. tsrs also
     // compares its own build, so it keeps the pair `BuildInfo::version_mismatch` picks: (written, current).
-    Versions(String, &'static str),
+    Versions(String, String),
+    // tsrs: TsVersionOutputOfDate for a build that names no tsrs commit (`VersionMismatch::NamesNoCommit`).
+    NamesNoCommit,
 }
 
 #[derive(Clone, Debug)]
@@ -165,7 +167,7 @@ impl UpToDateStatus {
         }
     }
 
-    pub(crate) fn versions(&self) -> (&str, &'static str) {
+    pub(crate) fn versions(&self) -> (&str, &str) {
         match &self.data {
             StatusData::Versions(written, current) => (written, current),
             _ => panic!("interface conversion: not versions"),

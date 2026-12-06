@@ -26,7 +26,7 @@
 // one `subscribe` share the map, as in Go), `entries_by_watch` maps a watch to its map id, and `fd_to_entry` maps
 // an fd to (map id, path). An entry is identified by its (map id, path), where Go compares `*dirEntry` pointers.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -253,7 +253,7 @@ impl KqueueBackend {
 
         // SAFETY: zeroed kevent structs are valid.
         let mut events: Vec<libc::kevent> = vec![unsafe { std::mem::zeroed() }; 128];
-        let mut watchers_touched: Vec<Arc<DirWatch>> = Vec::new();
+        let mut watchers_touched = Touched::default();
         loop {
             // SAFETY: `events` has room for `events.len()` results.
             let n = unsafe {
@@ -315,13 +315,7 @@ impl KqueueBackend {
                 }
             }
 
-            #[expect(
-                clippy::iter_with_drain,
-                reason = "the vector is reused by the long-running event loop so draining retains its allocation"
-            )]
-            for w in watchers_touched.drain(..) {
-                w.notify();
-            }
+            watchers_touched.notify_all();
             if stop {
                 break;
             }
@@ -366,7 +360,7 @@ impl KqueueBackend {
         fflags: u32,
         map_id: EntriesID,
         entry_path: &str,
-        touched: &mut Vec<Arc<DirWatch>>,
+        touched: &mut Touched,
     ) {
         let mut st = self.mu.lock().unwrap();
         let Some(entry) = st.entry_maps.get(&map_id).and_then(|m| m.get(entry_path)).cloned()
@@ -394,7 +388,7 @@ impl KqueueBackend {
                 return;
             }
             for sub in &subs {
-                touch(touched, &sub.dir_watch);
+                touched.touch(&sub.dir_watch);
                 sub.dir_watch.events.update(&sub.path);
             }
             return;
@@ -410,7 +404,7 @@ impl KqueueBackend {
                 std::fs::metadata(&entry.watch_path).is_ok_and(|m| m.is_file() && m.len() == 0)
             });
         for sub in &subs {
-            touch(touched, &sub.dir_watch);
+            touched.touch(&sub.dir_watch);
             if fflags & (libc::NOTE_WRITE | libc::NOTE_ATTRIB | libc::NOTE_EXTEND) != 0 {
                 #[cfg(target_os = "macos")]
                 match being_written {
@@ -511,7 +505,7 @@ impl KqueueBackend {
     // compareDir mirrors `kqueueBackend::compareDir`. Triggered when a watched
     // directory has NOTE_WRITE: list the dir, diff against the tree, emit
     // create/remove events.
-    fn compare_dir(&self, _fd: i32, path: &str, touched: &mut Vec<Arc<DirWatch>>) -> bool {
+    fn compare_dir(&self, _fd: i32, path: &str, touched: &mut Touched) -> bool {
         struct DiskSnapshot {
             entries: Vec<(String, bool)>,
             current_display_paths: rustc_hash::FxHashSet<String>,
@@ -528,7 +522,7 @@ impl KqueueBackend {
         for s in subs {
             if !s.dir_watch.recursive && path != s.dir_watch.dir {
                 s.dir_watch.events.update(path);
-                touch(touched, &s.dir_watch);
+                touched.touch(&s.dir_watch);
             } else {
                 filtered_subs.push(s);
             }
@@ -609,7 +603,7 @@ impl KqueueBackend {
                         continue;
                     }
                     sub.dir_watch.events.create(&full_path);
-                    touch(touched, &sub.dir_watch);
+                    touched.touch(&sub.dir_watch);
                     if *ent_is_dir && sub.dir_watch.recursive {
                         self.walk_new_subtree_locked(&mut st, sub, map_id, &full_watch_path);
                     }
@@ -630,7 +624,7 @@ impl KqueueBackend {
                     continue;
                 }
                 sub.dir_watch.events.create(&full_path);
-                touch(touched, &sub.dir_watch);
+                touched.touch(&sub.dir_watch);
 
                 // For recursive subscriptions, walk into the new directory
                 // to catch pre-populated subdirectories (e.g. a directory
@@ -697,9 +691,27 @@ impl KqueueBackend {
     }
 }
 
-fn touch(touched: &mut Vec<Arc<DirWatch>>, w: &Arc<DirWatch>) {
-    if !touched.iter().any(|t| Arc::ptr_eq(t, w)) {
-        touched.push(Arc::clone(w));
+// Go `touched map[*dirWatch]struct{}`: the watches an event batch changed, notified once each after the batch, in
+// the order they were first touched. An ancestor's removal touches every watch under it, once per removed path, so a
+// touch must not scan the watches already touched.
+#[derive(Default)]
+struct Touched {
+    order: Vec<Arc<DirWatch>>,
+    seen: FxHashSet<DwKey>,
+}
+
+impl Touched {
+    fn touch(&mut self, w: &Arc<DirWatch>) {
+        if self.seen.insert(DwKey(Arc::clone(w))) {
+            self.order.push(Arc::clone(w));
+        }
+    }
+
+    fn notify_all(&mut self) {
+        self.seen.clear();
+        for w in self.order.drain(..) {
+            w.notify();
+        }
     }
 }
 
@@ -729,7 +741,7 @@ impl KqState {
         &mut self,
         removed_map: EntriesID,
         removed: &DirEntry,
-        touched: &mut Vec<Arc<DirWatch>>,
+        touched: &mut Touched,
     ) {
         let root = removed.path.as_str();
         let prefix = format!("{root}/");
@@ -770,7 +782,7 @@ impl KqState {
                     entries.remove(&path);
                 }
                 w.events.remove(&path);
-                touch(touched, w);
+                touched.touch(w);
                 if path == w.dir {
                     w.events.set_error(err_watched_directory_removed());
                     self.entries_by_watch.remove(&key);

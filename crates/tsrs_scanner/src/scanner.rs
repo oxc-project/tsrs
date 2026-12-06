@@ -425,6 +425,94 @@ static IS_ASCII_IDENTIFIER_PART: [bool; 256] = {
     table
 };
 
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+const IDENT_PART_HI_TBL: [u8; 16] = [0, 0, 16, 1, 2, 12, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0];
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+const IDENT_PART_LO_TBL: [u8; 16] = [5, 7, 7, 7, 23, 7, 7, 7, 7, 7, 6, 2, 2, 2, 2, 10];
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+const _: () = {
+    let mut byte = 0usize;
+    while byte < 256 {
+        let matched = (IDENT_PART_HI_TBL[byte >> 4] & IDENT_PART_LO_TBL[byte & 0x0f]) != 0;
+        assert!(matched == IS_ASCII_IDENTIFIER_PART[byte]);
+        byte += 1;
+    }
+};
+
+#[inline]
+fn scan_ascii_identifier_parts_len(text: &[u8]) -> usize {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        use std::arch::aarch64::{
+            vandq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vmvnq_u8, vqtbl1q_u8,
+            vreinterpret_u64_u8, vreinterpretq_u16_u8, vshrn_n_u16, vshrq_n_u8, vtstq_u8,
+        };
+        let (chunks, tail) = text.as_chunks::<16>();
+        let mut scanned = 0usize;
+        if !chunks.is_empty() {
+            // SAFETY: target_feature = "neon" is enabled by cfg, and both constant tables and every chunk are 16 bytes.
+            unsafe {
+                let hi_tbl = vld1q_u8(IDENT_PART_HI_TBL.as_ptr());
+                let lo_tbl = vld1q_u8(IDENT_PART_LO_TBL.as_ptr());
+                let mask_0f = vdupq_n_u8(0x0f);
+                for chunk in chunks {
+                    let bytes = vld1q_u8(chunk.as_ptr());
+                    let hi = vshrq_n_u8::<4>(bytes);
+                    let lo = vandq_u8(bytes, mask_0f);
+                    let is_id = vtstq_u8(vqtbl1q_u8(hi_tbl, hi), vqtbl1q_u8(lo_tbl, lo));
+                    let not_id = vmvnq_u8(is_id);
+                    let nibbles = vshrn_n_u16::<4>(vreinterpretq_u16_u8(not_id));
+                    let bits = vget_lane_u64::<0>(vreinterpret_u64_u8(nibbles));
+                    if bits != 0 {
+                        return scanned + (bits.trailing_zeros() as usize >> 2);
+                    }
+                    scanned += 16;
+                }
+            }
+        }
+        for &byte in tail {
+            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
+                break;
+            }
+            scanned += 1;
+        }
+        scanned
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+        const HIGH: u64 = 0x8080_8080_8080_8080;
+        const MASK7F: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+        let (chunks, tail) = text.as_chunks::<8>();
+        let mut scanned = 0usize;
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            let low7 = word & MASK7F;
+            let lower = low7 | 0x2020_2020_2020_2020;
+            let is_alpha = (lower + 0x1f1f_1f1f_1f1f_1f1f) & !(lower + 0x0505_0505_0505_0505);
+            let is_digit = (low7 + 0x5050_5050_5050_5050) & !(low7 + 0x4646_4646_4646_4646);
+            let diff_under = low7 ^ 0x5f5f_5f5f_5f5f_5f5f;
+            let is_under = !(diff_under + MASK7F);
+            let diff_dollar = low7 ^ 0x2424_2424_2424_2424;
+            let is_dollar = !(diff_dollar + MASK7F);
+            let ok = (is_alpha | is_digit | is_under | is_dollar) & !word & HIGH;
+            let bad = ok ^ HIGH;
+            if bad != 0 {
+                return scanned + (bad.trailing_zeros() as usize >> 3);
+            }
+            scanned += 8;
+        }
+        for &byte in tail {
+            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
+                break;
+            }
+            scanned += 1;
+        }
+        scanned
+    }
+}
+
 static ASCII_JSDOC_COMMENT_TEXT: [[bool; 256]; 2] = {
     let mut tables = [[false; 256]; 2];
     let mut byte = 0;
@@ -835,29 +923,12 @@ impl Scanner {
         self.state.pos += i as u32;
     }
 
-    /// Go `s.scanASCIIWhile(func(b byte) bool { return isASCIIIdentifierPart[b] })`, in 32-byte batches: the table is
-    /// false for every byte from 0x80, so no byte needs a separate ASCII test, and a full batch needs no end test.
+    /// Go `s.scanASCIIWhile(func(b byte) bool { return isASCIIIdentifierPart[b] })`, classifying 16 bytes per step
+    /// with NEON nibble lookups on aarch64 (or 8-byte SWAR elsewhere) to avoid a branch per byte on short identifiers.
     #[inline]
     fn scan_ascii_identifier_parts(&mut self) {
         let text = &self.text.as_bytes()[self.state.pos as usize..self.end as usize];
-        let (batches, tail) = text.as_chunks::<32>();
-        let mut scanned = 0;
-        for batch in batches {
-            for (i, &byte) in batch.iter().enumerate() {
-                if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
-                    self.state.pos += (scanned + i) as u32;
-                    return;
-                }
-            }
-            scanned += batch.len();
-        }
-        for &byte in tail {
-            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
-                break;
-            }
-            scanned += 1;
-        }
-        self.state.pos += scanned as u32;
+        self.state.pos += scan_ascii_identifier_parts_len(text) as u32;
     }
 
     #[inline]

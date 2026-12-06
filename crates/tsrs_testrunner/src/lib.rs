@@ -9,6 +9,7 @@ pub mod compiler_test_filter;
 pub mod diagnosticwriter;
 pub mod emit_harness;
 pub mod harnessutil;
+pub mod known_differences;
 pub mod materialize;
 pub mod options;
 pub mod pool;

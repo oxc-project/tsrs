@@ -14,11 +14,23 @@ pub enum Class {
     Crash,
     Timeout,
     Skip,
+    // tsrs-only (testdata/known-differences.txt): a difference from the reference that the list names and explains.
+    Known,
+    // tsrs-only: a baseline the list says must differ, which now matches the reference; the entry is out of date.
+    Stale,
 }
 
 impl Class {
-    pub(crate) const ALL: [Class; 6] =
-        [Class::Pass, Class::Codes, Class::Fail, Class::Crash, Class::Timeout, Class::Skip];
+    pub(crate) const ALL: [Class; 8] = [
+        Class::Pass,
+        Class::Codes,
+        Class::Fail,
+        Class::Crash,
+        Class::Timeout,
+        Class::Skip,
+        Class::Known,
+        Class::Stale,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -28,6 +40,8 @@ impl Class {
             Class::Crash => "crash",
             Class::Timeout => "timeout",
             Class::Skip => "skip",
+            Class::Known => "known",
+            Class::Stale => "stale",
         }
     }
 
@@ -36,12 +50,18 @@ impl Class {
     }
 }
 
-// writeComparison: the baseline passes when the generated content equals the reference (a missing
-// reference reads as NoContent), except that a reference file that exists must not be matched by NoContent.
-pub(crate) fn baseline_matches(expected: Option<&str>, actual: &str) -> bool {
+// writeComparison: the baseline passes when the generated content equals the reference's bytes (a missing reference
+// reads as NoContent), except that a reference file that exists must not be matched by NoContent. Go compares the
+// file's raw bytes, so a reference that isn't valid UTF-8 never matches tsrs's output, which always is.
+pub(crate) fn baseline_matches(expected: Option<&[u8]>, actual: &str) -> bool {
     let found_expected = expected.is_some();
-    let expected = expected.unwrap_or(NO_CONTENT);
-    expected == actual && !(actual == NO_CONTENT && found_expected)
+    let expected = expected.unwrap_or(NO_CONTENT.as_bytes());
+    expected == actual.as_bytes() && !(actual == NO_CONTENT && found_expected)
+}
+
+// A reference baseline as text, for diffs and summaries only: invalid UTF-8 shows as U+FFFD.
+pub fn reference_text(bytes: &[u8]) -> String {
+    tsrs_core::utf8::from_utf8_lossy(bytes).into_owned()
 }
 
 static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -90,11 +110,13 @@ pub fn diagnostic_keys(text: &str) -> Vec<String> {
     keys
 }
 
-pub fn classify(expected: Option<&str>, actual: &str) -> Class {
+pub fn classify(expected: Option<&[u8]>, actual: &str) -> Class {
     if baseline_matches(expected, actual) {
         return Class::Pass;
     }
-    if diagnostic_keys(expected.unwrap_or(NO_CONTENT)) == diagnostic_keys(actual) {
+    if diagnostic_keys(&expected.map_or_else(|| NO_CONTENT.to_string(), reference_text))
+        == diagnostic_keys(actual)
+    {
         return Class::Codes;
     }
     Class::Fail
@@ -132,6 +154,19 @@ pub(crate) fn first_difference(expected: Option<&str>, actual: &str) -> String {
     }
     "line endings differ".to_string()
 }
+
+// first_difference for a reference read as bytes: a reference that differs only in bytes that aren't valid UTF-8 reads
+// the same as the output once decoded, so it says so instead.
+pub(crate) fn first_byte_difference(reference: Option<&[u8]>, actual: &str) -> String {
+    let expected = reference.map(reference_text);
+    if expected.as_deref() == Some(actual) {
+        return INVALID_UTF8_DIFFERENCE.to_string();
+    }
+    first_difference(expected.as_deref(), actual)
+}
+
+pub const INVALID_UTF8_DIFFERENCE: &str =
+    "the reference has bytes that aren't valid UTF-8 where the output has U+FFFD";
 
 pub fn unified_diff(expected: Option<&str>, actual: &str, name: &str) -> String {
     let expected = expected.unwrap_or(NO_CONTENT);

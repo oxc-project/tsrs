@@ -302,6 +302,50 @@
           "Diagnostics": []
         },
         {
+          "Code": "\n      function String(value: unknown) {\n        return value;\n      }\n      function foo(value: string) {\n        return String(value);\n      }\n      export {};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function Number(value: unknown) {\n        return value;\n      }\n      function foo(value: number) {\n        return Number(value);\n      }\n      export {};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function Boolean(value: unknown) {\n        return value;\n      }\n      function foo(value: boolean) {\n        return Boolean(value);\n      }\n      export {};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function BigInt(value: unknown) {\n        return value;\n      }\n      function foo(value: bigint) {\n        return BigInt(value);\n      }\n      export {};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\n      function toString(value: unknown) {\n        return value;\n      }\n      toString('asdf');\n    ",
           "Only": false,
           "Skip": false,
@@ -476,6 +520,94 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "function wrap(String: StringConstructor) { return String('x'); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function wrap() { const Number = globalThis.Number; return Number(1); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends string>(x: T) { return x + ''; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends string>(x: T) { return '' + x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends string>(x: T) {\nx += '';\nreturn x;\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends number>(x: T) { return +x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends boolean>(x: T) { return !!x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends 3 | 4>(x: T) { return ~~x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -510,6 +642,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 0,
@@ -540,8 +676,8 @@
                     {
                       "text": "'asdf' satisfies string",
                       "range": {
-                        "pos": 0,
-                        "end": 14
+                        "end": 14,
+                        "pos": 0
                       }
                     }
                   ]
@@ -557,11 +693,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              }
+              "rule": "no-unnecessary-type-conversion"
             }
           ]
         },
@@ -596,11 +728,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 7,
                 "end": 17
@@ -647,7 +774,12 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -682,7 +814,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -733,7 +864,8 @@
                     "end": 11
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -768,11 +900,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 6,
                 "end": 11
@@ -811,15 +938,20 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type '\"asdf\"'.",
                   "range": {
                     "pos": 0,
                     "end": 6
-                  },
-                  "label": "This expression already has type '\"asdf\"'."
+                  }
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -854,6 +986,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 28,
+                "pos": 19
+              },
               "suggestions": [
                 {
                   "message": {
@@ -894,18 +1037,7 @@
                     "end": 22
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 19,
-                "end": 28
-              }
+              ]
             }
           ]
         },
@@ -940,15 +1072,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 38,
-                "pos": 29
-              },
               "suggestions": [
                 {
                   "message": {
@@ -974,8 +1097,8 @@
                     {
                       "text": "str satisfies string",
                       "range": {
-                        "end": 38,
-                        "pos": 29
+                        "pos": 29,
+                        "end": 38
                       }
                     }
                   ]
@@ -984,14 +1107,23 @@
               "labeled_ranges": [
                 {
                   "range": {
-                    "end": 32,
-                    "pos": 29
+                    "pos": 29,
+                    "end": 32
                   },
                   "label": "This expression already has type 'string'."
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 38
+              }
             }
           ]
         },
@@ -1026,16 +1158,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 0,
-                "end": 6
-              },
               "suggestions": [
                 {
                   "message": {
@@ -1070,14 +1192,24 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type '123'.",
                   "range": {
                     "pos": 7,
                     "end": 10
-                  },
-                  "label": "This expression already has type '123'."
+                  }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 6
+              }
             }
           ]
         },
@@ -1142,8 +1274,8 @@
                     {
                       "text": "123 satisfies number",
                       "range": {
-                        "pos": 0,
-                        "end": 4
+                        "end": 4,
+                        "pos": 0
                       }
                     }
                   ]
@@ -1198,6 +1330,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 2,
+                    "end": 5
+                  },
+                  "label": "This expression already has type '123'."
+                }
+              ],
               "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
@@ -1234,20 +1375,11 @@
                     {
                       "text": "123 satisfies number",
                       "range": {
-                        "pos": 0,
-                        "end": 5
+                        "end": 5,
+                        "pos": 0
                       }
                     }
                   ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type '123'.",
-                  "range": {
-                    "pos": 2,
-                    "end": 5
-                  }
                 }
               ]
             }
@@ -1284,6 +1416,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 0,
@@ -1331,11 +1467,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              }
+              "rule": "no-unnecessary-type-conversion"
             }
           ]
         },
@@ -1370,22 +1502,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'true'.",
-                  "range": {
-                    "pos": 2,
-                    "end": 6
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 0,
                 "end": 2
@@ -1415,13 +1531,29 @@
                     {
                       "text": "true satisfies boolean",
                       "range": {
-                        "pos": 0,
-                        "end": 6
+                        "end": 6,
+                        "pos": 0
                       }
                     }
                   ]
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'true'.",
+                  "range": {
+                    "pos": 2,
+                    "end": 6
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1456,6 +1588,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type '3n'.",
+                  "range": {
+                    "pos": 7,
+                    "end": 9
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -1463,8 +1605,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 6,
-                "pos": 0
+                "pos": 0,
+                "end": 6
               },
               "suggestions": [
                 {
@@ -1497,17 +1639,7 @@
                     }
                   ]
                 }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type '3n'.",
-                  "range": {
-                    "pos": 7,
-                    "end": 9
-                  }
-                }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -1542,6 +1674,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 69
+              },
               "suggestions": [
                 {
                   "message": {
@@ -1576,11 +1713,11 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type 'string'.",
                   "range": {
                     "pos": 70,
                     "end": 71
-                  },
-                  "label": "This expression already has type 'string'."
+                  }
                 }
               ],
               "kind": 0,
@@ -1588,11 +1725,6 @@
               "message": {
                 "id": "unnecessaryTypeConversion",
                 "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 63,
-                "end": 69
               }
             }
           ]
@@ -1628,26 +1760,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'number'.",
-                  "range": {
-                    "end": 71,
-                    "pos": 70
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 63,
-                "end": 69
-              },
               "suggestions": [
                 {
                   "message": {
@@ -1679,7 +1791,27 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'number'.",
+                  "range": {
+                    "pos": 70,
+                    "end": 71
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 69
+              }
             }
           ]
         },
@@ -1714,26 +1846,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'boolean'.",
-                  "range": {
-                    "end": 73,
-                    "pos": 72
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 71,
-                "pos": 64
-              },
               "suggestions": [
                 {
                   "message": {
@@ -1765,7 +1877,27 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'boolean'.",
+                  "range": {
+                    "pos": 72,
+                    "end": 73
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 64,
+                "end": 71
+              }
             }
           ]
         },
@@ -1800,16 +1932,9 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
               "range": {
-                "end": 69,
-                "pos": 63
+                "pos": 63,
+                "end": 69
               },
               "suggestions": [
                 {
@@ -1851,171 +1976,6 @@
                     "end": 71
                   }
                 }
-              ]
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends string>(x: T) { return x + ''; }",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends string>(x: T) { return x; }"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends string>(x: T) { return x satisfies string; }"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 45,
-                "end": 50
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x",
-                      "range": {
-                        "pos": 44,
-                        "end": 50
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies string",
-                      "range": {
-                        "pos": 44,
-                        "end": 50
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'string'.",
-                  "range": {
-                    "pos": 44,
-                    "end": 45
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends string>(x: T) { return '' + x; }",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends string>(x: T) { return x; }"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends string>(x: T) { return x satisfies string; }"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "range": {
-                "pos": 44,
-                "end": 49
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x",
-                      "range": {
-                        "end": 50,
-                        "pos": 44
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies string",
-                      "range": {
-                        "pos": 44,
-                        "end": 50
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'string'.",
-                  "range": {
-                    "pos": 49,
-                    "end": 50
-                  }
-                }
               ],
               "kind": 0,
               "rule": "no-unnecessary-type-conversion",
@@ -2024,350 +1984,6 @@
                 "description": "This type conversion does not change the type or value of the expression."
               },
               "file_path": "file.ts"
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends string>(x: T) {\nx += '';\nreturn x;\n}\n",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends string>(x: T) {\n\nreturn x;\n}\n"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends string>(x: T) {\nx satisfies string;\nreturn x;\n}\n"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "",
-                      "range": {
-                        "pos": 37,
-                        "end": 45
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies string",
-                      "range": {
-                        "pos": 37,
-                        "end": 44
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'string'.",
-                  "range": {
-                    "pos": 37,
-                    "end": 38
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 37,
-                "end": 44
-              }
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends number>(x: T) { return +x; }",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends number>(x: T) { return x; }"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends number>(x: T) { return x satisfies number; }"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 44,
-                "end": 45
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x",
-                      "range": {
-                        "pos": 44,
-                        "end": 46
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies number",
-                      "range": {
-                        "end": 46,
-                        "pos": 44
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'number'.",
-                  "range": {
-                    "pos": 45,
-                    "end": 46
-                  }
-                }
-              ],
-              "kind": 0
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends boolean>(x: T) { return !!x; }",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends boolean>(x: T) { return x; }"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends boolean>(x: T) { return x satisfies boolean; }"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 45,
-                "end": 47
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x",
-                      "range": {
-                        "pos": 45,
-                        "end": 48
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies boolean",
-                      "range": {
-                        "pos": 45,
-                        "end": 48
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'boolean'.",
-                  "range": {
-                    "pos": 47,
-                    "end": 48
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "Code": "function f<T extends 3 | 4>(x: T) { return ~~x; }",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "unnecessaryTypeConversion",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": [
-                {
-                  "MessageId": "suggestRemove",
-                  "Output": "function f<T extends 3 | 4>(x: T) { return x; }"
-                },
-                {
-                  "MessageId": "suggestSatisfies",
-                  "Output": "function f<T extends 3 | 4>(x: T) { return x satisfies number; }"
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 43,
-                "end": 45
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "suggestRemove",
-                    "description": "Remove the type conversion."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x",
-                      "range": {
-                        "pos": 43,
-                        "end": 46
-                      }
-                    }
-                  ]
-                },
-                {
-                  "message": {
-                    "id": "suggestSatisfies",
-                    "description": "Instead, assert that the value satisfies the primitive type."
-                  },
-                  "fixes": [
-                    {
-                      "text": "x satisfies number",
-                      "range": {
-                        "end": 46,
-                        "pos": 43
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type '3 | 4'.",
-                  "range": {
-                    "pos": 45,
-                    "end": 46
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
             }
           ]
         },
@@ -2402,7 +2018,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -2438,8 +2053,8 @@
                     {
                       "text": "(('a' + 'b') satisfies string)",
                       "range": {
-                        "end": 17,
-                        "pos": 0
+                        "pos": 0,
+                        "end": 17
                       }
                     }
                   ]
@@ -2453,7 +2068,8 @@
                   },
                   "label": "This expression already has type 'string'."
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -2488,6 +2104,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 22,
+                "pos": 12
+              },
               "suggestions": [
                 {
                   "message": {
@@ -2522,24 +2149,13 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type 'string'.",
                   "range": {
                     "pos": 0,
                     "end": 11
-                  },
-                  "label": "This expression already has type 'string'."
+                  }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 12,
-                "end": 22
-              }
+              ]
             }
           ]
         },
@@ -2574,16 +2190,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression already has type 'number'.",
-                  "range": {
-                    "pos": 5,
-                    "end": 12
-                  }
-                }
-              ],
-              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -2591,8 +2197,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 4,
-                "end": 5
+                "end": 5,
+                "pos": 4
               },
               "suggestions": [
                 {
@@ -2625,7 +2231,17 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'number'.",
+                  "range": {
+                    "pos": 5,
+                    "end": 12
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         },
@@ -2660,6 +2276,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 4,
+                "end": 10
+              },
               "suggestions": [
                 {
                   "message": {
@@ -2670,8 +2290,8 @@
                     {
                       "text": "(2 + 2)",
                       "range": {
-                        "end": 17,
-                        "pos": 4
+                        "pos": 4,
+                        "end": 17
                       }
                     }
                   ]
@@ -2707,11 +2327,7 @@
                 "id": "unnecessaryTypeConversion",
                 "description": "This type conversion does not change the type or value of the expression."
               },
-              "file_path": "file.ts",
-              "range": {
-                "end": 10,
-                "pos": 4
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2746,6 +2362,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
                 "description": "This type conversion does not change the type or value of the expression."
@@ -2795,9 +2413,7 @@
                     "end": 26
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
+              ]
             }
           ]
         },
@@ -2832,9 +2448,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
               "range": {
-                "end": 16,
-                "pos": 9
+                "pos": 9,
+                "end": 16
               },
               "suggestions": [
                 {
@@ -2877,13 +2499,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts"
+              "kind": 0
             }
           ]
         },
@@ -2918,6 +2534,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -2962,14 +2579,13 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type 'bigint'.",
                   "range": {
-                    "end": 19,
-                    "pos": 12
-                  },
-                  "label": "This expression already has type 'bigint'."
+                    "pos": 12,
+                    "end": 19
+                  }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -3004,14 +2620,9 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "unnecessaryTypeConversion",
-                "description": "This type conversion does not change the type or value of the expression."
-              },
-              "file_path": "file.ts",
               "range": {
-                "end": 41,
-                "pos": 35
+                "pos": 35,
+                "end": 41
               },
               "suggestions": [
                 {
@@ -3047,15 +2658,20 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "This expression already has type 'string'.",
                   "range": {
-                    "pos": 42,
-                    "end": 45
-                  },
-                  "label": "This expression already has type 'string'."
+                    "end": 45,
+                    "pos": 42
+                  }
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-type-conversion"
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3090,6 +2706,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'string'.",
+                  "range": {
+                    "pos": 35,
+                    "end": 38
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
@@ -3097,8 +2723,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 49,
-                "pos": 39
+                "pos": 39,
+                "end": 49
               },
               "suggestions": [
                 {
@@ -3131,17 +2757,7 @@
                     }
                   ]
                 }
-              ],
-              "labeled_ranges": [
-                {
-                  "range": {
-                    "end": 38,
-                    "pos": 35
-                  },
-                  "label": "This expression already has type 'string'."
-                }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -3184,8 +2800,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 2,
-                "pos": 0
+                "pos": 0,
+                "end": 2
               },
               "suggestions": [
                 {
@@ -3262,8 +2878,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
                 "description": "This type conversion does not change the type or value of the expression."
@@ -3283,8 +2897,8 @@
                     {
                       "text": "(-1)",
                       "range": {
-                        "pos": 0,
-                        "end": 4
+                        "end": 4,
+                        "pos": 0
                       }
                     }
                   ]
@@ -3298,8 +2912,8 @@
                     {
                       "text": "(-1) satisfies number",
                       "range": {
-                        "end": 4,
-                        "pos": 0
+                        "pos": 0,
+                        "end": 4
                       }
                     }
                   ]
@@ -3309,11 +2923,13 @@
                 {
                   "label": "This expression already has type '-1'.",
                   "range": {
-                    "end": 4,
-                    "pos": 2
+                    "pos": 2,
+                    "end": 4
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion"
             }
           ]
         },
@@ -3348,6 +2964,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
               "message": {
                 "id": "unnecessaryTypeConversion",
                 "description": "This type conversion does not change the type or value of the expression."
@@ -3382,8 +3000,8 @@
                     {
                       "text": "threeOrFour satisfies number",
                       "range": {
-                        "end": 64,
-                        "pos": 51
+                        "pos": 51,
+                        "end": 64
                       }
                     }
                   ]
@@ -3397,9 +3015,523 @@
                     "end": 64
                   }
                 }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const value: string;\nconst result = (\n  value\n) + '';",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 3,
+              "Column": 8,
+              "EndLine": 4,
+              "EndColumn": 7,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "declare const value: string;\nconst result = value;"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "declare const value: string;\nconst result = value satisfies string;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 60
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "value",
+                      "range": {
+                        "pos": 44,
+                        "end": 60
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "value satisfies string",
+                      "range": {
+                        "pos": 44,
+                        "end": 60
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'string'.",
+                  "range": {
+                    "pos": 48,
+                    "end": 53
+                  }
+                }
               ],
               "kind": 0,
               "rule": "no-unnecessary-type-conversion"
+            }
+          ]
+        },
+        {
+          "Code": "((Number))(1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 1,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "1;"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "1 satisfies number;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 2,
+                "end": 8
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "1",
+                      "range": {
+                        "pos": 0,
+                        "end": 13
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "1 satisfies number",
+                      "range": {
+                        "pos": 0,
+                        "end": 13
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type '1'.",
+                  "range": {
+                    "pos": 11,
+                    "end": 12
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "!(!true);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 1,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 4,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "true;"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "true satisfies boolean;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 0,
+                "end": 3
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "true",
+                      "range": {
+                        "pos": 0,
+                        "end": 8
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "true satisfies boolean",
+                      "range": {
+                        "pos": 0,
+                        "end": 8
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'true'.",
+                  "range": {
+                    "pos": 3,
+                    "end": 7
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "~(~1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 1,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 4,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "1;"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "1 satisfies number;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 3
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "1",
+                      "range": {
+                        "pos": 0,
+                        "end": 5
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "1 satisfies number",
+                      "range": {
+                        "pos": 0,
+                        "end": 5
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type '1'.",
+                  "range": {
+                    "pos": 3,
+                    "end": 4
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "'x' + ('');",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 1,
+              "Column": 4,
+              "EndLine": 0,
+              "EndColumn": 11,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "'x';"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "'x' satisfies string;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 3,
+                "end": 10
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "'x'",
+                      "range": {
+                        "pos": 0,
+                        "end": 10
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "'x' satisfies string",
+                      "range": {
+                        "pos": 0,
+                        "end": 10
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type '\"x\"'.",
+                  "range": {
+                    "pos": 0,
+                    "end": 3
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const s: string;\ns.\n  toString();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeConversion",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 3,
+              "EndColumn": 13,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemove",
+                  "Output": "declare const s: string;\ns;"
+                },
+                {
+                  "MessageId": "suggestSatisfies",
+                  "Output": "declare const s: string;\ns satisfies string;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 30,
+                "end": 40
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemove",
+                    "description": "Remove the type conversion."
+                  },
+                  "fixes": [
+                    {
+                      "text": "s",
+                      "range": {
+                        "pos": 25,
+                        "end": 40
+                      }
+                    }
+                  ]
+                },
+                {
+                  "message": {
+                    "id": "suggestSatisfies",
+                    "description": "Instead, assert that the value satisfies the primitive type."
+                  },
+                  "fixes": [
+                    {
+                      "text": "s satisfies string",
+                      "range": {
+                        "pos": 25,
+                        "end": 40
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression already has type 'string'.",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-type-conversion",
+              "message": {
+                "id": "unnecessaryTypeConversion",
+                "description": "This type conversion does not change the type or value of the expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         }

@@ -30,7 +30,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-condition | Updated to 6753fe58 |
 | no-unnecessary-qualifier | Updated to db8a0556 |
 | no-unnecessary-template-expression | Updated to fc051153 |
-| no-unnecessary-type-conversion | Updated to Go HEAD |
+| no-unnecessary-type-conversion | Updated to 9bb54d2d |
 | no-unnecessary-type-arguments | Updated to c03595f3 |
 | no-unnecessary-type-parameters | Updated to Go HEAD |
 | no-unnecessary-type-assertion | Updated to 10bed749 |
@@ -77,4 +77,4 @@ These rules extend the original 59-rule inventory. Their source revisions are re
 
 | Rule | Status |
 | --- | --- |
-| no-generated-empty-object-type | Updated to Go HEAD |
+| no-generated-empty-object-type | Updated to 9da3e7ec |

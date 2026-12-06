@@ -842,7 +842,7 @@ impl Checker {
         error_location: Option<P<Node>>,
         name: &str,
         meaning: SymbolFlags,
-        name_not_found_message: &'static Message,
+        name_not_found_message: tsrs_binder::NameNotFoundMessage,
     ) {
         // The `const` in a `const` assertion (`x as const`) is a syntactic marker, not a real
         // type reference, and must never be resolved or reported as an unresolvable name.
@@ -863,6 +863,12 @@ impl Checker {
         {
             return;
         }
+        let name_not_found_message = match name_not_found_message {
+            tsrs_binder::NameNotFoundMessage::Message(message) => message,
+            tsrs_binder::NameNotFoundMessage::ForName(node) => {
+                self.get_cannot_find_name_diagnostic_for_name(node)
+            }
+        };
         let mut declaration_name = name.to_string();
         if let Some(loc) = error_location
             && ast::is_identifier(loc)

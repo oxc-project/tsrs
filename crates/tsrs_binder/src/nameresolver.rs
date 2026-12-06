@@ -34,6 +34,14 @@ use tsrs_core::{CompilerOptions, P, ScriptTarget, Tristate};
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Message;
 
+/// Error message to report when `NameResolver::resolve` fails to find a symbol.
+/// `ForName` defers choosing the library/typo-specific diagnostic until resolution actually fails.
+#[derive(Clone, Copy)]
+pub enum NameNotFoundMessage {
+    Message(&'static Message),
+    ForName(P<Node>),
+}
+
 pub struct NameResolver<H: 'static> {
     pub compiler_options: P<CompilerOptions>,
     pub get_symbol_of_declaration: Option<fn(&mut H, P<Node>) -> Option<P<Symbol>>>,
@@ -49,7 +57,7 @@ pub struct NameResolver<H: 'static> {
     pub on_property_with_invalid_initializer:
         Option<fn(&mut H, Option<P<Node>>, &str, P<Node>, Option<P<Symbol>>) -> bool>,
     pub on_failed_to_resolve_symbol:
-        Option<fn(&mut H, Option<P<Node>>, &str, SymbolFlags, &'static Message)>,
+        Option<fn(&mut H, Option<P<Node>>, &str, SymbolFlags, NameNotFoundMessage)>,
     pub on_successfully_resolved_symbol: Option<
         fn(&mut H, Option<P<Node>>, P<Symbol>, SymbolFlags, Option<P<Node>>, Option<P<Node>>, bool),
     >,
@@ -84,7 +92,7 @@ impl<H: 'static> NameResolver<H> {
         location: Option<P<Node>>,
         name: &str,
         meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
+        name_not_found_message: Option<NameNotFoundMessage>,
         is_use: bool,
         exclude_globals: bool,
     ) -> Option<P<Symbol>> {

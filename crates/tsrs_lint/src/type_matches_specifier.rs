@@ -72,6 +72,10 @@ impl TypeOrValueSpecifier {
         self.names.iter().any(|allowed| allowed == name)
     }
 
+    pub fn matches_name_specifier(&self, name: &str) -> bool {
+        matches!(self.from, SpecifierFrom::Name) && self.matches_name(name)
+    }
+
     fn matches_source(&self, declarations: &[P<Node>], program: &Program) -> bool {
         let files = || declarations.iter().filter_map(|&node| ast::get_source_file_of_node(node));
         match self.from {

@@ -275,10 +275,11 @@ fn get_call_like_node(mut node: P<Node>) -> Option<P<Node>> {
     is_node_callee_of_parent(node).then_some(node)
 }
 
-fn call_like_deprecation(
+fn call_like_deprecation_for_symbol(
     context: &mut RuleContext<'_>,
     deprecations: &mut Deprecations,
     node: P<Node>,
+    symbol: Option<P<Symbol>>,
 ) -> Option<String> {
     let parent = ast::walk_up_parenthesized_expressions(node.parent())?;
     let signature = context.checker.get_resolved_signature(parent, None, CheckMode::Normal);
@@ -289,7 +290,7 @@ fn call_like_deprecation(
             return Some(info.reason);
         }
     }
-    let symbol = context.checker.get_symbol_at_location_exported(node)?;
+    let symbol = symbol?;
     let aliased = if symbol.flags().intersects(SymbolFlags::Alias) {
         Some(context.checker.get_aliased_symbol(symbol))
     } else {
@@ -316,10 +317,11 @@ fn constituent_deprecation(
     deprecations: &mut Deprecations,
     constituents: &[P<Type>],
     name: &str,
-) -> Option<(P<Type>, String)> {
+) -> Option<(P<Type>, P<Symbol>, String)> {
     constituents.iter().find_map(|&constituent| {
-        let property = context.checker.get_property_of_type(constituent, name);
-        jsdoc_deprecation(context, deprecations, property).map(|reason| (constituent, reason))
+        let property = context.checker.get_property_of_type(constituent, name)?;
+        search_aliases(context, deprecations, Some(property), true)
+            .map(|reason| (constituent, property, reason))
     })
 }
 
@@ -336,7 +338,7 @@ fn jsx_attribute_deprecation(
     };
     let t = context.checker.get_contextual_type(tag, ContextFlags::None)?;
     constituent_deprecation(context, deprecations, union_type_parts(&t), name)
-        .map(|(_, reason)| reason)
+        .map(|(_, _, reason)| reason)
 }
 
 fn literal_name(t: P<Type>) -> Option<Cow<'static, str>> {
@@ -424,7 +426,7 @@ fn binding_pattern_source_type(
     None
 }
 
-fn property_deprecation(
+fn shorthand_property_deprecation(
     context: &mut RuleContext<'_>,
     deprecations: &mut Deprecations,
     node: P<Node>,
@@ -438,15 +440,9 @@ fn property_deprecation(
         .or_else(|| jsdoc_deprecation(context, deprecations, symbol))
         .or_else(|| {
             let declaration = symbol?.value_declaration()?;
-            let symbol = context.checker.get_shorthand_assignment_value_symbol(Some(declaration));
-            if node
-                .parent()
-                .is_some_and(|parent| parent.kind() == Kind::ShorthandPropertyAssignment)
-            {
-                search_aliases(context, deprecations, symbol, true)
-            } else {
-                jsdoc_deprecation(context, deprecations, symbol)
-            }
+            let value_symbol =
+                context.checker.get_shorthand_assignment_value_symbol(Some(declaration));
+            search_aliases(context, deprecations, value_symbol, true)
         })
 }
 
@@ -456,7 +452,8 @@ fn deprecation_reason(
     node: P<Node>,
 ) -> Option<String> {
     if let Some(callee) = get_call_like_node(node) {
-        return call_like_deprecation(context, deprecations, callee);
+        let symbol = context.checker.get_symbol_at_location_exported(callee);
+        return call_like_deprecation_for_symbol(context, deprecations, callee, symbol);
     }
     if let Some(parent) = node.parent()
         && node.kind() != Kind::SuperKeyword
@@ -466,32 +463,30 @@ fn deprecation_reason(
         {
             return jsx_attribute_deprecation(context, deprecations, element, node.text());
         }
+        // Handle shorthand BindingElement in object destructuring: `const { b } = a`.
+        // Renamed property keys resolve to the destructured property via
+        // `get_symbol_at_location_exported` below, while array/renamed/rest binding names are
+        // filtered out by `is_declaration` above.
         if parent.kind() == Kind::BindingElement
-            && parent.parent().is_some_and(|pattern| {
-                matches!(pattern.kind(), Kind::ObjectBindingPattern | Kind::ArrayBindingPattern)
-            })
+            && let Some(pattern) = parent.parent()
+            && parent.as_binding_element().name() == Some(node)
         {
-            let pattern = parent.parent().unwrap();
             let source = binding_pattern_source_type(context, Some(pattern))
                 .unwrap_or_else(|| context.checker.get_type_at_location(pattern));
-            let name = if let Some(property) = parent.as_binding_element().property_name() {
-                if property.kind() == Kind::ComputedPropertyName {
-                    return None;
-                }
-                property.text()
-            } else {
-                node.text()
-            };
-            if let Some(reason) = property_deprecation(context, deprecations, node, source, name) {
-                return Some(reason);
-            }
+            return constituent_deprecation(
+                context,
+                deprecations,
+                union_type_parts(&source),
+                node.text(),
+            )
+            .map(|(_, _, reason)| reason);
         }
         if parent.kind() == Kind::ShorthandPropertyAssignment
             && let Some(object) = parent.parent()
         {
             let source = context.checker.get_type_at_location(object);
             if let Some(reason) =
-                property_deprecation(context, deprecations, node, source, node.text())
+                shorthand_property_deprecation(context, deprecations, node, source, node.text())
             {
                 return Some(reason);
             }
@@ -507,8 +502,16 @@ fn is_declaration(node: P<Node>) -> bool {
     };
     match parent.kind() {
         Kind::BindingElement => {
-            parent.parent().is_some_and(|pattern| pattern.kind() == Kind::ArrayBindingPattern)
-                && parent.name() == Some(node)
+            let element = parent.as_binding_element();
+            // Array binding elements only declare locals, and renamed or rest object
+            // binding elements declare locals on their `name()`. Shorthand object binding
+            // elements also represent property reads, so they are handled separately.
+            parent.parent().is_some_and(|pattern| {
+                element.name() == Some(node)
+                    && (pattern.kind() == Kind::ArrayBindingPattern
+                        || element.property_name().is_some()
+                        || element.dot_dot_dot_token().is_some())
+            })
         }
         Kind::ClassExpression
         | Kind::VariableDeclaration
@@ -526,8 +529,7 @@ fn is_declaration(node: P<Node>) -> bool {
                     .parent()
                     .is_some_and(|object| object.kind() == Kind::ObjectLiteralExpression)
         }
-        Kind::ArrowFunction
-        | Kind::FunctionDeclaration
+        Kind::FunctionDeclaration
         | Kind::FunctionExpression
         | Kind::EnumDeclaration
         | Kind::InterfaceDeclaration
@@ -594,12 +596,8 @@ impl NoDeprecated {
                 return;
             }
         }
-        let name = match node.kind() {
-            Kind::SuperKeyword => Cow::Borrowed("super"),
-            Kind::PrivateIdentifier => Cow::Owned(format!("#{}", node.text())),
-            _ => Cow::Borrowed(node.text()),
-        };
-        report(context, node, &name, &reason);
+        let name = if node.kind() == Kind::SuperKeyword { "super" } else { node.text() };
+        report(context, node, name, &reason);
     }
 
     fn check_object_literal_property(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
@@ -625,19 +623,18 @@ impl NoDeprecated {
             .copied()
             .filter(|t| !t.flags().intersects(TypeFlags::Primitive))
             .collect();
-        let Some((constituent, reason)) =
+        let Some((constituent, property, reason)) =
             constituent_deprecation(context, &mut self.deprecations, &constituents, &name)
         else {
             return;
         };
-        let property = context.checker.get_property_of_type(constituent, &name);
         if !self.allow.is_empty() {
             let name_type = context.checker.get_type_at_location(name_node);
             if type_matches_some_specifier(constituent, &self.allow, context.program)
                 || type_matches_some_specifier(name_type, &self.allow, context.program)
                 || self.allow.iter().any(|specifier| {
                     symbol_matches_specifier_name_and_source(
-                        property,
+                        Some(property),
                         &name,
                         specifier,
                         context.program,
@@ -662,16 +659,73 @@ impl NoDeprecated {
         let Some(name) = literal_name(t) else {
             return;
         };
-        let Some((constituent, reason)) = constituent_deprecation(
-            context,
-            &mut self.deprecations,
-            union_type_parts(&object),
-            &name,
-        ) else {
-            return;
+        let constituents = union_type_parts(&object);
+        let (constituent, property, reason) = if is_node_callee_of_parent(node) {
+            let mut found_property = false;
+            let mut found = None;
+            for &c in constituents {
+                let Some(prop) = context.checker.get_property_of_type(c, &name) else {
+                    continue;
+                };
+                found_property = true;
+                if let Some(reason) = call_like_deprecation_for_symbol(
+                    context,
+                    &mut self.deprecations,
+                    node,
+                    Some(prop),
+                ) {
+                    found = Some((Some(c), Some(prop), reason));
+                    break;
+                }
+            }
+            if let Some(result) = found {
+                result
+            } else if !found_property {
+                let Some(reason) =
+                    call_like_deprecation_for_symbol(context, &mut self.deprecations, node, None)
+                else {
+                    return;
+                };
+                (None, None, reason)
+            } else {
+                return;
+            }
+        } else {
+            let Some((c, prop, reason)) =
+                constituent_deprecation(context, &mut self.deprecations, constituents, &name)
+            else {
+                return;
+            };
+            (Some(c), Some(prop), reason)
         };
-        if type_matches_some_specifier(constituent, &self.allow, context.program) {
-            return;
+        if !self.allow.is_empty() {
+            let access_type = context.checker.get_type_at_location(node);
+            let property_symbol = property.map(|symbol| {
+                if symbol.flags().intersects(SymbolFlags::Alias) {
+                    context.checker.get_aliased_symbol(symbol)
+                } else {
+                    symbol
+                }
+            });
+            let property_allowed = self.allow.iter().any(|specifier| {
+                if property_symbol.is_some() {
+                    symbol_matches_specifier_name_and_source(
+                        property_symbol,
+                        &name,
+                        specifier,
+                        context.program,
+                    )
+                } else {
+                    specifier.matches_name_specifier(&name)
+                }
+            });
+            if constituent.is_some_and(|constituent| {
+                type_matches_some_specifier(constituent, &self.allow, context.program)
+            }) || type_matches_some_specifier(access_type, &self.allow, context.program)
+                || property_allowed
+            {
+                return;
+            }
         }
         report(context, element.argument_expression, &name, &reason);
     }

@@ -1,7 +1,7 @@
 // https://github.com/microsoft/TypeScript/issues/63555
 
-// Upstream's sharedInterfaceBaseTypes.ts with 22 levels instead of 40, so the pinned compiler finishes it
-// (testdata/slow-checks/shared-interface-base-types has all 40).
+// Upstream's sharedInterfaceBaseTypes.ts with 22 levels instead of 40 to keep this case quick; the pinned compiler
+// finishes all 40 too (testdata/slow-checks/shared-interface-base-types has them).
 
 // Both interfaces at each level extend the previous level, so I22 reaches I0
 // through 2^22 paths. Checking each base type for circularity must not walk them all.

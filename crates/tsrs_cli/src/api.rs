@@ -8,6 +8,9 @@ use tsrs_api::{Session, SessionOptions};
 use tsrs_api_transport as transport;
 use tsrs_api_transport::{CallbackConfig, CallbackFs};
 use tsrs_core::context::Context;
+use tsrs_core::tspath;
+use tsrs_execute::sys;
+use tsrs_execute::tsc::System;
 use tsrs_vfs::{FS, bundled, osvfs};
 
 use crate::lsp::FlagSet;
@@ -93,9 +96,13 @@ pub fn new_api_session(flags: &ApiFlags) -> Result<(Arc<Session>, Arc<CallbackFs
 
 /// `tsrs --api` (Go `runAPI` + `StdioServer.Run`). stdout carries only protocol bytes.
 pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
-    let Ok(flags) = parse_api_flags(args) else {
+    let Ok(mut flags) = parse_api_flags(args) else {
         return 2;
     };
+    let system = sys::new_system();
+    // Go `Cwd: tspath.ToRootedDirectoryPath(flags.cwd, system.cwd)`: a relative --cwd resolves against the process
+    // directory, and a trailing separator is dropped.
+    flags.cwd = tspath::to_rooted_path(&flags.cwd, system.get_current_directory());
     if let Err(err) = CallbackConfig::parse(&flags.callbacks) {
         eprintln!("{err}");
         return 2;

@@ -907,3 +907,63 @@ fn watch_cycle_stops_with_cancelled_context() {
         assert!(after.contains("a = 2"), "build={build}: {after}");
     }
 }
+
+// A build writes a declaration output again in the same tick as the last write of it (the clock stands still, as on a
+// file system that stores whole seconds), so the file keeps its modification time. The downstream project reads the
+// new declarations, as Go, which parses every file again each cycle, does. `core` reports an error, so it builds
+// whatever the file times.
+#[test]
+fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
+    let core = |x: &str| format!("export const x: {x};\nmissing;\n");
+    let test = Scenario {
+        baseline: String::new(),
+        args: Vec::new(),
+        cwd: ROOT.to_string(),
+        env: FxHashMap::default(),
+        output_is_tty: None,
+        ignore_case: false,
+        windows_style_root: String::new(),
+        files: vec![
+            file(&format!("{ROOT}/core/tsconfig.json"), CORE_CONFIG),
+            file(&format!("{ROOT}/core/a.ts"), &core("number = 1")),
+            file(&format!("{ROOT}/app/tsconfig.json"), APP_CONFIG),
+            file(
+                &format!("{ROOT}/app/main.ts"),
+                "import { x } from \"../core/a\";\nexport const y: string = x;\n",
+            ),
+            file(LIB_FILE, LIB),
+        ],
+        default_libs: vec![LIB_FILE.to_string()],
+        edits: Vec::new(),
+        signature_job: false,
+    };
+    let sys = new_test_sys(&test);
+    sys.clock.freeze();
+    let args: Vec<String> = ["--b", "app", "-w"].iter().map(ToString::to_string).collect();
+    let mut baseline = String::new();
+    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let output = sys.get_output(false);
+    assert!(output.contains("TS2304") && output.contains("TS2322"), "{output}");
+    let dts = format!("{ROOT}/core/a.d.ts");
+    let fs = tsrs_execute::tsc::System::fs(sys);
+    let written = fs.stat(&dts).and_then(|info| info.mod_time()).expect("core emits");
+
+    let path = format!("{ROOT}/core/a.ts");
+    apply_ops(
+        sys,
+        &[ScenarioOp {
+            op: "write".to_string(),
+            path: path.clone(),
+            content: core("string = \"1\""),
+            target: String::new(),
+        }],
+    );
+    sys.clear_output();
+    sys.mock_watch_backend.get().unwrap().send_events(&[Event::new(EventKind::UPDATE, &path)]);
+    watcher.do_cycle(&tsrs_compiler::Context::default());
+    assert!(fs.read_file(&dts).unwrap().contains("x: string"), "{}", sys.get_output(false));
+    assert_eq!(fs.stat(&dts).and_then(|info| info.mod_time()), Some(written));
+    let output = sys.get_output(false);
+    assert!(output.contains("TS2304") && !output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
+}

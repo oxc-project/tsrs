@@ -36,11 +36,15 @@ pub struct HostImpl {
     // Read by every builder for every input and output; written only when a build or watch cycle starts over.
     pub(crate) m_times: RwLock<MTimeCache>,
 
-    // tsrs-only, watch mode: every parsed file and the modification time it was read at, kept across build cycles
-    // (`get_watch_source_file`).
+    // tsrs-only, watch mode: every parsed file, the modification time it was read at and the file's count in
+    // `watch_writes` then, kept across build cycles (`get_watch_source_file`).
     pub(crate) watch_source_files: Option<
-        Mutex<FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>)>>,
+        Mutex<
+            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
+        >,
     >,
+    // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
+    pub(crate) watch_writes: Mutex<FxHashMap<Path, u64>>,
     // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_files`).
     // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
     pub(crate) watch_file_regions: crate::watchmem::FileRegions,
@@ -54,31 +58,35 @@ impl HostImpl {
     //
     // A file whose modification time is the one it was read at is reused without reading it again (as the non-build
     // watcher does); reading and comparing every file's text took about 100 ms of a vscode cycle. A file whose time
-    // changed is compared by text.
+    // changed is compared by text, and so is one a build wrote since it was read (a project's declaration outputs,
+    // which its downstream projects read): a write in the same tick of a file system that stores whole seconds keeps
+    // the time.
     fn get_watch_source_file(
         &self,
         cache: &Mutex<
-            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>)>,
+            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
         >,
         opts: SourceFileParseOptions,
     ) -> Option<P<SourceFile>> {
         let cached = cache.lock().unwrap().get(&opts).copied();
         // A bundled lib is text in the binary.
-        if let Some((file, _)) = cached
+        if let Some((file, _, _)) = cached
             && tsrs_vfs::bundled::embedded_file(&opts.file_name).is_some()
         {
             return Some(file);
         }
-        // Before reading: a write after this stat changes the time again, and the next cycle reads the file.
+        // Before reading: a write after this stat changes the time or the count again, and the next read compares the
+        // file.
+        let writes = self.watch_writes.lock().unwrap().get(&opts.path).copied().unwrap_or(0);
         let info = self.host.fs().stat(&opts.file_name);
         let mod_time = info.as_ref().and_then(tsrs_vfs::FileInfo::mod_time);
-        if let Some((file, cached_time)) = cached {
-            if mod_time.is_some() && mod_time == cached_time {
+        if let Some((file, cached_time, cached_writes)) = cached {
+            if mod_time.is_some() && mod_time == cached_time && writes == cached_writes {
                 return Some(file);
             }
             match self.host.fs().read_file(&opts.file_name) {
                 Some(text) if text == file.text() => {
-                    cache.lock().unwrap().insert(opts, (file, mod_time));
+                    cache.lock().unwrap().insert(opts, (file, mod_time, writes));
                     return Some(file);
                 }
                 Some(_) => {}
@@ -91,8 +99,15 @@ impl HostImpl {
         let size = info.as_ref().map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
         let file =
             self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))?;
-        cache.lock().unwrap().insert(opts, (file, mod_time));
+        cache.lock().unwrap().insert(opts, (file, mod_time, writes));
         Some(file)
+    }
+
+    // tsrs-only, watch mode: a build wrote `file_name` (`get_watch_source_file`).
+    pub(crate) fn note_watch_write(&self, file_name: &str) {
+        if self.watch_source_files.is_some() {
+            *self.watch_writes.lock().unwrap().entry(self.o().to_path(file_name)).or_default() += 1;
+        }
     }
 
     fn o(&self) -> &'static Orchestrator {

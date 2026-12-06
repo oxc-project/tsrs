@@ -1937,6 +1937,7 @@ impl BuildTask {
     ) -> Result<(), String> {
         let host = orchestrator.host();
         let err = tsrs_compiler::CompilerHost::fs(host).write_file(file_name, text);
+        host.note_watch_write(file_name);
         if err.is_ok() {
             match data.build_info.clone() {
                 Some(build_info) => {

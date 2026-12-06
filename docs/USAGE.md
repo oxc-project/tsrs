@@ -44,7 +44,7 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | `--build` builders | 4 | The core count up to 8 or a quarter of the cores, whichever is greater, from 4 to 16 |
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
-| Additional checker caches | Union-front, indexed-access and inference-walk caches off; key-property search and contextual-type lookups instantiate as tsgo does | Those three caches on; skips the instantiations of subtype reduction's key-property search and of a repeated contextual-type lookup, which can leave a statement under the TS2589 limit where tsgo reports it |
+| Additional checker caches | Union-front, indexed-access and inference-walk caches off; key-property search, contextual-type lookups and const type-parameter checks instantiate as tsgo does | Those three caches on; skips the instantiations of subtype reduction's key-property search, of a repeated contextual-type lookup and of the const type-parameter check of a contextual type without type variables, which can leave a statement under the TS2589 limit where tsgo reports it |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |

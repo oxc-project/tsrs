@@ -1389,11 +1389,14 @@ impl Checker {
             return false;
         }
         // tsrs-only: every branch below that can answer true reaches a type variable, so a type already known not to
-        // contain one (`couldContainTypeVariables` computed false; read only, never computed here) answers false.
-        if t.object_flags()
-            & (ObjectFlags::CouldContainTypeVariablesComputed
-                | ObjectFlags::CouldContainTypeVariables)
-            == ObjectFlags::CouldContainTypeVariablesComputed
+        // contain one (`couldContainTypeVariables` computed false; read only, never computed here) answers false. Go
+        // walks it anyway, and Go-compatible history does too: a mapped type's constraint or a conditional type's
+        // constraint can be instantiated on the way, and those instantiations count toward the TS2589 budget.
+        if !tsrs_core::compat::go_compatible_history()
+            && t.object_flags()
+                & (ObjectFlags::CouldContainTypeVariablesComputed
+                    | ObjectFlags::CouldContainTypeVariables)
+                == ObjectFlags::CouldContainTypeVariablesComputed
         {
             return false;
         }

@@ -1776,37 +1776,51 @@ fn intersection_has_matching_recursion_identity(
     target: P<Type>,
     identity: RecursionId,
 ) -> bool {
-    intersection_recursion_keys(c, target).contains(&recursion_key(identity))
+    let key = recursion_key(identity);
+    match c.intersection_recursion_ids.get(&target) {
+        Some(keys) if keys.keys.contains(&key) => true,
+        Some(keys) if keys.pending.is_empty() => false,
+        _ => extend_intersection_recursion_keys(c, target, key),
+    }
 }
 
 /// The `recursion_key`s of the identities of an intersection recursion identity target's constituents (nested
 /// intersections' included). tsrs: kept per intersection; the deeply-nested tests ask about them again and again, and
-/// they never change.
-fn intersection_recursion_keys(c: &mut Checker, target: P<Type>) -> &'static [u64] {
-    if let Some(&keys) = c.intersection_recursion_ids.get(&target) {
-        return keys;
-    }
-    create_intersection_recursion_keys(c, target)
+/// they never change. Go's walk stops at the first constituent that matches, and the first identity computed for an
+/// instantiated mapped constituent instantiates its modifiers type, so they are computed in Go's order and only as far
+/// as a test needs: each instantiation happens when Go makes it.
+pub(crate) struct IntersectionRecursionKeys {
+    /// The keys computed so far, in Go's walk order.
+    keys: Vec<u64>,
+    /// The constituents not reached yet, the next one last.
+    pending: Vec<P<Type>>,
 }
 
+/// Continues the walk of an intersection's constituents past the keys computed so far, to the first one that matches
+/// `key` or to the end.
 #[inline(never)]
-fn create_intersection_recursion_keys(c: &mut Checker, target: P<Type>) -> &'static [u64] {
-    let mut keys = Vec::new();
-    collect_intersection_recursion_keys(c, target, &mut keys);
-    let keys = alloc_slice(&keys);
-    c.intersection_recursion_ids.insert(target, keys);
-    keys
-}
-
-fn collect_intersection_recursion_keys(c: &mut Checker, target: P<Type>, keys: &mut Vec<u64>) {
-    for &t in target.types() {
+fn extend_intersection_recursion_keys(c: &mut Checker, target: P<Type>, key: u64) -> bool {
+    let mut keys =
+        c.intersection_recursion_ids.remove(&target).unwrap_or_else(|| IntersectionRecursionKeys {
+            keys: Vec::new(),
+            pending: target.types().iter().rev().copied().collect(),
+        });
+    let mut found = false;
+    while let Some(t) = keys.pending.pop() {
         let t = get_recursion_identity_target(c, t);
         if t.flags().intersects(TypeFlags::Intersection) {
-            collect_intersection_recursion_keys(c, t, keys);
-        } else {
-            keys.push(recursion_key(get_recursion_identity_from_target(t)));
+            keys.pending.extend(t.types().iter().rev().copied());
+            continue;
+        }
+        let k = recursion_key(get_recursion_identity_from_target(t));
+        keys.keys.push(k);
+        if k == key {
+            found = true;
+            break;
         }
     }
+    c.intersection_recursion_ids.insert(target, keys);
+    found
 }
 
 // relater.go:810

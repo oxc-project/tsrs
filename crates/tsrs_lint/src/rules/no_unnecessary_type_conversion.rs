@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_type_conversion/no_unnecessary_type_conversion.go`.
 
-use tsrs_ast::{self as ast, Kind, Node, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile, SymbolFlags};
 use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::P;
 
@@ -28,6 +28,177 @@ impl MessageId {
     }
 }
 
+fn find_enclosing_expression_statement_at_start(
+    source_file: P<SourceFile>,
+    node: P<Node>,
+) -> Option<P<Node>> {
+    let start = trim_node_range(source_file, node).pos;
+    let mut ancestor = node.parent();
+    while let Some(parent) = ancestor {
+        if trim_node_range(source_file, parent).pos != start {
+            return None;
+        }
+        if parent.kind() == Kind::ExpressionStatement {
+            return Some(parent);
+        }
+        ancestor = parent.parent();
+    }
+    None
+}
+
+fn statement_ends_without_asi_hazard(source_text: &str, mut statement: Option<P<Node>>) -> bool {
+    while let Some(stmt) = statement {
+        let end = stmt.end().expect_source("parsed lint node") as usize;
+        if end > 0 && source_text.as_bytes().get(end - 1) == Some(&b';') {
+            return true;
+        }
+        match stmt.kind() {
+            Kind::Block
+            | Kind::SwitchStatement
+            | Kind::TryStatement
+            | Kind::DoStatement
+            | Kind::ClassDeclaration
+            | Kind::InterfaceDeclaration
+            | Kind::EnumDeclaration
+            | Kind::ModuleBlock => return true,
+            Kind::FunctionDeclaration => return stmt.body().is_some(),
+            Kind::ModuleDeclaration => statement = stmt.as_module_declaration().body(),
+            Kind::IfStatement => {
+                let if_stmt = stmt.as_if_statement();
+                statement = Some(if_stmt.else_statement.unwrap_or(if_stmt.then_statement));
+            }
+            Kind::WhileStatement
+            | Kind::ForStatement
+            | Kind::ForInStatement
+            | Kind::ForOfStatement
+            | Kind::WithStatement
+            | Kind::LabeledStatement => statement = Some(stmt.statement()),
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn statement_starts_with_asi_continuation(source_file: P<SourceFile>, statement: P<Node>) -> bool {
+    matches!(
+        tsrs_scanner::scan_token_at_position(
+            source_file,
+            statement.pos().expect_source("parsed lint node"),
+        ),
+        Kind::OpenParenToken
+            | Kind::OpenBracketToken
+            | Kind::NoSubstitutionTemplateLiteral
+            | Kind::TemplateHead
+            | Kind::SlashToken
+            | Kind::SlashEqualsToken
+            | Kind::PlusToken
+            | Kind::MinusToken
+            | Kind::LessThanToken
+    )
+}
+
+fn needs_leading_semicolon(source_file: P<SourceFile>, node: P<Node>, replacement: &str) -> bool {
+    if !matches!(replacement.as_bytes().first(), Some(b'(' | b'[' | b'`' | b'/')) {
+        return false;
+    }
+    let Some(expr_stmt) = find_enclosing_expression_statement_at_start(source_file, node) else {
+        return false;
+    };
+    let Some(parent) = expr_stmt.parent().filter(|parent| parent.can_have_statements()) else {
+        return false;
+    };
+    let stmts = parent.statements();
+    let Some(idx) = stmts.iter().position(|&stmt| stmt == expr_stmt) else {
+        return false;
+    };
+    idx > 0 && !statement_ends_without_asi_hazard(source_file.text(), Some(stmts[idx - 1]))
+}
+
+fn removing_statement_causes_asi_hazard(
+    source_file: P<SourceFile>,
+    parent: P<Node>,
+    statement: P<Node>,
+) -> bool {
+    let stmts = parent.statements();
+    let Some(idx) = stmts.iter().position(|&stmt| stmt == statement) else {
+        return false;
+    };
+    idx > 0
+        && idx + 1 < stmts.len()
+        && !statement_ends_without_asi_hazard(source_file.text(), Some(stmts[idx - 1]))
+        && statement_starts_with_asi_continuation(source_file, stmts[idx + 1])
+}
+
+fn needs_start_of_statement_or_arrow_parens(
+    source_file: P<SourceFile>,
+    node: P<Node>,
+    inner: P<Node>,
+) -> bool {
+    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
+        source_file,
+        inner.pos().expect_source("parsed lint node"),
+    );
+    let first_token = scanner.token();
+    let statement_start_token = match first_token {
+        Kind::AsyncKeyword
+            if scanner.scan() == Kind::FunctionKeyword && !scanner.has_preceding_line_break() =>
+        {
+            Kind::FunctionKeyword
+        }
+        Kind::AtToken => Kind::ClassKeyword,
+        _ => first_token,
+    };
+    utils::is_start_of_expression_statement_needing_parentheses(
+        source_file,
+        node,
+        statement_start_token,
+    ) || utils::is_start_of_arrow_function_body_needing_parentheses(source_file, node, first_token)
+}
+
+fn needs_numeric_literal_member_parens(node: P<Node>, inner: P<Node>, code: &str) -> bool {
+    if inner.kind() != Kind::NumericLiteral
+        || code
+            .bytes()
+            .any(|b| matches!(b, b'.' | b'e' | b'E' | b'x' | b'X' | b'b' | b'B' | b'o' | b'O'))
+    {
+        return false;
+    }
+    node.parent().is_some_and(|parent| {
+        parent.kind() == Kind::PropertyAccessExpression
+            && parent.as_property_access_expression().expression == node
+            && parent.as_property_access_expression().question_dot_token().is_none()
+    })
+}
+
+fn needs_leading_space(source_text: &str, pos: u32, replacement: &str) -> bool {
+    let pos = pos as usize;
+    let Some(prev_char) = source_text.get(..pos).and_then(|prefix| prefix.chars().next_back())
+    else {
+        return false;
+    };
+    let Some(next_char) = replacement.chars().next() else {
+        return false;
+    };
+    if tsrs_scanner::is_identifier_part(u32::from(prev_char))
+        && tsrs_scanner::is_identifier_part(u32::from(next_char))
+    {
+        return true;
+    }
+    prev_char == '/' && next_char == '/' && (pos < 2 || source_text.as_bytes()[pos - 2] != b'*')
+}
+
+fn needs_trailing_space(source_text: &str, end: u32, replacement: &str) -> bool {
+    let end = end as usize;
+    let Some(last_char) = replacement.chars().next_back() else {
+        return false;
+    };
+    let Some(next_char) = source_text.get(end..).and_then(|suffix| suffix.chars().next()) else {
+        return false;
+    };
+    tsrs_scanner::is_identifier_part(u32::from(last_char))
+        && tsrs_scanner::is_identifier_part(u32::from(next_char))
+}
+
 fn does_underlying_type_match_flag(t: P<Type>, flag: TypeFlags) -> bool {
     union_type_parts(&t).iter().all(|part| part.flags().intersects(flag))
 }
@@ -52,6 +223,7 @@ fn is_all_number_literal_integers(t: P<Type>) -> bool {
                 return false;
             };
             value.0.trunc() == value.0
+                && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value.0)
         })
 }
 
@@ -60,12 +232,6 @@ fn is_node_parenthesized(node: P<Node>) -> bool {
         parent.kind() == Kind::ParenthesizedExpression
             && parent.as_parenthesized_expression().expression() == node
     })
-}
-
-fn is_object_expression_in_one_line_return(node: P<Node>, inner: P<Node>) -> bool {
-    node.parent()
-        .is_some_and(|parent| parent.kind() == Kind::ArrowFunction && parent.body() == Some(node))
-        && inner.kind() == Kind::ObjectLiteralExpression
 }
 
 fn is_weak_precedence_parent(node: P<Node>) -> bool {
@@ -77,7 +243,12 @@ fn is_weak_precedence_parent(node: P<Node>) -> bool {
         | Kind::PrefixUnaryExpression
         | Kind::BinaryExpression
         | Kind::ConditionalExpression
-        | Kind::AwaitExpression => true,
+        | Kind::AwaitExpression
+        | Kind::NonNullExpression
+        | Kind::TypeAssertionExpression
+        | Kind::TypeOfExpression
+        | Kind::VoidExpression
+        | Kind::DeleteExpression => true,
         Kind::PropertyAccessExpression => parent.as_property_access_expression().expression == node,
         Kind::ElementAccessExpression => parent.as_element_access_expression().expression == node,
         Kind::CallExpression | Kind::NewExpression => parent.expression() == Some(node),
@@ -99,24 +270,55 @@ fn build_wrapping_fix(
 ) -> Fix {
     let inner_codes: Vec<_> = inner
         .iter()
-        .map(|&inner| {
-            let mut code = get_node_text(context, inner);
-            if !utils::is_strong_precedence_node(inner)
-                || is_object_expression_in_one_line_return(node, inner)
+        .map(|&inner_node| {
+            let mut code = get_node_text(context, inner_node);
+            if !utils::is_strong_precedence_node(inner_node)
+                || (inner_node.kind() == Kind::NewExpression
+                    && inner_node.argument_list().is_none())
             {
                 code = format!("({code})");
             }
             code
         })
         .collect();
-    let Some(primitive) = primitive else {
-        return replace_node(context.source_file, node, inner_codes.join(""));
+
+    let mut code = if let Some(primitive) = primitive {
+        let mut code = format!("{} satisfies {primitive}", inner_codes[0]);
+        if is_weak_precedence_parent(node) && !is_node_parenthesized(node) {
+            code = format!("({code})");
+        }
+        code
+    } else {
+        let mut code = inner_codes.join("");
+        if let &[inner_node] = inner
+            && needs_numeric_literal_member_parens(node, inner_node, &code)
+        {
+            code = format!("({code})");
+        }
+        code
     };
-    let mut code = format!("{} satisfies {primitive}", inner_codes[0]);
-    if is_weak_precedence_parent(node) && !is_node_parenthesized(node) {
+
+    if let &[inner_node] = inner
+        && !code.starts_with('(')
+        && needs_start_of_statement_or_arrow_parens(context.source_file, node, inner_node)
+    {
         code = format!("({code})");
     }
-    replace_node(context.source_file, node, code)
+
+    if needs_leading_semicolon(context.source_file, node, &code) {
+        code = format!(";{code}");
+    }
+
+    let node_range = trim_node_range(context.source_file, node);
+    let source_text = context.source_file.text();
+    if needs_leading_space(source_text, node_range.pos, &code) {
+        code = format!(" {code}");
+    }
+    if needs_trailing_space(source_text, node_range.end, &code) {
+        code.push(' ');
+    }
+
+    Fix { text: code, range: node_range }
 }
 
 fn build_suggestions(
@@ -237,7 +439,18 @@ fn report_plus_equals(context: &mut RuleContext<'_>, node: P<Node>) {
         if let Some(parent) =
             node.parent().filter(|parent| parent.kind() == Kind::ExpressionStatement)
         {
-            remove_fix = replace_node(context.source_file, parent, String::new());
+            let replacement = if let Some(grandparent) =
+                parent.parent().filter(|grandparent| grandparent.can_have_statements())
+            {
+                if removing_statement_causes_asi_hazard(context.source_file, grandparent, parent) {
+                    ";"
+                } else {
+                    ""
+                }
+            } else {
+                "{}"
+            };
+            remove_fix = replace_node(context.source_file, parent, replacement.into());
         }
         vec![
             Suggestion { message: MessageId::SuggestRemove.message(), fixes: vec![remove_fix] },

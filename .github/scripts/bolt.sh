@@ -21,8 +21,11 @@ dist=$(cd "$1" && pwd)
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 bench=$(cd "$3" && pwd)
+# -lite: rewrite only the functions the training profile reached. Without it BOLT copies every function, so the
+# unprofiled majority ships twice (the original .text stays for the functions it cannot move): on arm64 the stripped
+# tsrs is 44.7 MB without it and 31.9 MB with it, with the same output, instruction counts and wall time.
 flags=(-reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh -icf=1
-  -use-gnu-stack -update-debug-sections -dyno-stats)
+  -use-gnu-stack -update-debug-sections -dyno-stats -lite)
 # aarch64: rustc links aarch64-unknown-linux-gnu with -Wl,--fix-cortex-a53-843419 (its target spec; GNU ld 2.38 has no
 # --no- form), and llvm-bolt refuses a binary with the erratum veneers unless told to drop them. The BOLT-optimized
 # binaries therefore carry no 843419 workaround; it only matters on Cortex-A53 r0p0-r0p4 cores.

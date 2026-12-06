@@ -842,8 +842,8 @@ impl Node {
     /// (most calls) inline; the other kinds out of line.
     #[inline]
     pub fn text(&self) -> &'static str {
-        if self.kind() == Kind::Identifier {
-            return self.as_identifier().text();
+        if self.data_tag() == NodeDataTag::Identifier {
+            return self.payload::<Identifier>().text();
         }
         self.text_of_non_identifier()
     }

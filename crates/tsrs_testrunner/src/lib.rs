@@ -26,8 +26,8 @@ pub mod worker;
 pub static EXTRA_BASELINES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub const EXTRA_TYPES: u8 = 1;
 pub const EXTRA_SYMBOLS: u8 = 2;
-// `.js` emit baselines (docs/EMIT.md section 8). Asking for them switches the compilation to Go's pre-/post-emit
-// programs, so the error and `.types`/`.symbols` baselines then come from the post-emit program as in Go.
+// `.js` emit baselines (docs/EMIT.md section 8). Every compilation runs Go's pre-/post-emit programs, so the error and
+// `.types`/`.symbols` baselines always come from the post-emit program, as in Go.
 pub const EXTRA_JS: u8 = 4;
 // `.js.map` and `.sourcemap.txt` baselines (docs/EMIT.md section 8); they need the same emitting compilation.
 pub const EXTRA_JSMAP: u8 = 8;

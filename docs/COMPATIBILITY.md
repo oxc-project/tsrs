@@ -18,8 +18,8 @@ gated at its exact source. Versions 0.20.0 through 7.1.0-beta.tsrs9 use the beta
 
 The [recorded beta validation](STATUS.md#2026-10-25-0190-beta-refresh) using the upstream emit sequence matches
 all 13,700 error baselines, 12,998 `.types` and `.symbols` baselines each, 13,626 JavaScript/declaration baselines,
-149 JavaScript maps and 156 source-map records in both Go and canonical checker histories. Checking-only harness
-runs have four diagnostic artifacts that disappear with the full sequence.
+149 JavaScript maps and 156 source-map records in both Go and canonical checker histories. The harness compiles
+every test with that sequence, as Go's runner does, whichever baselines a run compares.
 It has also been run on a large private monorepo. See the [status log](STATUS.md) for conformance details.
 
 CI and release BOLT gates run that complete comparison in both histories and repeat selected upstream scheduling

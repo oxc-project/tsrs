@@ -1,7 +1,6 @@
 // The Rust compiler backend: newCompilerTest (compiler_runner.go), makeUnitsFromTest's tsconfig parsing
-// (test_case_parser.go), and CompileFiles/SetOptionsFromTestConfig/compileFilesWithHost (harnessutil.go). The default
-// mode type-checks a single program (and collects declaration diagnostics when declarations are emitted); with an emit
-// baseline, emit_harness runs Go's pre-/post-emit programs.
+// (test_case_parser.go), and CompileFiles/SetOptionsFromTestConfig (harnessutil.go). Every compilation runs Go's
+// compileFilesWithHost, pre-/post-emit programs and emit included (emit_harness), whichever baselines are compared.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -144,7 +143,7 @@ pub(crate) struct CompilationResult {
     harness_options: HarnessOptions,
     pub(crate) host: Arc<dyn CompilerHost>,
     pub(crate) tsconfig: Option<P<ParsedCommandLine>>,
-    // The emit outputs, only under `--baselines js` (docs/EMIT.md section 8).
+    // The emit outputs (docs/EMIT.md section 8).
     pub(crate) emit: Option<crate::emit_harness::EmitOutputs>,
 }
 
@@ -160,11 +159,6 @@ pub(crate) fn dts_only_mode() -> bool {
 
 fn js_baselines() -> bool {
     crate::extra_baselines() & crate::EXTRA_JS != 0
-}
-
-// Any emit baseline (`.js`, `.js.map`, `.sourcemap.txt`) switches the compilation to Go's pre-/post-emit programs.
-fn emit_baselines() -> bool {
-    crate::extra_baselines() & (crate::EXTRA_JS | crate::EXTRA_JSMAP | crate::EXTRA_SOURCEMAP) != 0
 }
 
 // Go `result.Repeat` / `compileDeclarationFiles` call CompileFilesEx again with the test's harness settings.
@@ -310,12 +304,8 @@ fn compile_files_ex(
 
     let fs = vfstest::from_map(testfs, harness_options.use_case_sensitive_file_names);
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(fs));
-    let recorder =
-        emit_baselines().then(|| crate::emit_harness::new_output_recorder_fs(Arc::clone(&fs)));
-    let fs: Arc<dyn FS> = match &recorder {
-        Some(r) => Arc::<crate::emit_harness::OutputRecorderFS>::clone(r),
-        None => fs,
-    };
+    let recorder = crate::emit_harness::new_output_recorder_fs(Arc::clone(&fs));
+    let fs: Arc<dyn FS> = Arc::<crate::emit_harness::OutputRecorderFS>::clone(&recorder);
 
     let config_file = tsconfig.and_then(|t| t.config_file);
     let errors = tsconfig.map_or_default(|t| t.errors.clone());
@@ -339,30 +329,25 @@ fn compile_files_ex(
     let inner =
         compiler::new_compiler_host(current_directory, fs, &bundled::lib_path(), None, None, None);
     let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
-    if let Some(recorder) = recorder {
-        let stealing = work_stealing();
-        let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
-            &host,
-            config,
-            harness_options,
-            &move |host, config| create_program_like(host, config, stealing),
-        );
-        let options = program.options().get();
-        let emit =
-            crate::emit_harness::new_emit_outputs(&recorder, program, options, &*host, emit_result);
-        let result = CompilationResult {
-            diagnostics,
-            options,
-            program,
-            harness_options: harness_options.clone(),
-            host: Arc::clone(&host),
-            tsconfig,
-            emit: Some(emit),
-        };
-        checkorderfuzz::fuzz_check_order(&host, config, harness_options);
-        return result;
-    }
-    let result = compile_files_with_host(Arc::clone(&host), config, harness_options, tsconfig);
+    let stealing = work_stealing();
+    let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
+        &host,
+        config,
+        harness_options,
+        &move |host, config| create_program_like(host, config, stealing),
+    );
+    let options = program.options().get();
+    let emit =
+        crate::emit_harness::new_emit_outputs(&recorder, program, options, &*host, emit_result);
+    let result = CompilationResult {
+        diagnostics,
+        options,
+        program,
+        harness_options: harness_options.clone(),
+        host: Arc::clone(&host),
+        tsconfig,
+        emit: Some(emit),
+    };
     checkorderfuzz::fuzz_check_order(&host, config, harness_options);
     result
 }
@@ -381,8 +366,7 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
     }
 }
 
-// harnessutil.go:1148 (createProgram), used by the emit harness (`--baselines js`). The default mode (no emit
-// baselines) keeps the plain program below.
+// harnessutil.go:1148 (createProgram), used by the emit harness.
 fn create_program_like(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
@@ -420,8 +404,7 @@ pub(crate) fn create_program_with_checkers(
     Box::leak(Box::new(program))
 }
 
-// harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper: the default (type-check only)
-// mode.
+// harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper.
 fn create_program(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
@@ -438,48 +421,6 @@ fn create_program(
     opts.checker_regions = checker_regions;
     compiler::new_program(&compiler::Context::default(), opts)
         .expect("a program without cancellation is always created")
-}
-
-fn compile_files_with_host(
-    host: Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    harness_options: &HarnessOptions,
-    tsconfig: Option<P<ParsedCommandLine>>,
-) -> CompilationResult {
-    let stealing = work_stealing();
-    let program = create_program(Arc::clone(&host), config, None, stealing, false);
-    let harness_options = harness_options.clone();
-    let ctx = &compiler::Context::default();
-    let mut errors = Vec::new();
-    errors.extend(program.get_config_file_parsing_diagnostics());
-    errors.extend(program.get_program_diagnostics());
-    errors.extend(program.get_syntactic_diagnostics(ctx, None));
-    errors.extend(get_checker_diagnostics(
-        ctx,
-        &host,
-        config,
-        &program,
-        &harness_options.check_order,
-        &move |host, config| {
-            Box::leak(Box::new(create_program(host, config, None, stealing, false)))
-        },
-    ));
-    if harness_options.capture_suggestions {
-        errors.extend(program.get_suggestion_diagnostics(ctx, None));
-    }
-    if program.options().get_emit_declarations() {
-        errors.extend(program.get_declaration_diagnostics(ctx, None));
-    }
-    let errors = compiler::sort_and_deduplicate_diagnostics(&errors);
-    CompilationResult {
-        diagnostics: errors,
-        options: program.options().get(),
-        program,
-        harness_options,
-        host,
-        tsconfig,
-        emit: None,
-    }
 }
 
 // How the harness makes a program: createProgram (an `incremental` program is wrapped in the emit harness, see
@@ -850,9 +791,7 @@ fn verify_javascript_output(
     }
 }
 
-// verifyTypesAndSymbols (compiler_runner.go). Go runs the JS emit (verifyJavaScriptOutput) between the error
-// baseline and this; it runs here only under `--baselines js`, so in the default mode checker work the emitter
-// would do first does not happen.
+// verifyTypesAndSymbols (compiler_runner.go), on the post-emit program as in Go.
 fn verify_types_and_symbols(
     item: &TestItem,
     result: &CompilationResult,
@@ -887,7 +826,7 @@ fn verify_types_and_symbols(
 // compiler_runner.go:468 (verifySourceMapOutput) and :485 (verifySourceMapRecord). A panic or `t.Fatal` is `Err`.
 fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::SourceMapBaselines> {
     let want = crate::extra_baselines();
-    if !emit_baselines() || want & (crate::EXTRA_JSMAP | crate::EXTRA_SOURCEMAP) == 0 {
+    if want & (crate::EXTRA_JSMAP | crate::EXTRA_SOURCEMAP) == 0 {
         return None;
     }
     let outputs = result.emit.as_ref()?;

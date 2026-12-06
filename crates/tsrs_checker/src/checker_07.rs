@@ -456,7 +456,11 @@ impl Checker {
             }
             // Unlike in 'checkPrivateIdentifierExpression' we now have access to the RHS type
             // which provides us with the opportunity to emit more detailed errors
-            if self.symbol_node_links.get(left).resolved_symbol.get().is_none()
+            if self
+                .symbol_node_links
+                .try_get_if_id_assigned(left)
+                .and_then(|links| links.resolved_symbol.get())
+                .is_none()
                 && ast::get_containing_class(left).is_some()
             {
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
@@ -1869,8 +1873,10 @@ impl Checker {
     }
 
     // checker.go:14138
+    #[inline]
     pub(crate) fn get_resolved_symbol_or_nil(&mut self, node: P<Node>) -> Option<P<Symbol>> {
-        self.symbol_node_links.get(node).resolved_symbol.get()
+        let links = self.symbol_node_links.try_get_if_id_assigned(node)?;
+        links.resolved_symbol.get()
     }
 
     // checker.go:14142
@@ -1878,7 +1884,10 @@ impl Checker {
         &mut self,
         reference: P<Node>,
     ) -> Option<P<Symbol>> {
-        let resolved_symbol = self.symbol_node_links.get(reference).resolved_symbol.get();
+        let resolved_symbol = self
+            .symbol_node_links
+            .try_get_if_id_assigned(reference)
+            .and_then(|links| links.resolved_symbol.get());
         if let Some(resolved_symbol) = resolved_symbol
             && resolved_symbol != self.unknown_symbol
         {
@@ -3396,8 +3405,10 @@ impl Checker {
             let export_symbol =
                 self.get_exports_of_symbol(symbol).and_then(|exports| exports.lookup(name_text));
             let resolved = export_symbol.map(|s| self.resolve_symbol_ex(s, dont_resolve_alias));
-            let export_star_declaration =
-                self.module_symbol_links.get(symbol).type_only_export_star_map.get(name_text);
+            let export_star_declaration = self
+                .module_symbol_links
+                .try_get(symbol)
+                .and_then(|links| links.type_only_export_star_map.get(name_text));
             self.mark_symbol_of_alias_declaration_if_type_only(
                 Some(specifier),
                 export_star_declaration,

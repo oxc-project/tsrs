@@ -3822,7 +3822,10 @@ impl Checker {
         }
         if symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property) {
             if symbol.check_flags().intersects(CheckFlags::Mapped) {
-                let origin = self.mapped_symbol_links.get(symbol).synthetic_origin.get();
+                let origin = self
+                    .mapped_symbol_links
+                    .try_get(symbol)
+                    .and_then(|links| links.synthetic_origin.get());
                 if let Some(origin) = origin
                     && self.get_explicit_type_of_symbol(origin, diagnostic).is_some()
                 {
@@ -3963,11 +3966,12 @@ impl Checker {
         // Return the cached type if one is available. If the type of the variable was inferred
         // from its initializer, we'll already have cached the type. Otherwise we compute it now
         // without caching such that transient types are reflected.
-        if self.type_node_links.has(node) {
-            let t = self.type_node_links.get(node).resolved_type.get();
-            if let Some(t) = t {
-                return t;
-            }
+        if let Some(t) = self
+            .type_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_type.get())
+        {
+            return t;
         }
         self.get_type_of_expression(node)
     }
@@ -4538,15 +4542,18 @@ impl Checker {
     // flow.go:2655
     pub(crate) fn is_symbol_assigned_definitely(&mut self, symbol: P<Symbol>) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links.get(symbol).has_definite_assignment.get()
+        self.marked_assignment_symbol_links
+            .try_get(symbol)
+            .is_some_and(|links| links.has_definite_assignment.get())
     }
 
     // Check if a parameter, catch variable, or mutable local variable is assigned anywhere
     // flow.go:2661
     pub(crate) fn is_symbol_assigned(&mut self, symbol: P<Symbol>) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links.get(symbol).last_assignment_pos.get()
-            != LastAssignmentPosition::None
+        self.marked_assignment_symbol_links
+            .try_get(symbol)
+            .is_some_and(|links| links.last_assignment_pos.get() != LastAssignmentPosition::None)
     }
 
     // Return true if there are no assignments to the given symbol or if the given location
@@ -4558,8 +4565,10 @@ impl Checker {
         location: Option<P<Node>>,
     ) -> bool {
         self.ensure_assignments_marked(symbol);
-        let last_assignment_pos =
-            self.marked_assignment_symbol_links.get(symbol).last_assignment_pos.get();
+        let last_assignment_pos = self
+            .marked_assignment_symbol_links
+            .try_get(symbol)
+            .map_or(LastAssignmentPosition::None, |links| links.last_assignment_pos.get());
         match last_assignment_pos {
             LastAssignmentPosition::None => true,
             LastAssignmentPosition::Position(pos) => {

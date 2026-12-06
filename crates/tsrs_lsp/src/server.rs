@@ -4608,7 +4608,7 @@ fn go_sprint_value(v: &lsproto::Value) -> String {
         lsproto::Value::Null => "<nil>".to_string(),
         lsproto::Value::Bool(b) => b.to_string(),
         lsproto::Value::Integer(n) => n.to_string(),
-        lsproto::Value::Number(n) => go_format_float(*n),
+        lsproto::Value::Number(n) => tsrs_core::gocompat::format_float_g(*n),
         lsproto::Value::String(s) => s.clone(),
         lsproto::Value::Array(items) => {
             format!("[{}]", items.iter().map(go_sprint_value).collect::<Vec<_>>().join(" "))
@@ -4625,30 +4625,6 @@ fn go_sprint_value(v: &lsproto::Value) -> String {
             )
         }
     }
-}
-
-// Go `%v` of a float64 (strconv 'g' with the shortest representation; exponent form for large/small values).
-#[expect(
-    clippy::float_cmp,
-    reason = "Exact equality preserves JavaScript numeric identity; an epsilon comparison would merge distinct values."
-)]
-fn go_format_float(f: f64) -> String {
-    if f == f.trunc() && f.abs() < 1e21 {
-        return format!("{}", f as i64);
-    }
-    let exp = if f == 0.0 { 0 } else { f.abs().log10().floor() as i32 };
-    if !(-4..21).contains(&exp) {
-        let s = format!("{f:e}");
-        let (mantissa, exponent) = s.split_once('e').unwrap();
-        let exponent: i32 = exponent.parse().unwrap();
-        return format!(
-            "{}e{}{:02}",
-            mantissa,
-            if exponent < 0 { '-' } else { '+' },
-            exponent.abs()
-        );
-    }
-    format!("{f}")
 }
 
 // Go `%T` of a decoded JSON value.

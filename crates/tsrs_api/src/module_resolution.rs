@@ -3,7 +3,7 @@
 
 use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustc_hash::FxHashMap;
 use tsrs_core::context::Context;
@@ -216,6 +216,40 @@ struct CallbackResolver<'a> {
     snapshot: u64,
     context_id: u64,
     fallback: Box<dyn Resolver + 'a>,
+    /// Set on the resolver a program build owns: its in-progress context, released if the build unwinds.
+    release_on_unwind: Option<ContextRelease>,
+}
+
+impl Drop for CallbackResolver<'_> {
+    fn drop(&mut self) {
+        // A program build that unwinds (an unrooted path option reaching the VFS) drops this resolver and then frees
+        // the resolver host its context refers to (fileloader.rs `FreeMapperOnUnwind`), so the context goes first.
+        if std::thread::panicking()
+            && let Some(release) = &self.release_on_unwind
+        {
+            release.release();
+        }
+    }
+}
+
+/// Removes a program build's in-progress resolution context from its session.
+#[derive(Clone)]
+struct ContextRelease {
+    session: Weak<Session>,
+    id: u64,
+}
+
+impl ContextRelease {
+    fn release(&self) {
+        if let Some(s) = self.session.upgrade() {
+            // May run while unwinding, where a poisoned lock must not panic again.
+            s.module_resolvers
+                .contexts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.id);
+        }
+    }
 }
 
 impl CallbackResolver<'_> {
@@ -411,38 +445,31 @@ impl ModuleResolverFactory for Factory {
             return (fallback, Box::new(|| {}));
         };
         let shared: Arc<dyn Resolver> = Arc::from(fallback);
-        let (context_id, release): (u64, Box<dyn FnOnce() + Send>) = match self.session.upgrade() {
-            Some(session) => {
-                let id =
-                    session.module_resolvers.next_context_id.fetch_add(1, Ordering::SeqCst) + 1;
-                let mut resolvers = FxHashMap::default();
-                resolvers.insert(self.registration.id, Arc::clone(&shared));
-                session.module_resolvers.contexts.lock().unwrap().insert(
-                    id,
-                    Arc::new(ProgramResolutionContext {
-                        options: template,
-                        resolvers: Mutex::new(resolvers),
-                    }),
-                );
-                let weak = Weak::clone(&self.session);
-                (
-                    id,
-                    Box::new(move || {
-                        if let Some(s) = weak.upgrade() {
-                            s.module_resolvers.contexts.lock().unwrap().remove(&id);
-                        }
-                    }),
-                )
-            }
-            None => (0, Box::new(|| {})),
+        let context = self.session.upgrade().map(|session| {
+            let id = session.module_resolvers.next_context_id.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut resolvers = FxHashMap::default();
+            resolvers.insert(self.registration.id, Arc::clone(&shared));
+            session.module_resolvers.contexts.lock().unwrap().insert(
+                id,
+                Arc::new(ProgramResolutionContext {
+                    options: template,
+                    resolvers: Mutex::new(resolvers),
+                }),
+            );
+            ContextRelease { session: Weak::clone(&self.session), id }
+        });
+        let release: Box<dyn FnOnce() + Send> = match context.clone() {
+            Some(context) => Box::new(move || context.release()),
+            None => Box::new(|| {}),
         };
         let mut resolver: Box<dyn Resolver> = Box::new(CallbackResolver {
             registration: Arc::clone(&self.registration),
             conn: Arc::clone(conn),
             current_directory: self.current_directory.clone(),
             snapshot: 0,
-            context_id,
+            context_id: context.as_ref().map_or(0, |context| context.id),
             fallback: Box::new(SharedResolver(shared)),
+            release_on_unwind: context,
         });
         if let Some(res) = &self.registration.resolutions {
             resolver =
@@ -535,10 +562,9 @@ impl Session {
 
     pub(crate) fn handle_create_module_resolver(&self, p: Params) -> ApiResult<Value> {
         p.object()?;
-        let options = crate::raw_options::compiler_options_from_raw(
-            p.get("compilerOptions"),
-            self.current_directory(),
-        )?;
+        // `CreateModuleResolverParams.CompilerOptions` is a `core.CompilerOptions`, not raw options, so path-valued
+        // options are kept as given; the client roots them before sending.
+        let options = crate::raw_options::compiler_options_from_json(p.get("compilerOptions"))?;
         let resolutions = self.compile_module_resolution_spec(p.get("moduleResolutions"))?;
         let id = self.module_resolvers.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let registration = Arc::new(ModuleResolverRegistration {
@@ -720,6 +746,7 @@ impl Session {
                 snapshot,
                 context_id: in_progress_snapshot,
                 fallback: resolver,
+                release_on_unwind: None,
             });
         }
         if let Some(res) = &data.resolutions {

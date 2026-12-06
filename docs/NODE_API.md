@@ -174,7 +174,14 @@ session.set_connection(Arc<dyn ClientConn>); session.close();  // Session: Handl
   point and answers those with the same first line as an error, without the stack and without unwinding. Likewise
   `parseConfigFileTextToJson` (upstream `e68e56403`) roots `fileName` with `tspath.ToRootedFilePath`, which panics on
   an empty name (`path must not be empty`, also when `fileName` is absent) or a URL with a query or fragment (`path
-  must not contain a URL query or fragment`); tsrs answers `panic: <that line>`.
+  must not contain a URL query or fragment`); tsrs answers `panic: <that line>`. `createModuleResolver` keeps path
+  options as sent, as Go's `core.CompilerOptions` decode does; the SDK clients root them first. A relative or
+  `${configDir}` `pathsBasePath` or `typeRoots` makes the resolver's requests answer Go's
+  `panic: vfs: path "<path>" is not absolute`, and a `createSnapshot` using that resolver crashes Go's server, where
+  tsrs answers the same line as an error. Two such answers differ: a `./`-prefixed path is named without the `./`
+  (`proj/lib` where Go says `./proj/lib`), and a relative `configFilePath` without `typeRoots` makes type reference
+  requests answer `panic: vfs: path "proj/node_modules/@types" is not absolute` where Go answers
+  `panic: cannot resolve from an empty directory name`.
 
 ### Runtime (`tsrs_api_transport`)
 
@@ -285,7 +292,7 @@ existing core `getSymbolOfDeclaration` instead retrieves a binder symbol (or `nu
 | 15 | `buildReferences` | core | supported | tsrs_cli api_test |
 | 16 | `cleanBuild` | core | supported | tsrs_cli api_test |
 | 17 | `cleanReferences` | core | partial | ported Go clean(onlyReferences); no dedicated test |
-| 18 | `createModuleResolver` | core | supported | module_resolution_test (default, static entries, callback; custom resolutions skip disk-layout import diagnostics under `rewriteRelativeImportExtensions`) |
+| 18 | `createModuleResolver` | core | supported | module_resolution_test (default, static entries, callback; custom resolutions skip disk-layout import diagnostics under `rewriteRelativeImportExtensions`; path options kept as sent, with Go's answers for relative ones) |
 | 19 | `releaseModuleResolver` | core | supported | module_resolution_test |
 | 20 | `resolveModuleName` | core | supported | module_resolution_test (standalone, snapshot-scoped callback); inProgressSnapshot path exercised only via callbacks during program build |
 | 21 | `resolveTypeReferenceDirective` | core | supported | module_resolution_test (type roots with a trace, Go's invalid requests); upstream sync/async API cases (conditional exports and modes, snapshot and in-progress snapshot file systems), added with upstream `8e8b07711` |

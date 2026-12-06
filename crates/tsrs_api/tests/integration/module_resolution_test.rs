@@ -158,7 +158,10 @@ fn resolve_type_reference_directive_from_type_roots() {
     let resolver = call(
         &s,
         "createModuleResolver",
-        r#"{"compilerOptions":{"typeRoots":["types"],"traceResolution":true},"moduleResolutions":{"fallback":"unresolved","entries":[]}}"#,
+        &format!(
+            r#"{{"compilerOptions":{{"typeRoots":[{}],"traceResolution":true}},"moduleResolutions":{{"fallback":"unresolved","entries":[]}}}}"#,
+            quote(&dir.path("types"))
+        ),
     );
     let request = |name: &str| {
         call(
@@ -177,6 +180,104 @@ fn resolve_type_reference_directive_from_type_roots() {
     let r = request("missing");
     assert!(matches!(&r, Value::Object(o) if !o.contains_key("resolvedTypeReferenceDirective")));
     assert!(json::marshal(get(&r, "trace")).unwrap().contains("was not resolved"));
+}
+
+// Go decodes createModuleResolver's options as `core.CompilerOptions`, so path options are not rooted against the
+// session directory. Expected answers were recorded from the pinned Go server.
+#[test]
+fn create_module_resolver_keeps_path_options_as_sent() {
+    let dir = TempDir::new("mr-unrooted");
+    let alias = dir.write("proj/lib/alias.ts", "export const a = 1;");
+    let generated = dir.write("proj/generated/gen.ts", "export const g = 2;");
+    dir.write("proj/types/pkg/index.d.ts", "export {};");
+    let s = session(&dir.dir(), false);
+    let resolver = |options: &str| {
+        let id = call(&s, "createModuleResolver", &format!(r#"{{"compilerOptions":{options}}}"#));
+        json::marshal(&id).unwrap()
+    };
+    let module = |resolver: &str, name: &str| {
+        format!(
+            r#"{{"resolver":{resolver},"moduleName":"{name}","containingDirectory":{}}}"#,
+            quote(&dir.path("proj/src"))
+        )
+    };
+    let paths = r#""paths":{"@a/*":["lib/*"]}"#;
+
+    let r = resolver(&format!(r#"{{{paths},"pathsBasePath":{}}}"#, quote(&dir.path("proj"))));
+    let found = call(&s, "resolveModuleName", &module(&r, "@a/alias"));
+    assert_eq!(str_of(get(&found, "resolvedModule.resolvedFileName")), alias);
+    for (base, error) in [
+        ("proj", r#"panic: vfs: path "proj/lib" is not absolute"#),
+        ("${configDir}/proj", r#"panic: vfs: path "${configDir}/proj/lib" is not absolute"#),
+    ] {
+        let r = resolver(&format!(r#"{{{paths},"pathsBasePath":"{base}"}}"#));
+        assert_eq!(call_err(&s, "resolveModuleName", &module(&r, "@a/alias")), error, "{base}");
+    }
+
+    let r = resolver(r#"{"typeRoots":["proj/types"]}"#);
+    let e = call_err(
+        &s,
+        "resolveTypeReferenceDirective",
+        &format!(
+            r#"{{"resolver":{r},"typeReferenceDirectiveName":"pkg","containingFile":{}}}"#,
+            quote(&dir.path("proj/src/main.ts"))
+        ),
+    );
+    assert_eq!(e, r#"panic: vfs: path "proj/types" is not absolute"#);
+
+    let rooted =
+        format!("[{},{}]", quote(&dir.path("proj/src")), quote(&dir.path("proj/generated")));
+    let r = resolver(&format!(r#"{{"rootDirs":{rooted}}}"#));
+    let found = call(&s, "resolveModuleName", &module(&r, "./gen"));
+    assert_eq!(str_of(get(&found, "resolvedModule.resolvedFileName")), generated);
+    let r = resolver(r#"{"rootDirs":["proj/src","proj/generated"]}"#);
+    let missing = call(&s, "resolveModuleName", &module(&r, "./gen"));
+    assert_eq!(get(&missing, "resolvedModule"), &Value::Null);
+}
+
+// A program build that panics on an unrooted typeRoots entry crashes Go's server. tsrs answers the panic as an error,
+// and must release the callback resolver's in-progress context: its resolver refers to the failed loader's host.
+#[test]
+fn failed_program_build_releases_callback_resolution_context() {
+    let dir = TempDir::new("mr-unrooted-cb");
+    dir.write("types/pkg/index.d.ts", "export {};");
+    // The client resolves "cb" to a file whose type reference then fails, so the callback sees the context first.
+    let target = dir.write("src/cb.ts", "/// <reference types=\"pkg\" />\nexport const t = 1;\n");
+    let main = dir.write("src/main.ts", "import { t } from 'cb';\nexport const y = t;\n");
+    let s = session(&dir.dir(), false);
+    let conn = Arc::new(FakeConn { target, calls: Mutex::new(Vec::new()) });
+    s.set_connection(Arc::<FakeConn>::clone(&conn));
+    let resolver = call(
+        &s,
+        "createModuleResolver",
+        r#"{"compilerOptions":{"module":199,"moduleResolution":99,"typeRoots":["types"]},"resolveModuleNameCallback":"resolveCb"}"#,
+    );
+    let resolver = json::marshal(&resolver).unwrap();
+    let program = |options: &str| {
+        format!(
+            r#"{{"createPrograms":[{{"rootFiles":[{}],"compilerOptions":{{"module":199,"moduleResolution":99}}{options}}}]}}"#,
+            quote(&main)
+        )
+    };
+    let e = call_err(
+        &s,
+        "createSnapshot",
+        &program(&format!(r#","options":{{"moduleResolver":{resolver}}}"#)),
+    );
+    assert_eq!(e, r#"panic: vfs: path "types" is not absolute"#);
+    let calls = conn.calls.lock().unwrap().clone();
+    let (_, params) = calls.first().expect("callback for cb");
+    let context = num_of(get(&json::unmarshal(params).unwrap(), "inProgressSnapshot"));
+    let e = call_err(
+        &s,
+        "resolveModuleName",
+        &format!(
+            r#"{{"resolver":{resolver},"moduleName":"pkg","containingDirectory":{},"inProgressSnapshot":{context}}}"#,
+            quote(&dir.path("src"))
+        ),
+    );
+    assert_eq!(e, format!("api: client error: in-progress snapshot {context} not found"));
+    call(&s, "createSnapshot", &program(""));
 }
 
 struct FakeConn {

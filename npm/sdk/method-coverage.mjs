@@ -139,7 +139,8 @@ function main() {
         row.push(...runs.map(r => cell(r.counts.get(m.name), "sync")), ...runs.map(r => cell(r.counts.get(m.name), "async")));
         lines.push(`| ${row.join(" | ")} |`);
     }
-    const unknown = runs.flatMap(r => [...r.counts.keys()].filter(n => !names.includes(n)).map(n => `${r.label}:${n}`));
+    // Sorted: the counts' key order is the order the parallel test files first sent each request, which depends on timing.
+    const unknown = runs.flatMap(r => [...r.counts.keys()].filter(n => !names.includes(n)).sort().map(n => `${r.label}:${n}`));
     if (unknown.length) lines.push("", `Requests not in proto.go (protocol plumbing): ${[...new Set(unknown)].map(n => `\`${n}\``).join(", ")}.`);
     fs.writeFileSync(opts.out, lines.join("\n") + "\n");
     console.error(`wrote ${path.relative(process.cwd(), opts.out)}`);

@@ -225,4 +225,4 @@ Methods with at least one ok response under **tsrs**: 204/211.
 | `stopCPUProfile` | `MethodStopCPUProfile` | yes | yes | - | - | - | - |
 | `saveHeapProfile` | `MethodSaveHeapProfile` | yes | yes | - | - | - | - |
 
-Requests not in proto.go (protocol plumbing): `tsgo:resetServerTiming`, `tsgo:getServerTiming`, `tsgo:unknown`, `tsrs:resetServerTiming`, `tsrs:getServerTiming`, `tsrs:unknown`.
+Requests not in proto.go (protocol plumbing): `tsgo:getServerTiming`, `tsgo:resetServerTiming`, `tsgo:unknown`, `tsrs:getServerTiming`, `tsrs:resetServerTiming`, `tsrs:unknown`.

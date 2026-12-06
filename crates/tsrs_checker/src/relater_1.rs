@@ -682,12 +682,15 @@ impl Checker {
         let r = self.get_relater();
         r.relation.set(Some(relation));
         r.error_node.set(error_node);
-        r.relation_count.set(
-            (16_000_000
-                - isize::try_from(relation.size())
-                    .expect("relation size exceeds signed budget range"))
-                / 8,
-        );
+        // tsrs: in canonical history (`--fast`) the budget is the one an empty cache gives. Go's shrinks as this
+        // checker's relation cache fills, so whether a comparison overflows (TS2859) would depend on which files the
+        // checker checked before.
+        let cached = if tsrs_core::compat::go_compatible_history() {
+            isize::try_from(relation.size()).expect("relation size exceeds signed budget range")
+        } else {
+            0
+        };
+        r.relation_count.set((16_000_000 - cached) / 8);
         let result = r.is_related_to_ex(
             self,
             source,

@@ -2923,6 +2923,26 @@ pub(crate) fn is_fresh_literal_type(t: P<Type>) -> bool {
     t.flags().intersects(TypeFlags::Freshable) && t.as_literal_type().fresh_type.get() == Some(t)
 }
 
+#[inline]
+pub(crate) fn may_widen_in_mutable_location(t: P<Type>) -> bool {
+    let flags = t.flags();
+    if flags.intersects(TypeFlags::UniqueESSymbol) {
+        return true;
+    }
+    if flags.intersects(TypeFlags::Freshable) {
+        return is_fresh_literal_type(t);
+    }
+    if flags.intersects(TypeFlags::Union) {
+        let types = t.as_union_type().types();
+        return types.len() > 8
+            || types.iter().any(|&member| {
+                member.flags().intersects(TypeFlags::UniqueESSymbol | TypeFlags::Union)
+                    || is_fresh_literal_type(member)
+            });
+    }
+    false
+}
+
 impl Checker {
     // checker.go:25775
     pub(crate) fn get_string_literal_type(&mut self, value: &str) -> P<Type> {
@@ -3222,6 +3242,9 @@ impl Checker {
         t: P<Type>,
         contextual_type: Option<P<Type>>,
     ) -> P<Type> {
+        if !may_widen_in_mutable_location(t) {
+            return t;
+        }
         let mut t = t;
         if !self.is_literal_of_contextual_type(t, contextual_type) {
             let widened = self.get_widened_literal_type(t);

@@ -2813,25 +2813,40 @@ impl Checker {
     pub(crate) fn is_evolving_array_operation_target(&mut self, node: P<Node>) -> bool {
         let root = Self::get_reference_root(node);
         let parent = root.parent().unwrap();
-        let is_length_push_or_unshift = ast::is_property_access_expression(parent)
-            && (parent.name().unwrap().text() == "length"
-                || ast::is_call_expression(parent.parent().unwrap())
-                    && ast::is_identifier(parent.name().unwrap())
-                    && ast::is_push_or_unshift_identifier(parent.name().unwrap()));
-        let is_element_assignment = ast::is_element_access_expression(parent)
-            && parent.expression() == Some(root)
-            && ast::is_binary_expression(parent.parent().unwrap())
-            && parent.parent().unwrap().as_binary_expression().operator_token.kind()
-                == Kind::EqualsToken
-            && parent.parent().unwrap().as_binary_expression().left == parent
-            && !ast::is_assignment_target(parent.parent().unwrap())
-            && {
-                let index_type = self.get_type_of_expression(
-                    parent.as_element_access_expression().argument_expression,
-                );
+        match parent.kind() {
+            Kind::PropertyAccessExpression => {
+                let name = parent.as_property_access_expression().name;
+                if name.kind() == Kind::Identifier {
+                    let ident = name.as_identifier();
+                    if ident.text_len() == 6 && ident.text() == "length" {
+                        return true;
+                    }
+                    return parent.parent().unwrap().kind() == Kind::CallExpression
+                        && ast::is_push_or_unshift_identifier(name);
+                }
+                false
+            }
+            Kind::ElementAccessExpression => {
+                let access = parent.as_element_access_expression();
+                if access.expression != root {
+                    return false;
+                }
+                let grandparent = parent.parent().unwrap();
+                if grandparent.kind() != Kind::BinaryExpression {
+                    return false;
+                }
+                let binary = grandparent.as_binary_expression();
+                if binary.operator_token.kind() != Kind::EqualsToken
+                    || binary.left != parent
+                    || ast::is_assignment_target(grandparent)
+                {
+                    return false;
+                }
+                let index_type = self.get_type_of_expression(access.argument_expression);
                 self.is_type_assignable_to_kind(index_type, TypeFlags::NumberLike)
-            };
-        is_length_push_or_unshift || is_element_assignment
+            }
+            _ => false,
+        }
     }
 
     // When adding evolving array element types we do not perform subtype reduction. Instead,

@@ -2918,22 +2918,7 @@ impl Checker {
             {
                 return None;
             }
-            let function_type = if t == self.any_function_type {
-                Some(self.global_function_type)
-            } else if !self.signatures_of_structured_type(t, SignatureKind::Call).is_empty() {
-                Some(self.global_callable_function_type)
-            } else if !self.signatures_of_structured_type(t, SignatureKind::Construct).is_empty() {
-                Some(self.global_newable_function_type)
-            } else {
-                None
-            };
-            if let Some(function_type) = function_type {
-                let symbol = self.get_property_of_object_type_hashed(function_type, key);
-                if symbol.is_some() {
-                    return symbol;
-                }
-            }
-            return self.get_property_of_object_type_hashed(self.global_object_type, key);
+            return self.get_augmenting_property_of_object_type(t, key);
         } else if t.flags().intersects(TypeFlags::Intersection) {
             let prop = self.get_property_of_union_or_intersection_type(
                 t, name, true, /*skipObjectFunctionPropertyAugment*/
@@ -2957,6 +2942,31 @@ impl Checker {
             );
         }
         None
+    }
+
+    /// The end of `get_property_of_type_ex` for an object type `t` (a reduced apparent type) with no value member
+    /// named `key`: the property of `Function`, `CallableFunction`, `NewableFunction` or `Object` that augments `t`.
+    fn get_augmenting_property_of_object_type(
+        &mut self,
+        t: P<Type>,
+        key: HashedName<'_>,
+    ) -> Option<P<Symbol>> {
+        let function_type = if t == self.any_function_type {
+            Some(self.global_function_type)
+        } else if !self.signatures_of_structured_type(t, SignatureKind::Call).is_empty() {
+            Some(self.global_callable_function_type)
+        } else if !self.signatures_of_structured_type(t, SignatureKind::Construct).is_empty() {
+            Some(self.global_newable_function_type)
+        } else {
+            None
+        };
+        if let Some(function_type) = function_type {
+            let symbol = self.get_property_of_object_type_hashed(function_type, key);
+            if symbol.is_some() {
+                return symbol;
+            }
+        }
+        self.get_property_of_object_type_hashed(self.global_object_type, key)
     }
 
     // We allow accessing declared members of a class or interface while building its member layout. This
@@ -3040,8 +3050,9 @@ impl Checker {
         Some(ResolvedPropertySource { t, epoch: self.members_reset_epoch })
     }
 
-    /// `get_property_of_type(source.t, name)`: a value member or a name no augmenting global type has is answered
-    /// from the members; anything else (and any lookup after a type's members were reset) takes the full path.
+    /// `get_property_of_type(source.t, name)`: a value member is answered from the members, and no member from the
+    /// `Object` and `Function` members alone; anything else (and any lookup after a type's members were reset) takes
+    /// the full path.
     #[inline]
     pub(crate) fn get_resolved_property(
         &mut self,
@@ -3055,7 +3066,8 @@ impl Checker {
                     return Some(symbol);
                 }
                 None if !self.may_be_augment_member(key) => return None,
-                Some(_) | None => {}
+                None => return self.get_augmenting_property_of_object_type(source.t, key),
+                Some(_) => {}
             }
         }
         self.get_property_of_type(source.t, name)
@@ -3064,8 +3076,8 @@ impl Checker {
     /// `get_property_of_type(target.t, layout_prop.name())`, where `layout_prop` is at `index` in
     /// `get_layout_properties_of_type(target.t)`: that position is the member's layout slot when `target.t` is lazy,
     /// and otherwise `layout_prop` is the member itself (the properties of a plain object type are its members). As in
-    /// `get_resolved_property`, a value member is the answer, and so is no member when no augmenting global type has
-    /// the name (an inherited slot whose base has no such property).
+    /// `get_resolved_property`, a value member is the answer, and no member (an inherited slot whose base has no such
+    /// property) leaves only the `Object` and `Function` members to look in, without visiting the slot again.
     #[inline]
     pub(crate) fn get_resolved_property_at(
         &mut self,
@@ -3083,10 +3095,14 @@ impl Checker {
                 Some(member) if member.flags().intersects(SymbolFlags::Value) => {
                     return Some(member);
                 }
-                None if !self.may_be_augment_member(HashedName::new(layout_prop.name())) => {
-                    return None;
+                None => {
+                    let key = HashedName::new(layout_prop.name());
+                    if !self.may_be_augment_member(key) {
+                        return None;
+                    }
+                    return self.get_augmenting_property_of_object_type(target.t, key);
                 }
-                Some(_) | None => {}
+                Some(_) => {}
             }
         }
         self.get_property_of_type(target.t, layout_prop.name())

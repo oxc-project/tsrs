@@ -2,6 +2,7 @@ use std::fmt;
 
 use super::big;
 use super::jsnum::*;
+use crate::stringutil;
 
 impl Number {
     // https://tc39.es/ecma262/2024/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-tostring
@@ -43,7 +44,7 @@ pub fn from_string(s: &str) -> Number {
     // Rust's decimal float parser. Its accepted decimal forms already include
     // leading zeros, an omitted integer/fractional part and signed exponents.
 
-    let s = s.trim_matches(is_str_white_space);
+    let s = trim_str_white_space(s);
 
     match s {
         "" => return Number(0.0),
@@ -115,7 +116,32 @@ fn cut_prefix<'a>(s: &'a str, prefix: &str) -> (&'a str, bool) {
     }
 }
 
-fn is_str_white_space(r: char) -> bool {
+// Go: strings.TrimFunc(s, isStrWhiteSpace). It decodes bytes rather than `char`s: a JS string value keeps a lone
+// surrogate as WTF-8 bytes (stringutil::encode_js_string_rune), where `char` iteration is undefined behavior. Those
+// bytes decode as U+FFFD, which is not white space, so trimming stops there, as in Go.
+fn trim_str_white_space(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut start = 0;
+    while start < b.len() {
+        let (r, size) = stringutil::decode_rune(&b[start..]);
+        if !is_str_white_space(r) {
+            break;
+        }
+        start += size;
+    }
+    let mut end = b.len();
+    while end > start {
+        let (r, size) = stringutil::decode_last_rune(&b[start..end]);
+        if !is_str_white_space(r) {
+            break;
+        }
+        end -= size;
+    }
+    // Both cuts sit next to a whole white-space rune, so they fall on char boundaries.
+    &s[start..end]
+}
+
+fn is_str_white_space(r: stringutil::Rune) -> bool {
     // This is different than stringutil.IsWhiteSpaceLike.
 
     // https://tc39.es/ecma262/2024/multipage/ecmascript-language-lexical-grammar.html#prod-LineTerminator
@@ -123,18 +149,14 @@ fn is_str_white_space(r: char) -> bool {
 
     match r {
         // LineTerminator
-        '\n' | '\r' | '\u{2028}' | '\u{2029}'
+        0x000A | 0x000D | 0x2028 | 0x2029
         // WhiteSpace
-        | '\t' | '\u{000B}' | '\u{000C}' | '\u{FEFF}' => return true,
+        | 0x0009 | 0x000B | 0x000C | 0xFEFF => return true,
         _ => {}
     }
 
     // WhiteSpace (unicode.Zs)
-    matches!(
-        r,
-        '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-    )
+    matches!(r, 0x0020 | 0x00A0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000)
 }
 
 fn try_parse_int(s: &str) -> Option<Number> {

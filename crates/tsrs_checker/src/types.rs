@@ -2084,7 +2084,8 @@ pub struct ConstrainedType {
 // StructuredType (base of all types with members)
 
 // Go's StructuredType embeds ConstrainedType; here the base constraint of a structured type is kept in
-// `Checker::structured_type_base_constraints` (`resolved_base_constraint_of`), and
+// `Checker::structured_type_base_constraints` (`resolved_base_constraint_of`; an intersection keeps its own in
+// `IntersectionRare`), and
 // `try_as_constrained_type()` is None for structured types.
 //
 // Go now keeps members and properties inline, with optional signatures, index infos, and abstract-construct cache
@@ -2783,6 +2784,9 @@ struct IntersectionRare {
     shared: UnionOrIntersectionRare,
     resolved_apparent_type: OvCell<Option<P<Type>>>,
     unique_literal_filled_instantiation: OvCell<Option<P<Type>>>, // Instantiation with type parameters mapped to never type
+    // Go `resolvedBaseConstraint`. Other structured types keep it in `Checker::structured_type_base_constraints`; an
+    // intersection keeps it here because `getTypeFacts` reads it for every intersection it meets.
+    resolved_base_constraint: OvCell<Option<P<Type>>>,
 }
 
 /// The tail pointer (8-aligned, null while absent) with bit 0 set for an intersection.
@@ -2994,6 +2998,16 @@ impl IntersectionType {
     pub(crate) fn set_resolved_apparent_type(&self, t: Option<P<Type>>) {
         if t.is_some() || self.intersection_rare().is_some() {
             self.intersection_rare_for_write().resolved_apparent_type.set(t);
+        }
+    }
+    #[inline]
+    pub(crate) fn resolved_base_constraint(&self) -> Option<P<Type>> {
+        self.intersection_rare()?.resolved_base_constraint.get()
+    }
+    #[inline]
+    pub(crate) fn set_resolved_base_constraint(&self, t: Option<P<Type>>) {
+        if t.is_some() || self.intersection_rare().is_some() {
+            self.intersection_rare_for_write().resolved_base_constraint.set(t);
         }
     }
     #[inline]

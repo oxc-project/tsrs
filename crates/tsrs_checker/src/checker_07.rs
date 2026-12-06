@@ -1684,7 +1684,7 @@ impl Checker {
                         let mut mapper: Option<P<TypeMapper>> = None;
                         let context = self.get_inference_context(fn_);
                         if let Some(context) = context {
-                            mapper = context.non_fixing_mapper();
+                            mapper = context.get().non_fixing_mapper();
                         }
                         let rest_param_type =
                             self.get_type_of_symbol(contextual_signature.parameters.get()[0]);

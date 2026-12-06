@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use tsrs_incremental::BuildInfo;
+use tsrs_incremental::{BuildInfo, VersionMismatch};
 
 const CRATE: &str = "crates/tsrs_incremental";
 const TYPESCRIPT_COMMIT: &str = "0b0aeb31e416c280bcbef7d7734aa21e7d999cdd";
@@ -269,16 +269,25 @@ fn a_build_that_names_no_commit_reuses_no_build_info() {
     std::fs::create_dir_all(root.join(CRATE)).unwrap();
     assert_eq!(identity::source(&root.join(CRATE)).commit, None);
 
-    let file_from =
-        |build: &str| BuildInfo { tsrs_version: build.to_string(), ..Default::default() };
+    let file_from = |build: &str| BuildInfo {
+        version: tsrs_core::version().to_string(),
+        tsrs_version: build.to_string(),
+        ..Default::default()
+    };
     let unknown = identity::build_version("7.1.0-beta.tsrs9", TYPESCRIPT_COMMIT, None);
     assert_eq!(unknown, "7.1.0-beta.tsrs9+ts.0b0aeb31e416.unknown");
     assert!(!file_from(&unknown).written_by(&unknown));
+    // `--build --verbose` then says the build names no commit rather than reporting its own version twice.
+    assert_eq!(file_from(&unknown).version_mismatch(&unknown), VersionMismatch::NamesNoCommit);
 
     let known =
         identity::build_version("7.1.0-beta.tsrs9", TYPESCRIPT_COMMIT, Some(PACKAGED_COMMIT));
     assert_eq!(known, "7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.111111111111");
     assert!(file_from(&known).written_by(&known));
     assert!(!file_from(&known).written_by(&unknown));
+    assert_eq!(
+        file_from(&known).version_mismatch(&unknown),
+        VersionMismatch::Differs(&known, &unknown)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

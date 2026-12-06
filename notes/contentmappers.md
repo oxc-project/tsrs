@@ -82,6 +82,15 @@ the other parser-set fields); span maps are arena objects (`P<SpanMap>`), origin
   messages and compares the tag exactly would notice. tsrs has no BCP 47 canonicalization (and no localized messages;
   README `--locale`).
 - Go's `context` cancellation: the host is closed explicitly (`Host::close`, also on drop of the owning session).
+- 12 of the 16 tests in `execute/tsctests/contentmapper_watch_test.go` have no Rust port yet:
+  `TestContentMapperBuildLifecycle`, `TestContentMapperSupplementalDiagnosticUsesOriginalFileName`,
+  `TestContentMapperBuildDetectsNewPhysicalSupplementalFile`, `TestContentMapperBuildIdentityFailureExitStatus`,
+  `TestContentMapperSupplementalCollisionWatch`, `TestDynamicContentMapperWatchDependency`,
+  `TestContentMapperMixedWatchBatchForcesFullRebuild`, `TestDynamicContentMapperBuildWatchDependency`,
+  `TestContentMapperBuildWatchSymlinkedManifestChange`, `TestContentMapperWatchManifestChangeIgnoresCase`,
+  `TestContentMapperBuildWatchSymlinkedManifestDelete`, `TestContentMapperBuildWatchSharedLifecycle`. Nothing known
+  stands in the way: the scenario harness counts mapper spawns and closes as Go's recording spawner does, and
+  `tsrs_contentmappertest` has Go's test mappers. The other four have counterparts in `tsctests/watch_test.rs`.
 
 ## Cost when no mapper is configured
 

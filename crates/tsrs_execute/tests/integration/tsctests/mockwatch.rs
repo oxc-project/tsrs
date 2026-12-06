@@ -56,6 +56,11 @@ impl MockWatchBackend {
         !self.dirs.lock().unwrap().is_empty()
     }
 
+    /// Go `isWatched` (`watch_shallow_test.go`): whether `dir` has an open watch.
+    pub(crate) fn is_watched(&self, dir: &str) -> bool {
+        self.dirs.lock().unwrap().get(dir).is_some_and(|w| !*w.closed.lock().unwrap())
+    }
+
     /// Go `SendEvents`.
     pub(crate) fn send_events(&self, events: &[Event]) {
         // Snapshot callbacks under the lock, then invoke outside the lock (a callback may re-enter the mock).
@@ -100,8 +105,7 @@ impl MockWatchBackend {
     }
 
     /// Go `SendOverflow`.
-    #[expect(dead_code, reason = "Go's mock API; the replayed scenarios do not overflow")]
-    fn send_overflow(&self) {
+    pub(crate) fn send_overflow(&self) {
         let callbacks: Vec<WatchCallback> = self
             .dirs
             .lock()
@@ -111,7 +115,7 @@ impl MockWatchBackend {
             .map(|w| Arc::clone(&w.callback))
             .collect();
         for callback in callbacks {
-            callback(Vec::new(), Some(Error::wrap("overflow", &Error::new(ERR_OVERFLOW.0))));
+            callback(Vec::new(), Some(ERR_OVERFLOW.into()));
         }
     }
 

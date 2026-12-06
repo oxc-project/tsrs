@@ -1,0 +1,46 @@
+# Go scenarios whose replay differs from Go's reference baseline, grouped under `## <reason>`. tsctests::tsctests
+# reports these as known differences, fails on a failure or crash not listed here, and fails on a listed scenario that
+# passes (remove it then). docs/COMPATIBILITY.md names the same groups.
+
+## --init is not implemented: tsrs exits with "not supported" (docs/COMPATIBILITY.md, `--init`)
+tsc/commandLine/Initialized-TSConfig-with---help.js
+tsc/commandLine/Initialized-TSConfig-with-advanced-options.js
+tsc/commandLine/Initialized-TSConfig-with-boolean-value-compiler-options.js
+tsc/commandLine/Initialized-TSConfig-with-enum-value-compiler-options.js
+tsc/commandLine/Initialized-TSConfig-with-files-options.js
+tsc/commandLine/Initialized-TSConfig-with-list-compiler-options-with-enum-value.js
+tsc/commandLine/Initialized-TSConfig-with-list-compiler-options.js
+tsc/commandLine/Initialized-TSConfig-with-tsconfig.json.js
+tscWatch/commandLine/Initialized-TSConfig-with---watch.js
+
+## tsc's help text is not ported: where tsc prints its help (`--help`, `--all`, no arguments and no tsconfig.json, or a watched tsconfig.json deleted), tsrs prints a short usage, and its version line has the tsrs suffix (docs/COMPATIBILITY.md, `--init`; docs/DEFAULTS.md, `--version`)
+tsbuild/commandLine/help.js
+tsc/commandLine/help-all.js
+tsc/commandLine/help.js
+tsc/commandLine/show-help-with-ExitStatus.DiagnosticsPresent_OutputsSkipped-when-host-cannot-provide-terminal-width.js
+tsc/commandLine/show-help-with-ExitStatus.DiagnosticsPresent_OutputsSkipped.js
+tsc/ignoreConfig/without-any-options-when-config-file-absent-with---ignoreConfig.js
+tsc/ignoreConfig/without-any-options-when-config-file-absent.js
+tscWatch/commandLineWatch/watch-handles-tsconfig-deleted.js
+
+## --locale is ignored: messages are English only and an invalid tag gets no TS6048; the version line also has the tsrs suffix (docs/COMPATIBILITY.md, `--locale`; docs/DEFAULTS.md, `--version`)
+tsbuild/commandLine/bad-locale.js
+tsbuild/commandLine/locale.js
+tsc/commandLine/bad-locale.js
+tsc/commandLine/locale.js
+
+## --generateTrace is not implemented: tsrs warns and writes no trace files (docs/COMPATIBILITY.md, `--generateTrace`)
+tsc/generateTrace/generateTrace-computes-display-text-only-for-anonymous-and-literal-types.js
+tsc/generateTrace/generateTrace-creates-index-signature-sibling-types-in-a-stable-order.js
+tsc/generateTrace/generateTrace-creates-static-index-signature-sibling-types-in-a-stable-order.js
+tsc/generateTrace/generateTrace-creates-types-in-a-stable-order.js
+tsc/generateTrace/generateTrace-generates-types-file.js
+tsc/generateTrace/generateTrace-with-multiple-files-and-complex-types.js
+
+## tsrs's internal symbol name prefix is `\x7f` where Go's is the byte `\xFE`, which Go's harness keys on to hide the symbol id, so TS2783's text keeps the id (notes/emit-incremental.md)
+tsc/incremental/internal-symbolname-in-tsbuildInfo.js
+
+## A wrong diagnostic, fix pending: TS1149 where Go reports TS1261, because tsrs's casing check reads the file's include reasons before the file walk has recorded them
+tsc/forceConsistentCasingInFileNames/two-files-exist-on-disk-that-differs-only-in-casing.js
+tsc/forceConsistentCasingInFileNames/when-file-is-included-from-multiple-places-with-different-casing.js
+tsc/forceConsistentCasingInFileNames/with-triple-slash-ref-from-file.js

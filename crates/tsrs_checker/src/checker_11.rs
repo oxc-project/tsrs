@@ -3797,7 +3797,8 @@ impl Checker {
 }
 
 // checker.go:23950
+#[inline]
 pub(crate) fn is_tuple_type(t: P<Type>) -> bool {
     t.object_flags().intersects(ObjectFlags::Reference)
-        && t.target().unwrap().object_flags().intersects(ObjectFlags::Tuple)
+        && t.object_target().unwrap().object_flags().intersects(ObjectFlags::Tuple)
 }

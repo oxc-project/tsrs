@@ -1558,10 +1558,12 @@ fn join_texts(texts: &[&'static str]) -> &'static str {
     alloc_str(&texts.concat())
 }
 
+#[inline]
 pub fn is_write_only_access(node: P<Node>) -> bool {
     access_kind(node) == AccessKind::Write
 }
 
+#[inline]
 pub fn is_write_access(node: P<Node>) -> bool {
     access_kind(node) != AccessKind::Read
 }
@@ -1718,11 +1720,33 @@ pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Option<P<N
     is_array_literal_or_object_literal_destructuring_pattern(Some(parent))
 }
 
+#[inline]
 fn access_kind(node: P<Node>) -> AccessKind {
     let Some(parent) = node.parent() else {
         return AccessKind::Read;
     };
-    match parent.kind() {
+    let parent_kind = parent.kind();
+    if !matches!(
+        parent_kind,
+        Kind::PrefixUnaryExpression
+            | Kind::PostfixUnaryExpression
+            | Kind::BinaryExpression
+            | Kind::PropertyAccessExpression
+            | Kind::PropertyAssignment
+            | Kind::ShorthandPropertyAssignment
+            | Kind::ParenthesizedExpression
+            | Kind::ArrayLiteralExpression
+            | Kind::ForInStatement
+            | Kind::ForOfStatement
+    ) {
+        return AccessKind::Read;
+    }
+    access_kind_slow(node, parent, parent_kind)
+}
+
+#[inline(never)]
+fn access_kind_slow(node: P<Node>, parent: P<Node>, parent_kind: Kind) -> AccessKind {
+    match parent_kind {
         Kind::PrefixUnaryExpression => {
             let operator = parent.as_prefix_unary_expression().operator;
             if operator == Kind::PlusPlusToken || operator == Kind::MinusMinusToken {

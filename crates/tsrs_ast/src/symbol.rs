@@ -62,7 +62,9 @@ pub struct SymbolTables {
 }
 
 pub const SHARED_DATA: u32 = 1 << 31;
-const _: () = assert!(CheckFlags::all().bits() & SHARED_DATA == 0);
+const POSSIBLY_DEPRECATED: u32 = 1 << 30;
+const SYMBOL_META_MASK: u32 = SHARED_DATA | POSSIBLY_DEPRECATED;
+const _: () = assert!(CheckFlags::all().bits() & SYMBOL_META_MASK == 0);
 const _: () = assert!(std::mem::offset_of!(SymbolWithData, symbol) == 0);
 const _: () = assert!(std::mem::offset_of!(SymbolWithData, data) == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
@@ -188,14 +190,58 @@ impl Symbol {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.check_flags_and_kind.get() & !SHARED_DATA)
+        CheckFlags::from_bits_retain(self.check_flags_and_kind.get() & !SYMBOL_META_MASK)
     }
     /// Updates semantic check flags without changing the immutable allocation layout.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
-        assert_eq!(flags.bits() & SHARED_DATA, 0, "check flags overlap the symbol layout tag");
-        let kind = self.check_flags_and_kind.get() & SHARED_DATA;
-        self.check_flags_and_kind.set(flags.bits() | kind);
+        assert_eq!(
+            flags.bits() & SYMBOL_META_MASK,
+            0,
+            "check flags overlap the symbol metadata bits"
+        );
+        let meta = self.check_flags_and_kind.get() & SYMBOL_META_MASK;
+        self.check_flags_and_kind.set(flags.bits() | meta);
+    }
+    /// Conservative check for whether any declaration or value declaration of this symbol has
+    /// `NodeFlags::PossiblyContainsDeprecatedTag` on its combined node flags.
+    #[inline]
+    pub fn possibly_deprecated(&self) -> bool {
+        let bits = self.check_flags_and_kind.get();
+        if bits & SYMBOL_META_MASK == 0 {
+            return false;
+        }
+        if bits & SHARED_DATA == 0 {
+            return true;
+        }
+        self.data_owner().check_flags_and_kind.get() & POSSIBLY_DEPRECATED != 0
+    }
+    #[inline]
+    fn note_possibly_deprecated_node(&self, node: P<Node>) {
+        debug_assert!(!self.shares_data());
+        let bits = self.check_flags_and_kind.get();
+        if bits & POSSIBLY_DEPRECATED == 0
+            && crate::get_combined_node_flags(node)
+                .intersects(NodeFlags::PossiblyContainsDeprecatedTag)
+        {
+            self.check_flags_and_kind.set(bits | POSSIBLY_DEPRECATED);
+        }
+    }
+    #[inline]
+    fn note_possibly_deprecated_nodes(&self, nodes: &[P<Node>]) {
+        debug_assert!(!self.shares_data());
+        let bits = self.check_flags_and_kind.get();
+        if bits & POSSIBLY_DEPRECATED != 0 {
+            return;
+        }
+        for &node in nodes {
+            if crate::get_combined_node_flags(node)
+                .intersects(NodeFlags::PossiblyContainsDeprecatedTag)
+            {
+                self.check_flags_and_kind.set(bits | POSSIBLY_DEPRECATED);
+                return;
+            }
+        }
     }
     #[inline]
     pub fn name(&self) -> &'static str {
@@ -217,15 +263,19 @@ impl Symbol {
     /// Go `symbol.Declarations = declarations` (shares the slice).
     pub fn set_declarations_static(&self, declarations: &'static [P<Node>]) {
         let data = self.data_owner();
-        let tags = data.own_data().name.tags();
+        data.set_declarations_static_inner(declarations);
+        data.note_possibly_deprecated_nodes(declarations);
+    }
+    fn set_declarations_static_inner(&self, declarations: &'static [P<Node>]) {
+        let tags = self.own_data().name.tags();
         if tags & TAG_VALUE_FIRST != 0 {
-            let value_declaration = data.own_data().declarations.get().get()[0];
+            let value_declaration = self.own_data().declarations.get().get()[0];
             if declarations.first() != Some(&value_declaration) {
-                data.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
-                data.tables_for_write().value_declaration.set(Some(value_declaration));
+                self.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
+                self.tables_for_write().value_declaration.set(Some(value_declaration));
             }
         }
-        data.own_data().declarations.set(ThinSlice::new(declarations));
+        self.own_data().declarations.set(ThinSlice::new(declarations));
     }
     /// Go `append(symbol.Declarations, declarations...)`.
     pub fn append_declarations(&self, declarations: &[P<Node>]) {
@@ -236,10 +286,13 @@ impl Symbol {
             self.set_declarations(declarations);
             return;
         }
-        let mut result = Vec::with_capacity(self.declarations().len() + declarations.len());
-        result.extend_from_slice(self.declarations());
+        let data = self.data_owner();
+        let existing = data.own_data().declarations.get().get();
+        let mut result = Vec::with_capacity(existing.len() + declarations.len());
+        result.extend_from_slice(existing);
         result.extend_from_slice(declarations);
-        self.set_declarations_static(tsrs_core::alloc_vec(result));
+        data.set_declarations_static_inner(tsrs_core::alloc_vec(result));
+        data.note_possibly_deprecated_nodes(declarations);
     }
     #[inline]
     #[expect(
@@ -268,6 +321,9 @@ impl Symbol {
                 tables.value_declaration.set(None);
             }
             return;
+        }
+        if let Some(decl) = value_declaration {
+            data.note_possibly_deprecated_node(decl);
         }
         data.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
         if value_declaration.is_some() || data.tables().is_some() {

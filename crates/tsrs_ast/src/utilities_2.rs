@@ -386,10 +386,10 @@ pub fn get_this_container(
 pub fn get_immediately_invoked_function_expression(func: P<Node>) -> Option<P<Node>> {
     if is_function_expression_or_arrow_function(func) {
         let mut prev = func;
-        let mut parent = func.parent().unwrap();
+        let mut parent = func.parent()?;
         while is_parenthesized_expression(parent) {
             prev = parent;
-            parent = parent.parent().unwrap();
+            parent = parent.parent()?;
         }
         if is_call_expression(parent) && parent.expression() == Some(prev) {
             return Some(parent);

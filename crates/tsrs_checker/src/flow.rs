@@ -2947,7 +2947,7 @@ impl Checker {
                     // the symbols of every unrelated declaration seen while walking flow nodes.
                     if let Some(name) = target.name()
                         && ast::is_identifier(name)
-                        && name.as_identifier().text() != source.text()
+                        && !fast_ident_eq(name.as_identifier().text(), source.text())
                     {
                         return false;
                     }
@@ -2976,7 +2976,19 @@ impl Checker {
                 if source.kind() == Kind::PropertyAccessExpression {
                     return match target.kind() {
                         Kind::PropertyAccessExpression => {
-                            source.name().unwrap().text() == target.name().unwrap().text()
+                            let source_name = source.name().unwrap();
+                            let target_name = target.name().unwrap();
+                            let names_match = if ast::is_identifier(source_name)
+                                && ast::is_identifier(target_name)
+                            {
+                                fast_ident_eq(
+                                    source_name.as_identifier().text(),
+                                    target_name.as_identifier().text(),
+                                )
+                            } else {
+                                is_matching_non_identifier_name(source_name, target_name)
+                            };
+                            names_match
                                 && self.is_matching_reference(
                                     source.expression().unwrap(),
                                     target.expression().unwrap(),
@@ -4711,4 +4723,57 @@ impl Checker {
         }
         pos
     }
+}
+
+#[inline]
+fn fast_ident_eq(left: &str, right: &str) -> bool {
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    let len = left_bytes.len();
+    if len != right_bytes.len() {
+        return false;
+    }
+    if left_bytes.as_ptr() == right_bytes.as_ptr() || len == 0 {
+        return true;
+    }
+    if left_bytes.first() != right_bytes.first() || left_bytes.last() != right_bytes.last() {
+        return false;
+    }
+    if len <= 2 {
+        return true;
+    }
+    if len <= 8 {
+        if let (Some(lh), Some(rh), Some(lt), Some(rt)) = (
+            left_bytes.first_chunk::<4>(),
+            right_bytes.first_chunk::<4>(),
+            left_bytes.last_chunk::<4>(),
+            right_bytes.last_chunk::<4>(),
+        ) {
+            return lh == rh && lt == rt;
+        }
+        return left_bytes.get(1) == right_bytes.get(1);
+    }
+    if len <= 16
+        && let (Some(lh), Some(rh), Some(lt), Some(rt)) = (
+            left_bytes.first_chunk::<8>(),
+            right_bytes.first_chunk::<8>(),
+            left_bytes.last_chunk::<8>(),
+            right_bytes.last_chunk::<8>(),
+        )
+    {
+        return lh == rh && lt == rt;
+    }
+    bytes_eq_long(left_bytes, right_bytes)
+}
+
+#[cold]
+#[inline(never)]
+fn bytes_eq_long(left: &[u8], right: &[u8]) -> bool {
+    left == right
+}
+
+#[cold]
+#[inline(never)]
+fn is_matching_non_identifier_name(source_name: P<Node>, target_name: P<Node>) -> bool {
+    source_name.text() == target_name.text()
 }

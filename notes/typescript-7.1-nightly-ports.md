@@ -223,9 +223,10 @@ create test (both orders) in `overlayfs_test.rs`; the three new session tests (a
 either order with a save, an atomic save of a closed program file, and VS Code's temp-file sequence) in
 `session_test.rs`; and the new `TestBulkCacheInvalidation` subtest (three cases, one through the excessive-events
 path) in a new `bulkcache_test.rs`, the first of that Go file's subtests tsrs ports. All nine new tests fail
-without the source change. Go's four new `snapshotfs_test.go` subtests are not ported: tsrs has no home for that file (none of
-its tests are ported), they drive the crate-private snapshot file-system builder directly, and two build a bare
-`Snapshot` from parts, which tsrs cannot construct outside the crate. Locally the 40 Go Fourslash file-rename groups
+without the source change. Go's four new `snapshotfs_test.go` subtests are not ported: they drive the crate-private
+snapshot file-system builder directly, and two build a bare `Snapshot` from parts, which tsrs cannot construct outside
+the crate. (When this was written none of that file's tests were ported; `snapshotfs_test.rs` now ports one other
+subtest.) Locally the 40 Go Fourslash file-rename groups
 (`willRenameFiles` sends `Deleted` and `Created` watch events) pass 39 and skip 1.
 
 Gate `c08-a91e93821-r2` passes its conformance, workspace and fourslash stages: both conformance histories keep

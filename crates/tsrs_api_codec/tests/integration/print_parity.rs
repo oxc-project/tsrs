@@ -59,7 +59,7 @@ fn print_node_matches_pinned_go_server() {
                 let go_msg = go_err.trim().trim_start_matches("panic: ").replace(": Kind", ": ");
                 let rust_msg =
                     rust_err.trim_start_matches("decode: ").trim_start_matches("panic: ");
-                if go_msg.contains(rust_msg) || rust_msg.contains(go_msg.as_str()) {
+                if !go_msg.is_empty() && go_msg == rust_msg {
                     errors += 1;
                 } else {
                     failures.push(format!(

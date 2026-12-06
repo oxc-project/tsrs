@@ -588,7 +588,7 @@ fn nearest_existing_ancestor(fs: &dyn FS, dir: &str) -> Option<String> {
     }
 }
 
-// lspwatcher.go:525
+// lspwatcher.go:550
 // watchRoot extracts the directory the fswatch subscription should be
 // rooted at from a FileSystemWatcher. The patterns the project layer
 // produces are of the form `<dir>/**/*` (recursive) or `<dir>/*`
@@ -601,20 +601,30 @@ fn nearest_existing_ancestor(fs: &dyn FS, dir: &str) -> Option<String> {
 // Returned roots are tspath-normalized (forward-slash) absolute paths.
 fn watch_root(file_system_watcher: &lsproto::FileSystemWatcher) -> Option<String> {
     if let Some(pattern) = &file_system_watcher.glob_pattern.pattern {
-        return Some(root_from_glob(pattern));
+        return to_watch_root(root_from_glob(pattern));
     }
     if let Some(relative_pattern) = &file_system_watcher.glob_pattern.relative_pattern {
-        let base = {
-            let uri = relative_pattern.base_uri.uri.as_ref()?;
-            lsproto::DocumentUri(uri.0.clone()).file_name()
-        };
-        let pattern = tspath::combine_paths(&base, &[&relative_pattern.pattern]);
-        return Some(root_from_glob(&pattern));
+        if let Some(uri) = &relative_pattern.base_uri.uri {
+            let base = lsproto::DocumentUri(uri.0.clone()).file_name();
+            if !base.is_empty() {
+                let root = root_from_glob(&relative_pattern.pattern);
+                return Some(tspath::resolve_path(&base, &[&root]));
+            }
+        }
+        return None;
     }
     None
 }
 
-// lspwatcher.go:541
+// lspwatcher.go:566
+fn to_watch_root(root: String) -> Option<String> {
+    if root.is_empty() || !tspath::path_is_absolute(&root) {
+        return None;
+    }
+    Some(root)
+}
+
+// lspwatcher.go:573
 fn root_from_glob(pattern: &str) -> String {
     let pattern = tspath::normalize_slashes(pattern);
     let meta_index = pattern.bytes().position(|b| matches!(b, b'*' | b'?' | b'[' | b'{'));
@@ -628,7 +638,7 @@ fn root_from_glob(pattern: &str) -> String {
     tspath::normalize_path(directory)
 }
 
-// lspwatcher.go:563
+// lspwatcher.go:595
 fn watch_pattern_string(file_system_watcher: &lsproto::FileSystemWatcher) -> String {
     if let Some(pattern) = &file_system_watcher.glob_pattern.pattern {
         return pattern.clone();
@@ -640,7 +650,7 @@ fn watch_pattern_string(file_system_watcher: &lsproto::FileSystemWatcher) -> Str
     String::new()
 }
 
-// lspwatcher.go:580
+// lspwatcher.go:612
 // isRecursiveGlob reports whether a FileSystemWatcher's pattern requests
 // recursive watching (contains a `**` segment). Granular watch mode emits
 // non-recursive `<dir>/*` patterns, which watch only the immediate directory.
@@ -648,7 +658,7 @@ fn is_recursive_glob(file_system_watcher: &lsproto::FileSystemWatcher) -> bool {
     watch_pattern_string(file_system_watcher).contains("**")
 }
 
-// lspwatcher.go:584
+// lspwatcher.go:616
 fn effective_kind(file_system_watcher: &lsproto::FileSystemWatcher) -> lsproto::WatchKind {
     if let Some(kind) = file_system_watcher.kind {
         return kind;
@@ -660,4 +670,8 @@ fn effective_kind(file_system_watcher: &lsproto::FileSystemWatcher) -> lsproto::
 
 pub fn root_from_glob_for_test(pattern: &str) -> String {
     root_from_glob(pattern)
+}
+
+pub fn watch_root_for_test(file_system_watcher: &lsproto::FileSystemWatcher) -> Option<String> {
+    watch_root(file_system_watcher)
 }

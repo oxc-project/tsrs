@@ -5,11 +5,19 @@ const share = (source: string, options = "") =>
   "/" + options + "#code/" + lzstring.compressToEncodedURIComponent(source);
 
 test("tsrs checks, emits, shares, and runs code without a JS TypeScript compiler", async ({
+  context,
   page,
 }) => {
+  // Share copies the link. Without clipboard access the page alerts instead, and an alert that
+  // opens as the reload below starts can stall it.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors: string[] = [];
   const requests: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  page.on("dialog", (dialog) => {
+    errors.push(`${dialog.type()}: ${dialog.message()}`);
+    void dialog.dismiss();
+  });
   page.on("request", (request) => requests.push(request.url()));
   await page.goto(share('const greeting: string = "Hello from tsrs";\nconsole.log(greeting);'));
   await expect(page.locator("#compiler-status")).toHaveText("0 diagnostics");
@@ -25,6 +33,9 @@ test("tsrs checks, emits, shares, and runs code without a JS TypeScript compiler
   await expect(page.locator("#compiler-status")).toHaveText("0 diagnostics");
   await page.getByText("Share", { exact: true }).click();
   await expect(page).toHaveURL(/#code\//);
+  await expect
+    .poll(() => page.evaluate(async () => (await navigator.clipboard.readText()) === location.href))
+    .toBe(true);
   await page.reload();
   await expect(page.locator("#compiler-status")).toHaveText("0 diagnostics");
   expect(

@@ -449,6 +449,290 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string | never) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = ('a' | string) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string | unknown) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (true & boolean) & { a: 1 };",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T<X> = (X & unknown) & { a: 1 };",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string | undefined) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.unstrict.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (| string) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (& string) & number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: (| undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype U = undefined;\nfunction f(x?: | U) {}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (((string | never) | number) | boolean);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T<A, B> = ((A & unknown) & B);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string | number) & string;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = & string;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (& string);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: & undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: /* a */ | /* b */ undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: | undefined | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "ignoreIntersections": false,
+            "ignoreUnions": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string | string) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "ignoreIntersections": false,
+            "ignoreUnions": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string & string) & number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "ignoreIntersections": true,
+            "ignoreUnions": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f<T extends undefined>(x?: | T) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (string & {}) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "function f(x?: | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "tsconfig.unstrict.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type T = (NotKnown | never) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -476,6 +760,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  1."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 13,
@@ -505,13 +795,7 @@
                     "end": 10
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  1."
-              }
+              ]
             }
           ]
         },
@@ -547,8 +831,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 16,
-                "end": 20
+                "end": 20,
+                "pos": 16
               },
               "fixes": [
                 {
@@ -561,8 +845,8 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 15,
-                    "pos": 14
+                    "pos": 14,
+                    "end": 15
                   }
                 }
               ],
@@ -602,15 +886,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  null."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 16,
-                "end": 20
-              },
               "fixes": [
                 {
                   "text": "",
@@ -637,7 +912,16 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-duplicate-type-constituents"
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  null."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 16,
+                "end": 20
+              }
             }
           ]
         },
@@ -665,26 +949,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 15,
-                "end": 18
-              },
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 15,
-                    "end": 18
-                  }
-                },
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 13,
-                    "end": 14
-                  }
-                }
-              ],
               "labeled_ranges": [
                 {
                   "label": "Type 'any' is first declared here.",
@@ -700,7 +964,27 @@
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  any."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 15,
+                "end": 18
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 18
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 14,
+                    "pos": 13
+                  }
+                }
+              ]
             }
           ]
         },
@@ -728,6 +1012,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
@@ -762,8 +1047,7 @@
                     "end": 20
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -791,6 +1075,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  { a: string }."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 25,
@@ -821,12 +1110,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  { a: string }."
-              }
+              "kind": 0
             }
           ]
         },
@@ -854,6 +1138,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  { a: string; b: number }."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 36,
@@ -877,19 +1167,13 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "Type '{ a: string; b: number }' is first declared here.",
                   "range": {
                     "pos": 9,
                     "end": 33
-                  }
+                  },
+                  "label": "Type '{ a: string; b: number }' is first declared here."
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  { a: string; b: number }."
-              }
+              ]
             }
           ]
         },
@@ -917,13 +1201,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  Set<string>."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 23,
                 "end": 34
@@ -939,8 +1216,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 21,
-                    "end": 22
+                    "end": 22,
+                    "pos": 21
                   }
                 }
               ],
@@ -952,7 +1229,14 @@
                     "pos": 9
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  Set<string>."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -980,6 +1264,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  IsArray<number>."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 95,
@@ -1009,13 +1299,7 @@
                     "end": 92
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  IsArray<number>."
-              }
+              ]
             }
           ]
         },
@@ -1043,6 +1327,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string[]."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 20,
+                "end": 28
+              },
               "fixes": [
                 {
                   "text": "",
@@ -1063,22 +1358,11 @@
                 {
                   "label": "Type 'string[]' is first declared here.",
                   "range": {
-                    "pos": 9,
-                    "end": 17
+                    "end": 17,
+                    "pos": 9
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  string[]."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 20,
-                "end": 28
-              }
+              ]
             }
           ]
         },
@@ -1106,10 +1390,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  string[][]."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 22,
@@ -1126,22 +1406,26 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 21,
-                    "pos": 20
+                    "pos": 20,
+                    "end": 21
                   }
                 }
               ],
               "labeled_ranges": [
                 {
+                  "label": "Type 'string[][]' is first declared here.",
                   "range": {
                     "pos": 9,
                     "end": 19
-                  },
-                  "label": "Type 'string[][]' is first declared here."
+                  }
                 }
               ],
               "kind": 0,
-              "rule": "no-duplicate-type-constituents"
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string[][]."
+              }
             }
           ]
         },
@@ -1169,24 +1453,19 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 21,
-                "end": 30
-              },
               "fixes": [
                 {
                   "text": "",
                   "range": {
-                    "end": 30,
-                    "pos": 21
+                    "pos": 21,
+                    "end": 30
                   }
                 },
                 {
                   "text": "",
                   "range": {
-                    "end": 20,
-                    "pos": 19
+                    "pos": 19,
+                    "end": 20
                   }
                 }
               ],
@@ -1194,8 +1473,8 @@
                 {
                   "label": "Type '[1, 2, 3]' is first declared here.",
                   "range": {
-                    "end": 18,
-                    "pos": 9
+                    "pos": 9,
+                    "end": 18
                   }
                 }
               ],
@@ -1204,6 +1483,11 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  [1, 2, 3]."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 21,
+                "end": 30
               }
             }
           ]
@@ -1232,17 +1516,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'string' is first declared here.",
-                  "range": {
-                    "pos": 15,
-                    "end": 21
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  string."
@@ -1256,8 +1529,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 24,
-                    "end": 30
+                    "end": 30,
+                    "pos": 24
                   }
                 },
                 {
@@ -1267,7 +1540,18 @@
                     "end": 23
                   }
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 15,
+                    "end": 21
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
             }
           ]
         },
@@ -1308,8 +1592,8 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 26,
-                    "pos": 22
+                    "pos": 22,
+                    "end": 26
                   }
                 },
                 {
@@ -1358,15 +1642,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'string' is first declared here.",
-                  "range": {
-                    "end": 21,
-                    "pos": 15
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
@@ -1375,15 +1650,15 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 24,
-                "end": 30
+                "end": 30,
+                "pos": 24
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
-                    "end": 30,
-                    "pos": 24
+                    "pos": 24,
+                    "end": 30
                   }
                 },
                 {
@@ -1391,6 +1666,15 @@
                   "range": {
                     "pos": 22,
                     "end": 23
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 15,
+                    "end": 21
                   }
                 }
               ]
@@ -1421,25 +1705,9 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type ''A'' is first declared here.",
-                  "range": {
-                    "pos": 9,
-                    "end": 12
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  'A'."
-              },
-              "file_path": "file.ts",
               "range": {
-                "pos": 15,
-                "end": 18
+                "end": 18,
+                "pos": 15
               },
               "fixes": [
                 {
@@ -1456,7 +1724,23 @@
                     "end": 14
                   }
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type ''A'' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 12
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  'A'."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1484,7 +1768,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
@@ -1492,34 +1775,35 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 28,
-                "end": 29
+                "end": 29,
+                "pos": 28
               },
               "fixes": [
                 {
                   "text": "",
                   "range": {
-                    "pos": 28,
-                    "end": 29
+                    "end": 29,
+                    "pos": 28
                   }
                 },
                 {
                   "text": "",
                   "range": {
-                    "pos": 26,
-                    "end": 27
+                    "end": 27,
+                    "pos": 26
                   }
                 }
               ],
               "labeled_ranges": [
                 {
-                  "label": "Type 'A' is first declared here.",
                   "range": {
                     "pos": 24,
                     "end": 25
-                  }
+                  },
+                  "label": "Type 'A' is first declared here."
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -1576,11 +1860,11 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "Type 'A' is first declared here.",
                   "range": {
                     "pos": 24,
                     "end": 25
-                  }
+                  },
+                  "label": "Type 'A' is first declared here."
                 }
               ]
             }
@@ -1610,6 +1894,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 42,
                 "end": 43
@@ -1634,18 +1925,11 @@
                 {
                   "label": "Type 'A' is first declared here.",
                   "range": {
-                    "end": 25,
-                    "pos": 24
+                    "pos": 24,
+                    "end": 25
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -1681,6 +1965,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  A1."
@@ -1701,8 +1987,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 58,
-                    "end": 59
+                    "end": 59,
+                    "pos": 58
                   }
                 }
               ],
@@ -1710,35 +1996,13 @@
                 {
                   "label": "Type 'A1' is first declared here.",
                   "range": {
-                    "pos": 55,
-                    "end": 57
+                    "end": 57,
+                    "pos": 55
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents"
+              ]
             },
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'A1' is first declared here.",
-                  "range": {
-                    "pos": 55,
-                    "end": 57
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A1."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 65,
-                "end": 67
-              },
               "fixes": [
                 {
                   "text": "",
@@ -1754,7 +2018,27 @@
                     "end": 64
                   }
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 55,
+                    "end": 57
+                  },
+                  "label": "Type 'A1' is first declared here."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A1."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 67,
+                "pos": 65
+              }
             }
           ]
         },
@@ -1782,6 +2066,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "end": 47,
+                "pos": 46
+              },
               "fixes": [
                 {
                   "text": "",
@@ -1800,11 +2088,11 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "Type 'A' is first declared here.",
                   "range": {
                     "pos": 38,
                     "end": 39
-                  },
-                  "label": "Type 'A' is first declared here."
+                  }
                 }
               ],
               "kind": 0,
@@ -1813,11 +2101,7 @@
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  A."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 46,
-                "end": 47
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1853,6 +2137,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 47
+              },
               "fixes": [
                 {
                   "text": "",
@@ -1877,18 +2172,7 @@
                     "end": 39
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 46,
-                "end": 47
-              }
+              ]
             },
             {
               "message": {
@@ -1904,8 +2188,8 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 51,
-                    "pos": 50
+                    "pos": 50,
+                    "end": 51
                   }
                 },
                 {
@@ -1918,11 +2202,11 @@
               ],
               "labeled_ranges": [
                 {
+                  "label": "Type 'B' is first declared here.",
                   "range": {
                     "pos": 42,
                     "end": 43
-                  },
-                  "label": "Type 'B' is first declared here."
+                  }
                 }
               ],
               "kind": 0,
@@ -1962,6 +2246,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 46,
@@ -1992,14 +2281,10 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              }
+              "kind": 0
             },
             {
+              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
@@ -2007,8 +2292,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 51,
-                "pos": 50
+                "pos": 50,
+                "end": 51
               },
               "fixes": [
                 {
@@ -2034,8 +2319,7 @@
                     "end": 39
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -2063,22 +2347,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 60,
-                    "end": 61
-                  }
-                },
-                {
-                  "text": "",
-                  "range": {
-                    "end": 59,
-                    "pos": 58
-                  }
-                }
-              ],
               "labeled_ranges": [
                 {
                   "label": "Type 'A' is first declared here.",
@@ -2098,7 +2366,23 @@
               "range": {
                 "pos": 60,
                 "end": 61
-              }
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 60,
+                    "end": 61
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 58,
+                    "end": 59
+                  }
+                }
+              ]
             }
           ]
         },
@@ -2126,11 +2410,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 49,
-                "end": 55
-              },
               "fixes": [
                 {
                   "text": "",
@@ -2156,8 +2435,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 46,
-                    "end": 47
+                    "end": 47,
+                    "pos": 46
                   }
                 }
               ],
@@ -2175,6 +2454,11 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  (A | B)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 55
               }
             }
           ]
@@ -2203,6 +2487,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 29,
@@ -2212,8 +2502,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 29,
-                    "end": 34
+                    "end": 34,
+                    "pos": 29
                   }
                 },
                 {
@@ -2233,8 +2523,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 26,
-                    "end": 27
+                    "end": 27,
+                    "pos": 26
                   }
                 }
               ],
@@ -2246,13 +2536,7 @@
                     "end": 25
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              }
+              ]
             }
           ]
         },
@@ -2471,10 +2755,16 @@
               }
             },
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  B."
+              },
               "file_path": "file.ts",
               "range": {
-                "pos": 52,
-                "end": 53
+                "end": 53,
+                "pos": 52
               },
               "fixes": [
                 {
@@ -2494,22 +2784,15 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "Type 'B' is first declared here.",
                   "range": {
                     "pos": 43,
                     "end": 44
-                  }
+                  },
+                  "label": "Type 'B' is first declared here."
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  B."
-              }
+              ]
             },
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 57,
                 "end": 63
@@ -2518,8 +2801,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 57,
-                    "end": 62
+                    "end": 62,
+                    "pos": 57
                   }
                 },
                 {
@@ -2558,7 +2841,8 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  (A | B)."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2632,16 +2916,9 @@
               ]
             },
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  string."
-              },
-              "file_path": "file.ts",
               "range": {
-                "end": 44,
-                "pos": 38
+                "pos": 38,
+                "end": 44
               },
               "fixes": [
                 {
@@ -2654,20 +2931,27 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 36,
-                    "end": 37
+                    "end": 37,
+                    "pos": 36
                   }
                 }
               ],
               "labeled_ranges": [
                 {
+                  "label": "Type 'string' is first declared here.",
                   "range": {
-                    "pos": 19,
-                    "end": 25
-                  },
-                  "label": "Type 'string' is first declared here."
+                    "end": 25,
+                    "pos": 19
+                  }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2695,7 +2979,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 39,
                 "end": 64
@@ -2744,7 +3027,8 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  (number | (string | null))."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2780,6 +3064,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
                 "pos": 29,
                 "end": 35
@@ -2795,8 +3080,8 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 28,
-                    "pos": 27
+                    "pos": 27,
+                    "end": 28
                   }
                 }
               ],
@@ -2814,10 +3099,19 @@
               "message": {
                 "id": "duplicate",
                 "description": "Intersection type constituent is duplicated with number."
-              },
-              "file_path": "file.ts"
+              }
             },
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 44,
+                "pos": 38
+              },
               "fixes": [
                 {
                   "text": "",
@@ -2843,17 +3137,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Intersection type constituent is duplicated with  string."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 38,
-                "end": 44
-              }
+              "kind": 0
             }
           ]
         },
@@ -2890,6 +3174,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  number."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 28,
@@ -2899,8 +3189,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 28,
-                    "end": 34
+                    "end": 34,
+                    "pos": 28
                   }
                 },
                 {
@@ -2919,35 +3209,29 @@
                     "end": 15
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Intersection type constituent is duplicated with  number."
-              }
+              ]
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 37,
-                "end": 43
-              },
-              "labeled_ranges": [
-                {
-                  "label": "Type 'string' is first declared here.",
-                  "range": {
-                    "pos": 18,
-                    "end": 24
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
                 "description": "Intersection type constituent is duplicated with  string."
-              }
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 43,
+                "pos": 37
+              },
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "end": 24,
+                    "pos": 18
+                  },
+                  "label": "Type 'string' is first declared here."
+                }
+              ]
             }
           ]
         },
@@ -2975,6 +3259,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  A."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 43,
@@ -3004,13 +3294,7 @@
                     "end": 40
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  A."
-              }
+              ]
             }
           ]
         },
@@ -3061,11 +3345,11 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "Type 'string' is first declared here.",
                   "range": {
                     "pos": 17,
                     "end": 23
-                  }
+                  },
+                  "label": "Type 'string' is first declared here."
                 }
               ],
               "kind": 0,
@@ -3116,15 +3400,15 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 14,
-                    "end": 23
+                    "end": 23,
+                    "pos": 14
                   }
                 },
                 {
                   "text": "",
                   "range": {
-                    "end": 13,
-                    "pos": 12
+                    "pos": 12,
+                    "end": 13
                   }
                 }
               ]
@@ -3155,6 +3439,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "unnecessary",
@@ -3162,8 +3447,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 44,
-                "end": 45
+                "end": 45,
+                "pos": 44
               },
               "fixes": [
                 {
@@ -3180,8 +3465,7 @@
                     "end": 47
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -3209,6 +3493,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "unnecessary",
                 "description": "Explicit undefined is unnecessary on an optional parameter."
@@ -3229,13 +3514,12 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 45,
-                    "end": 46
+                    "end": 46,
+                    "pos": 45
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents"
+              "kind": 0
             }
           ]
         },
@@ -3326,8 +3610,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 24,
-                    "end": 33
+                    "end": 33,
+                    "pos": 24
                   }
                 },
                 {
@@ -3425,17 +3709,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 32,
-                "end": 41
-              },
               "fixes": [
                 {
                   "text": "",
@@ -3447,11 +3720,22 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 31,
-                    "pos": 30
+                    "pos": 30,
+                    "end": 31
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 32,
+                "end": 41
+              }
             }
           ]
         },
@@ -3479,6 +3763,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 62
+              },
               "fixes": [
                 {
                   "text": "",
@@ -3490,22 +3784,12 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 51,
-                    "end": 52
+                    "end": 52,
+                    "pos": 51
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 53,
-                "end": 62
-              }
+              "kind": 0
             }
           ]
         },
@@ -3533,8 +3817,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "unnecessary",
                 "description": "Explicit undefined is unnecessary on an optional parameter."
@@ -3559,7 +3841,9 @@
                     "end": 48
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
             }
           ]
         },
@@ -3587,12 +3871,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 52,
@@ -3613,7 +3891,13 @@
                     "end": 51
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
             }
           ]
         },
@@ -3641,16 +3925,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 33,
-                "pos": 24
-              },
               "fixes": [
                 {
                   "text": "",
@@ -3667,7 +3941,17 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 33
+              }
             }
           ]
         },
@@ -3695,12 +3979,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 25,
                 "end": 34
@@ -3716,12 +3994,18 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 36,
-                    "pos": 35
+                    "pos": 35,
+                    "end": 36
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3749,6 +4033,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 16,
+                "end": 25
+              },
               "fixes": [
                 {
                   "text": "",
@@ -3760,22 +4055,11 @@
                 {
                   "text": "",
                   "range": {
-                    "end": 27,
-                    "pos": 26
+                    "pos": 26,
+                    "end": 27
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 16,
-                "end": 25
-              }
+              ]
             }
           ]
         },
@@ -3803,7 +4087,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 63,
                 "end": 72
@@ -3829,7 +4112,8 @@
               "message": {
                 "id": "unnecessary",
                 "description": "Explicit undefined is unnecessary on an optional parameter."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3857,13 +4141,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 38,
                 "end": 47
@@ -3872,8 +4149,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 38,
-                    "end": 47
+                    "end": 47,
+                    "pos": 38
                   }
                 },
                 {
@@ -3883,7 +4160,14 @@
                     "end": 37
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3911,16 +4195,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  string."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 47,
-                "end": 53
-              },
               "fixes": [
                 {
                   "text": "",
@@ -3941,12 +4215,22 @@
                 {
                   "label": "Type 'string' is first declared here.",
                   "range": {
-                    "pos": 38,
-                    "end": 44
+                    "end": 44,
+                    "pos": 38
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 53
+              }
             }
           ]
         },
@@ -3974,16 +4258,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "Type 'undefined' is first declared here.",
-                  "range": {
-                    "end": 56,
-                    "pos": 47
-                  }
-                }
-              ],
-              "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "duplicate",
@@ -3998,8 +4272,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 59,
-                    "end": 68
+                    "end": 68,
+                    "pos": 59
                   }
                 },
                 {
@@ -4009,7 +4283,17 @@
                     "end": 58
                   }
                 }
-              ]
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 47,
+                    "end": 56
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         },
@@ -4037,27 +4321,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 34,
-                "end": 40
-              },
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 34,
-                    "end": 40
-                  }
-                },
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 32,
-                    "end": 33
-                  }
-                }
-              ],
               "labeled_ranges": [
                 {
                   "label": "Type 'number' is first declared here.",
@@ -4072,7 +4335,28 @@
               "message": {
                 "id": "duplicate",
                 "description": "Union type constituent is duplicated with  number."
-              }
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 40,
+                "pos": 34
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 40,
+                    "pos": 34
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 32,
+                    "end": 33
+                  }
+                }
+              ]
             }
           ]
         },
@@ -4100,6 +4384,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 33,
@@ -4143,13 +4433,7 @@
                     "end": 15
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  string."
-              }
+              ]
             }
           ]
         },
@@ -4177,6 +4461,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  ((value: string) => void)."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 38,
@@ -4186,8 +4476,8 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 38,
-                    "end": 61
+                    "end": 61,
+                    "pos": 38
                   }
                 },
                 {
@@ -4220,13 +4510,7 @@
                     "end": 34
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "duplicate",
-                "description": "Union type constituent is duplicated with  ((value: string) => void)."
-              }
+              ]
             }
           ]
         },
@@ -4254,6 +4538,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 25,
@@ -4270,17 +4559,12 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 23,
-                    "end": 24
+                    "end": 24,
+                    "pos": 23
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-duplicate-type-constituents",
-              "message": {
-                "id": "unnecessary",
-                "description": "Explicit undefined is unnecessary on an optional parameter."
-              }
+              "kind": 0
             }
           ]
         },
@@ -4308,10 +4592,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
               "file_path": "file.ts",
               "range": {
-                "pos": 17,
-                "end": 26
+                "end": 26,
+                "pos": 17
               },
               "fixes": [
                 {
@@ -4329,12 +4618,2745 @@
                   }
                 }
               ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | string) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string  ) | number;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 1,
+              "Column": 20,
+              "EndLine": 1,
+              "EndColumn": 26,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 25
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 19,
+                    "end": 25
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 18,
+                    "pos": 17
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 10,
+                    "end": 16
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with string."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | number) | string;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string | number)  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 35,
+                "pos": 29
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 35,
+                    "pos": 29
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 10,
+                    "end": 16
+                  },
+                  "label": "Type 'string' is first declared here."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with string."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | number) | (string | number);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string | number)  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (string | number)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 30,
+                "end": 46
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 30,
+                    "end": 45
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 30,
+                    "pos": 29
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 45,
+                    "end": 46
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '(string | number)' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | never) | (string | never);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string | never)  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type '(string | never)' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 25
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (string | never)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 44
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 43
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 29
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 43,
+                    "end": 44
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 26,
+                    "end": 27
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | string) | (string | string);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string  )  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 19,
+                    "end": 25
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 17,
+                    "end": 18
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 10,
+                    "end": 16
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 25
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 45,
+                    "pos": 30
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 30
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 45,
+                    "end": 46
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '(string | string)' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (string | string)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 30,
+                "end": 46
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | undefined  ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 38
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: undefined | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: undefined  ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 27,
+                "end": 36
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 36,
+                    "pos": 27
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 15,
+                    "end": 24
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | string | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | string  ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 26,
+                "end": 35
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 26,
+                    "end": 35
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 25
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?:   | string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 16
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 26
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: string | (| undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: string   ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 37
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 36
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 25
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 37,
+                    "pos": 36
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 23,
+                    "pos": 22
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: (| undefined) | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?:    string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 28,
+                "pos": 18
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 27
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 16,
+                    "pos": 15
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 16,
+                    "end": 17
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 30
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: string | (| undefined | undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: string | (  | undefined)) {}",
+            "function f(x?: string     ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 36
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 36
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                }
+              ],
               "kind": 0,
               "rule": "no-duplicate-type-constituents",
               "message": {
                 "id": "unnecessary",
                 "description": "Explicit undefined is unnecessary on an optional parameter."
               }
+            },
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 27,
+                    "end": 36
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 48,
+                "pos": 39
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | (undefined | never)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?:   | (undefined | never)) {}",
+            "function f(x?:   | (  never)) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 16
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            },
+            {
+              "range": {
+                "end": 48,
+                "pos": 30
+              },
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "type T = (((string | never) | number) | never);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (((string | never) | number)  );"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 45
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 38,
+                    "end": 39
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'never' is first declared here.",
+                  "range": {
+                    "pos": 21,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  never."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 40,
+                "end": 45
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = ((string | number) & (string | number));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = ((string | number)  );"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 31,
+                    "end": 46
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 30,
+                    "end": 31
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 46,
+                    "end": 47
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 29
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 10,
+                    "end": 27
+                  },
+                  "label": "Type '(string | number)' is first declared here."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with (string | number)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 31,
+                "end": 47
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype S = string;\ntype T = (string | never) | S;\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ntype S = string;\ntype T = (string | never)  ;\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 47
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 46,
+                    "end": 47
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 45,
+                    "pos": 44
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "end": 34,
+                    "pos": 28
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "type T = | string | string;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = | string  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 20,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 11,
+                    "end": 17
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "type T = & string & string;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = & string  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 20,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 11,
+                    "end": 17
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "type T = (| (string | string)) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (| (string  )) | number;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 22,
+                "end": 28
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 22,
+                    "end": 28
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 21
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 13,
+                    "end": 19
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with string."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = (& (string & string)) & number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (& (string  )) & number;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 22,
+                "end": 28
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 22,
+                    "end": 28
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 21
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 13,
+                    "end": 19
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "type T = string | number | (| string | number);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = string | number | (  | number);",
+            "type T = string | number     ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 30,
+                "end": 36
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 30,
+                    "end": 36
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 29
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 15
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type 'number' is first declared here.",
+                  "range": {
+                    "pos": 18,
+                    "end": 24
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  number."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 39,
+                "end": 45
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype S = string;\ntype N = number;\ntype T = string | number | (| S | N);\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ntype S = string;\ntype N = number;\ntype T = string | number | (  | N);\n",
+            "\ntype S = string;\ntype N = number;\ntype T = string | number     ;\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 44,
+                    "end": 50
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 65,
+                "end": 66
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 65,
+                    "end": 66
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 63,
+                    "end": 64
+                  }
+                }
+              ]
+            },
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type 'number' is first declared here.",
+                  "range": {
+                    "end": 59,
+                    "pos": 53
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  number."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 69,
+                "end": 70
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: string | (| string | undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: string | (  | undefined)) {}",
+            "function f(x?: string     ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 33
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 33
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 15,
+                    "end": 21
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 36,
+                "end": 45
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | undefined | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | undefined    ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 29,
+                "end": 38
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 41,
+                "end": 50
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 41,
+                    "end": 50
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 39,
+                    "end": 40
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: (| undefined) | (| undefined)) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: (| undefined)   ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (| undefined)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 34,
+                "end": 44
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 34,
+                    "end": 43
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 31,
+                    "end": 32
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 44,
+                    "pos": 43
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 33,
+                    "pos": 32
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 30
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '(| undefined)' is first declared here.",
+                  "range": {
+                    "pos": 15,
+                    "end": 28
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | string | undefined | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | string    ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 26,
+                "end": 35
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 26,
+                    "end": 35
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 25
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 38,
+                    "end": 47
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 36,
+                    "end": 37
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'undefined' is first declared here.",
+                  "range": {
+                    "pos": 26,
+                    "end": 35
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  undefined."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 38,
+                "end": 47
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | (undefined | never) | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | (  never) | string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 27
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 27
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 29
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: /* a */ | /* b */ undefined | /* c */ string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: /* a */  /* b */  | /* c */ string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 33,
+                "end": 42
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 33,
+                    "end": 42
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | string /* c */ | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: | string /* c */  ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 34,
+                "end": 43
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 34,
+                    "end": 43
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 32,
+                    "end": 33
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: /* a */ (/* b */ | /* c */ undefined /* d */) /* e */ | /* f */ string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?: /* a */ /* b */  /* c */  /* d */ /* e */  /* f */ string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 42,
+                "end": 60
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 42,
+                    "end": 51
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 59,
+                    "end": 60
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 32,
+                    "end": 33
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 69,
+                    "end": 70
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = string & /* a */ (/* b */ & /* c */ string /* d */);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = string  /* a */ /* b */  /* c */  /* d */;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "Type 'string' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 15
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 60
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 45,
+                    "end": 51
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 27,
+                    "pos": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 59,
+                    "end": 60
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 35,
+                    "end": 36
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 16,
+                    "end": 17
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ntype U = undefined;\nfunction f(x?: | U | U) {}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ntype U = undefined;\nfunction f(x?: | U  ) {}\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  U."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 42,
+                "end": 43
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 42,
+                    "end": 43
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 41
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type 'U' is first declared here.",
+                  "range": {
+                    "pos": 38,
+                    "end": 39
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            }
+          ]
+        },
+        {
+          "Code": "\ntype U = undefined;\nfunction f(x?: | string | U) {}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ntype U = undefined;\nfunction f(x?: | string  ) {}\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 48
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 47,
+                    "end": 48
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 45,
+                    "end": 46
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents"
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string & {}) | (string & {});",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string & {})  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 26,
+                "end": 38
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 26,
+                    "end": 37
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 37,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 9,
+                    "end": 22
+                  },
+                  "label": "Type '(string & {})' is first declared here."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Union type constituent is duplicated with  (string & {})."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "function f<T extends undefined>(x?: | T | undefined) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f<T extends undefined>(x?: | T  ) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 42,
+                "end": 51
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 42,
+                    "end": 51
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 41
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?:   | string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.unstrict.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 26,
+                "pos": 17
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 17,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 16
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "type T = (string | string) & (string | string);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type T = (string | string)  ;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "duplicate",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "ignoreIntersections": false,
+            "ignoreUnions": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "duplicate",
+                "description": "Intersection type constituent is duplicated with  (string | string)."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 46,
+                "pos": 30
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 30,
+                    "end": 45
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 29,
+                    "end": 30
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 45,
+                    "end": 46
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 28
+                  }
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "Type '(string | string)' is first declared here.",
+                  "range": {
+                    "pos": 9,
+                    "end": 26
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(x?: | undefined | string) {}",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(x?:   | string) {}"
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessary",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "ignoreIntersections": true,
+            "ignoreUnions": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-duplicate-type-constituents",
+              "message": {
+                "id": "unnecessary",
+                "description": "Explicit undefined is unnecessary on an optional parameter."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 26,
+                    "pos": 17
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 16
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         }

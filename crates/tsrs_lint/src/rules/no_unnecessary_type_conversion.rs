@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_type_conversion/no_unnecessary_type_conversion.go`.
 
-use tsrs_ast::{Kind, Node, SymbolFlags};
+use tsrs_ast::{self as ast, Kind, Node, SymbolFlags};
 use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::P;
 
@@ -33,6 +33,7 @@ fn does_underlying_type_match_flag(t: P<Type>, flag: TypeFlags) -> bool {
 }
 
 fn is_empty_string_literal(node: P<Node>) -> bool {
+    let node = ast::skip_parentheses(node);
     node.kind() == Kind::StringLiteral && node.text().is_empty()
 }
 
@@ -185,16 +186,18 @@ fn report_with_suggestions(
 
 fn report_binary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
     let binary = node.as_binary_expression();
-    if is_empty_string_literal(binary.right()) {
-        let t = utils::get_constrained_type_at_location(context.checker, binary.left);
+    let left = ast::skip_parentheses(binary.left);
+    let right = ast::skip_parentheses(binary.right());
+    if is_empty_string_literal(right) {
+        let t = context.checker.get_type_at_location(left);
         if does_underlying_type_match_flag(t, TypeFlags::StringLike) {
             report_with_suggestions(
                 context,
                 node,
-                binary.left,
+                left,
                 t,
                 Range {
-                    pos: binary.left.end().expect_source("parsed lint node"),
+                    pos: left.end().expect_source("parsed lint node"),
                     end: node.end().expect_source("parsed lint node"),
                 },
                 "string",
@@ -202,17 +205,17 @@ fn report_binary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
         }
         return;
     }
-    if is_empty_string_literal(binary.left) {
-        let t = utils::get_constrained_type_at_location(context.checker, binary.right());
+    if is_empty_string_literal(left) {
+        let t = context.checker.get_type_at_location(right);
         if does_underlying_type_match_flag(t, TypeFlags::StringLike) {
             report_with_suggestions(
                 context,
                 node,
-                binary.right(),
+                right,
                 t,
                 Range {
                     pos: trim_node_range(context.source_file, node).pos,
-                    end: trim_node_range(context.source_file, binary.right()).pos,
+                    end: trim_node_range(context.source_file, right).pos,
                 },
                 "string",
             );
@@ -225,7 +228,7 @@ fn report_plus_equals(context: &mut RuleContext<'_>, node: P<Node>) {
     if !is_empty_string_literal(binary.right()) || binary.left.kind() != Kind::Identifier {
         return;
     }
-    let t = utils::get_constrained_type_at_location(context.checker, binary.left);
+    let t = context.checker.get_type_at_location(binary.left);
     if !does_underlying_type_match_flag(t, TypeFlags::StringLike) {
         return;
     }
@@ -257,22 +260,30 @@ fn report_plus_equals(context: &mut RuleContext<'_>, node: P<Node>) {
 
 fn report_builtin_conversion_call(context: &mut RuleContext<'_>, node: P<Node>) {
     let call = node.as_call_expression();
+    let callee = ast::skip_parentheses(call.expression);
     let arguments = call.arguments().nodes();
-    if call.expression.kind() != Kind::Identifier || arguments.len() != 1 {
+    if callee.kind() != Kind::Identifier || arguments.len() != 1 {
         return;
     }
     let argument = arguments[0];
     if argument.kind() == Kind::SpreadElement {
         return;
     }
-    let (flag, builtins, primitive): (_, &[&str], _) = match call.expression.text() {
+    let (flag, builtins, primitive): (_, &[&str], _) = match callee.text() {
         "BigInt" => (TypeFlags::BigIntLike, &["BigInt", "BigIntConstructor"], "bigint"),
         "Boolean" => (TypeFlags::BooleanLike, &["Boolean", "BooleanConstructor"], "boolean"),
         "Number" => (TypeFlags::NumberLike, &["Number", "NumberConstructor"], "number"),
         "String" => (TypeFlags::StringLike, &["String", "StringConstructor"], "string"),
         _ => return,
     };
-    let callee_type = context.checker.get_type_at_location(call.expression);
+    if let Some(symbol) = context.checker.get_symbol_at_location_exported(callee)
+        && symbol.declarations().iter().any(|&declaration| {
+            ast::get_source_file_of_node(declaration) == Some(context.source_file)
+        })
+    {
+        return;
+    }
+    let callee_type = context.checker.get_type_at_location(callee);
     if !utils::is_builtin_symbol_like(context.program, context.checker, callee_type, builtins) {
         return;
     }
@@ -285,7 +296,7 @@ fn report_builtin_conversion_call(context: &mut RuleContext<'_>, node: P<Node>) 
         node,
         argument,
         t,
-        trim_node_range(context.source_file, call.expression),
+        trim_node_range(context.source_file, callee),
         primitive,
     );
 }
@@ -317,7 +328,7 @@ fn report_string_to_string_call(context: &mut RuleContext<'_>, node: P<Node>) {
         member.expression,
         t,
         Range {
-            pos: name.pos().expect_source("parsed lint node"),
+            pos: trim_node_range(context.source_file, name).pos,
             end: node.end().expect_source("parsed lint node"),
         },
         "string",
@@ -329,7 +340,7 @@ fn report_unary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
     if unary.operator != Kind::PlusToken {
         return;
     }
-    let t = utils::get_constrained_type_at_location(context.checker, unary.operand);
+    let t = context.checker.get_type_at_location(unary.operand);
     if !does_underlying_type_match_flag(t, TypeFlags::NumberLike) {
         return;
     }
@@ -356,15 +367,16 @@ fn report_double_unary(
     if unary.operator != operator {
         return;
     }
-    let Some(outer) = node.parent().filter(|parent| parent.kind() == Kind::PrefixUnaryExpression)
+    let Some(outer) = ast::walk_up_parenthesized_expressions(node.parent())
+        .filter(|parent| parent.kind() == Kind::PrefixUnaryExpression)
     else {
         return;
     };
     let parent = outer.as_prefix_unary_expression();
-    if parent.operator != operator || parent.operand != node {
+    if parent.operator != operator || ast::skip_parentheses(parent.operand) != node {
         return;
     }
-    let t = utils::get_constrained_type_at_location(context.checker, unary.operand);
+    let t = context.checker.get_type_at_location(unary.operand);
     if if operator == Kind::ExclamationToken {
         !does_underlying_type_match_flag(t, TypeFlags::BooleanLike)
     } else {

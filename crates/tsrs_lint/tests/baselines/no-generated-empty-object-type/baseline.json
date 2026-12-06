@@ -234,6 +234,270 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Alias = Empty<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass Phantom<T> {}\ntype Alias = Phantom<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Union = Empty<number> | string;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ninterface Derived<T> extends Empty<T> {}\ntype Alias = Derived<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T = string> {}\ntype Both = Empty & Empty;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype NonNull = Exclude<Empty<string> | null, null>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Data = { a: string };\ntype Combined = Empty<string> & Omit<Data, 'a'>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = (Omit<Data, 'a'> & Omit<Data, 'a'>) & { b: number };\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = (Omit<Data, 'a'> | { c: number }) & { b: number };\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = ((Omit<Data, 'a'> & Omit<Data, 'a'>) | { c: number }) & { b: number };\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Result = Record<never, string> & { b: number };\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Result = Exclude<unknown, never>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Result = Exclude<any, never>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = Omit<Data, 'a'> & any;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = Omit<Data, 'a'> & never;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Marker = ThisType<{ a: number }>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Alias<T> = Empty<T>;\ntype Result = Alias<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst Phantom = class<T> {};\ntype Result = InstanceType<typeof Phantom>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\nnamespace Empty {\n  export const value = 1;\n}\ntype Result = Empty<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ninterface Foo<T> extends Omit<Data, 'a'> {}\ntype Result = Foo<string>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Result = Empty<string> & Empty<number>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Table {\n  row: {};\n  col: {};\n}\ndeclare function update<T extends Table>(\n  values: Partial<T['row']> & Partial<T['col']>,\n): void;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Result = Omit<Data, 'a'> & (string & {});\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Box<T> {}\ntype Data = { a: string };\ntype Result = Box<Omit<Data, 'a'> & { b: number }>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -295,6 +559,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
@@ -303,9 +569,7 @@
               "range": {
                 "pos": 108,
                 "end": 134
-              },
-              "kind": 0,
-              "rule": "no-generated-empty-object-type"
+              }
             }
           ]
         },
@@ -331,8 +595,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
@@ -341,7 +603,9 @@
               "range": {
                 "pos": 62,
                 "end": 79
-              }
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
             }
           ]
         },
@@ -367,17 +631,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 19,
+                "end": 39
+              },
               "kind": 0,
               "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 19,
-                "end": 39
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -439,7 +703,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
@@ -449,7 +712,8 @@
               "range": {
                 "pos": 95,
                 "end": 121
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -519,8 +783,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 227,
-                "pos": 189
+                "pos": 189,
+                "end": 227
               }
             }
           ]
@@ -547,6 +811,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
@@ -555,9 +821,7 @@
               "range": {
                 "pos": 46,
                 "end": 79
-              },
-              "kind": 0,
-              "rule": "no-generated-empty-object-type"
+              }
             }
           ]
         },
@@ -583,10 +847,823 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
               "file_path": "file.ts",
               "range": {
-                "pos": 37,
-                "end": 51
+                "end": 51,
+                "pos": 37
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype GenericEmpty<T> = Omit<{ a: T }, 'a'>;\ntype Unexpected = GenericEmpty<string>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 2,
+              "Column": 24,
+              "EndLine": 2,
+              "EndColumn": 43,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 39,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 43
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 83,
+                "pos": 63
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype GenericOmit<T, K extends keyof T> = Omit<T, K>;\ntype Unexpected = GenericOmit<{ a: string }, 'a'>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 50,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 72,
+                "end": 103
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data1 = { a: string };\ntype Data2 = { b: number };\ntype Unexpected = Omit<Data1, 'a'> & Omit<Data2, 'b'>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 4,
+              "Column": 19,
+              "EndLine": 4,
+              "EndColumn": 54,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 110,
+                "pos": 75
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Box<T> {}\ntype Data = { a: string };\ntype Unexpected = Box<Omit<Data, 'a'>>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 4,
+              "Column": 23,
+              "EndLine": 4,
+              "EndColumn": 38,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 70,
+                "end": 85
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> & Omit<Data, 'a'>) & Omit<Data, 'a'>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 72,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 99
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = Omit<Data, 'a'> & (Omit<Data, 'a'> & Omit<Data, 'a'>);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 72,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 99
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> | { c: number });\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 20,
+              "EndLine": 3,
+              "EndColumn": 35,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 62
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = ((Omit<Data, 'a'>));\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 21,
+              "EndLine": 3,
+              "EndColumn": 36,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 48,
+                "end": 63
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> | { c: number }) & Omit<Data, 'a'>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 70,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 97
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> | number) & (Omit<Data, 'a'> | string);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 74,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 101,
+                "pos": 46
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> | { c: number }) & Record<never, string>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 76,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 103,
+                "pos": 46
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = (Omit<Data, 'a'> & Omit<Data, 'a'>) | { b: number };\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 20,
+              "EndLine": 3,
+              "EndColumn": 53,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 80
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = Array<Omit<Data, 'a'>> & { b: number };\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 25,
+              "EndLine": 3,
+              "EndColumn": 40,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 67,
+                "pos": 52
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Unexpected = Partial<Empty<string>>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 41,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 41,
+                "end": 63
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Empty<T> {}\ntype Unexpected = Readonly<Empty<string>>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 42,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 64,
+                "pos": 41
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = Omit<Data, 'a'> & unknown;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 3,
+              "EndColumn": 44,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 71
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data1 = { a: string };\ntype Data2 = { b: number };\ntype Unexpected = (Omit<Data1, 'a'> | Omit<Data2, 'b'>) & unknown;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 4,
+              "Column": 19,
+              "EndLine": 4,
+              "EndColumn": 66,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 75,
+                "end": 122
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected =\n  | ((Omit<Data, 'a'> | { c: number }) & { b: number })\n  | Omit<Data, 'a'>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 5,
+              "Column": 5,
+              "EndLine": 5,
+              "EndColumn": 20,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 106,
+                "end": 121
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function pickNone<T, U>(value: Pick<T, never> & Pick<U, never>): void;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 2,
+              "Column": 40,
+              "EndLine": 2,
+              "EndColumn": 71,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 71,
+                "pos": 40
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = [Omit<Data, 'a'>] & [unknown];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 20,
+              "EndLine": 3,
+              "EndColumn": 35,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 62
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype Data = { a: string };\ntype Unexpected = ((x: Omit<Data, 'a'>) => void) & { b: number };\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 3,
+              "Column": 24,
+              "EndLine": 3,
+              "EndColumn": 39,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 66,
+                "pos": 51
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Box<T> {}\ntype Data = { a: string };\ntype Unexpected = Box<Omit<Data, 'a'> & Omit<Data, 'a'>>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 4,
+              "Column": 23,
+              "EndLine": 4,
+              "EndColumn": 56,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 70,
+                "end": 103
               },
               "kind": 0,
               "rule": "no-generated-empty-object-type",

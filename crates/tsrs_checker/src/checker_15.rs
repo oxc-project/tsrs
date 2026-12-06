@@ -834,6 +834,9 @@ impl Checker {
     ) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut types: Vec<P<Type>> = Vec::new();
+            // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
+            let mut index_info_candidates: smallvec::SmallVec<[P<Type>; 4]> =
+                smallvec::SmallVec::new();
             let mut ignore_index_infos = false;
             for &constituent_type in t.types() {
                 if !constituent_type.flags().intersects(TypeFlags::Object) {
@@ -855,26 +858,19 @@ impl Checker {
                 let property_type =
                     self.get_type_of_concrete_property_of_contextual_type(constituent_type, name);
                 if property_type.is_none() {
+                    if !ignore_index_infos {
+                        index_info_candidates.push(constituent_type);
+                    }
                     continue;
                 }
                 ignore_index_infos = true;
+                index_info_candidates.clear();
                 self.append_contextual_property_type_constituent(&mut types, property_type);
             }
-            // Go collects the index info candidates (the constituents above without the property) and drops them at
-            // the first constituent with it, so they are used only when no constituent has it: all of them, in order.
-            if !ignore_index_infos {
-                for &candidate in t.types() {
-                    if !candidate.flags().intersects(TypeFlags::Object)
-                        || self.is_generic_mapped_type(candidate)
-                            && self.get_mapped_type_name_type_kind(candidate)
-                                != MappedTypeNameTypeKind::Remapping
-                    {
-                        continue;
-                    }
-                    let index_info_type = self
-                        .get_type_from_index_infos_of_contextual_type(candidate, name, name_type);
-                    self.append_contextual_property_type_constituent(&mut types, index_info_type);
-                }
+            for candidate in index_info_candidates {
+                let index_info_type =
+                    self.get_type_from_index_infos_of_contextual_type(candidate, name, name_type);
+                self.append_contextual_property_type_constituent(&mut types, index_info_type);
             }
             if types.is_empty() {
                 return None;

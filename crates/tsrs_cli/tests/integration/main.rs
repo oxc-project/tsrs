@@ -36,6 +36,7 @@ mod include_rooted_dot_segments;
 mod indexed_access_during_base_cycle;
 mod indexed_access_during_member_resolution;
 mod inferred_types_file_name_suffix;
+mod instantiation_count;
 mod invalid_utf8_argument;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod isolated;

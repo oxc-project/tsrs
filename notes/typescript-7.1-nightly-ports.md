@@ -8733,9 +8733,11 @@ way Go decodes them) now normalize the URI and, for a bad one, give Go's text,
 commit for bad escapes in hierarchical, opaque and non-file URIs, a `file:////` path and a bad URI in a list. The
 SDK copy is synced at this commit (the new sync and async tests). Upstream's new `TestUnmarshalURI` cases are added
 to `lsp_json_test.rs`, and `config_test.rs` gets `uri_document_identifiers_are_normalized_and_validated`, which
-mirrors the new `TestDocumentIdentifierUnmarshalJSON` cases through a real session on an in-memory file system
-with upstream's `/workspace/...` paths: four spellings of a URI read the same `tsconfig.json`, and the bad URIs give
-Go's errors. The protocol oracle's inputs (`tools/oracle/lsproto`)
+covers the 15 new `TestDocumentIdentifierUnmarshalJSON` cases through a real session on an in-memory file system
+with upstream's `/workspace/...` paths: four spellings of a URI with `%20` read the same `tsconfig.json`; the
+authority, empty `file://`, `untitled:` and `vscode-remote:` URIs and a plain `file:` string name the file Go
+names; and the bad URIs give Go's errors. Each valid URI also checks the decoded URI Go records. The protocol
+oracle's inputs (`tools/oracle/lsproto`)
 have no single-slash or opaque `file` URI, so its recorded answers do not move; the pin move reruns it.
 
 Validation on the dev box: `tsrs_lsproto` 42 and `tsrs_api` 194 integration tests, Clippy on both crates, and the

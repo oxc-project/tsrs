@@ -102,6 +102,237 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { foo?: string };\n      delete a['foo'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { foo?: string; bar?: number };\n      declare const k: 'foo' | 'bar';\n      delete a[k];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const sym: unique symbol;\n      declare const a: number[] & { [sym]?: string };\n      delete a[sym];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { '01'?: string; '-1'?: string; '4294967295'?: string };\n      delete a['01'];\n      delete a['-1'];\n      delete a['4294967295'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: [number, string] & { foo?: string };\n      delete a['foo'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: (number[] & { foo?: string }) | (string[] & { foo?: number });\n      delete a['foo'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & Record<`meta_${number}`, string>;\n      declare const k: `meta_${number}`;\n      delete a[k];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { foo?: string };\n      declare const k: number | 'foo';\n      if (k === 'foo') {\n        delete a[k];\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a1: (number[] & { tag: 1 }) | { tag: 2 };\n      delete a1[0];\n      declare const a2: (number[] | { tag: 2 }) & { tag: 1 };\n      delete a2[0];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function deleteOwn<K extends 'foo' | 'bar'>(a: number[] & { foo?: string; bar?: number }, k: K) {\n        delete a[k];\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { ''?: string; '10000000000'?: string; '18446744073709551616'?: string };\n      delete a[''];\n      delete a['10000000000'];\n      delete a['18446744073709551616'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & { foo?: string };\n      declare const k: 'foo' & { __brand: 1 };\n      delete a[k];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      enum Keys {\n        Foo = 'foo',\n        Bar = 'bar',\n      }\n      declare const a: number[] & { foo?: string; bar?: string };\n      declare const k: Keys;\n      delete a[k];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const sym: symbol;\n      declare const a: number[] & { [k: symbol]: string };\n      delete a[sym];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & Record<string, string>;\n      declare const k1: `00${string}`;\n      declare const k2: `0${number}`;\n      declare const k3: `0${bigint}`;\n      declare const k4: `0${string}1`;\n      declare const k5: `${number}-${number}`;\n      declare const k6: `12345678901${string}`;\n      declare const k7: `4294967295${string}`;\n      delete a[k1];\n      delete a[k2];\n      delete a[k3];\n      delete a[k4];\n      delete a[k5];\n      delete a[k6];\n      delete a[k7];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[] & Record<any, any>;\n      declare const kNever: never;\n      declare const kBool: boolean;\n      declare const kNull: null | undefined;\n      declare const kVoid: void;\n      delete a[kNever];\n      delete a[kBool];\n      delete a[kNull];\n      delete a[kVoid];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: number[];\n      delete a[-1n];\n      delete a[4294967295n];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a1: number[] | Record<string, number>;\n      delete a1[0];\n      declare const a2: number[] | undefined;\n      delete a2?.[0];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const a: readonly number[] & { foo?: string };\n      delete a['foo'];\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function deleteMapped<K extends 'foo' | 'bar'>(\n        a: number[] & { foo?: string; bar?: string; FOO?: string; BAR?: string },\n        k1: Uppercase<K>,\n        k2: `${K}`,\n        k3: keyof { foo?: string; bar?: string },\n      ) {\n        delete a[k1];\n        delete a[k2];\n        delete a[k3];\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function deleteMaybeArray<T extends number[], U>(a: T | U) {\n        delete a[0];\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -132,15 +363,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression evaluates to an array.",
-                  "range": {
-                    "pos": 53,
-                    "end": 56
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-array-delete",
               "message": {
@@ -149,8 +371,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 46,
-                "end": 52
+                "end": 52,
+                "pos": 46
               },
               "suggestions": [
                 {
@@ -169,18 +391,27 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "pos": 56,
-                        "end": 57
+                        "end": 57,
+                        "pos": 56
                       }
                     },
                     {
                       "text": ", 1)",
                       "range": {
-                        "pos": 58,
-                        "end": 59
+                        "end": 59,
+                        "pos": 58
                       }
                     }
                   ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 53,
+                    "end": 56
+                  }
                 }
               ]
             }
@@ -213,11 +444,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 81,
@@ -233,15 +459,15 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 87,
-                        "pos": 81
+                        "pos": 81,
+                        "end": 87
                       }
                     },
                     {
                       "text": ".splice(",
                       "range": {
-                        "end": 92,
-                        "pos": 91
+                        "pos": 91,
+                        "end": 92
                       }
                     },
                     {
@@ -256,14 +482,19 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "This expression evaluates to an array.",
                   "range": {
                     "pos": 88,
                     "end": 91
-                  }
+                  },
+                  "label": "This expression evaluates to an array."
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
             }
           ]
         },
@@ -294,6 +525,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 104,
+                "end": 110
+              },
               "suggestions": [
                 {
                   "message": {
@@ -333,18 +575,7 @@
                     "end": 114
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 104,
-                "end": 110
-              }
+              ]
             }
           ]
         },
@@ -375,6 +606,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-array-delete",
               "message": {
                 "id": "noArrayDelete",
@@ -424,8 +656,7 @@
                     "end": 97
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -456,11 +687,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 51,
-                "end": 57
-              },
               "suggestions": [
                 {
                   "message": {
@@ -478,8 +704,8 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "pos": 61,
-                        "end": 62
+                        "end": 62,
+                        "pos": 61
                       }
                     },
                     {
@@ -506,6 +732,11 @@
               "message": {
                 "id": "noArrayDelete",
                 "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 51,
+                "end": 57
               }
             }
           ]
@@ -572,8 +803,8 @@
                     {
                       "text": ", 1)",
                       "range": {
-                        "end": 19,
-                        "pos": 18
+                        "pos": 18,
+                        "end": 19
                       }
                     }
                   ]
@@ -618,6 +849,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 53
+              },
               "suggestions": [
                 {
                   "message": {
@@ -651,11 +887,11 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "This expression evaluates to an array.",
                   "range": {
                     "pos": 54,
                     "end": 57
-                  }
+                  },
+                  "label": "This expression evaluates to an array."
                 }
               ],
               "kind": 0,
@@ -663,11 +899,6 @@
               "message": {
                 "id": "noArrayDelete",
                 "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 47,
-                "end": 53
               }
             }
           ]
@@ -699,6 +930,37 @@
           "Files": {},
           "Diagnostics": [
             {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 69,
+                        "end": 75
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 79,
+                        "end": 80
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 81,
+                        "end": 82
+                      }
+                    }
+                  ]
+                }
+              ],
               "labeled_ranges": [
                 {
                   "label": "This expression evaluates to an array.",
@@ -718,38 +980,7 @@
               "range": {
                 "pos": 69,
                 "end": 75
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "useSplice",
-                    "description": "Use `array.splice()` instead."
-                  },
-                  "fixes": [
-                    {
-                      "text": "",
-                      "range": {
-                        "end": 75,
-                        "pos": 69
-                      }
-                    },
-                    {
-                      "text": ".splice(",
-                      "range": {
-                        "end": 80,
-                        "pos": 79
-                      }
-                    },
-                    {
-                      "text": ", 1)",
-                      "range": {
-                        "pos": 81,
-                        "end": 82
-                      }
-                    }
-                  ]
-                }
-              ]
+              }
             }
           ]
         },
@@ -780,15 +1011,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This expression evaluates to an array.",
-                  "range": {
-                    "pos": 63,
-                    "end": 66
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-array-delete",
               "message": {
@@ -797,8 +1019,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 56,
-                "end": 62
+                "end": 62,
+                "pos": 56
               },
               "suggestions": [
                 {
@@ -817,8 +1039,8 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "pos": 66,
-                        "end": 67
+                        "end": 67,
+                        "pos": 66
                       }
                     },
                     {
@@ -829,6 +1051,15 @@
                       }
                     }
                   ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 66,
+                    "pos": 63
+                  }
                 }
               ]
             }
@@ -861,17 +1092,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 57,
-                "end": 63
-              },
               "suggestions": [
                 {
                   "message": {
@@ -896,8 +1116,8 @@
                     {
                       "text": ", 1)",
                       "range": {
-                        "end": 70,
-                        "pos": 69
+                        "pos": 69,
+                        "end": 70
                       }
                     }
                   ]
@@ -911,7 +1131,18 @@
                     "end": 67
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 57,
+                "end": 63
+              }
             }
           ]
         },
@@ -942,6 +1173,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 67,
+                "end": 73
+              },
               "suggestions": [
                 {
                   "message": {
@@ -975,11 +1211,11 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "This expression evaluates to an array.",
                   "range": {
                     "pos": 74,
                     "end": 83
-                  }
+                  },
+                  "label": "This expression evaluates to an array."
                 }
               ],
               "kind": 0,
@@ -987,11 +1223,6 @@
               "message": {
                 "id": "noArrayDelete",
                 "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 67,
-                "end": 73
               }
             }
           ]
@@ -1023,15 +1254,87 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 69,
+                "end": 75
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 69,
+                        "end": 75
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 86,
+                        "end": 87
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 88,
+                        "end": 89
+                      }
+                    }
+                  ]
+                }
+              ],
               "labeled_ranges": [
                 {
                   "label": "This expression evaluates to an array.",
                   "range": {
-                    "pos": 76,
-                    "end": 86
+                    "end": 86,
+                    "pos": 76
                   }
                 }
               ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare function getArray<T extends number>(): T[];\n        delete getArray()[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare function getArray<T extends number>(): T[];\n         getArray().splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
               "kind": 0,
               "rule": "no-array-delete",
               "message": {
@@ -1073,76 +1376,6 @@
                     }
                   ]
                 }
-              ]
-            }
-          ]
-        },
-        {
-          "Code": "\n        declare function getArray<T extends number>(): T[];\n        delete getArray()[0];\n      ",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "noArrayDelete",
-              "Line": 3,
-              "Column": 9,
-              "EndLine": 0,
-              "EndColumn": 15,
-              "Suggestions": [
-                {
-                  "MessageId": "useSplice",
-                  "Output": "\n        declare function getArray<T extends number>(): T[];\n         getArray().splice(0, 1);\n      "
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 69,
-                "end": 75
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "useSplice",
-                    "description": "Use `array.splice()` instead."
-                  },
-                  "fixes": [
-                    {
-                      "text": "",
-                      "range": {
-                        "pos": 69,
-                        "end": 75
-                      }
-                    },
-                    {
-                      "text": ".splice(",
-                      "range": {
-                        "pos": 86,
-                        "end": 87
-                      }
-                    },
-                    {
-                      "text": ", 1)",
-                      "range": {
-                        "pos": 88,
-                        "end": 89
-                      }
-                    }
-                  ]
-                }
               ],
               "labeled_ranges": [
                 {
@@ -1152,9 +1385,7 @@
                     "end": 86
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-array-delete"
+              ]
             }
           ]
         },
@@ -1185,6 +1416,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 59,
@@ -1229,13 +1466,7 @@
                     "end": 67
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              }
+              ]
             }
           ]
         },
@@ -1266,93 +1497,12 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 72,
-                "end": 78
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "useSplice",
-                    "description": "Use `array.splice()` instead."
-                  },
-                  "fixes": [
-                    {
-                      "text": "",
-                      "range": {
-                        "pos": 72,
-                        "end": 78
-                      }
-                    },
-                    {
-                      "text": ".splice(",
-                      "range": {
-                        "pos": 80,
-                        "end": 81
-                      }
-                    },
-                    {
-                      "text": ", 1)",
-                      "range": {
-                        "pos": 82,
-                        "end": 83
-                      }
-                    }
-                  ]
-                }
-              ],
-              "labeled_ranges": [
-                {
-                  "range": {
-                    "pos": 79,
-                    "end": 80
-                  },
-                  "label": "This expression evaluates to an array."
-                }
-              ],
-              "kind": 0,
-              "rule": "no-array-delete"
-            }
-          ]
-        },
-        {
-          "Code": "\n        function deleteFromArray<T extends number[]>(a: T) {\n          delete a[0];\n        }\n      ",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "noArrayDelete",
-              "Line": 3,
-              "Column": 11,
-              "EndLine": 0,
-              "EndColumn": 17,
-              "Suggestions": [
-                {
-                  "MessageId": "useSplice",
-                  "Output": "\n        function deleteFromArray<T extends number[]>(a: T) {\n           a.splice(0, 1);\n        }\n      "
-                }
-              ]
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
               "labeled_ranges": [
                 {
                   "label": "This expression evaluates to an array.",
                   "range": {
-                    "end": 80,
-                    "pos": 79
+                    "pos": 79,
+                    "end": 80
                   }
                 }
               ],
@@ -1398,6 +1548,87 @@
                   ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function deleteFromArray<T extends number[]>(a: T) {\n          delete a[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function deleteFromArray<T extends number[]>(a: T) {\n           a.splice(0, 1);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 72,
+                "end": 78
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 72,
+                        "end": 78
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "end": 81,
+                        "pos": 80
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 82,
+                        "end": 83
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 79,
+                    "end": 80
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
             }
           ]
         },
@@ -1448,8 +1679,8 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 62,
-                        "pos": 56
+                        "pos": 56,
+                        "end": 62
                       }
                     },
                     {
@@ -1462,8 +1693,8 @@
                     {
                       "text": ", 1)",
                       "range": {
-                        "pos": 70,
-                        "end": 71
+                        "end": 71,
+                        "pos": 70
                       }
                     }
                   ]
@@ -1471,11 +1702,11 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "This expression evaluates to an array.",
                   "range": {
                     "pos": 63,
                     "end": 68
-                  }
+                  },
+                  "label": "This expression evaluates to an array."
                 }
               ],
               "kind": 0
@@ -1509,15 +1740,14 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-array-delete",
               "message": {
                 "id": "noArrayDelete",
                 "description": "Using the `delete` operator with an array expression is unsafe."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 84,
-                "pos": 78
+                "pos": 78,
+                "end": 84
               },
               "suggestions": [
                 {
@@ -1529,15 +1759,15 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 84,
-                        "pos": 78
+                        "pos": 78,
+                        "end": 84
                       }
                     },
                     {
                       "text": ".splice(",
                       "range": {
-                        "end": 98,
-                        "pos": 97
+                        "pos": 97,
+                        "end": 98
                       }
                     },
                     {
@@ -1559,7 +1789,8 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-array-delete"
             }
           ]
         },
@@ -1590,6 +1821,37 @@
           "Files": {},
           "Diagnostics": [
             {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 107,
+                        "end": 113
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "end": 142,
+                        "pos": 141
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 242,
+                        "end": 243
+                      }
+                    }
+                  ]
+                }
+              ],
               "labeled_ranges": [
                 {
                   "label": "This expression evaluates to an array.",
@@ -1609,38 +1871,7 @@
               "range": {
                 "pos": 107,
                 "end": 113
-              },
-              "suggestions": [
-                {
-                  "message": {
-                    "id": "useSplice",
-                    "description": "Use `array.splice()` instead."
-                  },
-                  "fixes": [
-                    {
-                      "text": "",
-                      "range": {
-                        "pos": 107,
-                        "end": 113
-                      }
-                    },
-                    {
-                      "text": ".splice(",
-                      "range": {
-                        "pos": 141,
-                        "end": 142
-                      }
-                    },
-                    {
-                      "text": ", 1)",
-                      "range": {
-                        "pos": 242,
-                        "end": 243
-                      }
-                    }
-                  ]
-                }
-              ]
+              }
             }
           ]
         },
@@ -1671,6 +1902,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 78,
+                "end": 84
+              },
               "suggestions": [
                 {
                   "message": {
@@ -1688,8 +1929,8 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "pos": 88,
-                        "end": 89
+                        "end": 89,
+                        "pos": 88
                       }
                     },
                     {
@@ -1711,17 +1952,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 78,
-                "end": 84
-              }
+              "kind": 0
             }
           ]
         },
@@ -1752,12 +1983,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-array-delete",
-              "message": {
-                "id": "noArrayDelete",
-                "description": "Using the `delete` operator with an array expression is unsafe."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 78,
                 "end": 84
@@ -1779,8 +2004,8 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "end": 87,
-                        "pos": 86
+                        "pos": 86,
+                        "end": 87
                       }
                     },
                     {
@@ -1802,7 +2027,13 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1833,9 +2064,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
               "range": {
-                "pos": 60,
-                "end": 66
+                "end": 66,
+                "pos": 60
               },
               "suggestions": [
                 {
@@ -1854,8 +2092,8 @@
                     {
                       "text": ".splice(",
                       "range": {
-                        "pos": 70,
-                        "end": 71
+                        "end": 71,
+                        "pos": 70
                       }
                     },
                     {
@@ -1870,10 +2108,2766 @@
               ],
               "labeled_ranges": [
                 {
-                  "label": "This expression evaluates to an array.",
                   "range": {
                     "pos": 67,
                     "end": 70
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete arr?.[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n         arr?.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 58,
+                        "end": 59
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 60,
+                        "end": 61
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 53,
+                    "end": 56
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete arr?. /* comment */ [0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n         arr?. /* comment */ splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 52,
+                        "pos": 46
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 73,
+                        "end": 74
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 76,
+                        "pos": 75
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 53,
+                    "end": 56
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete arr?.['0'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 53,
+                    "end": 56
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        declare function getIdx(): number;\n        delete arr[getIdx(), 0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        declare function getIdx(): number;\n         arr.splice((getIdx(), 0), 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 95,
+                "pos": 89
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 89,
+                        "end": 95
+                      }
+                    },
+                    {
+                      "text": ".splice((",
+                      "range": {
+                        "pos": 99,
+                        "end": 100
+                      }
+                    },
+                    {
+                      "text": "), 1)",
+                      "range": {
+                        "pos": 111,
+                        "end": 112
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 96,
+                    "end": 99
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        declare function doWork(): void;\n        delete arr[doWork(), 0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        declare function doWork(): void;\n         arr.splice((doWork(), 0), 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 87,
+                "end": 93
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 93,
+                        "pos": 87
+                      }
+                    },
+                    {
+                      "text": ".splice((",
+                      "range": {
+                        "pos": 97,
+                        "end": 98
+                      }
+                    },
+                    {
+                      "text": "), 1)",
+                      "range": {
+                        "pos": 109,
+                        "end": 110
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 94,
+                    "end": 97
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        declare function getIdx(): number;\n        delete arr?.[getIdx(), 0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        declare function getIdx(): number;\n         arr?.splice((getIdx(), 0), 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 89,
+                        "end": 95
+                      }
+                    },
+                    {
+                      "text": "splice((",
+                      "range": {
+                        "pos": 101,
+                        "end": 102
+                      }
+                    },
+                    {
+                      "text": "), 1)",
+                      "range": {
+                        "pos": 113,
+                        "end": 114
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 96,
+                    "end": 99
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 89,
+                "end": 95
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        const x = 1\n        delete (arr[0])\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        const x = 1\n        ; (arr.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 72
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "end": 72,
+                        "pos": 66
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 77,
+                        "end": 78
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 79,
+                        "end": 80
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 74,
+                    "end": 77
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        const x = 1\n        delete [1, 2, 3][0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        const x = 1\n        ; [1, 2, 3].splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 35
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "end": 35,
+                        "pos": 29
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 45,
+                        "end": 46
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 47,
+                        "end": 48
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 36,
+                    "end": 45
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const cond: boolean;\n        declare const arr: number[];\n        if (cond)\n          delete (arr[0])\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const cond: boolean;\n        declare const arr: number[];\n        if (cond)\n           (arr.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 109,
+                        "pos": 103
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 114,
+                        "end": 115
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 116,
+                        "end": 117
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 111,
+                    "end": 114
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 103,
+                "end": 109
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete { a: arr }.a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n         ({ a: arr }.a.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 53,
+                    "end": 65
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 53,
+                        "end": 53
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 65,
+                        "end": 66
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 67,
+                        "end": 68
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        const x = 1\n        delete { a: arr }.a[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        const x = 1\n        ; ({ a: arr }.a.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 72
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 66,
+                        "end": 72
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 73,
+                        "end": 73
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 85,
+                        "end": 86
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 87,
+                        "end": 88
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 73,
+                    "end": 85
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        const fn = () => delete { a: arr }.a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 26,
+              "EndLine": 0,
+              "EndColumn": 32,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        const fn = () =>  ({ a: arr }.a.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 63,
+                "end": 69
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 69,
+                        "pos": 63
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 70,
+                        "end": 70
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 82,
+                        "end": 83
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 84,
+                        "end": 85
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 70,
+                    "end": 82
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a1: (number[] & { tag: 1 }) | (string[] & { tag: 2 });\n        delete a1[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a1: (number[] & { tag: 1 }) | (string[] & { tag: 2 });\n         a1.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 86,
+                "end": 92
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 86,
+                        "end": 92
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 95,
+                        "end": 96
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 97,
+                        "end": 98
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 93,
+                    "end": 95
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a2: (number[] | string[]) & { tag: 1 };\n        delete a2[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a2: (number[] | string[]) & { tag: 1 };\n         a2.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 71,
+                "end": 77
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 71,
+                        "end": 77
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 80,
+                        "end": 81
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 82,
+                        "end": 83
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 78,
+                    "end": 80
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function deleteNested<T extends number[], U extends string[]>(\n          a1: (T & { tag: 1 }) | (U & { tag: 2 }),\n          a2: (T | U) & { tag: 1 },\n        ) {\n          delete a1[0];\n          delete a2[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 6,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function deleteNested<T extends number[], U extends string[]>(\n          a1: (T & { tag: 1 }) | (U & { tag: 2 }),\n          a2: (T | U) & { tag: 1 },\n        ) {\n           a1.splice(0, 1);\n          delete a2[0];\n        }\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 7,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function deleteNested<T extends number[], U extends string[]>(\n          a1: (T & { tag: 1 }) | (U & { tag: 2 }),\n          a2: (T | U) & { tag: 1 },\n        ) {\n          delete a1[0];\n           a2.splice(0, 1);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 181,
+                        "end": 187
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 190,
+                        "end": 191
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 192,
+                        "end": 193
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 188,
+                    "end": 190
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 181,
+                "end": 187
+              }
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 205,
+                "end": 211
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 205,
+                        "end": 211
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 214,
+                        "end": 215
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 216,
+                        "end": 217
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 212,
+                    "end": 214
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { foo?: string };\n        declare const i: number;\n        delete a[0];\n        delete a[i];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: number[] & { foo?: string };\n        declare const i: number;\n         a.splice(0, 1);\n        delete a[i];\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: number[] & { foo?: string };\n        declare const i: number;\n        delete a[0];\n         a.splice(i, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 96,
+                        "end": 102
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 104,
+                        "end": 105
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 107,
+                        "pos": 106
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 103,
+                    "end": 104
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 96,
+                "end": 102
+              }
+            },
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 123
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 117,
+                        "end": 123
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 125,
+                        "end": 126
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 128,
+                        "pos": 127
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 124,
+                    "end": 125
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: [number, string] & { foo?: string };\n        delete a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: [number, string] & { foo?: string };\n         a.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 77,
+                        "pos": 71
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 79,
+                        "end": 80
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 81,
+                        "end": 82
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 78,
+                    "end": 79
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 71,
+                "end": 77
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { foo?: string };\n        delete a['0'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 69
+              },
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 70,
+                    "end": 71
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { foo?: string };\n        declare const k: 0 | 'foo';\n        delete a[k];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 105,
+                "pos": 99
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 106,
+                    "end": 107
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { foo?: string };\n        declare const anyKey: any;\n        delete a[anyKey];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: number[] & { foo?: string };\n        declare const anyKey: any;\n         a.splice(anyKey, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 98,
+                        "end": 104
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 106,
+                        "end": 107
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 113,
+                        "end": 114
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 105,
+                    "end": 106
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 98,
+                "end": 104
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { foo?: string };\n        declare const k: `${number}`;\n        delete a[k];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 101,
+                "end": 107
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 109,
+                    "pos": 108
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        declare function sideEffect(): number;\n        delete arr?.[(sideEffect(), 0)];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        declare function sideEffect(): number;\n         arr?.splice((sideEffect(), 0), 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 93,
+                "end": 99
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 93,
+                        "end": 99
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 105,
+                        "end": 106
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 124,
+                        "pos": 123
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 100,
+                    "end": 103
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        const x = 1\n        delete (arr?.[0])\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n        const x = 1\n        ; (arr?.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 66,
+                        "end": 72
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "end": 80,
+                        "pos": 79
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 82,
+                        "pos": 81
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 77,
+                    "pos": 74
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 72
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const obj: { arr: number[] };\n        delete obj?.arr?.[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const obj: { arr: number[] };\n         obj?.arr?.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 55,
+                        "end": 61
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 72,
+                        "end": 73
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 74,
+                        "end": 75
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 70,
+                    "pos": 62
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 61,
+                "pos": 55
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] | null;\n        declare const b: number[];\n        const x = 1\n        delete (a ?? b)?.[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: number[] | null;\n        declare const b: number[];\n        const x = 1\n        ; (a ?? b)?.splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 106,
+                "end": 112
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 106,
+                        "end": 112
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 123,
+                        "end": 124
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 125,
+                        "end": 126
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 113,
+                    "end": 121
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete /* c1 */ arr /* c2 */ [ /* c3 */ 0 /* c4 */ ];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n         /* c1 */ arr /* c2 */ .splice( /* c3 */ 0 /* c4 */ , 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "end": 76,
+                        "pos": 75
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 97,
+                        "end": 98
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 62,
+                    "end": 65
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const arr: number[];\n        delete /* c1 */ arr /* c2 */ ?. /* c3 */ [ /* c4 */ 0 /* c5 */ ];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const arr: number[];\n         /* c1 */ arr /* c2 */ ?. /* c3 */ splice( /* c4 */ 0 /* c5 */ , 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 52
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    },
+                    {
+                      "text": "splice(",
+                      "range": {
+                        "pos": 87,
+                        "end": 88
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 109,
+                        "end": 110
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 62,
+                    "end": 65
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare function sideEffect(): void;\n        declare const arr: number[];\n        delete (sideEffect(), arr)[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare function sideEffect(): void;\n        declare const arr: number[];\n         (sideEffect(), arr).splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 98,
+                    "end": 117
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 91,
+                "end": 97
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 91,
+                        "end": 97
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 117,
+                        "end": 118
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 119,
+                        "end": 120
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const cond: boolean;\n        declare function foo(): void;\n        declare const arr: number[];\n        if (cond) foo()\n        delete (arr[0])\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 6,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const cond: boolean;\n        declare function foo(): void;\n        declare const arr: number[];\n        if (cond) foo()\n        ; (arr.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 145,
+                "end": 151
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 145,
+                        "end": 151
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 156,
+                        "end": 157
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 159,
+                        "pos": 158
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 153,
+                    "end": 156
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const cond: boolean;\n        declare function foo(): void;\n        declare const arr: number[];\n        if (cond) foo()\n        else delete (arr[0])\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 6,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 20,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const cond: boolean;\n        declare function foo(): void;\n        declare const arr: number[];\n        if (cond) foo()\n        else  (arr.splice(0, 1))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 150,
+                        "end": 156
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 161,
+                        "end": 162
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 164,
+                        "pos": 163
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 158,
+                    "end": 161
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 150,
+                "end": 156
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare function foo(value: unknown): void;\n        declare const arr: number[];\n        const x = 1\n        foo(delete (arr[0]))\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 13,
+              "EndLine": 0,
+              "EndColumn": 19,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare function foo(value: unknown): void;\n        declare const arr: number[];\n        const x = 1\n        foo( (arr.splice(0, 1)))\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 128,
+                "pos": 122
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 122,
+                        "end": 128
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 133,
+                        "end": 134
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 135,
+                        "end": 136
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 130,
+                    "end": 133
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        const x = 1\n        delete /a/.source.split('')[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        const x = 1\n        ; /a/.source.split('').splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 35
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "end": 35,
+                        "pos": 29
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 56,
+                        "end": 57
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 59,
+                        "pos": 58
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 36,
+                    "end": 56
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        const x = 1\n        delete /=a/.source.split('')[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        const x = 1\n        ; /=a/.source.split('').splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 35
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 29,
+                        "end": 35
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 57,
+                        "end": 58
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 59,
+                        "end": 60
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 36,
+                    "end": 57
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const tag: any;\n        const x = tag\n        delete `hello`.split('')[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const tag: any;\n        const x = tag\n        ; `hello`.split('').splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 63,
+                "end": 69
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 63,
+                        "end": 69
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 87,
+                        "end": 88
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 89,
+                        "end": 90
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 70,
+                    "end": 87
                   }
                 }
               ],
@@ -1884,6 +4878,2015 @@
                 "description": "Using the `delete` operator with an array expression is unsafe."
               },
               "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const tag: any;\n        declare const s: string;\n        const x = tag\n        delete `${s}`.split('')[0]\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const tag: any;\n        declare const s: string;\n        const x = tag\n        ; `${s}`.split('').splice(0, 1)\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 102,
+                "pos": 96
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "end": 102,
+                        "pos": 96
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 119,
+                        "end": 120
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 121,
+                        "end": 122
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 103,
+                    "end": 119
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        const fn = () => delete ({ a: [1] }.a[0]);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 26,
+              "EndLine": 0,
+              "EndColumn": 32,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        const fn = () =>  ({ a: [1] }.a.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 26,
+                "end": 32
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 26,
+                        "end": 32
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 46,
+                        "end": 47
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 48,
+                        "end": 49
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 34,
+                    "end": 46
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        delete ({ a: [1] }.a[0]);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n         ({ a: [1] }.a.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 9,
+                        "end": 15
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 29,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 31,
+                        "end": 32
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 17,
+                    "end": 29
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 15
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        delete class { static arr = [1]; }.arr[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n         (class { static arr = [1]; }.arr.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 15
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 9,
+                        "end": 15
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 16,
+                        "end": 16
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "end": 48,
+                        "pos": 47
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 49,
+                        "end": 50
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 47,
+                    "pos": 16
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        export {};\n        declare global {\n          interface Function {\n            arr: number[];\n          }\n        }\n        delete async function () {}.arr[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 8,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        export {};\n        declare global {\n          interface Function {\n            arr: number[];\n          }\n        }\n        ; (async function () {}.arr.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 140,
+                    "end": 164
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 133,
+                "end": 139
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": ";",
+                      "range": {
+                        "pos": 133,
+                        "end": 139
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 140,
+                        "end": 140
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 164,
+                        "end": 165
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 166,
+                        "end": 167
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        export default delete class { static arr = [1]; }.arr[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        export default  (class { static arr = [1]; }.arr.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 30
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 24,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 31,
+                        "end": 31
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 62,
+                        "end": 63
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 64,
+                        "end": 65
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 31,
+                    "end": 62
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        export {};\n        declare global {\n          interface Function {\n            arr: number[];\n          }\n        }\n        export default delete function () {}.arr[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 8,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        export {};\n        declare global {\n          interface Function {\n            arr: number[];\n          }\n        }\n        export default  (function () {}.arr.splice(0, 1));\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 148,
+                "end": 154
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 148,
+                        "end": 154
+                      }
+                    },
+                    {
+                      "text": "(",
+                      "range": {
+                        "end": 155,
+                        "pos": 155
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 173,
+                        "end": 174
+                      }
+                    },
+                    {
+                      "text": ", 1))",
+                      "range": {
+                        "pos": 175,
+                        "end": 176
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 155,
+                    "end": 173
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        export default delete { a: [1] }.a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        export default  { a: [1] }.a.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 30
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 30,
+                        "pos": 24
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 43,
+                        "end": 44
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 45,
+                        "end": 46
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 31,
+                    "end": 43
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        const x = delete class { static arr = [1]; }.arr[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 2,
+              "Column": 19,
+              "EndLine": 0,
+              "EndColumn": 25,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        const x =  class { static arr = [1]; }.arr.splice(0, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 25
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 19,
+                        "end": 25
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 57,
+                        "end": 58
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 59,
+                        "end": 60
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 26,
+                    "end": 57
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: number[]) {\n          throw delete\n            arr[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 17,
+              "EndLine": 0,
+              "EndColumn": 23,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function f(arr: number[]) {\n          throw (\n            arr.splice(0, 1));\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 59
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 53,
+                        "end": 59
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 75,
+                        "end": 76
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 77,
+                        "end": 78
+                      }
+                    },
+                    {
+                      "text": ")",
+                      "range": {
+                        "pos": 78,
+                        "end": 78
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 72,
+                    "end": 75
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: number[]) {\n          return delete\n            arr[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 18,
+              "EndLine": 0,
+              "EndColumn": 24,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function f(arr: number[]) {\n          return (\n            arr.splice(0, 1));\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 60
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 54,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 76,
+                        "end": 77
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 78,
+                        "end": 79
+                      }
+                    },
+                    {
+                      "text": ")",
+                      "range": {
+                        "end": 79,
+                        "pos": 79
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 73,
+                    "end": 76
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function* f(arr: number[]) {\n          yield delete\n            arr[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 17,
+              "EndLine": 0,
+              "EndColumn": 23,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function* f(arr: number[]) {\n          yield (\n            arr.splice(0, 1));\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 60
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 54,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 76,
+                        "end": 77
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 78,
+                        "end": 79
+                      }
+                    },
+                    {
+                      "text": ")",
+                      "range": {
+                        "pos": 79,
+                        "end": 79
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 76,
+                    "pos": 73
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: number[]) {\n          return delete\n            (arr[0]);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 18,
+              "EndLine": 0,
+              "EndColumn": 24,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function f(arr: number[]) {\n          return (\n            (arr.splice(0, 1)));\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 60,
+                "pos": 54
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "(",
+                      "range": {
+                        "pos": 54,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 77,
+                        "end": 78
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 79,
+                        "end": 80
+                      }
+                    },
+                    {
+                      "text": ")",
+                      "range": {
+                        "pos": 81,
+                        "end": 81
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 74,
+                    "end": 77
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: number[]) {\n          return delete arr[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 18,
+              "EndLine": 0,
+              "EndColumn": 24,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function f(arr: number[]) {\n          return  arr.splice(0, 1);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 60
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 54,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 64,
+                        "end": 65
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 66,
+                        "end": 67
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 61,
+                    "end": 64
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: number[]) {\n          return (delete\n            arr[0]);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 19,
+              "EndLine": 0,
+              "EndColumn": 25,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function f(arr: number[]) {\n          return (\n            arr.splice(0, 1));\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 61
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 55,
+                        "end": 61
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "end": 78,
+                        "pos": 77
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 79,
+                        "end": 80
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 74,
+                    "end": 77
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: readonly number[];\n        delete a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 59
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 60,
+                    "end": 61
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: readonly number[] & { [n: number]: number };\n        delete a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 85,
+                "pos": 79
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 86,
+                    "end": 87
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: readonly number[] & { [n: number]: number; splice: number };\n        delete a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 101,
+                "pos": 95
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "end": 103,
+                    "pos": 102
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] | readonly string[];\n        delete a[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 71,
+                    "end": 72
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 64,
+                "end": 70
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        function deleteConstrained<T extends number[] & { tag: 1 }, U extends number[] | string[]>(a: T, b: U) {\n          delete a[0];\n          delete b[0];\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function deleteConstrained<T extends number[] & { tag: 1 }, U extends number[] | string[]>(a: T, b: U) {\n           a.splice(0, 1);\n          delete b[0];\n        }\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        function deleteConstrained<T extends number[] & { tag: 1 }, U extends number[] | string[]>(a: T, b: U) {\n          delete a[0];\n           b.splice(0, 1);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 130,
+                "pos": 124
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 124,
+                        "end": 130
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 132,
+                        "end": 133
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "end": 135,
+                        "pos": 134
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 131,
+                    "end": 132
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 147,
+                "end": 153
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 153,
+                        "pos": 147
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 155,
+                        "end": 156
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 157,
+                        "end": 158
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 154,
+                    "end": 155
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & { '4294967294'?: string };\n        delete a['4294967294'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 78,
+                "pos": 72
+              },
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 79,
+                    "end": 80
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & Record<string, unknown>;\n        declare const k: string;\n        delete a[k];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 103,
+                "end": 109
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 110,
+                    "end": 111
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[];\n        declare const k: number & { __brand: 1 };\n        delete a[k];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "useSplice",
+                  "Output": "\n        declare const a: number[];\n        declare const k: number & { __brand: 1 };\n         a.splice(k, 1);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 94,
+                "end": 100
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "useSplice",
+                    "description": "Use `array.splice()` instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 94,
+                        "end": 100
+                      }
+                    },
+                    {
+                      "text": ".splice(",
+                      "range": {
+                        "pos": 102,
+                        "end": 103
+                      }
+                    },
+                    {
+                      "text": ", 1)",
+                      "range": {
+                        "pos": 104,
+                        "end": 105
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 101,
+                    "end": 102
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & Record<string, unknown>;\n        declare const k: '0' & { __brand: 1 };\n        delete a[k];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 124,
+                    "end": 125
+                  },
+                  "label": "This expression evaluates to an array."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 123
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[] & Record<string, string>;\n        declare const k1: `0${string}`;\n        declare const k2: `4294967294${string}`;\n        delete a[k1];\n        delete a[k2];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 5,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 6,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 158,
+                "end": 164
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 165,
+                    "end": 166
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 186,
+                "pos": 180
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 187,
+                    "end": 188
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        enum Keys {\n          Zero = '0',\n        }\n        declare const a: number[] & Record<string, unknown>;\n        delete a[Keys.Zero];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 6,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 122,
+                "end": 128
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 129,
+                    "end": 130
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const a: number[];\n        delete a[0n];\n        delete a[4294967294n];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noArrayDelete",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 51,
+                    "end": 52
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 44,
+                "end": 50
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-array-delete",
+              "message": {
+                "id": "noArrayDelete",
+                "description": "Using the `delete` operator with an array expression is unsafe."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 72
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression evaluates to an array.",
+                  "range": {
+                    "pos": 73,
+                    "end": 74
+                  }
+                }
+              ]
             }
           ]
         }

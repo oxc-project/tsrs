@@ -2475,10 +2475,10 @@ pub struct MemberLayout {
     pub(crate) id: u32,                      // Unique identifier for the member layout
     pub(crate) members: SymbolTable, // Uninstantiated symbols keyed by property name; an entry's position is its slot
     pub(crate) base_indices: ThinSlice<i32>, // Indices of base types for each member (-1 if locally declared)
-    /// tsrs: for each member, its slot in the layout of the base type it is inherited from (`u32::MAX` for a declared
-    /// member or one from a base without a layout); empty when no base has a layout. See
-    /// `Checker::get_inherited_layout_member`.
-    pub(crate) base_slots: ThinSlice<u32>,
+    /// tsrs: for each member, its slot in the layout of the base type it is inherited from (`u16::MAX` for a declared
+    /// member, one from a base without a layout, or a slot past `u16::MAX`); empty when no base has a layout. Two bytes
+    /// a member: four cost large projects about 0.5% of their peak memory. See `Checker::get_inherited_layout_member`.
+    pub(crate) base_slots: ThinSlice<u16>,
     pub(crate) layout_properties: OvOptionThinSliceCell<P<Symbol>>, // Lazily created list of layout properties (the symbols in members)
 }
 

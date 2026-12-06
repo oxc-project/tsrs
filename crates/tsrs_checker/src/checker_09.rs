@@ -2953,7 +2953,7 @@ impl Checker {
     /// with its own `this`, and each level looks its inherited members up in the level below, so the searches grow
     /// with the square of N (a project with a chain of about 100 classes spent a fifth of its check in them). Anything
     /// else takes the full lookup. Out of line, so that `get_property_at`, which is inlined into hot member lookups,
-    /// stays small (larger, it kept `get_member_hashed` from being inlined into its hottest caller).
+    /// stays small.
     #[inline(never)]
     pub(crate) fn get_inherited_layout_member(
         &mut self,
@@ -2963,18 +2963,18 @@ impl Checker {
         symbol: P<Symbol>,
     ) -> Option<P<Symbol>> {
         let base = lazy.base_types.get()[base_index];
-        let base_slot = lazy.layout.base_slots.get().get(index).copied();
+        let base_slot = lazy.layout.base_slots.get().get(index).map(|&slot| usize::from(slot));
         let name = symbol.name();
         // A type with a lazy state is an object type that is not mapped, so it is its own reduced apparent type.
         if let Some(base_slot) = base_slot
             && base.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
             && let Some(lazy) = get_lazy_state(base)
-            && (base_slot as usize) < lazy.layout.members.len()
-            && lazy.layout.members.symbol_at(base_slot as usize) == symbol
+            && base_slot < lazy.layout.members.len()
+            && lazy.layout.members.symbol_at(base_slot) == symbol
             && base.as_structured_type().members().is_none()
             && !base.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
         {
-            match self.get_property_at(base, base_slot as usize) {
+            match self.get_property_at(base, base_slot) {
                 Some(symbol) if self.symbol_is_value(symbol) => return Some(symbol),
                 // The slot is filled now, so the full lookup below reads it without instantiating anything again.
                 Some(_) => {}
@@ -3726,7 +3726,7 @@ impl Checker {
         let mut layout_base_indices = std::mem::take(&mut self.layout_base_indices);
         let mut base_slots = std::mem::take(&mut self.layout_base_slots);
         let mut has_layout_base = false;
-        let mut add_member = |symbol: P<Symbol>, base_index: i32, base_slot: u32| {
+        let mut add_member = |symbol: P<Symbol>, base_index: i32, base_slot: u16| {
             if layout_members.insert_if_absent(symbol.name(), symbol).is_ok() {
                 layout_base_indices.push(base_index);
                 base_slots.push(base_slot);
@@ -3736,7 +3736,7 @@ impl Checker {
         if let Some(declared_members) = t.as_interface_type().declared_members.get() {
             for (id, symbol) in declared_members.entries() {
                 if self.is_named_member(symbol, id) {
-                    add_member(symbol, -1, u32::MAX);
+                    add_member(symbol, -1, u16::MAX);
                 }
             }
         }
@@ -3753,13 +3753,13 @@ impl Checker {
                 for i in 0..base_members.len() {
                     let symbol = base_members.symbol_at(i);
                     if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32, i as u32);
+                        add_member(symbol, base_index as i32, u16::try_from(i).unwrap_or(u16::MAX));
                     }
                 }
             } else {
                 for &symbol in self.get_properties_of_type(base_type) {
                     if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32, u32::MAX);
+                        add_member(symbol, base_index as i32, u16::MAX);
                     }
                 }
             }

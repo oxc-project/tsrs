@@ -1281,7 +1281,7 @@ pub struct Checker {
     pub(crate) layout_members: SymbolTable,
     pub(crate) layout_base_indices: Vec<i32>,
     /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
-    pub(crate) layout_base_slots: Vec<u32>,
+    pub(crate) layout_base_slots: Vec<u16>,
     /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,

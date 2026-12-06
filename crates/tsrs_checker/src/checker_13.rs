@@ -3570,22 +3570,54 @@ impl Checker {
     }
 
     // checker.go:27798
+    #[inline]
     pub(crate) fn is_this_property_access_in_constructor(
         &mut self,
         node: P<Node>,
         prop: P<Symbol>,
     ) -> bool {
+        let Some(declaration) = prop.value_declaration() else {
+            return false;
+        };
+        match declaration.kind() {
+            Kind::BinaryExpression => {
+                self.is_this_property_access_in_constructor_slow(node, prop, true)
+            }
+            Kind::PropertyDeclaration if self.no_implicit_any => {
+                let pd = declaration.as_property_declaration();
+                if pd.type_().is_some() || pd.initializer().is_some() {
+                    return false;
+                }
+                self.is_this_property_access_in_constructor_slow(node, prop, false)
+            }
+            _ => false,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_this_property_access_in_constructor_slow(
+        &mut self,
+        node: P<Node>,
+        prop: P<Symbol>,
+        is_binary_value_decl: bool,
+    ) -> bool {
         let mut constructor: Option<P<Node>> = None;
-        let (kind, location) = self.is_constructor_declared_this_property(prop);
-        if kind == ThisAssignmentDeclarationKind::Constructor {
-            constructor = location;
-        } else if is_this_property(node) && self.is_auto_typed_property(prop) {
+        if is_binary_value_decl {
+            let (kind, location) = self.is_constructor_declared_this_property(prop);
+            if kind == ThisAssignmentDeclarationKind::Constructor {
+                constructor = location;
+            }
+        } else if is_this_property(node) {
             constructor = Self::get_declaring_constructor(prop);
         }
-        Some(get_this_container(
+        let Some(constructor) = constructor else {
+            return false;
+        };
+        get_this_container(
             node, true,  /*includeArrowFunctions*/
             false, /*includeClassComputedPropertyName*/
-        )) == constructor
+        ) == constructor
     }
 
     // checker.go:27808

@@ -2584,6 +2584,19 @@ impl Checker {
 
     // checker.go:14584
     pub fn get_merged_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+        let raw = ast::get_assigned_raw_symbol_id(symbol);
+        if raw == 0 {
+            return self.get_merged_symbol_assign(symbol);
+        }
+        if let Some(merged) = self.merged_symbols.try_get_raw(raw).and_then(Cell::get) {
+            return merged;
+        }
+        symbol
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_merged_symbol_assign(&self, symbol: P<Symbol>) -> P<Symbol> {
         if let Some(merged) = self.merged_symbols.try_get(symbol).and_then(Cell::get) {
             return merged;
         }

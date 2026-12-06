@@ -8684,7 +8684,8 @@ client's compiler options as Go does, without resolving paths against the sessio
 panics with Go's text, byte-identical to the published Go server on 89 requests (207; the review's third example was
 itself wrong, as Go panics there). Not changed: the 13 locales' new TS2884 translations stay unused because tsrs
 ignores `--locale`, as documented (206, like entry 185). `createModuleResolver` also decodes its compiler options
-with the paths resolved; it predates this batch, was not checked against Go here, and is left for a follow-up.
+with the paths resolved; it predates this batch, was not checked against Go here, and is left for a follow-up. Issue
+#1271 later made it take them as sent too.
 
 ## Batch 8: `7.1.0-dev.20261202.1` → `7.1.1-rc`
 

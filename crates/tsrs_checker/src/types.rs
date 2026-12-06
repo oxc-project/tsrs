@@ -2262,8 +2262,11 @@ impl Checker {
 
     /// `get_member_hashed`, always inlined, for `get_property_of_object_type_hashed`, its hottest caller. It is part of
     /// the recursive member lookups (`get_property_at` calls back into it through base types), and whether LLVM inlined
-    /// it there changed with unrelated edits to them (`#[inline]` did not bring it back); the out-of-line call cost a
-    /// small project 1.2% of its instructions. Inlining it into every caller instead cost others up to 2.6%.
+    /// it there changed with unrelated edits to them (`#[inline]` did not bring it back).
+    #[expect(
+        clippy::inline_always,
+        reason = "out of line it cost freeCodeCamp's e2e config 1.2% of its instructions; inlined into every caller of get_member_hashed instead, others lost up to 2.6%"
+    )]
     #[inline(always)]
     pub(crate) fn get_member_hashed_inlined(
         &mut self,

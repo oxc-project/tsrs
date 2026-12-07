@@ -46,3 +46,22 @@ for (const k in expect(Symbol())) {
 const call: number = expect(0)("type");
 const keyUnion: 1 = null! as Extract<keyof Assertion<boolean>, string>;
 const valueUnion: 1 = null! as Wrapped<Chain, 1>[Exclude<keyof Chain, "equal" | typeof Symbol.iterator>];
+
+// vitest 5: the function half of the intersection returns the instantiated assertion, so it is new for every type
+// argument too.
+type Wrapped5<A, R extends void | Promise<void>, T> = {
+  [K in keyof A]: A[K] extends Chain ? Assertion5<R, T> : A[K] extends (...args: any[]) => any ? A[K] : Wrapped5<A[K], R, T>;
+} & ((type: string, message?: string) => Assertion5<R, T>);
+interface Matchers5<R, T> {
+  toBe(expected: T): R;
+}
+interface Assertion5<R extends void | Promise<void> = void, T = unknown> extends Wrapped5<Chain, R, T>, Matchers5<R, T> {
+  not: Assertion5<R, T>;
+}
+declare function expect5<T>(actual: T): Assertion5<void, T>;
+expect5(1).toBe("a");
+expect5("s").not.to.be.equal(1);
+const call5: number = expect5(true)("type");
+const deep5: string = expect5(3).deep;
+const keys5: 1 = null! as Extract<keyof Assertion5<void, bigint>, string>;
+const from5: Assertion5<void, string> = expect5(1);

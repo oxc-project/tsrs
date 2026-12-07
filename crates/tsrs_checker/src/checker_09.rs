@@ -3796,10 +3796,29 @@ impl Checker {
             b.write_byte(b'&');
             b.write_usize(types.len());
             for &t in &types[1..] {
-                b.write_type(t);
+                if let Some(target) = Self::get_layout_base_type_literal_target(t) {
+                    b.write_byte(b'~');
+                    b.write_type(target);
+                } else {
+                    b.write_type(t);
+                }
             }
         }
         b.hash()
+    }
+
+    /// The declared type of a type literal (vitest 5's `(type: string) => Assertion<R, T>`), instantiated or not:
+    /// all its instantiations have the declared type's properties, and the exemplar test makes sure resolving them
+    /// creates no types.
+    fn get_layout_base_type_literal_target(t: P<Type>) -> Option<P<Type>> {
+        if !t.flags().intersects(TypeFlags::Object)
+            || t.object_flags() & (ObjectFlags::Anonymous | ObjectFlags::ReverseMapped)
+                != ObjectFlags::Anonymous
+            || !t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::TypeLiteral))
+        {
+            return None;
+        }
+        Some(t.as_object_type().target.get().unwrap_or(t))
     }
 
     /// A base listed earlier with the properties `base_type` would have, or None after starting to list it (the first
@@ -3860,12 +3879,29 @@ impl Checker {
         {
             return;
         }
-        if base_type.flags().intersects(TypeFlags::Intersection)
-            && base_type.as_union_or_intersection_type().resolved_properties().is_none_or(|props| {
+        if base_type.flags().intersects(TypeFlags::Intersection) {
+            if base_type.as_union_or_intersection_type().resolved_properties().is_none_or(|props| {
                 props.iter().any(|p| p.check_flags().intersects(CheckFlags::SyntheticProperty))
-            })
-        {
-            return;
+            }) {
+                return;
+            }
+            // A type literal stands for its other instantiations, which this base's replacements resolve later than
+            // Go would (for their signatures): only when that instantiates and creates nothing, i.e. its declared
+            // type has no index infos and no generic signatures.
+            for &t in &base_type.types()[1..] {
+                let Some(target) = Self::get_layout_base_type_literal_target(t) else {
+                    continue;
+                };
+                if !target.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
+                    return;
+                }
+                let resolved = target.as_structured_type();
+                if !resolved.index_infos().is_empty()
+                    || resolved.signatures().iter().any(|s| !s.type_parameters().is_empty())
+                {
+                    return;
+                }
+            }
         }
         let key = Self::get_layout_base_exemplar_key(base_type, mapped, modifiers_type);
         self.layout_base_exemplars.entry(key).or_insert(base_type);

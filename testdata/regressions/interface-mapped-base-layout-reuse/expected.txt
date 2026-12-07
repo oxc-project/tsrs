@@ -1,0 +1,25 @@
+a.ts(29,16): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.
+a.ts(32,7): error TS2322: Type 'Wrapped<number, boolean>' is not assignable to type 'string'.
+a.ts(33,7): error TS2322: Type 'Wrapped<boolean | undefined, number> | undefined' is not assignable to type 'boolean'.
+  Type 'undefined' is not assignable to type 'boolean'.
+a.ts(34,7): error TS2322: Type 'Assertion<number>' is not assignable to type 'string'.
+a.ts(35,36): error TS2322: Type 'Assertion<string>' is not assignable to type 'Assertion<number>'.
+  Types of property 'toBe' are incompatible.
+    Type '(expected: string) => void' is not assignable to type '(expected: number) => void'.
+      Types of parameters 'expected' and 'expected' are incompatible.
+        Type 'number' is not assignable to type 'string'.
+a.ts(37,7): error TS2322: Type '"nope"' is not assignable to type 'keyof Assertion<symbol>'.
+a.ts(38,27): error TS2345: Argument of type 'number' is not assignable to parameter of type 'number[]'.
+a.ts(41,40): error TS2739: Type 'Wrapped<Chain, Date>' is missing the following properties from type 'Assertion<RegExp>': not, resolves, toBe, toEqual
+a.ts(42,7): error TS2322: Type 'Iterator<string, any, any>' is not assignable to type 'Iterator<number, any, any>'.
+  The types returned by 'next(...)' are incompatible between these types.
+    Type 'IteratorResult<string, any>' is not assignable to type 'IteratorResult<number, any>'.
+      Type 'IteratorYieldResult<string>' is not assignable to type 'IteratorResult<number, any>'.
+        Type 'IteratorYieldResult<string>' is not assignable to type 'IteratorYieldResult<number>'.
+          Type 'string' is not assignable to type 'number'.
+a.ts(44,9): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(46,7): error TS2322: Type 'Assertion<any>' is not assignable to type 'number'.
+a.ts(47,7): error TS2322: Type '"be" | "deep" | "equal" | "length" | "not" | "ok" | "resolves" | "to" | "toBe" | "toEqual"' is not assignable to type '1'.
+  Type '"be"' is not assignable to type '1'.
+a.ts(48,7): error TS2322: Type 'Assertion<1> | Wrapped<boolean | undefined, 1> | Wrapped<number, 1> | undefined' is not assignable to type '1'.
+  Type 'undefined' is not assignable to type '1'.

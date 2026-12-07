@@ -275,7 +275,19 @@ or a changed constraint before revisiting the approach.
   such a memo could skip is 1.3% of one checker's check time on the 38k-file codebase, 2.2% on vscode and 0.3-0.4% on
   webpack and xstate, which fails the 1.5%-on-two-corpora bar. Those figures are upper bounds that ignore the memo's
   own cost. The census's ~8% for repeated inferences is mostly checking the argument expressions, which has to run
-  at every call site.
+  at every call site. Re-measured 2026-12-07 because a census of every config of the 400 most-starred TypeScript
+  repositories put repeats at 52% of `inferTypeArguments` calls and 21-46% of the check on some configs (elysia,
+  paseo, teable, t3code's evals). Those figures price every repeat at its key's mean, and the first call of a key
+  (which does the real work: i18next's `TFunctionReturn`, elysia's nested `use` chain) is far more expensive than
+  the repeats. Timing the inference itself (the split patch above, per call, minus argument checking and nested
+  calls), single-threaded on an m8g.4xlarge: repeats were 0.1% (elysia), 0.9% (paseo), 2.8% (opencode), 3.1%
+  (teable), 3.4% (vscode, NemoClaw), 3.7% (rea) and 9.5% (t3code evals, nearly all under an outer inference
+  context) of the check; the calls a memo could take (no outer context, a fresh context, no context-sensitive
+  argument, nothing created) 0.1-2.7%, and under `--fast`, where the walk memo below already takes the long walks,
+  at most 2.1%. That includes about 0.4 µs a call of the patch's own timing, and a memo also pays for its key on
+  every call. Not exact either: like the walk memo it can skip lazily created member symbols, and a call that
+  instantiates moves the TS2589 counters. Not built; the long repeated walks inside these calls are what pays, and
+  the inference walk memo now takes them in every mode (notes/perf-heavy-files-infer-memo.md, "On in every mode").
 - A larger union front cache (2^12 slots or more; notes/perf-union-inference.md): 0.03% fewer instructions, but about
   2 MiB of RSS per checker.
 - A full unit-property index for relations to union targets: would skip at most 0.2% (big) / 0.1% (vscode) of failed

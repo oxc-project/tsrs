@@ -1,7 +1,8 @@
 # perf-heavy-files-infer-memo: the same inference walk made again and again
 
-The default mode in this record predates 0.20.0. Additional inference caches now belong to the opt-in fast
-preset; see [current options and overrides](../docs/USAGE.md#performance-options).
+The default mode in this record predates 0.20.0. Since 0.20.0 the other additional caches belong to the opt-in fast
+preset ([current options and overrides](../docs/USAGE.md#performance-options)); this memo was there too until
+2026-12-07 and is now on in every mode ("On in every mode" below).
 
 The check phase of vscode, t3code-server, mui-docs and formbricks-web at 16-32 checkers is bounded by a few files
 (the task brief, 2026-10-07). This note is about the one of them whose cost is the algorithm itself, vscode's
@@ -155,3 +156,49 @@ steps; t3code-server 12,778 hits skipping 3.0M steps (63,834 at 16 checkers).
   identical with the memo off, on and in shadow mode (125 hits at the defaults).
 - `cargo check --workspace`, `tools/lint/ratchet.py` (one `#[expect(clippy::set_contains_or_insert)]`, the target is
   marked after the walk), `tools/lint/source.mjs`, `cargo test -p tsrs_checker`, `tools/regressions.sh`.
+
+## On in every mode (2026-12-07)
+
+0.20.0 made compilation default to tsgo's checker history and moved tsrs's own caches into `--fast`. This memo went
+with them, though it differs from the union-front and indexed-access caches: it never skips an instantiation or a
+creation, so TS2589 and the `Types`/`Instantiations` counters stay tsgo's. The one reason left was the member-symbol
+case in the module comment: a walk made again can instantiate a member symbol that the stored walk did not need, and a
+hit would then create that symbol later than tsgo does. Shadow mode tolerated those walks without counting them.
+
+It now counts them. Over every config of the 400 most-starred TypeScript repositories (the top-400 image of the
+`aws-bench-box` kit, 1,392 configs in 382 repositories, single-threaded, main 3b58c21e, Go history), on m8g.4xlarge:
+
+- `TSRS_INFER_MEMO=shadow` walked 838,864 hits again: no panic, no walk that created member symbols, and output equal
+  to the memo-off run on every config whose output is stable (all but NativeScript core's two configs and zod's bench,
+  which print timings).
+- Memo forced on against off, same binary: output identical on all 1,389 stable configs, both matching tsgo 7.1.1-rc on
+  the same 1,384; instructions -1.05% geomean and -0.30% median over the 423 configs of at least 2G instructions, no
+  config above +0.11%; peak RSS +0.02% geomean (+1.5% at most, joplin's 96 MB app-cli). Largest: solid -30.2%,
+  worldmonitor `convex` -21.4%, t3code `evals` -19.3% and `scripts` -15.4%, directus `api` -15.0%, opencode
+  `packages/ai` -11.4%, vscode `src` -10.3%, rea -7.7%, opencode -6.8%, openclaw -2.9%.
+- Conformance suite (Go history, all baselines) and the `tsrs_cli` integration tests: 14,077 passes and no diffs with
+  the memo off, on and in shadow mode; under shadow mode eight integration tests fail only on its extra stderr line.
+- Single-threaded `Types`, `Symbols` and `Instantiations` on solid, t3code `evals`, elysia and openclaw: identical.
+- The release build of this change (6a0fe2d7) against main's, both built on each box: the same sweep result to the
+  hundredth of a percent (geomean -1.05%, median -0.30%), so no code-layout effect; the configs above +1% are under
+  0.05G instructions, where main itself moved 1.4% between two runs.
+- Paired runs, six pairs per config, alternating, m8g.4xlarge:
+
+| config | 1 checker cpu | 1 checker instructions | default 4 checkers on 8 cores, wall |
+| --- | --- | --- | --- |
+| solid | -21.4% | -30.2% | -24.8% |
+| worldmonitor `convex` | -13.5% | -21.4% | -17.9% |
+| t3code `evals` | -10.2% | -19.3% | -14.3% |
+| t3code `scripts` | -9.0% | -15.4% | -10.7% |
+| directus `api` | -8.9% | -15.0% | -13.0% |
+| vscode `src` | -5.3% | -10.3% | -5.9% |
+| rea | -4.7% (noisy, interval crosses 0) | -7.7% | -7.9% |
+| opencode | -4.9% | -6.8% | -3.4% |
+
+Peak RSS moved by -1.0% to +0.7% at most, every interval but opencode's (+0.1% and +0.2%) crossing 0.
+
+- Default checker count (4): output identical to main on all 114 configs of one quarter of the sweep with at least 2G
+  instructions, plus the configs in the table and openclaw.
+- Catalog (`bench/projects.json`, release builds, `ab-count-par.sh` with the 4-checker output check): instructions
+  -2.3% geomean, lower on 21 of 22 (t3code-server -13.0%, vscode -8.4%, lobehub -6.0%, opencode-core -4.9%), date-fns
+  +0.09%; output identical on all 22 single-threaded and at 4 checkers.

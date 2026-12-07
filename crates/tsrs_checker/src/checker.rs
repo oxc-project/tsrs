@@ -1290,6 +1290,12 @@ pub struct Checker {
     pub(crate) layout_base_indices: Vec<i32>,
     /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
     pub(crate) layout_base_slots: Vec<u16>,
+    /// tsrs: bases of member layouts whose properties another base with the same shape repeats, by shape
+    /// (`get_layout_base_exemplar`).
+    pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<Type>>,
+    /// tsrs: mapped types whose index infos are known to be empty before their members are resolved: the
+    /// mapped constituents of bases that `get_layout_base_exemplar` replaced.
+    pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<Type>>,
     /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,
@@ -1818,6 +1824,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         layout_members: SymbolTable::default(),
         layout_base_indices: Vec::new(),
         layout_base_slots: Vec::new(),
+        layout_base_exemplars: FxHashMap::default(),
+        mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
         layout_member_symbols_created: 0,
         object_types_without_abstract_construct_signatures: FxHashMap::default(),
         structured_type_base_constraints: FxHashMap::default(),
@@ -2368,6 +2376,9 @@ impl Checker {
             layout_members: SymbolTable::default(),
             layout_base_indices: Vec::new(),
             layout_base_slots: Vec::new(),
+            // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
+            layout_base_exemplars: FxHashMap::default(),
+            mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
             layout_member_symbols_created: base.layout_member_symbols_created,
             object_types_without_abstract_construct_signatures: base
                 .object_types_without_abstract_construct_signatures

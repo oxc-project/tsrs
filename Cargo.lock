@@ -1162,6 +1162,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "rustc-hash",
+ "rustix",
  "simdutf8",
  "unicode-id-start",
  "unicode-normalization",
@@ -1221,7 +1222,6 @@ version = "7.1.0-rc.2"
 dependencies = [
  "libc",
  "rustc-hash",
- "rustix",
  "similar",
  "tsrs_ast",
  "tsrs_compiler",

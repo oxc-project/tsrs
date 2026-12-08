@@ -38,6 +38,7 @@ num-traits.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 unicode-normalization.workspace = true

@@ -2653,6 +2653,7 @@ impl Checker {
                 // A circular or in-progress resolution: what the caller does next is not final until this
                 // resolution is done (flow memo).
                 self.flow_memo.taint(resolution.serial);
+                self.shared_track.events |= 128; // sharedresults.rs
                 self.resolution_cycles = self.resolution_cycles.wrapping_add(1);
                 return Some(i);
             }

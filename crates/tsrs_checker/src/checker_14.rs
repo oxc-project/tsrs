@@ -3110,6 +3110,8 @@ impl Checker {
         {
             // Not the final contextual type (flow memo).
             self.flow_memo.taint(0);
+            self.shared_track.events |= 2; // sharedresults.rs
+            self.note_call_reentry(call_target);
             self.resolving_signature
         } else {
             self.get_resolved_signature(call_target, None, CheckMode::Normal)

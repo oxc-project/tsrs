@@ -691,9 +691,8 @@ impl Checker {
         let local_or_export_symbol =
             self.get_export_symbol_of_value_symbol_if_exported(Some(symbol)).unwrap();
         let target_symbol = self.resolve_alias_with_deprecation_check(local_or_export_symbol, node);
-        let has_declarations = !target_symbol.declarations().is_empty();
-        if has_declarations
-            && self.is_deprecated_symbol(target_symbol)
+        if self.is_deprecated_symbol(target_symbol)
+            && !target_symbol.declarations().is_empty()
             && self.is_uncalled_function_reference(node, target_symbol)
         {
             let declarations = target_symbol.declarations();
@@ -777,8 +776,9 @@ impl Checker {
         // or parameter. The flow container is the innermost function starting with which we analyze the control
         // flow graph to determine the control flow based type.
         let is_parameter = ast::get_root_declaration(declaration).kind() == Kind::Parameter;
-        let declaration_container = Self::get_control_flow_container(declaration);
         let mut flow_container = Self::get_control_flow_container(node);
+        let declaration_container =
+            Self::get_control_flow_container_with_hint(declaration, flow_container);
         let is_outer_variable = flow_container != declaration_container;
         let is_spread_destructuring_assignment_target = node.parent().is_some()
             && node.parent().unwrap().parent().is_some()
@@ -1355,6 +1355,30 @@ impl Checker {
                     && ast::get_immediately_invoked_function_expression(node).is_none()
             }
         })
+    }
+
+    fn get_control_flow_container_with_hint(
+        node: P<Node>,
+        hint: Option<P<Node>>,
+    ) -> Option<P<Node>> {
+        let mut cur = node.parent();
+        while let Some(current) = cur {
+            if Some(current) == hint {
+                return hint;
+            }
+            match current.kind() {
+                Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => {
+                    return Some(current);
+                }
+                kind if ast::is_function_like_kind(kind)
+                    && ast::get_immediately_invoked_function_expression(current).is_none() =>
+                {
+                    return Some(current);
+                }
+                _ => cur = current.parent(),
+            }
+        }
+        None
     }
 
     // checker.go:11645

@@ -529,7 +529,7 @@ impl Checker {
         t: P<Type>,
     ) -> Option<P<Type>> {
         if !t.object_flags().intersects(ObjectFlags::Reference)
-            || !t.target().unwrap().object_flags().intersects(ObjectFlags::ClassOrInterface)
+            || !t.object_target().unwrap().object_flags().intersects(ObjectFlags::ClassOrInterface)
         {
             return None;
         }
@@ -549,7 +549,7 @@ impl Checker {
             return self.cached_types.get(&key).copied();
         }
         t.object_flags.set(object_flags | ObjectFlags::IdenticalBaseTypeCalculated);
-        let target = t.target().unwrap();
+        let target = t.object_target().unwrap();
         if target.object_flags().intersects(ObjectFlags::Class) {
             let base_type_node = get_base_type_node_of_class(target);
             // A base type expression may circularly reference the class itself (e.g. as an argument to function call), so we only

@@ -303,8 +303,8 @@ impl Checker {
                 source.as_index_type().target().unwrap(),
                 target.as_index_type().target().unwrap(),
             );
-        } else if (is_literal_type(source) || source.flags().intersects(TypeFlags::String))
-            && target.flags().intersects(TypeFlags::Index)
+        } else if target.flags().intersects(TypeFlags::Index)
+            && (is_literal_type(source) || source.flags().intersects(TypeFlags::String))
         {
             let empty = self.create_empty_object_type_from_string_literal(source);
             self.infer_from_contravariant_types_with_priority(
@@ -349,10 +349,15 @@ impl Checker {
         } else if target.flags().intersects(TypeFlags::Conditional) {
             self.invoke_once(n, source, target, super::checker::Checker::infer_to_conditional_type);
         } else if target.flags().intersects(TypeFlags::UnionOrIntersection) {
-            self.infer_to_multiple_types(n, source, target.types(), target.flags());
+            self.infer_to_multiple_types(
+                n,
+                source,
+                target.as_union_or_intersection_type().types(),
+                target.flags(),
+            );
         } else if source.flags().intersects(TypeFlags::Union) {
             // Source is a union or intersection type, infer from each constituent type
-            for &source_type in source.types() {
+            for &source_type in source.as_union_or_intersection_type().types() {
                 self.infer_from_types(n, source_type, target);
             }
         } else if target.flags().intersects(TypeFlags::TemplateLiteral) {

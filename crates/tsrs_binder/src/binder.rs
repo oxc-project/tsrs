@@ -49,6 +49,7 @@ pub struct ExpandoAssignmentInfo {
 
 struct Binder {
     file: P<SourceFile>,
+    has_parse_diagnostics: bool,
     unreachable_flow: P<FlowNode>,
 
     container: Option<P<Node>>,
@@ -161,6 +162,7 @@ impl Binder {
     ) -> Binder {
         Binder {
             file,
+            has_parse_diagnostics: !file.diagnostics().is_empty(),
             unreachable_flow,
             container: None,
             this_container: None,
@@ -2090,16 +2092,30 @@ impl Binder {
     // [Yield] or [Await] contexts, respectively.
     fn check_contextual_identifier(&mut self, node: P<Node>) {
         // Report error only if there are no parse errors in file
-        if self.file.diagnostics().is_empty()
-            && !node.flags().intersects(NodeFlags::Ambient)
-            && !node.flags().intersects(NodeFlags::JSDoc)
+        if self.has_parse_diagnostics {
+            return;
+        }
+        let ident = node.as_identifier();
+        let text_len = ident.text_len();
+        if !(3..=10).contains(&text_len) {
+            return;
+        }
+        let original_keyword_kind = match ident.text() {
+            "let" => Kind::LetKeyword,
+            "await" => Kind::AwaitKeyword,
+            "yield" => Kind::YieldKeyword,
+            "public" => Kind::PublicKeyword,
+            "static" => Kind::StaticKeyword,
+            "package" => Kind::PackageKeyword,
+            "private" => Kind::PrivateKeyword,
+            "interface" => Kind::InterfaceKeyword,
+            "protected" => Kind::ProtectedKeyword,
+            "implements" => Kind::ImplementsKeyword,
+            _ => return,
+        };
+        if !node.flags().intersects(NodeFlags::Ambient | NodeFlags::JSDoc)
             && !ast::is_identifier_name(node)
         {
-            // strict mode identifiers
-            let original_keyword_kind = scanner::get_identifier_token(node.text());
-            if original_keyword_kind == Kind::Identifier {
-                return;
-            }
             self.check_contextual_keyword(node, original_keyword_kind);
         }
     }
@@ -3936,26 +3952,43 @@ fn contains_narrowable_reference(expr: P<Node>) -> bool {
     false
 }
 
-fn is_narrowable_reference(node: P<Node>) -> bool {
-    match node.kind() {
-        Kind::Identifier | Kind::ThisKeyword | Kind::SuperKeyword | Kind::MetaProperty => true,
-        Kind::PropertyAccessExpression
-        | Kind::ParenthesizedExpression
-        | Kind::NonNullExpression => is_narrowable_reference(node.expression().unwrap()),
-        Kind::ElementAccessExpression => {
-            let expr = node.as_element_access_expression();
-            ast::is_string_or_numeric_literal_like(expr.argument_expression())
-                || ast::is_entity_name_expression(expr.argument_expression())
-                    && is_narrowable_reference(expr.expression())
+fn is_narrowable_reference(mut node: P<Node>) -> bool {
+    loop {
+        match node.kind() {
+            Kind::Identifier | Kind::ThisKeyword | Kind::SuperKeyword | Kind::MetaProperty => {
+                return true;
+            }
+            Kind::PropertyAccessExpression => {
+                node = node.as_property_access_expression().expression;
+            }
+            Kind::ParenthesizedExpression => {
+                node = node.as_parenthesized_expression().expression();
+            }
+            Kind::NonNullExpression => {
+                node = node.as_non_null_expression().expression();
+            }
+            Kind::ElementAccessExpression => {
+                let expr = node.as_element_access_expression();
+                if ast::is_string_or_numeric_literal_like(expr.argument_expression()) {
+                    return true;
+                }
+                if !ast::is_entity_name_expression(expr.argument_expression()) {
+                    return false;
+                }
+                node = expr.expression();
+            }
+            Kind::BinaryExpression => {
+                let expr = node.as_binary_expression();
+                let op = expr.operator_token().kind();
+                if op == Kind::CommaToken {
+                    node = expr.right();
+                    continue;
+                }
+                return ast::is_assignment_operator(op)
+                    && ast::is_left_hand_side_expression(expr.left());
+            }
+            _ => return false,
         }
-        Kind::BinaryExpression => {
-            let expr = node.as_binary_expression();
-            expr.operator_token().kind() == Kind::CommaToken
-                && is_narrowable_reference(expr.right())
-                || ast::is_assignment_operator(expr.operator_token().kind())
-                    && ast::is_left_hand_side_expression(expr.left())
-        }
-        _ => false,
     }
 }
 

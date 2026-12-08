@@ -407,6 +407,22 @@ contextual type and its check took no inference-only branch, the applicability p
 computed. Off under Go-compatible history, where the second check still counts towards tsgo's statistics.
 `TSRS_ARG_REUSE=shadow` checks every reused argument again and panics unless both checks give the same type.
 
+## Shared declaration results between checkers (research prototype): `TSRS_SHARED_RESULTS`
+
+Off unless set, and off under Go-compatible history whatever it says. When one checker has computed the type of a
+module-level `const`/`let`/`var` without a type annotation and the computation was clean (it read no state older
+than itself: no outer call resolution re-entered, no outer flow loop, no flow depth or inlining limit, no flow type
+cache read, no diagnostic, circularity or TS2590), it stores a description of the result: intrinsic and literal
+types, references to declared interfaces and classes, tuples and unions of those. Another checker that needs the same
+declaration's type rebuilds it from the description with its own constructors instead of computing it
+(`crates/tsrs_checker/src/sharedresults.rs`, notes/design-shared-results.md).
+
+| variable | values | effect |
+| --- | --- | --- |
+| `TSRS_SHARED_RESULTS` | unset/`0` (off), `1`/`on`, `shadow` | `shadow` always computes locally and, when a description is stored, rebuilds it too and panics unless both are the same type |
+| `TSRS_SHARED_RESULTS_STATS` | `1` | at exit, one line on stderr: imported, published, not clean, not describable, failed rebuilds, shadow checks |
+| `TSRS_SHARED_RESULTS_LOG` | `1` | one stderr line per publishing decision, with the reason a result was not stored |
+
 ## The relater stacks' recursion identities and their shadow mode: `TSRS_DEEP_NESTED`
 
 Each entry of a relater's source and target stacks keeps its recursion identity once a deeply-nested test has

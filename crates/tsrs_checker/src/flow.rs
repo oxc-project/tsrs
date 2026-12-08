@@ -415,6 +415,7 @@ impl Checker {
             // We have made 2000 recursive invocations. To avoid overflowing the call stack we report an error
             // and disable further control flow analysis in the containing function or module body.
             self.flow_memo.taint(0);
+            self.shared_track.events |= 8; // sharedresults.rs
             self.flow_analysis_disabled = true;
             self.report_flow_control_error(f.ref_node());
             return flow_type_of(self.error_type);
@@ -809,6 +810,7 @@ impl Checker {
             // memo key does not have; and Go's sharedFlows keep what a shared node got under a reduce label for the
             // rest of the walk.
             self.flow_memo.taint(0);
+            self.shared_track.events |= 16; // sharedresults.rs
             f.reduce_labels.borrow_mut().push(flow.node().unwrap().as_flow_reduce_label_data_p());
             f.reduce_depth.set(f.reduce_depth.get() + 1);
             t = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
@@ -1351,6 +1353,7 @@ impl Checker {
                             // Flow memo: whether this inlines depends on how deep the inlining already is, which no
                             // key has.
                             self.flow_memo.taint(0);
+                            self.shared_track.events |= 32; // sharedresults.rs
                         }
                     }
                 }
@@ -2839,6 +2842,8 @@ impl Checker {
         if let Some((in_process_types, serial)) = in_process {
             // Everything computed from these types (every frame younger than the loop's stack entry) is transient.
             self.flow_memo.taint(serial);
+            self.shared_track.events |= 64; // sharedresults.rs
+            self.shared_track.loop_serial = self.shared_track.loop_serial.min(serial);
             let union_type = self.get_union_or_evolving_array_type(
                 f,
                 &in_process_types,

@@ -44,4 +44,9 @@ pub struct InferenceState {
     pub(crate) next: Cell<Option<P<InferenceState>>>,
     /// The walk called `clear_cached_inferences` (the inference memo, infermemo.rs).
     pub(crate) cleared_inferences: Cell<bool>,
+    /// A walk's budget of `inferFromTypes` steps (deadreturn.rs), 0 for none, and `infer_memo.steps` at its start.
+    pub(crate) step_budget: Cell<u32>,
+    pub(crate) step_start: Cell<u32>,
+    /// The walk ran out of its budget.
+    pub(crate) out_of_steps: Cell<bool>,
 }

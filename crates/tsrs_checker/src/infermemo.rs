@@ -288,7 +288,8 @@ impl Checker {
             || after != before
             || flags & (crate::flowmemo::FLAG_EFFECTS | crate::flowmemo::FLAG_TYPE_CACHE) != 0;
         let tainted = !taint.is_pure() || !self.skip_direct_inference_nodes.is_empty();
-        if steps < min_steps() || effects || tainted {
+        // A walk that ran out of its step budget (deadreturn.rs) did not finish.
+        if steps < min_steps() || effects || tainted || n.out_of_steps.get() {
             count(
                 stats && steps >= min_steps() && after.created != before.created,
                 &NOT_STORED_CREATED,

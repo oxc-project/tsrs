@@ -1468,6 +1468,15 @@ impl Checker {
                 }
                 let inference_target_type = self.get_return_type_of_signature(signature);
                 if self.could_contain_type_variables(inference_target_type) {
+                    // tsrs: in fast mode, walks that can add no candidate stop after a budget of steps and report
+                    // TS2589 (deadreturn.rs); 0 is no budget.
+                    let budget = match self.dead_return_budget {
+                        Some(budget) if Self::return_type_names_no_type_parameter(signature) => {
+                            budget
+                        }
+                        _ => 0,
+                    };
+                    let mut out_of_steps = false;
                     let outer_context = self.get_inference_context(node);
                     let is_from_binding_pattern = !skip_binding_patterns
                         && self.get_contextual_type(node, ContextFlags::SkipBindingPatterns)
@@ -1514,12 +1523,12 @@ impl Checker {
                             _ => instantiated_type,
                         };
                         // Inferences made from return types have lower priority than all other inferences.
-                        self.infer_types(
+                        out_of_steps = self.infer_types_with_budget(
                             context.inferences.get(),
                             inference_source_type,
                             inference_target_type,
                             InferencePriority::RETURN_TYPE,
-                            false,
+                            budget,
                         );
                         // The snapshot is garbage now unless its mapper was stored (notes/mem-scoped-arenas.md).
                         if let Some(cloned) = cloned {
@@ -1544,15 +1553,24 @@ impl Checker {
                     if let Some(outer_context) = outer_context {
                         outer_return_mapper = Some(Self::create_outer_return_mapper(outer_context));
                     }
-                    let return_source_type =
-                        self.instantiate_type(contextual_type, outer_return_mapper);
-                    self.infer_types(
-                        return_context.inferences.get(),
-                        return_source_type,
-                        inference_target_type,
-                        InferencePriority::RETURN_TYPE,
-                        false,
-                    );
+                    if !out_of_steps {
+                        let return_source_type =
+                            self.instantiate_type(contextual_type, outer_return_mapper);
+                        out_of_steps = self.infer_types_with_budget(
+                            return_context.inferences.get(),
+                            return_source_type,
+                            inference_target_type,
+                            InferencePriority::RETURN_TYPE,
+                            budget,
+                        );
+                    }
+                    if out_of_steps {
+                        self.error(
+                            Some(node),
+                            &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE,
+                            &[],
+                        );
+                    }
                     if return_context
                         .inferences
                         .get()

@@ -39,6 +39,11 @@ pub struct InferenceState {
     // Scratch owned by this checker's inference-state pool. Forks start with an empty pool, so a
     // frozen seed's unused states are never reused and this table needs no shared-graph overlay.
     pub(crate) visited: RefCell<FxHashMap<InferenceKey, InferencePriority>>,
+    /// Completed non-circular union-target walks within this `InferenceState`, keyed alongside
+    /// `priority_lowered_gen` so an entry is only reused while no inference target has lowered its
+    /// priority and reset its `candidates`/`top_level` state since the walk completed.
+    pub(crate) union_visited: RefCell<FxHashMap<InferenceKey, (InferencePriority, u32)>>,
+    pub(crate) priority_lowered_gen: Cell<u32>,
     pub(crate) source_stack: RefCell<Vec<RelaterStackEntry>>,
     pub(crate) target_stack: RefCell<Vec<RelaterStackEntry>>,
     pub(crate) next: Cell<Option<P<InferenceState>>>,

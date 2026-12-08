@@ -21,7 +21,7 @@ impl Checker {
 
     // inference.go:41
     fn put_inference_state(&mut self, n: P<InferenceState>) {
-        {
+        let visited_len = {
             let mut visited = n.visited.borrow_mut();
             let len = visited.len();
             // Go's `visited` is a `clearableMap`, which clears in constant time by starting a new generation. This
@@ -32,7 +32,19 @@ impl Checker {
             } else {
                 visited.clear();
             }
+            len
+        };
+        if visited_len >= 16 {
+            let mut union_visited = n.union_visited.borrow_mut();
+            let len = union_visited.len();
+            if union_visited.capacity() > 64 && union_visited.capacity() > 4 * len {
+                *union_visited =
+                    FxHashMap::with_capacity_and_hasher(len, rustc_hash::FxBuildHasher);
+            } else if len > 0 {
+                union_visited.clear();
+            }
         }
+        n.priority_lowered_gen.set(0);
         n.inferences.borrow_mut().clear();
         n.original_source.set(None);
         n.original_target.set(None);
@@ -111,44 +123,39 @@ impl Checker {
             return;
         }
         if target.flags().intersects(TypeFlags::Union) {
-            let source_types: &[P<Type>] = if source.flags().intersects(TypeFlags::Union) {
-                source.types()
-            } else {
-                std::slice::from_ref(&source)
-            };
-            // First, infer between identically matching source and target constituents and remove the
-            // matching types.
-            let (temp_sources, temp_targets) = self.infer_from_matching_types(
-                n,
-                source_types,
-                target.types(),
-                super::checker::Checker::is_type_or_base_identical_to,
-                false, /*sort*/
-            );
-            // Next, infer between closely matching source and target constituents and remove
-            // the matching types. Types closely match when they are instantiations of the same
-            // object type or instantiations of the same type alias.
-            let (sources, targets) = self.infer_from_matching_types(
-                n,
-                &temp_sources,
-                &temp_targets,
-                |_, s, t| Self::is_type_closely_matched_by(s, t),
-                true, /*sort*/
-            );
-            if targets.is_empty() {
+            // Skipping a repeated walk skips the types it would resolve, so Go-compatible history walks again.
+            if n.visited.borrow().len() >= 16
+                && n.propagation_type.get().is_none()
+                && n.expanding_flags.get() == ExpandingFlags::None
+                && !tsrs_core::compat::go_compatible_history()
+            {
+                let key = InferenceKey {
+                    source: source.id,
+                    target: target.id,
+                    priority: n.priority.get(),
+                    contravariant: n.contravariant.get(),
+                    bivariant: n.bivariant.get(),
+                };
+                let prio_gen = n.priority_lowered_gen.get();
+                if let Some(&(status, cached_gen)) = n.union_visited.borrow().get(&key)
+                    && cached_gen == prio_gen
+                {
+                    n.inference_priority.set(min_priority(n.inference_priority.get(), status));
+                    return;
+                }
+                let save_inference_priority = n.inference_priority.get();
+                n.inference_priority.set(InferencePriority::MAX_VALUE);
+                self.infer_from_types_union(n, source, target);
+                let walk_prio = n.inference_priority.get();
+                if walk_prio != InferencePriority::CIRCULARITY {
+                    let post_prio_gen = n.priority_lowered_gen.get();
+                    n.union_visited.borrow_mut().insert(key, (walk_prio, post_prio_gen));
+                }
+                n.inference_priority.set(min_priority(walk_prio, save_inference_priority));
                 return;
             }
-            target = self.get_union_type(&targets);
-            if sources.is_empty() {
-                // All source constituents have been matched and there is nothing further to infer from.
-                // However, simply making no inferences is undesirable because it could ultimately mean
-                // inferring a type parameter constraint. Instead, make a lower priority inference from
-                // the full source to whatever remains in the target. For example, when inferring from
-                // string to 'string | T', make a lower priority inference of string for T.
-                self.infer_with_priority(n, source, target, InferencePriority::NAKED_TYPE_VARIABLE);
-                return;
-            }
-            source = self.get_union_type(&sources);
+            self.infer_from_types_union(n, source, target);
+            return;
         } else if target.flags().intersects(TypeFlags::Intersection)
             && !target.types().iter().all(|&t| self.is_non_generic_object_type(t))
         {
@@ -178,6 +185,58 @@ impl Checker {
                 target = self.get_intersection_type(&targets);
             }
         }
+        self.infer_from_types_body(n, source, target);
+    }
+
+    fn infer_from_types_union(&mut self, n: P<InferenceState>, source: P<Type>, target: P<Type>) {
+        let source_types: &[P<Type>] = if source.flags().intersects(TypeFlags::Union) {
+            source.types()
+        } else {
+            std::slice::from_ref(&source)
+        };
+        // First, infer between identically matching source and target constituents and remove the
+        // matching types.
+        let (temp_sources, temp_targets) = self.infer_from_matching_types(
+            n,
+            source_types,
+            target.types(),
+            super::checker::Checker::is_type_or_base_identical_to,
+            false, /*sort*/
+        );
+        // Next, infer between closely matching source and target constituents and remove
+        // the matching types. Types closely match when they are instantiations of the same
+        // object type or instantiations of the same type alias.
+        let (sources, targets) = self.infer_from_matching_types(
+            n,
+            &temp_sources,
+            &temp_targets,
+            |_, s, t| Self::is_type_closely_matched_by(s, t),
+            true, /*sort*/
+        );
+        if targets.is_empty() {
+            return;
+        }
+        let target = self.get_union_type(&targets);
+        if sources.is_empty() {
+            // All source constituents have been matched and there is nothing further to infer from.
+            // However, simply making no inferences is undesirable because it could ultimately mean
+            // inferring a type parameter constraint. Instead, make a lower priority inference from
+            // the full source to whatever remains in the target. For example, when inferring from
+            // string to 'string | T', make a lower priority inference of string for T.
+            self.infer_with_priority(n, source, target, InferencePriority::NAKED_TYPE_VARIABLE);
+            return;
+        }
+        let source = self.get_union_type(&sources);
+        self.infer_from_types_body(n, source, target);
+    }
+
+    #[inline]
+    fn infer_from_types_body(
+        &mut self,
+        n: P<InferenceState>,
+        mut source: P<Type>,
+        mut target: P<Type>,
+    ) {
         if target.flags().intersects(TypeFlags::IndexedAccess | TypeFlags::Substitution) {
             if Self::is_no_infer_type(target) {
                 return;
@@ -223,6 +282,7 @@ impl Checker {
                         inference.contra_candidates.clear();
                         inference.top_level.set(true);
                         inference.priority.set(n.priority.get());
+                        n.priority_lowered_gen.set(n.priority_lowered_gen.get().wrapping_add(1));
                     }
                     if n.priority.get() == inference.priority.get() {
                         // We make contravariant inferences only if we are in a pure contravariant position,
@@ -408,18 +468,15 @@ impl Checker {
         let target_alias = target.alias().unwrap();
         let alias_symbol = source_alias.symbol().unwrap();
         let params = self.type_alias_links.get(alias_symbol).type_parameters.get();
-        let min_params = Self::get_min_type_argument_count(params);
         let node_is_in_js_file = ast::is_in_js_file(alias_symbol.value_declaration());
         let source_types = self.fill_missing_type_arguments(
             source_alias.type_arguments(),
             params,
-            min_params,
             node_is_in_js_file,
         );
         let target_types = self.fill_missing_type_arguments(
             target_alias.type_arguments(),
             params,
-            min_params,
             node_is_in_js_file,
         );
         let variances = self.get_alias_variances(alias_symbol);
@@ -606,17 +663,31 @@ impl Checker {
     ) -> (std::borrow::Cow<'a, [P<Type>]>, std::borrow::Cow<'b, [P<Type>]>) {
         let mut matched_sources: Vec<P<Type>> = Vec::new();
         let mut matched_targets: Vec<P<Type>> = Vec::new();
-        for &t in targets {
-            for &s in sources {
+        let mut source_matched = smallbitvec::SmallBitVec::from_elem(sources.len(), false);
+        let mut target_matched = smallbitvec::SmallBitVec::from_elem(targets.len(), false);
+        let mut any_source_matched = false;
+        let mut any_target_matched = false;
+        for (ti, &t) in targets.iter().enumerate() {
+            let mut t_hit = false;
+            for (si, &s) in sources.iter().enumerate() {
                 if matches(self, s, t) {
                     if !sort {
                         self.infer_from_types(n, s, t);
                     }
-                    if !matched_sources.contains(&s) {
-                        matched_sources.push(s);
+                    if !source_matched[si] {
+                        source_matched.set(si, true);
+                        any_source_matched = true;
+                        if sort {
+                            matched_sources.push(s);
+                        }
                     }
-                    if !matched_targets.contains(&t) {
-                        matched_targets.push(t);
+                    if !t_hit {
+                        t_hit = true;
+                        target_matched.set(ti, true);
+                        any_target_matched = true;
+                        if sort {
+                            matched_targets.push(t);
+                        }
                     }
                 }
             }
@@ -630,7 +701,21 @@ impl Checker {
             // string[][] to T[].
             // Go sorts with `slices.SortFunc` (pdqsort, not stable). The stable sort gives the same order as long as
             // `compare_types_and_depth` returns 0 for no two distinct types (`matched_targets` has no duplicates).
-            matched_targets.sort_by(|&t1, &t2| compare_types_and_depth(self, t1, t2));
+            if matched_targets.len() > 1 {
+                if tsrs_core::compat::go_compatible_history() {
+                    // The depth walk resolves type arguments; Go-compatible history does that in comparator order.
+                    matched_targets.sort_by(|&t1, &t2| compare_types_and_depth(self, t1, t2));
+                } else {
+                    let mut keyed: Vec<(usize, P<Type>)> =
+                        matched_targets.iter().map(|&t| (get_type_depth(self, t, 3), t)).collect();
+                    keyed.sort_by(|&(d1, t1), &(d2, t2)| {
+                        if d1 == d2 { compare_types(self, Some(t1), Some(t2)) } else { d2.cmp(&d1) }
+                    });
+                    for (dst, (_, t)) in matched_targets.iter_mut().zip(keyed) {
+                        *dst = t;
+                    }
+                }
+            }
             for &t in &matched_targets {
                 for &s in &matched_sources {
                     if matches(self, s, t) {
@@ -639,29 +724,26 @@ impl Checker {
                 }
             }
         }
-        let sources = if matched_sources.is_empty() {
+        let sources = if any_source_matched {
+            sources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &t)| (!source_matched[i]).then_some(t))
+                .collect()
+        } else {
             sources.into()
-        } else {
-            sources.iter().copied().filter(|t| !matched_sources.contains(t)).collect()
         };
-        let targets = if matched_targets.is_empty() {
-            targets.into()
+        let targets = if any_target_matched {
+            targets
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &t)| (!target_matched[i]).then_some(t))
+                .collect()
         } else {
-            targets.iter().copied().filter(|t| !matched_targets.contains(t)).collect()
+            targets.into()
         };
         (sources, targets)
     }
-}
-
-// Compare two types first by depth and then by the regular type ordering.
-// inference.go:410
-fn compare_types_and_depth(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> std::cmp::Ordering {
-    let d1 = get_type_depth(c, t1, 3);
-    let d2 = get_type_depth(c, t2, 3);
-    if d1 != d2 {
-        return d2.cmp(&d1); // Largest depth sorts first
-    }
-    compare_types(c, Some(t1), Some(t2))
 }
 
 // Return the depth of the given type up to the given maximum depth. For generic aliased types
@@ -691,13 +773,27 @@ fn get_type_depth(c: &mut Checker, t: P<Type>, max_depth: usize) -> usize {
 
 // inference.go:440
 fn get_type_list_depth(c: &mut Checker, types: &[P<Type>], max_depth: usize) -> usize {
+    // Stopping at the maximum skips the type arguments the rest would resolve, so Go-compatible history goes on.
+    let stop_at_max = !tsrs_core::compat::go_compatible_history();
     let mut depth = 0;
-    depth = types.iter().fold(depth, |mut depth, &t| {
+    for &t in types {
         depth = depth.max(get_type_depth(c, t, max_depth));
-
-        depth
-    });
+        if stop_at_max && depth >= max_depth {
+            return depth;
+        }
+    }
     depth
+}
+
+// Compare two types first by depth and then by the regular type ordering.
+// inference.go:410
+fn compare_types_and_depth(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> std::cmp::Ordering {
+    let d1 = get_type_depth(c, t1, 3);
+    let d2 = get_type_depth(c, t2, 3);
+    if d1 != d2 {
+        return d2.cmp(&d1); // Largest depth sorts first
+    }
+    compare_types(c, Some(t1), Some(t2))
 }
 
 impl Checker {

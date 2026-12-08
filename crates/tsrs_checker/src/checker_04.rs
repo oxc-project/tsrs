@@ -1917,6 +1917,43 @@ impl Checker {
         )
     }
 
+    pub(crate) fn check_expression_with_contextual_type_reusable(
+        &mut self,
+        node: P<Node>,
+        contextual_type: P<Type>,
+        inference_context: Option<P<InferenceContext>>,
+        check_mode: CheckMode,
+    ) -> (P<Type>, bool) {
+        if self.census_on() {
+            let callee = self.census.as_ref().unwrap().call_stack.last().copied().flatten();
+            let span = self.census_begin(crate::workcensus::Cat::CtxCheck, || {
+                crate::workcensus::CKey::OptNode(callee)
+            });
+            let r = self.check_expression_with_contextual_type_worker_reusable(
+                node,
+                contextual_type,
+                inference_context,
+                check_mode,
+            );
+            let timing = self.census_end(span).unwrap();
+            self.census.as_mut().unwrap().record(
+                crate::workcensus::Cat::CtxCheck,
+                crate::workcensus::CKey::OptNode(callee),
+                timing,
+                inference_context.is_some() as u64,
+                0,
+                0,
+            );
+            return r;
+        }
+        self.check_expression_with_contextual_type_worker_reusable(
+            node,
+            contextual_type,
+            inference_context,
+            check_mode,
+        )
+    }
+
     fn check_expression_with_contextual_type_worker(
         &mut self,
         node: P<Node>,
@@ -1957,6 +1994,86 @@ impl Checker {
         self.pop_inference_context();
         self.pop_contextual_type();
         t
+    }
+
+    fn check_expression_with_contextual_type_worker_reusable(
+        &mut self,
+        node: P<Node>,
+        contextual_type: P<Type>,
+        inference_context: Option<P<InferenceContext>>,
+        check_mode: CheckMode,
+    ) -> (P<Type>, bool) {
+        let context_node = Self::get_context_node(node).unwrap();
+        let can_track = self.flow_loop_stack.is_empty()
+            && !is_jsx_attributes(node)
+            && !matches!(
+                node.kind(),
+                Kind::SatisfiesExpression
+                    | Kind::ObjectLiteralExpression
+                    | Kind::ArrayLiteralExpression
+            );
+        let already_in_ctx =
+            can_track && self.contextual_infos.iter().any(|info| info.node == context_node);
+        let cycles_before = self.resolution_cycles;
+        let diags_before = self.diagnostic_adds;
+        let taint_before = self.infer_mode_taint;
+        let ctx_idx = self.contextual_infos.len();
+        self.push_contextual_type(context_node, Some(contextual_type), false /*isCache*/);
+        let inf_idx = self.inference_context_infos.len();
+        self.push_inference_context(context_node, inference_context);
+        let (mut t, top_inst_tainted) = self.check_expression_ex_track(
+            node,
+            check_mode
+                | CheckMode::Contextual
+                | if inference_context.is_some() {
+                    CheckMode::Inferential
+                } else {
+                    CheckMode::Normal
+                },
+        );
+        if let Some(inference_context) = inference_context
+            && inference_context.has_intra_expression_inference_sites()
+        {
+            inference_context.clear_intra_expression_inference_sites();
+        }
+        let maybe_literal = self.maybe_type_of_kind(t, TypeFlags::Literal);
+        if maybe_literal && {
+            let instantiated =
+                self.instantiate_contextual_type(Some(contextual_type), node, ContextFlags::None);
+            self.is_literal_of_contextual_type(t, instantiated)
+        } {
+            t = self.get_regular_type_of_literal_type(t);
+        }
+        let ctx_was_read = self.contextual_infos[ctx_idx].was_read.get();
+        let inf_was_read = self.inference_context_infos[inf_idx].was_read.get();
+        self.pop_inference_context();
+        self.pop_contextual_type();
+        let reusable = can_track
+            && !maybe_literal
+            && !top_inst_tainted
+            && self.flow_loop_stack.is_empty()
+            && self.resolution_cycles == cycles_before
+            && self.diagnostic_adds == diags_before
+            && t != self.silent_never_type
+            && t != self.any_function_type
+            && t != self.non_inferrable_any_type
+            && t != self.auto_type
+            && t != self.auto_array_type
+            && !is_const_enum_object_type(t)
+            && !t.object_flags().intersects(ObjectFlags::FreshLiteral)
+            && ((!already_in_ctx
+                && !ctx_was_read
+                && !inf_was_read
+                && self.infer_mode_taint == taint_before)
+                || (matches!(node.kind(), Kind::CallExpression | Kind::NewExpression)
+                    && !is_import_call(node)
+                    && !is_in_js_file(node)
+                    && self
+                        .signature_links
+                        .try_get(node)
+                        .and_then(|l| l.resolved_signature.get())
+                        .is_some_and(|sig| sig != self.resolving_signature)));
+        (t, reusable)
     }
 
     // checker.go:7677
@@ -2038,6 +2155,31 @@ impl Checker {
         self.current_node = save_current_node;
         self.end_instantiation_count();
         t
+    }
+
+    fn check_expression_ex_track(
+        &mut self,
+        node: P<Node>,
+        check_mode: CheckMode,
+    ) -> (P<Type>, bool) {
+        let save_current_node = self.current_node;
+        self.current_node = Some(node);
+        self.instantiation_count = 0;
+        self.expression_checks = self.expression_checks.wrapping_add(1);
+        let uninstantiated_type = self.check_expression_worker(node, check_mode);
+        let taint_pre_inst = self.infer_mode_taint;
+        let t = self.instantiate_type_with_single_generic_call_signature(
+            node,
+            uninstantiated_type,
+            check_mode,
+        );
+        let top_inst_tainted = self.infer_mode_taint != taint_pre_inst || t != uninstantiated_type;
+        if is_const_enum_object_type(t) {
+            self.check_const_enum_access(node, t);
+        }
+        self.current_node = save_current_node;
+        self.end_instantiation_count();
+        (t, top_inst_tainted)
     }
 
     /// tsrs-only. Discard a nested check's count so a declaration resolved on demand cannot exhaust its caller's
@@ -2135,6 +2277,7 @@ impl Checker {
         if signature.type_parameters().is_empty() {
             return t;
         }
+        self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
         let Some(contextual_type) =
             self.get_apparent_type_of_contextual_type(node, ContextFlags::NoConstraints)
         else {
@@ -2768,6 +2911,7 @@ impl Checker {
                     && !check_mode.intersects(CheckMode::SkipContextSensitive)
                     && self.is_context_sensitive(e)
                 {
+                    self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
                     let inference_context = self.get_inference_context(node);
                     // In CheckMode.Inferential we should always have an inference context
                     Self::add_intra_expression_inference_site(inference_context.unwrap(), e, t);
@@ -3592,6 +3736,7 @@ impl Checker {
             && node.type_arguments().is_empty()
             && call_signatures.iter().any(|&sig| self.is_generic_function_returning_function(sig))
         {
+            self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
             self.skipped_generic_function(node, check_mode);
             return self.resolving_signature;
         }

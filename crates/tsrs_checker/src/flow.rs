@@ -50,6 +50,119 @@ enum FlowStep {
     Done(FlowType),
 }
 
+const PURE_ASSIGN_FLAGS: FlowFlags =
+    FlowFlags::Assignment.union(FlowFlags::Referenced).union(FlowFlags::Shared);
+
+enum PlainRef {
+    Ident(P<Node>, &'static str),
+    NeverMatches,
+}
+
+/// A contiguous linear chain of plain identifier-targeted `FlowFlags::Assignment` nodes
+/// (`nodes[0]` oldest with `antecedent == base`, `nodes[i].antecedent == nodes[i-1]`).
+struct FlowAssignChain {
+    base: P<FlowNode>,
+    nodes: Vec<P<FlowNode>>,
+    by_name: FxHashMap<&'static str, Vec<u32>>,
+    shared_positions: Vec<u32>,
+    has_expr_assign: bool,
+}
+
+impl FlowAssignChain {
+    fn push_node(
+        &mut self,
+        flow: P<FlowNode>,
+        name: &'static str,
+        is_expr_assign: bool,
+        node_to_chain: &mut FxHashMap<P<FlowNode>, (u32, u32)>,
+        chain_id: u32,
+    ) {
+        let pos = self.nodes.len() as u32;
+        self.nodes.push(flow);
+        self.by_name.entry(name).or_default().push(pos);
+        if flow.flags().intersects(FlowFlags::Shared) {
+            self.shared_positions.push(pos);
+        }
+        if is_expr_assign {
+            self.has_expr_assign = true;
+        }
+        node_to_chain.insert(flow, (chain_id, pos));
+    }
+}
+
+/// Lazy per-checker index over long linear chains of plain identifier assignments, avoiding
+/// O(N^2) flow walks in large modules (e.g. generated schema files with thousands of top-level
+/// `const` declarations).
+#[derive(Default)]
+pub struct FlowAssignIndex {
+    chains: Vec<FlowAssignChain>,
+    node_to_chain: FxHashMap<P<FlowNode>, (u32, u32)>,
+}
+
+/// Returns `Some((name, is_expr_assign))` if `flow` is a pure `Assignment` node targeting a plain
+/// identifier (`VariableDeclaration` outside `for..in`, `BindingElement`, `Identifier`, or
+/// assignment `BinaryExpression` to a plain `Identifier`).
+fn plain_assign_flow_target(flow: P<FlowNode>) -> Option<(&'static str, bool)> {
+    let flags = flow.flags();
+    if !flags.intersects(FlowFlags::Assignment) || flags.intersects(!PURE_ASSIGN_FLAGS) {
+        return None;
+    }
+    let node = flow.node()?;
+    match node.kind() {
+        Kind::VariableDeclaration => {
+            if node.parent().and_then(|p| p.parent()).is_some_and(ast::is_for_in_statement) {
+                return None;
+            }
+            let name = node.name()?;
+            ast::is_identifier(name).then(|| (name.as_identifier().text(), false))
+        }
+        Kind::BindingElement => {
+            let name = node.name()?;
+            ast::is_identifier(name).then(|| (name.as_identifier().text(), false))
+        }
+        Kind::Identifier => Some((node.as_identifier().text(), true)),
+        Kind::BinaryExpression => {
+            if !ast::is_assignment_expression(node, false) {
+                return None;
+            }
+            let mut left = node.as_binary_expression().left;
+            while matches!(left.kind(), Kind::ParenthesizedExpression | Kind::NonNullExpression) {
+                left = left.expression()?;
+            }
+            ast::is_identifier(left).then(|| (left.as_identifier().text(), true))
+        }
+        _ => None,
+    }
+}
+
+/// Extracts the only identifier name that `is_matching_reference(source, target)` or
+/// `contains_matching_reference(source, target)` could ever match against a plain identifier
+/// assignment target.
+fn plain_assign_root_ref(mut node: P<Node>) -> PlainRef {
+    while ast::is_access_expression(node) {
+        node = node.expression().unwrap();
+    }
+    loop {
+        match node.kind() {
+            Kind::ParenthesizedExpression | Kind::NonNullExpression | Kind::SatisfiesExpression => {
+                node = node.expression().unwrap();
+            }
+            Kind::BinaryExpression
+                if node.as_binary_expression().operator_token.kind() == Kind::CommaToken =>
+            {
+                node = node.as_binary_expression().right();
+            }
+            _ => break,
+        }
+    }
+    match node.kind() {
+        Kind::Identifier if !ast::is_this_in_type_query(node) => {
+            PlainRef::Ident(node, node.as_identifier().text())
+        }
+        _ => PlainRef::NeverMatches,
+    }
+}
+
 /// About one in four flow nodes, chosen by the node: a checkpoint for the flow memo on long linear chains. (None
 /// measured worse: notes/perf-flow-union-inference.md.)
 #[inline]
@@ -384,6 +497,26 @@ impl Checker {
                 hit = Some(memo_hit);
                 break flow_type_of(memo_hit.t);
             }
+            if flags.intersects(FlowFlags::Assignment) {
+                let t = self.get_type_at_flow_assignment(f, flow);
+                if !t.is_nil() {
+                    break t;
+                }
+                if steps.trailing_zeros() >= 4
+                    && self.shared_flows.len() == f.shared_flow_start.get()
+                    && let Some((target, skipped, skipped_shared)) =
+                        self.try_flow_assign_skip(f, flow, entry_flow, steps)
+                {
+                    if let Some(sf) = skipped_shared {
+                        shared_flow = Some(sf);
+                    }
+                    steps += skipped;
+                    flow = target;
+                    continue;
+                }
+                flow = flow.antecedent().unwrap();
+                continue;
+            }
             match self.get_type_at_flow_node_step(f, flow, flags) {
                 FlowStep::Next(next) => flow = next,
                 FlowStep::Done(t) => break t,
@@ -443,6 +576,191 @@ impl Checker {
         t
     }
 
+    /// Jumps over non-matching plain identifier assignments in an indexed chain. Builds or extends
+    /// a chain lazily at every 16th flow step.
+    #[inline(never)]
+    fn try_flow_assign_skip(
+        &mut self,
+        f: P<FlowState>,
+        flow: P<FlowNode>,
+        entry_flow: P<FlowNode>,
+        steps: u32,
+    ) -> Option<(P<FlowNode>, u32, Option<P<FlowNode>>)> {
+        let mut entry =
+            self.flow_assign_index.as_ref().and_then(|idx| idx.node_to_chain.get(&flow).copied());
+
+        if let Some((cid, _)) = entry {
+            // Keep the chain tip advancing with the file if `entry_flow` sits right above it.
+            if steps == 16
+                && self
+                    .flow_assign_index
+                    .as_ref()
+                    .is_some_and(|idx| !idx.node_to_chain.contains_key(&entry_flow))
+            {
+                let idx = self.flow_assign_index.as_mut().unwrap();
+                let mut above: Vec<(P<FlowNode>, &'static str, bool)> = Vec::new();
+                let mut cur = entry_flow;
+                let mut steps_left = 16u32;
+                let mut hit_tip = false;
+                while steps_left > 0 {
+                    if let Some(&(hit_cid, hit_pos)) = idx.node_to_chain.get(&cur) {
+                        if hit_cid == cid
+                            && (hit_pos as usize) + 1 == idx.chains[cid as usize].nodes.len()
+                        {
+                            hit_tip = true;
+                        }
+                        break;
+                    }
+                    if let Some((name, is_expr)) = plain_assign_flow_target(cur) {
+                        above.push((cur, name, is_expr));
+                    } else {
+                        above.clear();
+                    }
+                    if cur.flags().intersects(FlowFlags::Label) {
+                        break;
+                    }
+                    let Some(ant) = cur.antecedent() else { break };
+                    cur = ant;
+                    steps_left -= 1;
+                }
+                if hit_tip && !above.is_empty() {
+                    let chain = &mut idx.chains[cid as usize];
+                    for (node, name, is_expr) in above.into_iter().rev() {
+                        chain.push_node(node, name, is_expr, &mut idx.node_to_chain, cid);
+                    }
+                }
+            }
+        } else {
+            const MAX_SCAN: usize = 65_536;
+            let (flow_name, flow_is_expr) = plain_assign_flow_target(flow)?;
+            let idx = self.flow_assign_index.get_or_insert_with(Box::default);
+            // Collect contiguous plain-assign suffix from `entry_flow` down to `flow` (at most 16).
+            let mut above: Vec<(P<FlowNode>, &'static str, bool)> = Vec::new();
+            if steps == 16 {
+                let mut cur = entry_flow;
+                let mut steps_left = 16u32;
+                while cur != flow && steps_left > 0 {
+                    if idx.node_to_chain.contains_key(&cur) {
+                        above.clear();
+                    } else if let Some((name, is_expr)) = plain_assign_flow_target(cur) {
+                        above.push((cur, name, is_expr));
+                    } else {
+                        above.clear();
+                    }
+                    if cur.flags().intersects(FlowFlags::Label) {
+                        above.clear();
+                        break;
+                    }
+                    let Some(ant) = cur.antecedent() else {
+                        above.clear();
+                        break;
+                    };
+                    cur = ant;
+                    steps_left -= 1;
+                }
+                if cur != flow {
+                    above.clear();
+                }
+            }
+            // Walk below `flow` to find an existing chain tip or the base of the plain-assign run.
+            let mut below: Vec<(P<FlowNode>, &'static str, bool)> = Vec::new();
+            let mut stop_node = flow.antecedent()?;
+            let mut extend_cid: Option<u32> = None;
+            while below.len() < MAX_SCAN {
+                if let Some(&(hit_cid, hit_pos)) = idx.node_to_chain.get(&stop_node) {
+                    if (hit_pos as usize) + 1 == idx.chains[hit_cid as usize].nodes.len() {
+                        extend_cid = Some(hit_cid);
+                    }
+                    break;
+                }
+                let Some((name, is_expr)) = plain_assign_flow_target(stop_node) else {
+                    break;
+                };
+                let Some(ant) = stop_node.antecedent() else {
+                    break;
+                };
+                below.push((stop_node, name, is_expr));
+                stop_node = ant;
+            }
+            if let Some(cid) = extend_cid {
+                let chain = &mut idx.chains[cid as usize];
+                for (node, name, is_expr) in below.into_iter().rev() {
+                    chain.push_node(node, name, is_expr, &mut idx.node_to_chain, cid);
+                }
+                chain.push_node(flow, flow_name, flow_is_expr, &mut idx.node_to_chain, cid);
+                for (node, name, is_expr) in above.into_iter().rev() {
+                    chain.push_node(node, name, is_expr, &mut idx.node_to_chain, cid);
+                }
+                entry = idx.node_to_chain.get(&flow).copied();
+            } else {
+                let total = below.len() + 1 + above.len();
+                if total < 8 {
+                    return None;
+                }
+                let cid = idx.chains.len() as u32;
+                let mut chain = FlowAssignChain {
+                    base: stop_node,
+                    nodes: Vec::with_capacity(total),
+                    by_name: FxHashMap::default(),
+                    shared_positions: Vec::new(),
+                    has_expr_assign: false,
+                };
+                for (node, name, is_expr) in below.into_iter().rev() {
+                    chain.push_node(node, name, is_expr, &mut idx.node_to_chain, cid);
+                }
+                chain.push_node(flow, flow_name, flow_is_expr, &mut idx.node_to_chain, cid);
+                for (node, name, is_expr) in above.into_iter().rev() {
+                    chain.push_node(node, name, is_expr, &mut idx.node_to_chain, cid);
+                }
+                idx.chains.push(chain);
+                entry = idx.node_to_chain.get(&flow).copied();
+            }
+        }
+
+        let (cid, pos_u32) = entry?;
+        let pos = pos_u32 as usize;
+        if pos == 0 {
+            return None;
+        }
+        let plain_ref = plain_assign_root_ref(f.ref_node());
+        let has_expr_assign =
+            self.flow_assign_index.as_ref().unwrap().chains[cid as usize].has_expr_assign;
+        if has_expr_assign
+            && let PlainRef::Ident(ident_node, _) = plain_ref
+            && self.get_resolved_symbol(ident_node) == self.unknown_symbol
+        {
+            return None;
+        }
+        let chain = &self.flow_assign_index.as_ref().unwrap().chains[cid as usize];
+        let (target, dest_start, skipped) = match plain_ref {
+            PlainRef::Ident(_, name) => {
+                if let Some(positions) = chain.by_name.get(name) {
+                    let i = positions.partition_point(|&m| m < pos_u32);
+                    if i > 0 {
+                        let m = positions[i - 1] as usize;
+                        if m + 1 == pos {
+                            return None;
+                        }
+                        (chain.nodes[m], m + 1, (pos - 1 - m) as u32)
+                    } else {
+                        (chain.base, 0, pos as u32)
+                    }
+                } else {
+                    (chain.base, 0, pos as u32)
+                }
+            }
+            PlainRef::NeverMatches => (chain.base, 0, pos as u32),
+        };
+        let si = chain.shared_positions.partition_point(|&s| (s as usize) < dest_start);
+        let skipped_shared = chain
+            .shared_positions
+            .get(si)
+            .copied()
+            .filter(|&s| (s as usize) < pos)
+            .map(|s| chain.nodes[s as usize]);
+        Some((target, skipped, skipped_shared))
+    }
+
     /// One node of `getTypeAtFlowNode`'s loop: the node passes the type on (`Next`) or determines it (`Done`).
     #[expect(
         clippy::inline_always,
@@ -456,12 +774,7 @@ impl Checker {
         flags: FlowFlags,
     ) -> FlowStep {
         let t: FlowType;
-        if flags.intersects(FlowFlags::Assignment) {
-            t = self.get_type_at_flow_assignment(f, flow);
-            if t.is_nil() {
-                return FlowStep::Next(flow.antecedent().unwrap());
-            }
-        } else if flags.intersects(FlowFlags::Call) {
+        if flags.intersects(FlowFlags::Call) {
             t = self.get_type_at_flow_call(f, flow);
             if t.is_nil() {
                 return FlowStep::Next(flow.antecedent().unwrap());

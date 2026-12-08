@@ -645,6 +645,61 @@ impl Checker {
         signatures: &[P<Signature>],
         call_chain_flags: SignatureFlags,
     ) -> Vec<P<Signature>> {
+        if signatures.is_empty() {
+            return Vec::new();
+        }
+        if signatures.len() == 1 {
+            let mut sig = signatures[0];
+            if !call_chain_flags.is_empty() {
+                sig = self.get_optional_call_signature(sig, call_chain_flags);
+            }
+            return vec![sig];
+        }
+        // tsrs-only: off under Go-compatible history, like the other shortcuts that skip tsgo's work.
+        if !tsrs_core::compat::go_compatible_history()
+            && call_chain_flags.is_empty()
+            && let Some(fd) = signatures[0].declaration()
+            && let Some(first_parent) = fd.parent()
+            && matches!(
+                first_parent.kind(),
+                Kind::InterfaceDeclaration
+                    | Kind::TypeLiteral
+                    | Kind::ClassDeclaration
+                    | Kind::ClassExpression
+            )
+            && !signature_has_literal_types(signatures[0])
+        {
+            let first_kind = fd.kind();
+            let same_order = if first_kind == Kind::CallSignature {
+                signatures[1..].iter().all(|&sig| {
+                    !signature_has_literal_types(sig)
+                        && sig.declaration().is_some_and(|d| {
+                            d.kind() == Kind::CallSignature && d.parent() == Some(first_parent)
+                        })
+                })
+            } else if matches!(first_kind, Kind::MethodSignature | Kind::MethodDeclaration)
+                && let Some(fname) = fd.name().filter(|&n| ast::is_identifier(n))
+            {
+                let first_text = fname.as_identifier().text();
+                let first_static = ast::has_static_modifier(fd);
+                signatures[1..].iter().all(|&sig| {
+                    !signature_has_literal_types(sig)
+                        && sig.declaration().is_some_and(|d| {
+                            d.kind() == first_kind
+                                && d.parent() == Some(first_parent)
+                                && ast::has_static_modifier(d) == first_static
+                                && d.name().is_some_and(|n| {
+                                    ast::is_identifier(n) && n.as_identifier().text() == first_text
+                                })
+                        })
+                })
+            } else {
+                false
+            };
+            if same_order {
+                return signatures.to_vec();
+            }
+        }
         let mut last_parent: Option<P<Node>> = None;
         let mut last_symbol: Option<P<Symbol>> = None;
         let mut index: usize = 0;
@@ -754,6 +809,7 @@ impl Checker {
                 CheckMode::Normal,
                 false, /*reportErrors*/
                 None,  /*diagnosticOutput*/
+                &[],
             ) {
                 s.candidates_for_argument_error = vec![candidate];
                 return None;
@@ -804,6 +860,8 @@ impl Checker {
         {
             let candidate = s.candidates[candidate_index];
             let mut check_candidate: P<Signature>;
+            let mut reusable_args: smallvec::SmallVec<[Option<P<Type>>; 8]> =
+                smallvec::SmallVec::new();
             if candidate.type_parameters().is_empty() {
                 check_candidate = candidate;
             } else {
@@ -833,6 +891,7 @@ impl Checker {
                         args,
                         s.arg_check_mode | CheckMode::SkipGenericFunctions,
                         ctx,
+                        (!tsrs_core::compat::go_compatible_history()).then_some(&mut reusable_args),
                     );
                     if ctx.flags.get().intersects(InferenceFlags::SkippedGenericFunction) {
                         s.arg_check_mode |= CheckMode::SkipGenericFunctions;
@@ -881,6 +940,7 @@ impl Checker {
                 s.arg_check_mode,
                 false, /*reportErrors*/
                 None,  /*diagnosticOutput*/
+                &reusable_args,
             ) {
                 // Give preference to error candidates that have no rest parameters (as they are more specific)
                 s.candidates_for_argument_error.push(check_candidate);
@@ -891,9 +951,16 @@ impl Checker {
                 // them now (and keeping do so for any subsequent candidates) and perform a second
                 // round of type inference and applicability checking for this particular candidate.
                 s.arg_check_mode = CheckMode::Normal;
+                reusable_args.clear();
                 if let Some(ctx) = *inference_context {
-                    let type_argument_types =
-                        self.infer_type_arguments(node, candidate, args, s.arg_check_mode, ctx);
+                    let type_argument_types = self.infer_type_arguments(
+                        node,
+                        candidate,
+                        args,
+                        s.arg_check_mode,
+                        ctx,
+                        (!tsrs_core::compat::go_compatible_history()).then_some(&mut reusable_args),
+                    );
                     check_candidate = self.get_signature_instantiation(
                         candidate,
                         &type_argument_types,
@@ -922,6 +989,7 @@ impl Checker {
                     s.arg_check_mode,
                     false, /*reportErrors*/
                     None,  /*diagnosticOutput*/
+                    &reusable_args,
                 ) {
                     // Give preference to error candidates that have no rest parameters (as they are more specific)
                     s.candidates_for_argument_error.push(check_candidate);
@@ -943,6 +1011,25 @@ impl Checker {
     ) -> bool {
         if is_jsx_opening_fragment(node) {
             return true;
+        }
+        let is_jsx_like = is_jsx_opening_like_element(node);
+        // Fast reject for ordinary calls with more arguments than a non-rest signature's parameters
+        // (avoids calling `get_min_argument_count` on every lower-arity overload). Off under Go-compatible history,
+        // where the skipped work still counts.
+        if !tsrs_core::compat::go_compatible_history()
+            && !(is_jsx_like
+                || is_tagged_template_expression(node)
+                || is_decorator(node)
+                || is_binary_expression(node)
+                || signature_has_rest_parameter(signature)
+                || (is_new_expression(node) && node.argument_list().is_none()))
+        {
+            let arg_count = args.len() + usize::from(signature_help_trailing_comma);
+            if arg_count > signature.parameters().len()
+                && Self::get_spread_argument_index(args).is_none()
+            {
+                return false;
+            }
         }
         let arg_count: usize;
         let mut call_is_incomplete = false;
@@ -975,7 +1062,7 @@ impl Checker {
             arg_count = self.get_decorator_argument_count(node, signature);
         } else if is_binary_expression(node) {
             arg_count = 1;
-        } else if is_jsx_opening_like_element(node) {
+        } else if is_jsx_like {
             call_is_incomplete = node.attributes().unwrap().end() == node.end();
             if call_is_incomplete {
                 return true;
@@ -985,7 +1072,7 @@ impl Checker {
             effective_minimum_arguments = effective_minimum_arguments.min(1); // sfc may specify context argument - handled by framework and not typechecked
         } else if is_new_expression(node) && node.argument_list().is_none() {
             // This only happens when we have something of the form: 'new C'
-            return self.get_min_argument_count(signature) == 0;
+            return effective_minimum_arguments == 0;
         } else {
             if signature_help_trailing_comma {
                 arg_count = args.len() + 1;
@@ -997,9 +1084,9 @@ impl Checker {
             // If a spread argument is present, check that it corresponds to a rest parameter or at least that it's in the valid range.
             let spread_arg_index = Self::get_spread_argument_index(args);
             if let Some(spread_arg_index) = spread_arg_index {
-                return spread_arg_index >= self.get_min_argument_count(signature)
+                return spread_arg_index >= effective_minimum_arguments
                     && (self.has_effective_rest_parameter(signature)
-                        || spread_arg_index < self.get_parameter_count(signature));
+                        || spread_arg_index < effective_parameter_count);
             }
         }
         // Too many arguments implies incorrect arity.
@@ -1010,6 +1097,12 @@ impl Checker {
         // JSX signatures can have extra parameters provided by the library which we don't check
         if call_is_incomplete || arg_count >= effective_minimum_arguments {
             return true;
+        }
+        // For non-JSX calls, `effective_minimum_arguments` equals `get_min_argument_count(signature)`,
+        // whose trailing-void loop already established that parameter `effective_minimum_arguments - 1`
+        // does not accept `void`. Go-compatible history still runs tsgo's check.
+        if !is_jsx_like && !tsrs_core::compat::go_compatible_history() {
+            return false;
         }
         if (arg_count..effective_minimum_arguments).any(|i| {
             let t = self.get_type_at_position(signature, i);
@@ -1072,11 +1165,19 @@ impl Checker {
     ) -> bool {
         // If the user supplied type arguments, but the number of type arguments does not match
         // the declared number of type parameters, the call has an incorrect arity.
-        let num_type_parameters = signature.type_parameters().len();
-        let min_type_argument_count =
-            Self::get_min_type_argument_count(signature.type_parameters());
         let len = type_arguments.len();
-        len == 0 || len >= min_type_argument_count && len <= num_type_parameters
+        if len == 0 {
+            return true;
+        }
+        let type_parameters = signature.type_parameters();
+        let num_type_parameters = type_parameters.len();
+        if len > num_type_parameters {
+            return false;
+        }
+        if len == num_type_parameters {
+            return true;
+        }
+        len >= Self::get_min_type_argument_count(type_parameters)
     }
 
     // checker.go:9414
@@ -1092,11 +1193,9 @@ impl Checker {
         let mut type_argument_node_types = Vec::with_capacity(type_argument_nodes.len());
         type_argument_node_types
             .extend(type_argument_nodes.iter().map(|&n| self.get_type_from_type_node(n)));
-        let min_type_argument_count = Self::get_min_type_argument_count(type_parameters);
         let type_argument_types = self.fill_missing_type_arguments(
             &type_argument_node_types,
             type_parameters,
-            min_type_argument_count,
             is_java_script,
         );
         let mut mapper: Option<P<TypeMapper>> = None;
@@ -1157,6 +1256,7 @@ impl Checker {
         check_mode: CheckMode,
         report_errors: bool,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
+        reusable_args: &[Option<P<Type>>],
     ) -> bool {
         let mut diagnostic_output = diagnostic_output;
         if is_jsx_call_like(node) {
@@ -1210,10 +1310,34 @@ impl Checker {
         for (i, &arg) in args.iter().take(arg_count).enumerate() {
             if !is_omitted_expression(arg) {
                 let param_type = self.get_type_at_position(signature, i);
-                let arg_type = self.check_expression_with_contextual_type(
-                    arg, param_type, None, /*inferenceContext*/
-                    check_mode,
-                );
+                let arg_type = if !report_errors
+                    && !check_mode.intersects(CheckMode::SkipGenericFunctions)
+                    && let Some(reused) = reusable_args.get(i).copied().flatten()
+                {
+                    if self.arg_reuse_shadow {
+                        let fresh = self.check_expression_with_contextual_type(
+                            arg, param_type, None, /*inferenceContext*/
+                            check_mode,
+                        );
+                        assert!(
+                            fresh == reused,
+                            "TSRS_ARG_REUSE=shadow: arg {:?} reused type {} vs fresh {}",
+                            arg.kind(),
+                            reused.id.0,
+                            fresh.id.0
+                        );
+                        fresh
+                    } else {
+                        self.instantiation_count = 0;
+                        self.expression_checks = self.expression_checks.wrapping_add(1);
+                        reused
+                    }
+                } else {
+                    self.check_expression_with_contextual_type(
+                        arg, param_type, None, /*inferenceContext*/
+                        check_mode,
+                    )
+                };
                 // If one or more arguments are still excluded (as indicated by CheckMode.SkipContextSensitive),
                 // we obtain the regular type of any object literal arguments because we may not have inferred complete
                 // parameter types yet and therefore excess property checks may yield false positives (see #17041).
@@ -1395,13 +1519,21 @@ impl Checker {
         args: &[P<Node>],
         check_mode: CheckMode,
         context: P<InferenceContext>,
+        reusable_args: Option<&mut smallvec::SmallVec<[Option<P<Type>>; 8]>>,
     ) -> Vec<P<Type>> {
         if self.census_on() {
             let start = self.census.as_ref().unwrap().infer_args.len();
             let span = self.census_begin(crate::workcensus::Cat::Infer, || {
                 crate::workcensus::CKey::OptNode(signature.declaration())
             });
-            let r = self.infer_type_arguments_worker(node, signature, args, check_mode, context);
+            let r = self.infer_type_arguments_worker(
+                node,
+                signature,
+                args,
+                check_mode,
+                context,
+                reusable_args,
+            );
             let timing = self.census_end(span).unwrap();
             let census = self.census.as_mut().unwrap();
             let mut words: Vec<u32> = vec![signature.to_bits() as u32, check_mode.bits()];
@@ -1431,7 +1563,7 @@ impl Checker {
             );
             return r;
         }
-        self.infer_type_arguments_worker(node, signature, args, check_mode, context)
+        self.infer_type_arguments_worker(node, signature, args, check_mode, context, reusable_args)
     }
 
     fn infer_type_arguments_worker(
@@ -1441,6 +1573,7 @@ impl Checker {
         args: &[P<Node>],
         check_mode: CheckMode,
         context: P<InferenceContext>,
+        mut reusable_args: Option<&mut smallvec::SmallVec<[Option<P<Type>>; 8]>>,
     ) -> Vec<P<Type>> {
         if is_jsx_opening_like_element(node) {
             return self.infer_jsx_type_arguments(node, signature, check_mode, context);
@@ -1472,6 +1605,17 @@ impl Checker {
                     let is_from_binding_pattern = !skip_binding_patterns
                         && self.get_contextual_type(node, ContextFlags::SkipBindingPatterns)
                             != Some(contextual_type);
+                    let contextual_has_tv = outer_context.is_some()
+                        && self.could_contain_type_variables(contextual_type);
+                    let context_was_fresh = !is_from_binding_pattern
+                        && context.inferences.get().iter().all(|&info| {
+                            info.candidates.is_empty()
+                                && info.contra_candidates.is_empty()
+                                && !info.is_fixed.get()
+                                && info.priority.get() == InferencePriority::NONE
+                                && info.implied_arity.get().is_none()
+                        });
+                    let mut pass1_source_type: Option<P<Type>> = None;
                     // A return type inference from a binding pattern can be used in instantiating the contextual
                     // type of an argument later in inference, but cannot stand on its own as the final return type.
                     // It is incorporated into `context.returnMapper` which is used in `instantiateContextualType`,
@@ -1483,14 +1627,24 @@ impl Checker {
                     //   declare function f<T>(): T;
                     //   const [e1, e2, e3] = f();
                     if !is_from_binding_pattern {
-                        // We clone the inference context to avoid disturbing a resolution in progress for an
-                        // outer call expression. Effectively we just want a snapshot of whatever has been
-                        // inferred for any outer call expression so far.
-                        let cloned =
-                            Self::clone_inference_context(outer_context, InferenceFlags::NoDefault);
-                        let outer_mapper = Self::get_mapper_from_context(cloned);
-                        let instantiated_type =
-                            self.instantiate_type(contextual_type, outer_mapper);
+                        let instantiated_type = if contextual_has_tv {
+                            // We clone the inference context to avoid disturbing a resolution in progress for an
+                            // outer call expression. Effectively we just want a snapshot of whatever has been
+                            // inferred for any outer call expression so far.
+                            let cloned = Self::clone_inference_context(
+                                outer_context,
+                                InferenceFlags::NoDefault,
+                            );
+                            let outer_mapper = Self::get_mapper_from_context(cloned);
+                            let t = self.instantiate_type(contextual_type, outer_mapper);
+                            // The snapshot is garbage now unless its mapper was stored (notes/mem-scoped-arenas.md).
+                            if let Some(cloned) = cloned {
+                                InferenceContext::recycle(cloned);
+                            }
+                            t
+                        } else {
+                            contextual_type
+                        };
                         // If the contextual type is a generic function type with a single call signature, we
                         // instantiate the type with its own type parameters and type arguments. This ensures that
                         // the type parameters are not erased to type any during type inference such that they can
@@ -1513,6 +1667,7 @@ impl Checker {
                             }
                             _ => instantiated_type,
                         };
+                        pass1_source_type = Some(inference_source_type);
                         // Inferences made from return types have lower priority than all other inferences.
                         self.infer_types(
                             context.inferences.get(),
@@ -1521,52 +1676,61 @@ impl Checker {
                             InferencePriority::RETURN_TYPE,
                             false,
                         );
-                        // The snapshot is garbage now unless its mapper was stored (notes/mem-scoped-arenas.md).
-                        if let Some(cloned) = cloned {
-                            InferenceContext::recycle(cloned);
-                        }
                     }
-                    // Create a type mapper for instantiating generic contextual types using the inferences made
-                    // from the return type. We need a separate inference pass here because (a) instantiation of
-                    // the source type uses the outer context's return mapper (which excludes inferences made from
-                    // outer arguments), and (b) we don't want any further inferences going into this context.
-                    // We use `createOuterReturnMapper` to ensure that all occurrences of outer type parameters are
-                    // replaced with inferences produced from the outer return type or preceding outer arguments.
-                    // This protects against circular inferences, i.e. avoiding situations where inferences reference
-                    // type parameters for which the inferences are being made.
-                    let return_context = Self::new_inference_context(
-                        signature.type_parameters(),
-                        Some(signature),
-                        context.flags.get(),
-                        None,
-                    );
-                    let mut outer_return_mapper: Option<P<TypeMapper>> = None;
-                    if let Some(outer_context) = outer_context {
-                        outer_return_mapper = Some(Self::create_outer_return_mapper(outer_context));
-                    }
-                    let return_source_type =
-                        self.instantiate_type(contextual_type, outer_return_mapper);
-                    self.infer_types(
-                        return_context.inferences.get(),
-                        return_source_type,
-                        inference_target_type,
-                        InferencePriority::RETURN_TYPE,
-                        false,
-                    );
-                    if return_context
-                        .inferences
-                        .get()
-                        .iter()
-                        .any(|&info| has_inference_candidates(info))
+                    // The outer return mapper is cached on the outer context with a snapshot of its inferences, so it
+                    // is created here even when the contextual type has no type variables, as tsgo does.
+                    let outer_return_mapper = outer_context.map(Self::create_outer_return_mapper);
+                    let return_source_type = if contextual_has_tv {
+                        self.instantiate_type(contextual_type, outer_return_mapper)
+                    } else {
+                        contextual_type
+                    };
+                    if context_was_fresh
+                        && pass1_source_type == Some(return_source_type)
+                        && !tsrs_core::compat::go_compatible_history()
                     {
-                        let cloned = Self::clone_inferred_part_of_context(return_context);
+                        // Pass 1 ran the identical `infer_types` call on a fresh `context.inferences`;
+                        // reuse its inferences directly instead of repeating the walk on a throwaway context.
+                        let cloned = Self::clone_inferred_part_of_context(context);
                         let return_mapper = Self::get_mapper_from_context(cloned);
                         context.set_return_mapper(return_mapper);
                     } else {
-                        context.set_return_mapper(None);
+                        // Create a type mapper for instantiating generic contextual types using the inferences made
+                        // from the return type. We need a separate inference pass here because (a) instantiation of
+                        // the source type uses the outer context's return mapper (which excludes inferences made from
+                        // outer arguments), and (b) we don't want any further inferences going into this context.
+                        // We use `createOuterReturnMapper` to ensure that all occurrences of outer type parameters are
+                        // replaced with inferences produced from the outer return type or preceding outer arguments.
+                        // This protects against circular inferences, i.e. avoiding situations where inferences reference
+                        // type parameters for which the inferences are being made.
+                        let return_context = Self::new_inference_context(
+                            signature.type_parameters(),
+                            Some(signature),
+                            context.flags.get(),
+                            None,
+                        );
+                        self.infer_types(
+                            return_context.inferences.get(),
+                            return_source_type,
+                            inference_target_type,
+                            InferencePriority::RETURN_TYPE,
+                            false,
+                        );
+                        if return_context
+                            .inferences
+                            .get()
+                            .iter()
+                            .any(|&info| has_inference_candidates(info))
+                        {
+                            let cloned = Self::clone_inferred_part_of_context(return_context);
+                            let return_mapper = Self::get_mapper_from_context(cloned);
+                            context.set_return_mapper(return_mapper);
+                        } else {
+                            context.set_return_mapper(None);
+                        }
+                        // Its inferred part was copied (`cloneInferredPartOfContext` clones the infos).
+                        InferenceContext::recycle(return_context);
                     }
-                    // Its inferred part was copied (`cloneInferredPartOfContext` clones the infos).
-                    InferenceContext::recycle(return_context);
                 }
             }
         }
@@ -1608,12 +1772,28 @@ impl Checker {
             if arg.kind() != Kind::OmittedExpression {
                 let param_type = self.get_type_at_position(signature, i);
                 if self.could_contain_type_variables(param_type) {
-                    let arg_type = self.check_expression_with_contextual_type(
-                        arg,
-                        param_type,
-                        Some(context),
-                        check_mode,
-                    );
+                    let arg_type = if let Some(reusable_args) = reusable_args.as_deref_mut() {
+                        let (t, reusable) = self.check_expression_with_contextual_type_reusable(
+                            arg,
+                            param_type,
+                            Some(context),
+                            check_mode,
+                        );
+                        if reusable {
+                            if reusable_args.len() <= i {
+                                reusable_args.resize(i + 1, None);
+                            }
+                            reusable_args[i] = Some(t);
+                        }
+                        t
+                    } else {
+                        self.check_expression_with_contextual_type(
+                            arg,
+                            param_type,
+                            Some(context),
+                            check_mode,
+                        )
+                    };
                     if let Some(census) = self.census_mut() {
                         census.infer_args.push(arg_type.id.0);
                     }
@@ -1785,6 +1965,7 @@ impl Checker {
             args,
             check_mode | CheckMode::SkipContextSensitive | CheckMode::SkipGenericFunctions,
             inference_context,
+            None,
         );
         self.create_signature_instantiation(candidate, &type_argument_types)
     }
@@ -1930,6 +2111,7 @@ impl Checker {
                 CheckMode::Normal,
                 true, /*reportErrors*/
                 Some(&mut diags),
+                &[],
             );
             for diagnostic in diags {
                 let mut diagnostic = diagnostic;
@@ -2795,6 +2977,7 @@ impl Checker {
                         let inference_context = self.get_inference_context(node);
                         let mut instantiated_contextual_signature: Option<P<Signature>> = None;
                         if check_mode.intersects(CheckMode::Inferential) {
+                            self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
                             self.infer_from_annotated_parameters_and_return(
                                 signature,
                                 contextual_signature,
@@ -2836,6 +3019,7 @@ impl Checker {
                 }) {
                     let inference_context = self.get_inference_context(node);
                     if check_mode.intersects(CheckMode::Inferential) {
+                        self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
                         self.infer_from_annotated_parameters_and_return(
                             signature,
                             contextual_signature,

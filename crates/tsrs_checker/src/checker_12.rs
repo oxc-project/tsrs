@@ -163,22 +163,24 @@ impl Checker {
         let type_parameters = self.type_alias_links.get(symbol).type_parameters.get();
         if !type_parameters.is_empty() {
             let num_type_arguments = type_arguments.len();
-            let min_type_argument_count = Self::get_min_type_argument_count(type_parameters);
-            if num_type_arguments < min_type_argument_count
-                || num_type_arguments > type_parameters.len()
-            {
-                let message = if min_type_argument_count == type_parameters.len() {
-                    &diagnostics::GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S
-                } else {
-                    &diagnostics::GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS
-                };
-                let name = self.symbol_to_string(symbol);
-                self.error(
-                    Some(node),
-                    message,
-                    &[&name, &min_type_argument_count, &type_parameters.len()],
-                );
-                return self.error_type;
+            if num_type_arguments != type_parameters.len() {
+                let min_type_argument_count = Self::get_min_type_argument_count(type_parameters);
+                if num_type_arguments < min_type_argument_count
+                    || num_type_arguments > type_parameters.len()
+                {
+                    let message = if min_type_argument_count == type_parameters.len() {
+                        &diagnostics::GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S
+                    } else {
+                        &diagnostics::GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS
+                    };
+                    let name = self.symbol_to_string(symbol);
+                    self.error(
+                        Some(node),
+                        message,
+                        &[&name, &min_type_argument_count, &type_parameters.len()],
+                    );
+                    return self.error_type;
+                }
             }
             // We refrain from associating a local type alias with an instantiation of a top-level type alias
             // because the local alias may end up being referenced in an inferred return type where it is not
@@ -251,11 +253,9 @@ impl Checker {
         let mut instantiation = links.instantiations.get(&key);
         if instantiation.is_none() {
             let too_complex_before = self.too_complex_reports;
-            let min_type_argument_count = Self::get_min_type_argument_count(type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,
                 type_parameters,
-                min_type_argument_count,
                 ast::is_in_js_file(symbol.value_declaration()),
             );
             let filled = match filled {
@@ -2607,7 +2607,8 @@ impl Checker {
         object_flags: ObjectFlags,
     ) -> P<Type> {
         let intf = target.as_interface_type();
-        if let Some(t) = intf.instantiations.get(type_arguments) {
+        let h32 = ReferenceInstantiations::hash32(type_arguments);
+        if let Some(t) = intf.instantiations.get_with_hash(type_arguments, h32) {
             return t;
         }
         let propagating_flags =
@@ -2619,7 +2620,7 @@ impl Checker {
         let d = t.as_type_reference();
         d.target.set(Some(target));
         d.resolved_type_arguments.set(Some(alloc_slice(type_arguments)));
-        intf.instantiations.add(t);
+        intf.instantiations.add_with_hash(t, h32);
         t
     }
 

@@ -1943,18 +1943,15 @@ impl Relater {
                 return Ternary::UNKNOWN;
             }
             let params = c.type_alias_links.get(alias_symbol).type_parameters.get();
-            let min_params = checker::Checker::get_min_type_argument_count(params);
             let node_is_in_js_file = is_in_js_file(alias_symbol.value_declaration());
             let source_types = c.fill_missing_type_arguments(
                 source.alias().unwrap().type_arguments(),
                 params,
-                min_params,
                 node_is_in_js_file,
             );
             let target_types = c.fill_missing_type_arguments(
                 target.alias().unwrap().type_arguments(),
                 params,
-                min_params,
                 node_is_in_js_file,
             );
             let (variance_result, ok) = self.relate_variances(

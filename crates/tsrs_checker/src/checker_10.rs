@@ -71,13 +71,8 @@ impl Checker {
         is_java_script: bool,
         inferred_type_parameters: &[P<Type>],
     ) -> P<Signature> {
-        let min_type_argument_count = Self::get_min_type_argument_count(sig.type_parameters());
-        let filled = self.fill_missing_type_arguments(
-            type_arguments,
-            sig.type_parameters(),
-            min_type_argument_count,
-            is_java_script,
-        );
+        let filled =
+            self.fill_missing_type_arguments(type_arguments, sig.type_parameters(), is_java_script);
         let instantiated_signature =
             self.get_signature_instantiation_without_filling_in_type_arguments(sig, &filled);
         if !inferred_type_parameters.is_empty() {
@@ -2482,7 +2477,6 @@ impl Checker {
                     let filled = self.fill_missing_type_arguments(
                         &type_arguments,
                         base_sig.type_parameters(),
-                        min_type_argument_count,
                         is_java_script,
                     );
                     self.create_signature_instantiation(base_sig, &filled)

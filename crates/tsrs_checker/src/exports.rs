@@ -590,13 +590,12 @@ impl Checker {
         &mut self,
         type_arguments: &[P<Type>],
         type_parameters: &[P<Type>],
-        min_type_argument_count: usize,
+        _min_type_argument_count: usize,
         is_java_script_implicit_any: bool,
     ) -> Vec<P<Type>> {
         self.fill_missing_type_arguments(
             type_arguments,
             type_parameters,
-            min_type_argument_count,
             is_java_script_implicit_any,
         )
         .into_owned()

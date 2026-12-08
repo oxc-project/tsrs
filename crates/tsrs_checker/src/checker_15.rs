@@ -1,4 +1,5 @@
 use crate::*;
+use std::cell::Cell;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
@@ -1416,7 +1417,12 @@ impl Checker {
         t: Option<P<Type>>,
         is_cache: bool,
     ) {
-        self.contextual_infos.push(ContextualInfo { node, t, is_cache });
+        self.contextual_infos.push(ContextualInfo {
+            node,
+            t,
+            is_cache,
+            was_read: Cell::new(false),
+        });
     }
 
     // checker.go:31369
@@ -1432,6 +1438,7 @@ impl Checker {
     ) -> Option<usize> {
         for (i, info) in self.contextual_infos.iter().enumerate() {
             if node == info.node && (include_caches || !info.is_cache) {
+                info.was_read.set(true);
                 return Some(i);
             }
         }
@@ -1543,7 +1550,11 @@ impl Checker {
         node: P<Node>,
         context: Option<P<InferenceContext>>,
     ) {
-        self.inference_context_infos.push(InferenceContextInfo { node, context });
+        self.inference_context_infos.push(InferenceContextInfo {
+            node,
+            context,
+            was_read: Cell::new(false),
+        });
     }
 
     // checker.go:31448
@@ -1553,8 +1564,13 @@ impl Checker {
 
     // checker.go:31454
     pub(crate) fn get_inference_context(&self, node: P<Node>) -> Option<P<InferenceContext>> {
-        if let Some(result) = self.inference_context_infos.iter().rev().into_iter().find_map(|v| {
-            if crate::is_node_descendant_of(Some(node), v.node) { Some(v.context) } else { None }
+        if let Some(result) = self.inference_context_infos.iter().rev().find_map(|v| {
+            if crate::is_node_descendant_of(Some(node), v.node) {
+                v.was_read.set(true);
+                Some(v.context)
+            } else {
+                None
+            }
         }) {
             return result;
         }
@@ -2247,8 +2263,16 @@ impl Checker {
         // control flow analysis an opportunity to narrow it further. For example, for a reference of a type
         // parameter type 'T extends string | undefined' with a contextual type 'string', we substitute
         // 'string | undefined' to give control flow analysis the opportunity to narrow to type 'string'.
-        let substitute_constraints = !check_mode.intersects(CheckMode::Inferential)
-            && self.some_generic_type_with_union_constraint(t)
+        if check_mode.intersects(CheckMode::Inferential) {
+            if t.flags().intersects(TypeFlags::Instantiable | TypeFlags::Intersection)
+                || (t.flags().intersects(TypeFlags::Union)
+                    && !t.object_flags().intersects(ObjectFlags::PrimitiveUnion))
+            {
+                self.infer_mode_taint = self.infer_mode_taint.wrapping_add(1);
+            }
+            return t;
+        }
+        let substitute_constraints = self.some_generic_type_with_union_constraint(t)
             && (self.is_constraint_position(t, reference)
                 || self.has_contextual_type_with_no_generic_types(reference, check_mode));
         if substitute_constraints {

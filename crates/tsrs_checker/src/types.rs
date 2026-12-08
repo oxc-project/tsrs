@@ -2471,23 +2471,30 @@ pub struct MemberLayout {
 /// by `getTypeListKey(typeArguments)`).
 ///
 /// Every value is a non-deferred reference whose `resolved_type_arguments` are exactly the list its key was
-/// made from (the target itself for its type parameters), and they never change, so the table stores only the
-/// references and compares type-argument lists: one word per slot instead of the 128-bit key plus the value,
-/// and a lookup hashes the type ids instead of xxh3 over the key bytes. Exact list equality maps lists to
-/// references like Go's collision-free 128-bit key does. Nil until `make()`, like the Go map.
+/// made from (the target itself for its type parameters), and they never change. Storing the 32-bit folded
+/// hash beside each `P<Type>` keeps entries at 8 bytes, avoids dereferencing type-argument slices on H2
+/// collisions, and lets table growth rehash without chasing pointers into `TypeReference` payloads.
 #[derive(Default)]
-pub struct ReferenceInstantiations(OvExact<Option<P<RefCell<hashbrown::HashTable<P<Type>>>>>>);
+pub struct ReferenceInstantiations(
+    OvExact<Option<P<RefCell<hashbrown::HashTable<(u32, P<Type>)>>>>>,
+);
 
 impl ReferenceInstantiations {
     #[inline]
-    fn hash(type_arguments: &[P<Type>]) -> u64 {
+    pub(crate) fn hash32(type_arguments: &[P<Type>]) -> u32 {
         use std::hash::Hasher;
         let mut h = rustc_hash::FxHasher::default();
         h.write_usize(type_arguments.len());
         for t in type_arguments {
             h.write_u32(t.id.0);
         }
-        h.finish()
+        let v = h.finish();
+        (v ^ (v >> 32)) as u32
+    }
+
+    #[inline]
+    fn spread(h32: u32) -> u64 {
+        u64::from(h32).wrapping_mul(0x9e37_79b9_7f4a_7c15)
     }
 
     #[inline]
@@ -2501,19 +2508,20 @@ impl ReferenceInstantiations {
         self.0.set(Some(P::new(RefCell::new(hashbrown::HashTable::new()))));
     }
 
-    /// Go `m[getTypeListKey(typeArguments)]`.
+    /// Go `m[getTypeListKey(typeArguments)]` with a precomputed `hash32(typeArguments)`.
     #[inline]
-    pub(crate) fn get(&self, type_arguments: &[P<Type>]) -> Option<P<Type>> {
+    pub(crate) fn get_with_hash(&self, type_arguments: &[P<Type>], h32: u32) -> Option<P<Type>> {
         let cell = self.0.get()?;
+        let hash = Self::spread(h32);
         tsrs_core::sharedgraph::with_ref(&cell, |table| {
             table
-                .find(Self::hash(type_arguments), |&t| Self::arguments_of(t) == type_arguments)
-                .copied()
+                .find(hash, |&(eh, t)| eh == h32 && Self::arguments_of(t) == type_arguments)
+                .map(|&(_, t)| t)
         })
     }
 
-    /// Go `m[getTypeListKey(reference's type arguments)] = reference` for a key that is not present yet.
-    pub(crate) fn add(&self, reference: P<Type>) {
+    /// Go `m[getTypeListKey(reference's type arguments)] = reference` with a precomputed `hash32`.
+    pub(crate) fn add_with_hash(&self, reference: P<Type>, h32: u32) {
         if self.0.get().is_none() {
             self.make();
         }
@@ -2524,13 +2532,18 @@ impl ReferenceInstantiations {
             self.0.set(Some(cell));
         }
         let mut table = cell.borrow_mut();
-        let arguments = Self::arguments_of(reference);
-        debug_assert!(
-            table.find(Self::hash(arguments), |&t| Self::arguments_of(t) == arguments).is_none()
-        );
-        table.insert_unique(Self::hash(arguments), reference, |&t| {
-            Self::hash(Self::arguments_of(t))
+        let hash = Self::spread(h32);
+        debug_assert!({
+            let arguments = Self::arguments_of(reference);
+            table.find(hash, |&(eh, t)| eh == h32 && Self::arguments_of(t) == arguments).is_none()
         });
+        table.insert_unique(hash, (h32, reference), |&(eh, _)| Self::spread(eh));
+    }
+
+    /// Go `m[getTypeListKey(reference's type arguments)] = reference` for a key that is not present yet.
+    pub(crate) fn add(&self, reference: P<Type>) {
+        let h32 = Self::hash32(Self::arguments_of(reference));
+        self.add_with_hash(reference, h32);
     }
 }
 

@@ -400,6 +400,13 @@ notes/perf-heavy-files-infer-memo.md).
 | `TSRS_INFER_MEMO_STATS` | `1` | at exit, one line on stderr: lookups, hits, the `inferFromTypes` steps the hits skipped, stores, and why long walks were not stored (shadow mode prints it too) |
 | `TSRS_INFER_MEMO_MIN_STEPS` | default `16` | the shortest walk (in `inferFromTypes` steps) that is stored; lower stores more walks (more memory, more lookups that pay) |
 
+## Argument reuse in call checking and its shadow mode: `TSRS_ARG_REUSE`
+
+`checkApplicableSignature` checks each argument again after inference chose the signature. When an argument had no
+contextual type and its check took no inference-only branch, the applicability pass reuses the type inference
+computed. Off under Go-compatible history, where the second check still counts towards tsgo's statistics.
+`TSRS_ARG_REUSE=shadow` checks every reused argument again and panics unless both checks give the same type.
+
 ## The relater stacks' recursion identities and their shadow mode: `TSRS_DEEP_NESTED`
 
 Each entry of a relater's source and target stacks keeps its recursion identity once a deeply-nested test has

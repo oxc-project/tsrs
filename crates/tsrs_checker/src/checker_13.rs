@@ -2841,11 +2841,50 @@ impl Checker {
             crate::sitecount::hit("tuple literal index", "indexed access");
             return Some(fast);
         }
+        // tsrs-only shortcut, off under Go-compatible history (it skips instantiations tsgo counts).
+        if !tsrs_core::compat::go_compatible_history()
+            && access_node.is_none()
+            && !access_flags.intersects(AccessFlags::Writing | AccessFlags::Contextual)
+            && object_type.flags().intersects(TypeFlags::Object)
+            && !object_type.object_flags().intersects(ObjectFlags::Mapped | ObjectFlags::Tuple)
+            && !is_tuple_type(object_type)
+        {
+            let idx_flags = index_type.flags();
+            if idx_flags.intersects(TypeFlags::UniqueESSymbol) {
+                let prop_name = index_type.as_unique_es_symbol_type().name.get();
+                if prop_name != INTERNAL_SYMBOL_NAME_MISSING
+                    && let Some(prop) = self.get_property_of_type(object_type, prop_name)
+                {
+                    return Some(self.get_type_of_symbol(prop));
+                }
+            } else if idx_flags.intersects(TypeFlags::StringLiteral)
+                && let Some(LiteralValue::String(prop_name)) = index_type.as_literal_type().value()
+                && prop_name != INTERNAL_SYMBOL_NAME_MISSING
+            {
+                let skip_augment = !object_type
+                    .object_flags()
+                    .intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Reference);
+                if let Some(prop) =
+                    self.get_property_of_type_ex(object_type, prop_name, skip_augment, false)
+                    && (!skip_augment || !prop.flags().intersects(SymbolFlags::Prototype))
+                {
+                    return Some(self.get_type_of_symbol(prop));
+                }
+            }
+        }
         let object_type = self.get_reduced_type(object_type);
         // If the object type has a string index signature and no other members we know that the result will
         // always be the type of that index signature and we can simplify accordingly.
-        if self.is_string_index_signature_only_type(object_type)
-            && !index_type.flags().intersects(TypeFlags::Nullable)
+        // Outside Go-compatible history, index types the rewrite cannot change skip the member scan.
+        let string_index_only = if tsrs_core::compat::go_compatible_history() {
+            self.is_string_index_signature_only_type(object_type)
+                && !index_type.flags().intersects(TypeFlags::Nullable)
+        } else {
+            index_type != self.string_type
+                && !index_type.flags().intersects(TypeFlags::Nullable | TypeFlags::ESSymbolLike)
+                && self.is_string_index_signature_only_type(object_type)
+        };
+        if string_index_only
             && self.is_type_assignable_to_kind(index_type, TypeFlags::String | TypeFlags::Number)
         {
             index_type = self.string_type;

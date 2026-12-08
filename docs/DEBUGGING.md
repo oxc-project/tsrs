@@ -404,7 +404,7 @@ notes/perf-heavy-files-infer-memo.md).
 
 On in one-shot `--fast` compilations (batch or incremental; not watch mode, `--build`, the language server, the API,
 the linter or the test harnesses) unless set to `0`, off elsewhere unless set, and off under Go-compatible history
-whatever it says. When one checker has computed the type of a
+and with one checker (`--singleThreaded`, `--checkers 1`, a one-file program) whatever it says. When one checker has computed the type of a
 module-level `const`/`let`/`var` without a type annotation and the computation was clean (it read no state older
 than itself: no outer call resolution re-entered, no outer flow loop, no flow depth or inlining limit, no flow type
 cache read, no diagnostic, circularity or TS2590), it stores a description of the result: intrinsic and literal

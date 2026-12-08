@@ -1,6 +1,6 @@
 // A one-shot `--fast` compilation shares finished top-level variable types between its checkers unless
-// `TSRS_SHARED_RESULTS=0`; default mode (Go-compatible history) never does, whatever the variable says
-// (crates/tsrs_checker/src/sharedresults.rs, notes/design-shared-results.md). `TSRS_SHARED_RESULTS_STATS=1` prints how
+// `TSRS_SHARED_RESULTS=0`; default mode (Go-compatible history) and a compilation with one checker never do, whatever
+// the variable says (crates/tsrs_checker/src/sharedresults.rs, notes/design-shared-results.md). `TSRS_SHARED_RESULTS_STATS=1` prints how
 // many results were published: `color` in shared.ts is a top-level const whose type, `"red" | "blue"`, is in the shared
 // category, and both a.ts and b.ts need it. Whether the second checker imports it depends on timing, so the test checks
 // that it was published, and that the diagnostics, which print that union, are the same with sharing off.
@@ -32,12 +32,9 @@ fn scratch() -> PathBuf {
 }
 
 /// The diagnostics and the number of shared results published.
-fn tsrs(dir: &Path, fast: bool, shared_results: Option<&str>) -> (String, u64) {
+fn tsrs(dir: &Path, args: &[&str], shared_results: Option<&str>) -> (String, u64) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
-    cmd.current_dir(dir).args(["-p", ".", "--pretty", "false", "--checkers", "2"]);
-    if fast {
-        cmd.arg("--fast");
-    }
+    cmd.current_dir(dir).args(["-p", ".", "--pretty", "false"]).args(args);
     for var in ["TSRS_FAST", "TSRS_CHECKER_ASSIGNMENT", "TSRS_HISTORY", "TSRS_SHARED_RESULTS"] {
         cmd.env_remove(var);
     }
@@ -49,7 +46,7 @@ fn tsrs(dir: &Path, fast: bool, shared_results: Option<&str>) -> (String, u64) {
     assert_eq!(
         out.status.code(),
         Some(2),
-        "fast={fast} TSRS_SHARED_RESULTS={shared_results:?}: {stderr}"
+        "{args:?} TSRS_SHARED_RESULTS={shared_results:?}: {stderr}"
     );
     let published = stderr
         .lines()
@@ -64,18 +61,25 @@ fn tsrs(dir: &Path, fast: bool, shared_results: Option<&str>) -> (String, u64) {
 #[test]
 fn one_shot_fast_compilation_shares_results_unless_turned_off() {
     let dir = scratch();
-    let (shared_output, published) = tsrs(&dir, true, None);
+    let (shared_output, published) = tsrs(&dir, &["--fast", "--checkers", "2"], None);
     assert!(published >= 1, "--fast published {published} shared results");
     assert!(
         shared_output.contains(r#"Type '"blue" | "red"' is not assignable to type '"green"'."#),
         "{shared_output}"
     );
 
-    let (unshared_output, published) = tsrs(&dir, true, Some("0"));
+    let (unshared_output, published) = tsrs(&dir, &["--fast", "--checkers", "2"], Some("0"));
     assert_eq!(published, 0, "--fast with TSRS_SHARED_RESULTS=0");
     assert_eq!(shared_output, unshared_output);
 
-    let (default_mode_output, published) = tsrs(&dir, false, Some("1"));
+    // One checker: nothing could import what it publishes.
+    for one_checker in [&["--fast", "--singleThreaded"][..], &["--fast", "--checkers", "1"]] {
+        let (output, published) = tsrs(&dir, one_checker, Some("1"));
+        assert_eq!(published, 0, "{one_checker:?} with TSRS_SHARED_RESULTS=1");
+        assert_eq!(shared_output, output);
+    }
+
+    let (default_mode_output, published) = tsrs(&dir, &["--checkers", "2"], Some("1"));
     assert_eq!(published, 0, "default mode with TSRS_SHARED_RESULTS=1");
     assert_eq!(shared_output, default_mode_output);
     let _ = std::fs::remove_dir_all(&dir);

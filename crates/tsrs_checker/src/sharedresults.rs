@@ -27,12 +27,13 @@
 //!
 //! A one-shot `--fast` compilation imports unless `TSRS_SHARED_RESULTS=0`; `=1` imports in any program, `=shadow`
 //! computes every time and, when the store had the declaration before the computation started, builds the description
-//! too and panics unless both are the same type. Off under Go-compatible history whatever the variable says. `TSRS_SHARED_RESULTS_LOG=1` prints each publishing decision on stderr;
+//! too and panics unless both are the same type. Off under Go-compatible history and in a program whose checker pool
+//! has one checker, whatever the variable says. `TSRS_SHARED_RESULTS_LOG=1` prints each publishing decision on stderr;
 //! `TSRS_SHARED_RESULTS_STATS=1` prints the totals at exit (shadow mode prints nothing unless asked, so outputs
 //! compare).
 
 use crate::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +68,13 @@ fn configured_mode() -> SharedResultsMode {
 
 /// The program whose checkers use the store, and how many of them are alive (`join`).
 static ACTIVE: Mutex<(usize, usize)> = Mutex::new((0, 0));
+
+/// The program whose checker pool has a single checker (`Checker::note_shared_results_checker_count`), 0 if none.
+static ONE_CHECKER_PROGRAM: AtomicUsize = AtomicUsize::new(0);
+
+fn program_addr(program: &'static dyn Program) -> usize {
+    std::ptr::from_ref(program).cast::<()>() as usize
+}
 
 /// Held by a checker that uses the store; dropping the last one lets the next program start with an empty store.
 pub struct Guard;
@@ -111,10 +119,14 @@ impl Track {
 /// that are never dropped keep their program's store, so later programs in the process run without sharing.
 pub fn join(program: &'static dyn Program) -> (SharedResultsMode, Box<Track>) {
     let mode = configured_mode();
-    if tsrs_core::compat::go_compatible_history() || mode == SharedResultsMode::Off {
+    let addr = program_addr(program);
+    // Relaxed: the pool sets it before it creates the program's checkers.
+    if tsrs_core::compat::go_compatible_history()
+        || mode == SharedResultsMode::Off
+        || ONE_CHECKER_PROGRAM.load(Ordering::Relaxed) == addr
+    {
         return (SharedResultsMode::Off, Track::boxed(None));
     }
-    let addr = std::ptr::from_ref(program).cast::<()>() as usize;
     let mut active = ACTIVE.lock().unwrap();
     if active.1 == 0 {
         for shard in &store().shards {
@@ -688,6 +700,20 @@ impl Checker {
     pub fn enable_shared_results_by_default() {
         // Relaxed: see `configured_mode`.
         ON_BY_DEFAULT.store(true, Ordering::Relaxed);
+    }
+
+    /// Records how many checkers `program`'s pool creates. A program with one checker stays out of the store, whatever
+    /// the mode: no other checker could import what it publishes. The pool calls it before creating the checkers.
+    pub fn note_shared_results_checker_count(program: &'static dyn Program, count: usize) {
+        let addr = program_addr(program);
+        if count == 1 {
+            // Relaxed: see `join`.
+            ONE_CHECKER_PROGRAM.store(addr, Ordering::Relaxed);
+        } else {
+            // Relaxed: see `join`.
+            let _ =
+                ONE_CHECKER_PROGRAM.compare_exchange(addr, 0, Ordering::Relaxed, Ordering::Relaxed);
+        }
     }
 
     /// Prints the process totals when `TSRS_SHARED_RESULTS_STATS` is set (call at exit).

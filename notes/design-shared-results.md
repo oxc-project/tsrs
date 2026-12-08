@@ -186,6 +186,10 @@ The CLI turns sharing on before a one-shot `--fast` compilation, batch or increm
   since its fixtures are too small for one checker to need another checker's finished declaration.
 - The suite with all baselines plus tsrs_cli's integration tests: 14,077 passes and no baseline differences, as on
   main.
+- A checker pool with one checker (`--singleThreaded`, `--checkers 1`, a program with one file) stays out of the store
+  (`Checker::note_shared_results_checker_count`): nothing could import what it publishes. Before that, the CI
+  benchmark's single-threaded `--fast` runs retired 0.05% to 0.22% more instructions than main on the projects sharing
+  does not help.
 
 ## 7. What blocks the rest
 

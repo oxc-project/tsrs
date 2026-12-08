@@ -933,6 +933,10 @@ impl CheckerPoolImpl {
                 let create_start =
                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
                 tsrs_checker::links::set_multiple_checkers(self.checker_count > 1);
+                tsrs_checker::Checker::note_shared_results_checker_count(
+                    program,
+                    self.checker_count,
+                );
                 let slots: Vec<Mutex<Option<CheckerSlot>>> =
                     std::iter::repeat_with(|| Mutex::new(None)).take(self.checker_count).collect();
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes

@@ -1102,6 +1102,11 @@ pub(crate) struct ResolvingObjectType {
     pub(crate) resolved_members: Option<SymbolTable>, // Members resolved by getDeclaredPropertyOfResolvingType
 }
 
+pub(crate) struct UnionRefArgIndex {
+    pub(crate) by_literal: FxHashMap<P<Type>, Vec<u32>>,
+    pub(crate) fallback: Vec<u32>,
+}
+
 pub(crate) const MAX_SERIALIZATION_LEVEL: u32 = 2;
 
 // Checker
@@ -1631,6 +1636,8 @@ pub struct Checker {
     pub seed_mode: bool,
     /// Shared graph: made by `fork` from the frozen seed.
     pub is_fork: bool,
+    /// Per-union index over a generic `TypeReference` argument for distributive conditionals (`checker_11.rs`).
+    pub(crate) union_ref_arg_indices: FxHashMap<(P<Type>, P<Type>, usize), UnionRefArgIndex>,
 }
 
 // checker.go:911
@@ -1723,6 +1730,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
         indexed_access_union_memo: FxHashMap::default(),
+        union_ref_arg_indices: FxHashMap::default(),
         indexed_access_memo_resets: 0,
         template_literal_types: PackedMap::default(),
         template_literal_results: PackedMap::default(),
@@ -2268,6 +2276,7 @@ impl Checker {
             node_file_cache: Vec::new(),
             last_emit_module_format: None,
             indexed_access_union_memo: FxHashMap::default(),
+            union_ref_arg_indices: FxHashMap::default(),
             indexed_access_memo_resets: 0,
             template_literal_types: base.template_literal_types.clone(),
             template_literal_results: PackedMap::default(),

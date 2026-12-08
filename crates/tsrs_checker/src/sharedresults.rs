@@ -489,15 +489,18 @@ impl Checker {
         self.shared_track.resolving_calls.pop();
     }
 
-    /// A call whose signature is being resolved was asked for again (`getResolvedSignature`,
-    /// `getContextualTypeForArgumentAtIndex`): remember how far out it is.
+    /// A call marked as being resolved was asked for again (`getResolvedSignature`,
+    /// `getContextualTypeForArgumentAtIndex`): remember how far out it is on this checker's stack.
     #[cold]
     #[inline(never)]
     pub(crate) fn note_call_reentry(&mut self, node: P<Node>) {
         if self.shared_results != SharedResultsMode::Off {
             let track = &mut *self.shared_track;
-            let at = track.resolving_calls.iter().rposition(|&n| n == node).unwrap_or(0);
-            track.reentry_min = track.reentry_min.min(at);
+            // A call that is not on the stack is not being resolved: it carries the marker a SkipGenericFunctions
+            // deferral leaves behind, and asking again resolves it from scratch.
+            if let Some(at) = track.resolving_calls.iter().rposition(|&n| n == node) {
+                track.reentry_min = track.reentry_min.min(at);
+            }
         }
     }
 

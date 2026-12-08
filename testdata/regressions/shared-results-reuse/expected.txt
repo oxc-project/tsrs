@@ -1,0 +1,64 @@
+f0.ts(33,14): error TS2322: Type '"a0" | "b0"' is not assignable to type '"z"'.
+  Type '"a0"' is not assignable to type '"z"'.
+f0.ts(34,14): error TS2322: Type '0 | 1000' is not assignable to type '-1'.
+  Type '0' is not assignable to type '-1'.
+f0.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f0.ts(36,14): error TS2322: Type 'Box<"c0"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c0">' is not assignable to type '"z"'.
+f0.ts(37,14): error TS2322: Type 'Pair<"q0", 0>' is not assignable to type '"z"'.
+f1.ts(33,14): error TS2322: Type '"a5" | "b5"' is not assignable to type '"z"'.
+  Type '"a5"' is not assignable to type '"z"'.
+f1.ts(34,14): error TS2322: Type '5 | 1005' is not assignable to type '-1'.
+  Type '5' is not assignable to type '-1'.
+f1.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f1.ts(36,14): error TS2322: Type 'Box<"c5"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c5">' is not assignable to type '"z"'.
+f1.ts(37,14): error TS2322: Type 'Pair<"q5", 5>' is not assignable to type '"z"'.
+f2.ts(33,14): error TS2322: Type '"a10" | "b10"' is not assignable to type '"z"'.
+  Type '"a10"' is not assignable to type '"z"'.
+f2.ts(34,14): error TS2322: Type '10 | 1010' is not assignable to type '-1'.
+  Type '10' is not assignable to type '-1'.
+f2.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f2.ts(36,14): error TS2322: Type 'Box<"c10"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c10">' is not assignable to type '"z"'.
+f2.ts(37,14): error TS2322: Type 'Pair<"q10", 10>' is not assignable to type '"z"'.
+f3.ts(33,14): error TS2322: Type '"a15" | "b15"' is not assignable to type '"z"'.
+  Type '"a15"' is not assignable to type '"z"'.
+f3.ts(34,14): error TS2322: Type '15 | 1015' is not assignable to type '-1'.
+  Type '15' is not assignable to type '-1'.
+f3.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f3.ts(36,14): error TS2322: Type 'Box<"c15"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c15">' is not assignable to type '"z"'.
+f3.ts(37,14): error TS2322: Type 'Pair<"q15", 15>' is not assignable to type '"z"'.
+f4.ts(33,14): error TS2322: Type '"a20" | "b20"' is not assignable to type '"z"'.
+  Type '"a20"' is not assignable to type '"z"'.
+f4.ts(34,14): error TS2322: Type '20 | 1020' is not assignable to type '-1'.
+  Type '20' is not assignable to type '-1'.
+f4.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f4.ts(36,14): error TS2322: Type 'Box<"c20"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c20">' is not assignable to type '"z"'.
+f4.ts(37,14): error TS2322: Type 'Pair<"q20", 20>' is not assignable to type '"z"'.
+f5.ts(33,14): error TS2322: Type '"a25" | "b25"' is not assignable to type '"z"'.
+  Type '"a25"' is not assignable to type '"z"'.
+f5.ts(34,14): error TS2322: Type '25 | 1025' is not assignable to type '-1'.
+  Type '25' is not assignable to type '-1'.
+f5.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f5.ts(36,14): error TS2322: Type 'Box<"c25"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c25">' is not assignable to type '"z"'.
+f5.ts(37,14): error TS2322: Type 'Pair<"q25", 25>' is not assignable to type '"z"'.
+f6.ts(33,14): error TS2322: Type '"a30" | "b30"' is not assignable to type '"z"'.
+  Type '"a30"' is not assignable to type '"z"'.
+f6.ts(34,14): error TS2322: Type '30 | 1030' is not assignable to type '-1'.
+  Type '30' is not assignable to type '-1'.
+f6.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f6.ts(36,14): error TS2322: Type 'Box<"c30"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c30">' is not assignable to type '"z"'.
+f6.ts(37,14): error TS2322: Type 'Pair<"q30", 30>' is not assignable to type '"z"'.
+f7.ts(33,14): error TS2322: Type '"a35" | "b35"' is not assignable to type '"z"'.
+  Type '"a35"' is not assignable to type '"z"'.
+f7.ts(34,14): error TS2322: Type '35 | 1035' is not assignable to type '-1'.
+  Type '35' is not assignable to type '-1'.
+f7.ts(35,14): error TS2322: Type '[number, string]' is not assignable to type '"z"'.
+f7.ts(36,14): error TS2322: Type 'Box<"c35"> | Plain' is not assignable to type '"z"'.
+  Type 'Box<"c35">' is not assignable to type '"z"'.
+f7.ts(37,14): error TS2322: Type 'Pair<"q35", 35>' is not assignable to type '"z"'.

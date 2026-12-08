@@ -16,7 +16,11 @@ pub fn main(args: Vec<String>) -> i32 {
         .name("tsrs-lint".into())
         .stack_size(512 * 1024 * 1024)
         .spawn(move || {
-            run(args, &mut io::stdin().lock(), &mut io::BufWriter::new(io::stdout().lock()))
+            run(
+                args,
+                &mut io::stdin().lock(),
+                &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
+            )
         });
     match result {
         Ok(thread) => {

@@ -1,5 +1,5 @@
-//! Finished declaration results shared between checkers (`TSRS_SHARED_RESULTS`; off by default; a research prototype,
-//! notes/design-shared-results.md).
+//! Finished declaration results shared between checkers (`TSRS_SHARED_RESULTS`; on in one-shot `--fast` compilations,
+//! off elsewhere; notes/design-shared-results.md).
 //!
 //! Every checker computes the types of the declarations its files reach, so on t3code a checker that starts on a file
 //! like `binCli.ts` spends about a second building types that other checkers have already built (the trace in the
@@ -25,14 +25,14 @@
 //!   checker's creation order is no longer one that a single sequential checker could have had. Type ids reach
 //!   output in two places (the note's section on exactness); the gates measure whether that changes any output.
 //!
-//! `TSRS_SHARED_RESULTS=1` imports; `=shadow` computes every time and, when the store had the declaration before the
-//! computation started, builds the description too and panics unless both are the same type. Off under
-//! Go-compatible history. `TSRS_SHARED_RESULTS_LOG=1` prints each publishing decision on stderr;
+//! A one-shot `--fast` compilation imports unless `TSRS_SHARED_RESULTS=0`; `=1` imports in any program, `=shadow`
+//! computes every time and, when the store had the declaration before the computation started, builds the description
+//! too and panics unless both are the same type. Off under Go-compatible history whatever the variable says. `TSRS_SHARED_RESULTS_LOG=1` prints each publishing decision on stderr;
 //! `TSRS_SHARED_RESULTS_STATS=1` prints the totals at exit (shadow mode prints nothing unless asked, so outputs
 //! compare).
 
 use crate::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,12 +42,26 @@ pub enum SharedResultsMode {
     Shadow,
 }
 
-fn env_mode() -> SharedResultsMode {
-    static MODE: OnceLock<SharedResultsMode> = OnceLock::new();
+/// Set by the CLI for a one-shot `--fast` compilation (`Checker::enable_shared_results_by_default`).
+static ON_BY_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+/// `TSRS_SHARED_RESULTS` when it names a mode; unset or any other value leaves the default.
+fn env_override() -> Option<SharedResultsMode> {
+    static MODE: OnceLock<Option<SharedResultsMode>> = OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("TSRS_SHARED_RESULTS").as_deref() {
-        Ok("1" | "on") => SharedResultsMode::On,
-        Ok("shadow") => SharedResultsMode::Shadow,
-        _ => SharedResultsMode::Off,
+        Ok("1" | "on") => Some(SharedResultsMode::On),
+        Ok("shadow") => Some(SharedResultsMode::Shadow),
+        Ok("0" | "off") => Some(SharedResultsMode::Off),
+        _ => None,
+    })
+}
+
+fn configured_mode() -> SharedResultsMode {
+    // Relaxed: set before the program and its checkers exist.
+    env_override().unwrap_or(if ON_BY_DEFAULT.load(Ordering::Relaxed) {
+        SharedResultsMode::On
+    } else {
+        SharedResultsMode::Off
     })
 }
 
@@ -96,7 +110,8 @@ impl Track {
 /// the previous one is gone empties it; a checker of a second program alive at the same time gets `Off`. Checkers
 /// that are never dropped keep their program's store, so later programs in the process run without sharing.
 pub fn join(program: &'static dyn Program) -> (SharedResultsMode, Box<Track>) {
-    if tsrs_core::compat::go_compatible_history() || env_mode() == SharedResultsMode::Off {
+    let mode = configured_mode();
+    if tsrs_core::compat::go_compatible_history() || mode == SharedResultsMode::Off {
         return (SharedResultsMode::Off, Track::boxed(None));
     }
     let addr = std::ptr::from_ref(program).cast::<()>() as usize;
@@ -110,7 +125,7 @@ pub fn join(program: &'static dyn Program) -> (SharedResultsMode, Box<Track>) {
         return (SharedResultsMode::Off, Track::boxed(None));
     }
     active.1 += 1;
-    (env_mode(), Track::boxed(Some(Guard)))
+    (mode, Track::boxed(Some(Guard)))
 }
 
 fn log_on() -> bool {
@@ -665,6 +680,14 @@ impl Checker {
             built.push(t);
         }
         built.last().copied()
+    }
+
+    /// Turns sharing on for checkers created from here on, unless `TSRS_SHARED_RESULTS` says otherwise. The CLI calls
+    /// it before a one-shot `--fast` compilation creates its program; watch mode, `--build`, the language server, the
+    /// API, the linter and the test harnesses don't.
+    pub fn enable_shared_results_by_default() {
+        // Relaxed: see `configured_mode`.
+        ON_BY_DEFAULT.store(true, Ordering::Relaxed);
     }
 
     /// Prints the process totals when `TSRS_SHARED_RESULTS_STATS` is set (call at exit).

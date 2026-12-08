@@ -45,6 +45,7 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Scheduling | Go's file assignment and visit order | Directory locality, work stealing, and file splitting/module affinity when eligible |
 | Checker history | Go's behavior | Canonical handling of selected history-dependent cases |
 | Additional checker caches | Union-front, indexed-access and inference-walk caches off; key-property search, contextual-type lookups and const type-parameter checks instantiate as tsgo does | Those three caches on; skips the instantiations of subtype reduction's key-property search, of a repeated contextual-type lookup, of the const type-parameter check of a contextual type without type variables and of union members a distributive conditional type's literal tag rules out, which can leave a statement under the TS2589 limit where tsgo reports it |
+| Shared results | Off | One-shot compilations (not watch mode or `--build`): a checker builds an unannotated top-level variable's type from another checker's finished result instead of computing it again ([`TSRS_SHARED_RESULTS`](DEBUGGING.md#shared-declaration-results-between-checkers-tsrs_shared_results)) |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |
@@ -70,6 +71,11 @@ enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
 - Fast mode reduces memory use through lazy type members, lazy declaration parsing and freeing finished leaf
   files where eligible. Additional checker threads and caches can offset those savings; the overall speed and
   peak-memory impact depends on the workload.
+- In one-shot compilations, whether a checker computes a shared declaration's type or reuses another checker's
+  result depends on which got there first, so the order in which types are created varies between runs. Type ids only
+  break ties in a union's printed member order and in the recursion cutoff for deeply nested types; in principle a run
+  could print such a union in another order or report a diagnostic at that cutoff differently. No tested project has
+  shown it ([notes](../notes/design-shared-results.md)). `TSRS_SHARED_RESULTS=0` turns sharing off.
 - Type, symbol and instantiation counters reflect different work. Work stealing can make counters vary between
   runs even when diagnostics match.
 - Changing checker history or lazy-member settings rejects incompatible `.tsbuildinfo` caches. Switching the

@@ -5,12 +5,15 @@ of that is work another checker has already finished. Can a checker take a finis
 instead, so that the output stays byte-identical? Which results can be taken, how does a checker know at runtime,
 what has to be copied, what happens to type ids, what does it cost, and what would a full version take?
 
-Prototype: `crates/tsrs_checker/src/sharedresults.rs`, `TSRS_SHARED_RESULTS=1|shadow`, off by default and off under
-Go-compatible history whatever the variable says (docs/DEBUGGING.md). The trace in section 1 came from a measurement
+Implementation: `crates/tsrs_checker/src/sharedresults.rs`. On in one-shot `--fast` compilations unless
+`TSRS_SHARED_RESULTS=0`, off elsewhere unless `TSRS_SHARED_RESULTS=1|shadow`, and off under Go-compatible history
+whatever the variable says (docs/DEBUGGING.md, section 6.1). The trace in section 1 came from a measurement
 build that is not in the tree.
 
 **Verdict: a narrow version works on the two target projects and changed no output anywhere it was run, but it is
-not exact by construction, so it stays an opt-in research prototype.**
+not exact by construction. Fast mode already accepts output that depends on checker history (docs/USAGE.md, side
+effects), so it is on by default in one-shot `--fast` compilations (section 6.1), and stays off in watch mode,
+`--build`, the language server, the API and the linter, where it has not been tested.**
 
 - It shares one category: the type of a module-level `const`/`let`/`var` without a type annotation, when the
   computation read no state older than itself and the type is made only of intrinsic and literal types, references
@@ -163,6 +166,27 @@ the three configs that print timings (NativeScript core spec and lib, zod bench)
 shadow panic. The 22 catalog projects: the same output with sharing on and in shadow mode. `tsrs_determinism
 conformance` with `TSRS_SHARED_RESULTS=shadow`: 38 runs, none failed.
 
+### 6.1 On by default in one-shot `--fast` compilations
+
+The CLI turns sharing on before a one-shot `--fast` compilation, batch or incremental, creates its program
+(`Checker::enable_shared_results_by_default`). Measured against main (3b58c21e5) on m8g.4xlarge:
+
+- 22 catalog projects, `--fast`, 6 alternating rounds, sharing on against `TSRS_SHARED_RESULTS=0` on the same binary:
+  t3code-server 1.126 s to 0.874 s (0.774), opencode-core 1.577 s to 1.314 s (0.832); the other 20 between 0.988 and
+  1.025, each inside its own per-round spread. Geomean wall 0.982, peak RSS 0.991. The output of main, sharing on and
+  sharing off was the same on every project.
+- 1,392 top-400 configs, `--fast` at 16 checkers with fresh build info (the incremental path), three passes of main,
+  sharing on and sharing off: no timeouts, and every pass with sharing on printed main's output except the three
+  configs that print timings, which differ between main's own passes too. A separate pass with
+  `TSRS_SHARED_RESULTS_STATS=1` counted 225,798 imports: 640 configs imported at least one result, 208 more than 100,
+  38 more than 1,000 (vscode `src` 9,201; the largest 14,971).
+- `tsrs_determinism conformance` with `TSRS_SHARED_RESULTS=1`: 38 runs, none failed. It tests little of this: in a
+  counting rerun of its scheduling sweep, about 13,500 of 17,400 checkers found another test program's checkers
+  holding the store (the runner checks many programs at once), and the rest published results but imported none,
+  since its fixtures are too small for one checker to need another checker's finished declaration.
+- The suite with all baselines plus tsrs_cli's integration tests: 14,077 passes and no baseline differences, as on
+  main.
+
 ## 7. What blocks the rest
 
 Publishing decisions on one logged t3code-server `--fast` run (the same publishing logic as this branch; counts over
@@ -213,5 +237,6 @@ time: each checker owns all its types, so the read path costs nothing for checke
 
 ## 9. Reproduce
 
-`TSRS_SHARED_RESULTS=1 tsrs -p <config> --fast` turns it on, `TSRS_SHARED_RESULTS=shadow` checks every import against a
-local computation, and `TSRS_SHARED_RESULTS_STATS=1` prints the totals of section 7.
+`tsrs -p <config> --fast` shares, `TSRS_SHARED_RESULTS=0` turns it off, `TSRS_SHARED_RESULTS=1` turns it on outside a
+one-shot `--fast` compilation, `TSRS_SHARED_RESULTS=shadow` checks every import against a local computation, and
+`TSRS_SHARED_RESULTS_STATS=1` prints the totals of section 7.

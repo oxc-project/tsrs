@@ -2075,20 +2075,36 @@ impl Checker {
                                 });
                         }
                         let never_type = self.never_type;
-                        self.map_type_with_alias(
-                            distribution_type,
-                            |c, t| {
-                                let m = prepend_type_mapping(check_type, t, Some(new_mapper));
-                                let r = c.get_conditional_type(root, Some(m), for_constraint, None);
-                                // SAFETY: made here for this one call.
-                                unsafe { recycle_mapping(m, false) };
-                                if r == never_type {
-                                    census_nevers += 1;
-                                }
-                                r
-                            },
-                            alias,
-                        )
+                        if distribution_type.flags().intersects(TypeFlags::Union)
+                            && distribution_type.types().len() >= 8
+                            && let Some(fast_result) = self.try_distribute_conditional_by_ref_arg(
+                                root,
+                                check_type,
+                                distribution_type,
+                                new_mapper,
+                                for_constraint,
+                                alias,
+                                &mut census_nevers,
+                            )
+                        {
+                            fast_result
+                        } else {
+                            self.map_type_with_alias(
+                                distribution_type,
+                                |c, t| {
+                                    let m = prepend_type_mapping(check_type, t, Some(new_mapper));
+                                    let r =
+                                        c.get_conditional_type(root, Some(m), for_constraint, None);
+                                    // SAFETY: made here for this one call.
+                                    unsafe { recycle_mapping(m, false) };
+                                    if r == never_type {
+                                        census_nevers += 1;
+                                    }
+                                    r
+                                },
+                                alias,
+                            )
+                        }
                     }
                     _ => self.get_conditional_type(root, Some(new_mapper), for_constraint, alias),
                 };
@@ -2140,6 +2156,345 @@ impl Checker {
             return result.unwrap();
         }
         t
+    }
+
+    pub(crate) fn is_distinct_unit_literal(t: P<Type>) -> bool {
+        let f = t.flags();
+        f.intersects(
+            TypeFlags::StringOrNumberLiteral
+                | TypeFlags::BigIntLiteral
+                | TypeFlags::BooleanLiteral
+                | TypeFlags::UniqueESSymbol,
+        ) && !f.intersects(TypeFlags::EnumLiteral)
+    }
+
+    pub(crate) fn type_may_be_void(&self, t: P<Type>, depth: u8) -> bool {
+        if t == self.error_type || t == self.wildcard_type {
+            return true;
+        }
+        let f = t.flags();
+        if f.intersects(TypeFlags::Void | TypeFlags::Any | TypeFlags::Instantiable) {
+            return true;
+        }
+        if f.intersects(TypeFlags::UnionOrIntersection) {
+            if depth == 0 {
+                return true;
+            }
+            return t.types().iter().any(|&u| self.type_may_be_void(u, depth - 1));
+        }
+        false
+    }
+
+    /// Checks whether an extends-type argument of a generic `TypeReference` is safe for the
+    /// variance-mismatch shortcut: cannot depend on `check_type`, cannot become `error_type` or
+    /// `wildcard_type`, and (if covariant) cannot become `void` unless a bare `infer` param
+    /// receives `void` from the source arguments.
+    ///
+    /// Returns `Some(true)` if it evaluates to a non-generic concrete type without inference,
+    /// `Some(false)` if it safely depends only on unconstrained `infer` params (whose nested
+    /// occurrences are appended to `nested_infers`), or `None` to bail out.
+    pub(crate) fn check_cond_ref_extends_arg(
+        &mut self,
+        arg: P<Type>,
+        check_type: Option<P<Type>>,
+        infer_params: &[P<Type>],
+        is_covariant: bool,
+        mapper: Option<P<TypeMapper>>,
+        depth: u8,
+        nested_infers: &mut Vec<P<Type>>,
+    ) -> Option<bool> {
+        if Some(arg) == check_type {
+            return None;
+        }
+        if infer_params.contains(&arg) {
+            if Self::get_constraint_declaration(arg).is_some()
+                || arg.as_type_parameter().constraint.get().is_some()
+            {
+                return None;
+            }
+            if depth < 2 {
+                nested_infers.push(arg);
+            }
+            return Some(false);
+        }
+        if arg.flags().intersects(TypeFlags::TypeParameter) {
+            let mapped = match mapper {
+                Some(m) => m.map(self, arg),
+                None => arg,
+            };
+            if self.could_contain_type_variables(mapped)
+                || mapped == self.error_type
+                || mapped == self.wildcard_type
+                || (is_covariant && mapped.flags().intersects(TypeFlags::Void))
+            {
+                return None;
+            }
+            return Some(true);
+        }
+        if !self.could_contain_type_variables(arg) {
+            if arg == self.error_type
+                || arg == self.wildcard_type
+                || (is_covariant && arg.flags().intersects(TypeFlags::Void))
+            {
+                return None;
+            }
+            return Some(true);
+        }
+        if depth > 0
+            && arg.object_flags().intersects(ObjectFlags::Reference)
+            && !is_tuple_type(arg)
+            && !self.is_marker_type(arg)
+        {
+            let sub_args = self.get_type_arguments(arg);
+            for &sub in sub_args {
+                self.check_cond_ref_extends_arg(
+                    sub,
+                    check_type,
+                    infer_params,
+                    false,
+                    mapper,
+                    depth - 1,
+                    nested_infers,
+                )?;
+            }
+            return Some(false);
+        }
+        None
+    }
+
+    /// Returns true if `target_iface` declares a public, non-optional property whose uninstantiated
+    /// type is exactly `tp`. Any structural comparison of two `TypeReference`s to `target_iface`
+    /// with distinct unit-literal arguments for `tp` is then guaranteed to fail on that property.
+    pub(crate) fn interface_has_direct_param_property(
+        &mut self,
+        target_iface: P<Type>,
+        tp: P<Type>,
+    ) -> bool {
+        if !target_iface.object_flags().intersects(ObjectFlags::Interface) {
+            return false;
+        }
+        let props = self.get_properties_of_object_type(target_iface);
+        props.iter().any(|&prop| {
+            prop.flags().intersects(SymbolFlags::Property)
+                && !prop.flags().intersects(
+                    SymbolFlags::Optional | SymbolFlags::Accessor | SymbolFlags::Prototype,
+                )
+                && prop.value_declaration().is_some_and(|d| {
+                    !ast::has_modifier(d, ModifierFlags::Private | ModifierFlags::Protected)
+                })
+                && self.get_type_of_symbol(prop) == tp
+        })
+    }
+
+    /// Indexes large unions of non-generic `TypeReference<Target, ...>` constituents by a unit
+    /// literal argument when distributing a conditional `R extends Target<K, ...> ? T : never`
+    /// over `R` and `Target` has reliable variances (or a direct required property of that type
+    /// parameter). Skipped constituents are guaranteed to fail assignability and evaluate to `never`.
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors get_conditional_type_instantiation_ex's local state"
+    )]
+    fn try_distribute_conditional_by_ref_arg(
+        &mut self,
+        root: P<ConditionalRoot>,
+        check_type: P<Type>,
+        distribution_type: P<Type>,
+        new_mapper: P<TypeMapper>,
+        for_constraint: bool,
+        alias: Option<P<TypeAlias>>,
+        census_nevers: &mut u64,
+    ) -> Option<P<Type>> {
+        // Skipped members create no types and count no instantiations, so Go-compatible history evaluates them all.
+        if tsrs_core::compat::go_compatible_history()
+            || for_constraint
+            || !check_type.flags().intersects(TypeFlags::TypeParameter)
+            || !distribution_type.flags().intersects(TypeFlags::Union)
+            || self.instantiation_stack.len() >= 50
+            || self.instantiation_count >= 4_000_000
+        {
+            return None;
+        }
+        let dist_types = if alias.is_some() {
+            distribution_type.types()
+        } else {
+            let u = distribution_type.as_union_type();
+            match u.origin() {
+                Some(origin) if origin.flags().intersects(TypeFlags::Union) => {
+                    let ot = origin.types();
+                    if ot.iter().any(|&s| s.flags().intersects(TypeFlags::Union)) {
+                        return None;
+                    }
+                    ot
+                }
+                _ => u.types.get(),
+            }
+        };
+        if dist_types.len() < 8 {
+            return None;
+        }
+        let root_node = root.node.get()?;
+        if ast::skip_type_parentheses(root_node.as_conditional_type_node().false_type).kind()
+            != Kind::NeverKeyword
+        {
+            return None;
+        }
+        let raw_extends = root.extends_type.get()?;
+        if !raw_extends.object_flags().intersects(ObjectFlags::Reference)
+            || raw_extends.alias().is_some()
+            || is_tuple_type(raw_extends)
+            || self.is_marker_type(raw_extends)
+        {
+            return None;
+        }
+        let target_iface = raw_extends.target()?;
+        // Avoid triggering variance/member resolution on unrelated unions.
+        if !dist_types.iter().take(4).any(|&c| {
+            c.object_flags().intersects(ObjectFlags::Reference) && c.target() == Some(target_iface)
+        }) {
+            return None;
+        }
+        let variances = self.get_variances(target_iface);
+        if variances.is_empty() {
+            return None;
+        }
+        let raw_extends_args = self.get_type_arguments(raw_extends);
+        if raw_extends_args.len() != variances.len() {
+            return None;
+        }
+        let infer_params = root.infer_type_parameters.get();
+        let target_tps = target_iface.as_interface_type().type_parameters();
+        let mut disc_idx: Option<usize> = None;
+        let mut target_lit: Option<P<Type>> = None;
+        let mut has_direct_prop = false;
+        for (i, (&arg, &v)) in raw_extends_args.iter().zip(variances).enumerate() {
+            if (v & VarianceFlags::VarianceMask) == VarianceFlags::Independent
+                || arg == check_type
+                || infer_params.contains(&arg)
+            {
+                continue;
+            }
+            let concrete = if arg.flags().intersects(TypeFlags::TypeParameter) {
+                new_mapper.map(self, arg)
+            } else if !self.could_contain_type_variables(arg) {
+                arg
+            } else {
+                continue;
+            };
+            if Self::is_distinct_unit_literal(concrete) {
+                let direct = target_tps
+                    .get(i)
+                    .is_some_and(|&tp| self.interface_has_direct_param_property(target_iface, tp));
+                disc_idx = Some(i);
+                target_lit = Some(self.get_regular_type_of_literal_type(concrete));
+                has_direct_prop = direct;
+                if direct {
+                    break;
+                }
+            }
+        }
+        let disc_idx = disc_idx?;
+        let target_lit = target_lit?;
+        if !has_direct_prop {
+            if variances.iter().any(|v| v.intersects(VarianceFlags::AllowsStructuralFallback)) {
+                return None;
+            }
+            let mut bare_covariant_infers: Vec<P<Type>> = Vec::new();
+            let mut nested_infers: Vec<P<Type>> = Vec::new();
+            for (&arg, &v) in raw_extends_args.iter().zip(variances) {
+                let is_covariant = (v & VarianceFlags::VarianceMask) == VarianceFlags::Covariant;
+                let concrete = self.check_cond_ref_extends_arg(
+                    arg,
+                    Some(check_type),
+                    infer_params,
+                    is_covariant,
+                    Some(new_mapper),
+                    2,
+                    &mut nested_infers,
+                )?;
+                if is_covariant && !concrete && infer_params.contains(&arg) {
+                    bare_covariant_infers.push(arg);
+                }
+            }
+            if bare_covariant_infers.iter().any(|tp| nested_infers.contains(tp)) {
+                return None;
+            }
+        }
+        let cache_key = (distribution_type, target_iface, disc_idx);
+        if !self.union_ref_arg_indices.contains_key(&cache_key) {
+            let mut by_literal: FxHashMap<P<Type>, Vec<u32>> = FxHashMap::default();
+            let mut fallback: Vec<u32> = Vec::new();
+            for (idx, &c) in dist_types.iter().enumerate() {
+                let idx_u32 = idx as u32;
+                let can_index = c.object_flags().intersects(ObjectFlags::Reference)
+                    && c.target() == Some(target_iface)
+                    && !is_tuple_type(c)
+                    && !self.is_marker_type(c)
+                    && !self.is_empty_array_literal_type(c)
+                    && (has_direct_prop
+                        || (c.as_type_reference().node.get().is_none()
+                            && !self.could_contain_type_variables(c)));
+                if can_index {
+                    let c_args = self.get_type_arguments(c);
+                    if c_args.len() == variances.len()
+                        && Self::is_distinct_unit_literal(c_args[disc_idx])
+                        && (has_direct_prop || c_args.iter().all(|&a| !self.type_may_be_void(a, 2)))
+                    {
+                        let reg = self.get_regular_type_of_literal_type(c_args[disc_idx]);
+                        by_literal.entry(reg).or_default().push(idx_u32);
+                        continue;
+                    }
+                }
+                fallback.push(idx_u32);
+            }
+            self.union_ref_arg_indices.insert(cache_key, UnionRefArgIndex { by_literal, fallback });
+        }
+        // Copy only the matching + fallback indices (typically 0-1 entries) so `&mut self` is free.
+        let mut to_eval: Vec<u32> = Vec::new();
+        {
+            let index = &self.union_ref_arg_indices[&cache_key];
+            let matched = index.by_literal.get(&target_lit).map_or(&[][..], Vec::as_slice);
+            let fb = index.fallback.as_slice();
+            if matched.is_empty() && fb.is_empty() {
+                *census_nevers += dist_types.len() as u64;
+                return Some(self.never_type);
+            }
+            to_eval.reserve(matched.len() + fb.len());
+            let (mut mi, mut fi) = (0usize, 0usize);
+            while mi < matched.len() && fi < fb.len() {
+                if matched[mi] < fb[fi] {
+                    to_eval.push(matched[mi]);
+                    mi += 1;
+                } else {
+                    to_eval.push(fb[fi]);
+                    fi += 1;
+                }
+            }
+            to_eval.extend_from_slice(&matched[mi..]);
+            to_eval.extend_from_slice(&fb[fi..]);
+        }
+        let skipped = dist_types.len() - to_eval.len();
+        if skipped == 0 {
+            return None;
+        }
+        *census_nevers += skipped as u64;
+        let never_type = self.never_type;
+        let mut mapped_types = self.free_type_lists.pop().unwrap_or_default();
+        mapped_types.reserve(to_eval.len());
+        for idx in to_eval {
+            // Not recycled (unlike the full distribution's mappers), so this path needs no unsafe code; it maps only
+            // the members that can match, usually one.
+            let m = prepend_type_mapping(check_type, dist_types[idx as usize], Some(new_mapper));
+            let r = self.get_conditional_type(root, Some(m), for_constraint, None);
+            if r == never_type {
+                *census_nevers += 1;
+            }
+            mapped_types.push(r);
+        }
+        let result =
+            self.get_union_type_ex(&mapped_types, UnionReduction::Literal, alias.into(), None);
+        self.free_type_list(mapped_types);
+        Some(result)
     }
 
     // checker.go:22943

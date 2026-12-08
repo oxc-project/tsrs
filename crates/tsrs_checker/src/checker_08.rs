@@ -3093,7 +3093,21 @@ impl Checker {
     fn get_type_of_variable_or_parameter_or_property(&mut self, symbol: P<Symbol>) -> P<Type> {
         let links = self.value_symbol_links.get(symbol);
         if links.resolved_type.get().is_none() {
-            let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
+            let shared = if self.shared_results == crate::sharedresults::SharedResultsMode::Off {
+                crate::sharedresults::SharedEnter::Plain
+            } else {
+                self.shared_results_enter(symbol)
+            };
+            let t = match shared {
+                crate::sharedresults::SharedEnter::Imported(t) => t,
+                shared => {
+                    let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
+                    if let crate::sharedresults::SharedEnter::Compute(pending) = shared {
+                        self.shared_results_exit(symbol, *pending, t);
+                    }
+                    t
+                }
+            };
             // For a contextually typed parameter it is possible that a type has already
             // been assigned (in assignTypeToParameterAndFixTypeParameters), and we want
             // to preserve this type. In fact, we need to _prefer_ that type, but it won't

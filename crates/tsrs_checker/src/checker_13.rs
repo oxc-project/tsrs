@@ -1628,6 +1628,7 @@ impl Checker {
             // Resolving members can change this answer on a later flow walk. Do not memoize
             // narrowing that depends on the unresolved member state.
             self.flow_memo.taint(0);
+            self.shared_track.events |= 4; // sharedresults.rs
         }
         let Some(symbol) = t.symbol() else {
             return false;

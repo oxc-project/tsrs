@@ -2275,7 +2275,7 @@ impl Checker {
 
     // checker.go:25378
     #[inline]
-    pub(crate) fn is_generic_mapped_type(&mut self, t: P<Type>) -> bool {
+    pub fn is_generic_mapped_type(&mut self, t: P<Type>) -> bool {
         t.object_flags().intersects(ObjectFlags::Mapped) && self.is_generic_mapped_type_worker(t)
     }
 

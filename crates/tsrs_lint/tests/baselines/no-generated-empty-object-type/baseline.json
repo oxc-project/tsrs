@@ -223,6 +223,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Table {\n  row: {};\n}\ndeclare function update<T extends Table>(values: Partial<T['row']>): void;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -248,8 +259,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
@@ -258,7 +267,9 @@
               "range": {
                 "pos": 95,
                 "end": 121
-              }
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
             }
           ]
         },
@@ -284,17 +295,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 108,
                 "end": 134
               },
               "kind": 0,
-              "rule": "no-generated-empty-object-type",
-              "message": {
-                "id": "noGeneratedEmptyObjectType",
-                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
-              }
+              "rule": "no-generated-empty-object-type"
             }
           ]
         },
@@ -328,8 +339,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 79,
-                "pos": 62
+                "pos": 62,
+                "end": 79
               }
             }
           ]
@@ -356,6 +367,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
@@ -365,8 +377,7 @@
               "range": {
                 "pos": 19,
                 "end": 39
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -500,17 +511,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 189,
-                "end": 227
-              },
               "kind": 0,
               "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "end": 227,
+                "pos": 189
+              }
             }
           ]
         },
@@ -536,16 +547,52 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-generated-empty-object-type",
               "message": {
                 "id": "noGeneratedEmptyObjectType",
                 "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 79,
-                "pos": 46
+                "pos": 46,
+                "end": 79
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function pickNone<T>(value: Pick<T, never>): void;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noGeneratedEmptyObjectType",
+              "Line": 2,
+              "Column": 37,
+              "EndLine": 2,
+              "EndColumn": 51,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 37,
+                "end": 51
+              },
+              "kind": 0,
+              "rule": "no-generated-empty-object-type",
+              "message": {
+                "id": "noGeneratedEmptyObjectType",
+                "description": "This type resolves to `{}`, the empty object type. This was likely not intentional."
               }
             }
           ]

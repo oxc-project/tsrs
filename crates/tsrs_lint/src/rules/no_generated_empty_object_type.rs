@@ -13,6 +13,9 @@ fn check_node(node: P<Node>, context: &mut RuleContext<'_>) {
     for &part in union_type_parts(&ty) {
         if part.flags().intersects(TypeFlags::Object)
             && !part.object_flags().intersects(ObjectFlags::ClassOrInterface)
+            // A mapped type over generic keys, such as `Partial<T["row"]>`,
+            // has no members until it is instantiated.
+            && !context.checker.is_generic_mapped_type(part)
             && context.checker.get_properties_of_type(part).is_empty()
             && context.checker.get_index_infos_of_type(part).is_empty()
             && context.checker.get_signatures_of_type(part, SignatureKind::Call).is_empty()

@@ -111,6 +111,7 @@ rules are shared, so other watcher differences can also affect the language serv
 | Telemetry | Performance, project and request-failure telemetry when enabled | Request-failure events, including flaky diagnostics; performance and project telemetry are not ported |
 | `trackFlakyDiagnostics` check | Runs a full emit (writing nothing) between the two diagnostic passes | Runs the passes back to back; does not exercise emit-induced changes |
 | Indent, tab and base indent size | No limit | Capped at 100 |
+| Trailing whitespace after the last token (formatting with `trimTrailingWhitespace`) | Re-trims lines between trailing comments, which can return the same delete edit twice; with CRLF line endings this also trims the spaces after a `//` comment followed by another comment | Trims each line once (clients reject overlapping edits) and keeps those spaces. The [formatter oracle](../crates/tsrs_ls/tests/integration/format/oracle_test.rs) lists the 2 of 13,198 corpus files this changes |
 | Integer preferences (`tabSize`, `indentSize`, `baseIndentSize`, `maximumHoverLength`) | Go `int` (64-bit on 64-bit builds) | 32-bit storage; values within the 64-bit range can wrap when narrowed. Formatting `tabSize` is also narrowed to 32 bits |
 | `locale` from the client | Parses BCP 47 tags and uses available translations | Accepts any non-empty string; messages stay in English |
 | `GOMEMLIMIT` (from `js/ts.server.goMemLimit`) | Memory limit | No effect |

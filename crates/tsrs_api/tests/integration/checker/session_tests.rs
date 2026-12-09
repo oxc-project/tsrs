@@ -1,8 +1,9 @@
 // Integrated regression tests through core's real `Session` (codec node handles, source-file
 // descriptors and leases, transport-independent request dispatch), compared with responses recorded
 // from the source-phase-import Go session (testdata/go_probe/go_shapes_2f9fd09a.jsonl).
-// Source31 tightens DocumentIdentifier decoding; its three changed responses are recorded
-// separately in go_shapes_ed4807212c_docid.jsonl, verified against exact-source Go. Upstream 6b2907c5
+// Source31 (upstream ed4807212c) tightens DocumentIdentifier decoding and changes four responses; three are
+// recorded in go_shapes_ed4807212c_docid.jsonl from exact-source Go, and the fourth
+// (`getSymbolAtPosition` without `file`) keeps its earlier answer (see below). Upstream 6b2907c5
 // (project handles, exact-AST node handles, `omitzero` response fields) changes 23 responses; those are
 // in go_shapes_6b2907c5_handles.jsonl, the lines of an exact-source 6b2907c5 recording (regen.sh) that
 // differ from a recording at its parent. Upstream f0accfdf (member layouts in insertion order) moves the
@@ -14,6 +15,12 @@
 // handles; go_shapes_01f1a759_kinds.jsonl holds the lines of an exact-source recording that differ from its
 // parent's. Upstream c4c1873e1 (`conditionalRootNode` on conditional type responses) changes one response;
 // go_shapes_c4c1873e_cond.jsonl holds it, the only line of an exact-source recording that differs from its parent's.
+//
+// The recordings are not all pinned Go's answers: 15 malformed requests keep tsrs's earlier, non-panicking answers on
+// purpose (docs/NODE_API.md, Session boundary, known differences). Pinned Go answers 14 of the `wrong:*` requests with
+// `panic: Invalid type cast` and `params:getSymbolAtPosition {<sp>,"position":0}` with
+// `panic: path must not be empty`; after the normalization below, a fresh recording at the pin differs from these
+// files only there.
 //
 // Compared as JSON values after one normalization: ids that are per-process or per-checker counters
 // (type / signature / symbol ids, source-file node ids, also inside node handles, project handles) are
@@ -970,7 +977,7 @@ fn session_responses_match_go_with_overrides() {
     assert_eq!(overrides_compared, overrides.len());
     assert!(
         diffs.is_empty(),
-        "{} of {compared} differ from pinned Go:\n{}",
+        "{} of {compared} differ from the Go recordings:\n{}",
         diffs.len(),
         diffs.join("\n")
     );

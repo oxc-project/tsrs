@@ -1,8 +1,7 @@
 // The emit parts of the Go harness (docs/EMIT.md section 8): harnessutil/recorderfs.go (OutputRecorderFS),
 // harnessutil.go's compileFilesWithHost (pre-/post-emit programs) and newCompilationResult (output ordering), and
-// tsbaseline/js_emit_baseline.go (DoJSEmitBaseline with DtsFileErrors and the noCheck repeat).
-//
-// Only used under `--baselines js`; the default mode keeps the single type-check program in compile.rs.
+// tsbaseline/js_emit_baseline.go (DoJSEmitBaseline with DtsFileErrors and the noCheck repeat). Every test compiles
+// through compileFilesWithHost, as Go's runner does, whichever baselines are compared.
 
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;

@@ -19,7 +19,7 @@ const USAGE: &str = "usage:
                                       --checkers: override the program's checker count (1..256), with parallel programs
                 [--baselines all|types,symbols,js,jsmap,sourcemap | --types --symbols --js]
                                       all: compare errors, types, symbols, JavaScript/declarations and source maps
-                  (js: emit through Go's pre-/post-emit programs, docs/EMIT.md section 8)
+                  (every run compiles through Go's pre-/post-emit programs, docs/EMIT.md section 8)
                   (results: <suite>/<name>.{types,symbols}.{actual,diff}, lists types-<class>.txt, symbols-<class>.txt)
   tsrs-test show <name> [--full] [--types] [--symbols] [--js]
                                       expected vs actual for one test (id, variant stem or file name); with

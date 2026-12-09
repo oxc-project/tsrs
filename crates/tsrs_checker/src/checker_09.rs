@@ -3560,9 +3560,13 @@ impl Checker {
                 } else if t.object_flags().intersects(ObjectFlags::ReverseMapped) {
                     self.resolve_reverse_mapped_type_members(t);
                 } else if t.object_flags().intersects(ObjectFlags::Anonymous) {
+                    self.partial_members_resolving += 1;
                     self.resolve_anonymous_type_members(t);
+                    self.partial_members_resolving -= 1;
                 } else if t.object_flags().intersects(ObjectFlags::Mapped) {
+                    self.partial_members_resolving += 1;
                     self.resolve_mapped_type_members(t);
+                    self.partial_members_resolving -= 1;
                 } else {
                     panic!("Unhandled case in resolveStructuredTypeMembers");
                 }
@@ -3698,7 +3702,8 @@ impl Checker {
         let substituted;
         let base_types =
             if base_types.iter().any(|&b| Self::get_layout_base_mapped_type(b).is_some())
-                && !self.is_resolving_base_types()
+                && self.base_types_resolving == 0
+                && self.partial_members_resolving == 0
             {
                 substituted = self.get_layout_base_types(base_types);
                 &substituted[..]
@@ -3727,10 +3732,16 @@ impl Checker {
     // was listed. The first three are computed here in the same order (they count instantiations), the symbols
     // only when something reads this base's properties.
     //
-    // None of this happens while base types are being resolved: members resolved then can be partial, and are reset
-    // when that resolution ends (`get_base_types`, `canonicalize_base_type_cycles`). Go lists such a base then, from
-    // the partial members, and keeps what it listed; an exemplar listed then would stand for bases listed after the
-    // reset, and a base replaced then would resolve its members after the reset, from the full ones.
+    // That holds only when both bases list members that are final. None of this happens while base types are being
+    // resolved: members resolved then can be partial, and are reset when that resolution ends (`get_base_types`,
+    // `canonicalize_base_type_cycles`). Nor while an anonymous or mapped type's members are being resolved
+    // (`partial_members_resolving`): Go marks them resolved, empty or without index infos, before computing them, and
+    // a type listed meanwhile can read them (a type literal whose index signature reads the interface). Go lists such
+    // a base then, from the partial members, and keeps what it listed; an exemplar listed then would stand for bases
+    // listed after the members are final, and a base replaced then would resolve its members after, from the final
+    // ones. For the same reason a base whose mapped type was resolved before its layout is neither replaced nor
+    // recorded (`is_layout_base_unresolved`): it may have been resolved in such a window and kept what it read, as a
+    // mapped type over a type literal that was being resolved keeps no properties.
     fn get_layout_base_types(&mut self, base_types: &[P<Type>]) -> Vec<P<Type>> {
         // Go resolves the reference bases while computing the key, before createMemberLayout lists the other
         // bases in order; the listing is done here, in that order, so that exemplars can be found.
@@ -3749,12 +3760,15 @@ impl Checker {
                 result.push(base_type);
                 continue;
             }
-            if let Some(exemplar) = self.get_layout_base_exemplar(base_type) {
+            let unresolved = self.is_layout_base_unresolved(base_type);
+            if unresolved && let Some(exemplar) = self.get_layout_base_exemplar(base_type) {
                 result.push(exemplar);
                 continue;
             }
             self.get_properties_of_type(base_type);
-            self.add_layout_base_exemplar(base_type);
+            if unresolved {
+                self.add_layout_base_exemplar(base_type);
+            }
             result.push(base_type);
         }
         result
@@ -3833,7 +3847,7 @@ impl Checker {
     fn get_layout_base_exemplar(&mut self, base_type: P<Type>) -> Option<P<Type>> {
         let mapped = Self::get_layout_base_mapped_type(base_type)?;
         // An intersection already reduced to never lists no properties (`get_properties_of_type` of never).
-        if base_type.object_flags().intersects(ObjectFlags::IsNeverIntersection) {
+        if base_type.object_flags_lazy().intersects(ObjectFlags::IsNeverIntersection) {
             return None;
         }
         // The first steps of `get_properties_of_type(base_type)`: for an intersection, `isMappingOfSameObjectType`
@@ -3929,11 +3943,16 @@ impl Checker {
         self.layout_base_exemplars.entry(key).or_insert(base_type);
     }
 
-    /// Whether base types are being resolved, when members resolved may be reset (`get_layout_base_types`).
-    fn is_resolving_base_types(&self) -> bool {
-        self.type_resolutions
-            .iter()
-            .any(|r| r.property_name == TypeSystemPropertyName::ResolvedBaseTypes)
+    /// Whether nothing of the mapped type of `base_type` has been read yet: its members are not resolved, nor looked up
+    /// lazily (`--fast`; the table keeps the index infos it read) (`get_layout_base_types`). A type literal
+    /// constituent needs no such test: one resolved while its declared type was has no members, so an intersection
+    /// created after drops it, and one created before reaches a layout only as a declared base type (or its
+    /// unchanged instantiation), which `get_base_types` reduced, resolving the mapped type as well.
+    fn is_layout_base_unresolved(&self, base_type: P<Type>) -> bool {
+        Self::get_layout_base_mapped_type(base_type).is_some_and(|mapped| {
+            !mapped.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+                && self.lazy_mapped_tables.get(&mapped).is_none()
+        })
     }
 
     /// Members were reset: the exemplars and what they told of the mapped types they replaced are dropped, as the
@@ -4089,6 +4108,7 @@ impl Checker {
             if !self.push_type_resolution(t.into(), TypeSystemPropertyName::ResolvedBaseTypes) {
                 return data.resolved_base_types.get();
             }
+            self.base_types_resolving += 1;
             let canonical = !tsrs_core::compat::go_compatible_history();
             if canonical {
                 self.base_types_depth += 1;
@@ -4114,6 +4134,7 @@ impl Checker {
                 panic!("Unhandled case in getBaseTypes");
             }
             // Go: `t.symbol.Declarations != nil`; a nil and an empty declaration list both iterate nothing.
+            self.base_types_resolving -= 1;
             if !self.pop_type_resolution() {
                 if canonical {
                     self.base_types_circular.push(t);

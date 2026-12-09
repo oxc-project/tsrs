@@ -610,6 +610,50 @@ fn explain_files_stops_on_cancellation() {
     }
 }
 
+// emit.go listFiles: `--listFilesOnly` and `--listEmittedFiles` write a line at a time and stop before the next line
+// once the writer cancels the command at its first line, so the second file is never listed. The emitting run has
+// the default libraries, so that it reports no error before its listing.
+#[test]
+fn list_files_stops_on_cancellation() {
+    const PROJECT: &str = "/home/src/workspaces/project";
+    for (flag, options, first, second) in [
+        ("--listFilesOnly", r#"{"noLib":true}"#, "a.ts\n", "b.ts"),
+        ("--listEmittedFiles", "{}", "a.js\n", "b.js"),
+    ] {
+        let config = format!(r#"{{"compilerOptions":{options},"files":["a.ts","b.ts"]}}"#);
+        let sys = new_test_sys(&scenario(
+            PROJECT,
+            &[
+                ("/home/src/workspaces/project/tsconfig.json", config.as_str()),
+                ("/home/src/workspaces/project/a.ts", "export const a = 1;"),
+                ("/home/src/workspaces/project/b.ts", "export const b = 2;"),
+            ],
+        ));
+        let (ctx, cancel) = Context::default().with_cancel();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let hooked: &'static HookSys = Box::leak(Box::new(HookSys {
+            inner: sys,
+            fs: sys.fs(),
+            on_write: Some({
+                let writes = Arc::clone(&writes);
+                Box::new(move |_| {
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    cancel.call();
+                })
+            }),
+        }));
+        sys.clear_output();
+
+        let result = tsrs_execute::execute::command_line(&ctx, hooked, args(&[flag]));
+
+        let output = sys.get_output(false);
+        assert_eq!(result.status, ExitStatus::Cancelled, "{flag}\n{output}");
+        assert_eq!(writes.load(Ordering::SeqCst), 1, "{flag}\n{output}");
+        assert!(output.ends_with(first), "{flag}\n{output}");
+        assert!(!output.contains(second), "{flag}\n{output}");
+    }
+}
+
 // watchmanager.go RunLoop selects on ctx.Done(): an idle watch whose context has a deadline ends at the deadline,
 // although nothing cancels the context and no file changes.
 #[test]

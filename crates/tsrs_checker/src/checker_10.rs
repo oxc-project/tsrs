@@ -3747,7 +3747,7 @@ impl Checker {
     }
 
     // checker.go:21755
-    pub(crate) fn get_property_of_union_or_intersection_type(
+    pub fn get_property_of_union_or_intersection_type(
         &mut self,
         t: P<Type>,
         name: &str,

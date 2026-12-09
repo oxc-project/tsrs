@@ -276,6 +276,21 @@ fn test_try_get_module_name_from_exports_or_imports() {
         false,
     );
     assert!(result.is_empty(), "exact target with a trailing separator matched as {result:?}");
+    // Go's ResolveFile panics on the trailing separator, so the case above fails there without the
+    // specifiers.go:1269 guard. Here the target normalizes to `/pkg/dist/internal`, which only this path equals.
+    let result = try_get_module_name_from_exports_or_imports(
+        &CompilerOptions::default(),
+        &host,
+        "/pkg/dist/internal",
+        "/pkg",
+        "#internal",
+        &exports,
+        &[],
+        MatchingMode::Exact,
+        true,
+        false,
+    );
+    assert!(result.is_empty(), "exact target with a trailing separator matched as {result:?}");
 
     // with exports pattern
     let tests = [

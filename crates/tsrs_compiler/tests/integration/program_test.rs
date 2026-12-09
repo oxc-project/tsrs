@@ -1148,3 +1148,31 @@ fn a_program_cancelled_late_releases_its_host() {
     assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
     assert_eq!(Arc::strong_count(&host), 1, "the cancelled program still holds its host");
 }
+
+// includeprocessor.go addProcessingDiagnosticsForFileCasing (the tsc/forceConsistentCasingInFileNames scenarios): two
+// files whose names differ only in casing on a case-sensitive file system. When the casing already in the program was
+// imported by a file, the later one gets TS1261; otherwise TS1149.
+#[test]
+fn file_name_casing_conflict_names_the_already_included_import() {
+    for (import, roots, code) in
+        [("./D", r#""c.ts", "d.ts""#, 1261), ("./d", r#""D.ts", "c.ts""#, 1149)]
+    {
+        let config = format!(r#"{{"compilerOptions":{{"noLib":true}},"files":[{roots}]}}"#);
+        let c = format!(r#"import {{}} from "{import}";"#);
+        let files = [
+            ("/src/tsconfig.json", config.as_str()),
+            ("/src/D.ts", "export const x = 10;"),
+            ("/src/d.ts", "export const y = 20;"),
+            ("/src/c.ts", c.as_str()),
+        ];
+        let program = new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config_for(&files), host_for(&files)),
+        )
+        .unwrap();
+        let c_ts = program.get_source_file("/src/c.ts").unwrap();
+        let codes: Vec<i32> =
+            program.get_include_processor_diagnostics(c_ts).iter().map(|d| d.code()).collect();
+        assert_eq!(codes, [code], "c.ts imports {import}, files [{roots}]");
+    }
+}

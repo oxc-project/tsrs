@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::SystemTime;
 
@@ -1118,9 +1119,10 @@ fn has_open_file_within(
 
 // sourceFS is a vfs.FS that sources files from a FileSource and tracks seen files.
 // (`tracking`, `source` and `seenFiles` are reassigned after construction by `compilerHost.freeze` and
-// `updateProgram`, hence the locks.)
+// `updateProgram`, hence the locks. Both run on the snapshot-building thread after the program build that read this
+// file system has joined, so readers never wait; reads borrow through the guard instead of cloning the `Arc`s.)
 pub struct SourceFS {
-    tracking: RwLock<bool>,
+    tracking: AtomicBool,
     to_path: ToPath,
     missing_directories: Option<Arc<SyncSet<Path>>>,
     seen_files: RwLock<Option<Arc<SyncMap<Path, String>>>>,
@@ -1139,7 +1141,7 @@ pub(crate) fn new_source_fs(
         (None, None)
     };
     SourceFS {
-        tracking: RwLock::new(tracking),
+        tracking: AtomicBool::new(tracking),
         to_path,
         missing_directories,
         seen_files: RwLock::new(seen_files),
@@ -1170,12 +1172,18 @@ impl SourceFS {
 
     // snapshotfs.go:792
     pub(crate) fn disable_tracking(&self) {
-        *self.tracking.write().unwrap() = false;
+        // Relaxed: see `is_tracking`; publishing the snapshot orders it for later readers.
+        self.tracking.store(false, Ordering::Relaxed);
+    }
+
+    fn is_tracking(&self) -> bool {
+        // Relaxed: only `disable_tracking` writes it, after the readers of the build have joined (see `SourceFS`).
+        self.tracking.load(Ordering::Relaxed)
     }
 
     // snapshotfs.go:852
     pub(crate) fn track(&self, file_name: &str) {
-        if !*self.tracking.read().unwrap() {
+        if !self.is_tracking() {
             return;
         }
         self.track_path(file_name, &(self.to_path)(file_name));
@@ -1183,10 +1191,10 @@ impl SourceFS {
 
     // snapshotfs.go:859 `track` (the unexported form of `Track`, which takes the path already computed).
     fn track_path(&self, file_name: &str, path: &Path) {
-        if !*self.tracking.read().unwrap() {
+        if !self.is_tracking() {
             return;
         }
-        if let Some(seen_files) = self.seen_files()
+        if let Some(seen_files) = &*self.seen_files.read().unwrap()
             && seen_files.load(path).is_none()
         {
             seen_files.store(path.clone(), file_name.to_string());
@@ -1195,7 +1203,7 @@ impl SourceFS {
 
     // snapshotfs.go:803
     pub(crate) fn seen_file(&self, path: &Path) -> bool {
-        match self.seen_files() {
+        match &*self.seen_files.read().unwrap() {
             None => false,
             Some(seen_files) => seen_files.load(path).is_some(),
         }
@@ -1203,7 +1211,7 @@ impl SourceFS {
 
     // snapshotfs.go:810
     pub(crate) fn seen_file_or_missing_parent_directory(&self, path: &Path) -> bool {
-        if self.seen_files().is_some_and(|s| s.load(path).is_some()) {
+        if self.seen_files.read().unwrap().as_ref().is_some_and(|s| s.load(path).is_some()) {
             return true;
         }
         if let Some(missing_directories) = &self.missing_directories
@@ -1230,27 +1238,27 @@ impl FileHandleSource for SourceFS {
     // snapshotfs.go:830
     fn get_file(&self, file_name: &str) -> Option<Arc<dyn FileHandle>> {
         self.track(file_name);
-        self.source().get_file(file_name)
+        self.source.read().unwrap().get_file(file_name)
     }
 
     // snapshotfs.go:903
     fn get_file_by_path(&self, file_name: &str, path: &Path) -> Option<Arc<dyn FileHandle>> {
         self.track_path(file_name, path);
-        self.source().get_file_by_path(file_name, path)
+        self.source.read().unwrap().get_file_by_path(file_name, path)
     }
 }
 
 impl FS for SourceFS {
     // snapshotfs.go:879
     fn use_case_sensitive_file_names(&self) -> bool {
-        self.source().fs().use_case_sensitive_file_names()
+        self.source.read().unwrap().fs().use_case_sensitive_file_names()
     }
 
     // snapshotfs.go:918
     fn file_exists(&self, path: &str) -> bool {
         let path_key = (self.to_path)(path);
         self.track_path(path, &path_key);
-        self.source().file_exists(path, &path_key)
+        self.source.read().unwrap().file_exists(path, &path_key)
     }
 
     // snapshotfs.go:861
@@ -1280,9 +1288,9 @@ impl FS for SourceFS {
 
     // snapshotfs.go:841
     fn directory_exists(&self, path: &str) -> bool {
-        let exists = self.source().fs().directory_exists(path);
+        let exists = self.source.read().unwrap().fs().directory_exists(path);
         if !exists
-            && *self.tracking.read().unwrap()
+            && self.is_tracking()
             && let Some(missing_directories) = &self.missing_directories
         {
             missing_directories.add((self.to_path)(path));
@@ -1292,16 +1300,16 @@ impl FS for SourceFS {
 
     // snapshotfs.go:856
     fn get_accessible_entries(&self, path: &str) -> Entries {
-        self.source().get_accessible_entries(path)
+        self.source.read().unwrap().get_accessible_entries(path)
     }
 
     // snapshotfs.go:874
     fn stat(&self, path: &str) -> Option<FileInfo> {
-        self.source().fs().stat(path)
+        self.source.read().unwrap().fs().stat(path)
     }
 
     // snapshotfs.go:869
     fn realpath(&self, path: &str) -> String {
-        self.source().fs().realpath(path)
+        self.source.read().unwrap().fs().realpath(path)
     }
 }

@@ -175,11 +175,15 @@ impl CompilerHost for CompilerHostImpl {
     // GetSourceFile implements compiler.CompilerHost. Files are cached in parseCache
     // and acquired immediately for the in-progress program.
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
-        self.ensure_alive();
+        // One read of `builder` covers `ensure_alive`: `freeze` clears the builder and the project together. The
+        // guard is held across the parse; its only writer, `freeze`, runs after the program build has joined.
+        let builder = self.builder.read().unwrap();
+        let builder =
+            builder.as_ref().expect("method must not be called after snapshot initialization");
         let fh = self.source_fs.get_file_by_path(&opts.file_name, &opts.path)?;
         let key = new_parse_cache_key(opts, fh.hash(), fh.kind());
-        let (cache, journal) = self.builder_parse_cache_journal();
-        Some(journal.acquire(&cache, key, fh))
+        // Borrowed, not cloned: every program of a snapshot build shares these two `Arc`s.
+        Some(builder.parse_cache_journal.acquire(&builder.parse_cache, key, fh))
     }
 
     // compilerhost.go:113

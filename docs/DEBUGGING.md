@@ -132,12 +132,16 @@ and `b.ts` share a checker, and nothing touches either file before their type-ch
 together in some runs and not in others: their `--fast` output varies from run to run, on the command line and in the
 harness. In 60 runs of `tsrs --fast` on `checkOrderAwaitedCycle`, TS1062 was reported in `b.ts` 38 times, in `a.ts`
 (as tsgo does) 14 times and in both 8 times; `clonedTypeParameterUnionOrder`'s union was printed in tsgo's order in 2
-of 60. `testdata/known-differences.txt` lists the two baselines as fast-mode `varies` entries, so the gate compares
-them with tsgo's baselines and reports a run that differs as `known` (notes/typescript-7.1-nightly-ports.md, entry 190,
-has the history). They are not in `testdata/checker-determinism.txt`: that sweep compares with tsgo's baselines at 4
-and 8 checkers, where `checkOrderAwaitedCycle` differed in all three of its check orders in 36 of 36 runs (as its
-fast baselines for the other two orders record for fast mode) and `clonedTypeParameterUnionOrder(checkorder=default)`
-in 35 of 36, so listing them there would take entries that accept any output there, which would check nothing. The `check_order_stealing_test` integration tests run
+of 60. `testdata/known-differences.txt` lists the two baselines as fast-mode `varies` entries, with every other output
+the harness gave in 1,920 runs, 64 at a time on 64 cores, in `testdata/known-differences/`: for `checkOrderAwaitedCycle`,
+TS1062 in `b.ts` or in both files, or, when the harness's pre- and post-emit programs placed it differently, the shorter
+list with the count mismatch (tsgo's baseline 632 times, the six others 1,288); for `clonedTypeParameterUnionOrder`,
+the union with its `string` member first (972 times; tsgo's order 948). The gate reports one of those as `known` and
+fails on any other output (notes/typescript-7.1-nightly-ports.md, entry 190, has the history). They are not in
+`testdata/checker-determinism.txt`: that sweep compares with tsgo's baselines at 4 and 8 checkers, where
+`checkOrderAwaitedCycle` differed in all three of its check orders in 36 of 36 runs (as its fast baselines for the other
+two orders record for fast mode) and `clonedTypeParameterUnionOrder(checkorder=default)` in 35 of 36, and `fast`
+entries don't apply to the sweep's runs. The `check_order_stealing_test` integration tests run
 `bigintArbirtraryIdentifier(checkorder=typesfirst)` and a variant of `checkOrderEmitBeforeCheck`
 (`testdata/check-order-stealing`, Go's baselines) under load with stealing on, as the conformance runs schedule them.
 `tsrs-test --checkers N` sets each test program's checker count and enables parallel programs, with work stealing for

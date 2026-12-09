@@ -25,6 +25,19 @@ fn a_reference_that_is_not_utf8_is_compared_as_bytes() {
     assert_ne!(classify(Some(reference), lossy), Class::Pass);
 }
 
+/// Two differences read the same as text: a reference file that says `<no content>` against the output `<no content>`
+/// (Go fails it, as the baseline should be deleted) and a reference with bytes that aren't valid UTF-8. The summary names
+/// each rather than blaming invalid UTF-8 for both.
+#[test]
+fn differences_that_read_the_same_as_text_are_named() {
+    assert_eq!(
+        first_byte_difference(Some(NO_CONTENT.as_bytes()), NO_CONTENT),
+        NO_CONTENT_DIFFERENCE
+    );
+    assert_eq!(first_byte_difference(Some(b"/\x80/u;"), "/\u{FFFD}/u;"), INVALID_UTF8_DIFFERENCE);
+    assert_eq!(first_byte_difference(Some(b"a\n"), "b\n"), "L1: -a +b");
+}
+
 /// Go's `DiffText` (github.com/peter-evans/patience): with no line unique to both texts and no common first or last
 /// line, the gap is all deletions, then all insertions, even where lines repeat in both (a Myers diff would keep the
 /// two `x();` lines as context).

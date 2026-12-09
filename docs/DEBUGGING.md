@@ -56,7 +56,8 @@ understand, read both versions and the Go source; do not blindly take one side.
   The noCheck emit section of a `.js` baseline is diffed with upstream's patience diff (`baseline.rs` `diff_text`).
 - Classes: `pass` = baseline byte-identical; `codes` = same (file, line, col, code) set but message text differs;
   `fail` = different diagnostics; `crash`; `timeout`; `known` = a difference listed in
-  `testdata/known-differences.txt`; `stale` = a listed `expected` difference that now matches (remove the entry).
+  `testdata/known-differences.txt` whose output is one the list accepts (`testdata/known-differences/`); `stale` = a
+  listed `expected` difference that now matches (remove the entry).
 - **No regressions**: before each push, compare `pass.txt` against the list from before your change
   (`comm -23 <(sort before/pass.txt) <(sort target/test-results/pass.txt)` must be empty, or every lost test must be
   explained by an upstream change you just rebased onto). Record the new totals in your commit message.

@@ -92,12 +92,16 @@ fn reference_baseline_path(suite: &str, name: &str) -> PathBuf {
 // default configuration only: canonical history, parallel programs, the harness's checker count and no named
 // assignment (`tsrs_determinism conformance --mode default`). Every other configuration compares with tsgo's baseline.
 fn fast_baseline_path(suite: &str, file: &str) -> Option<PathBuf> {
-    let default_fast = !tsrs_core::compat::go_compatible_history()
+    let path = repo_root().join("testdata/fast-baselines").join(suite).join(file);
+    (fast_default_configuration() && path.is_file()).then_some(path)
+}
+
+// Whether the run is in fast mode's default configuration (testdata/fast-baselines; known_differences `Mode::Fast`).
+pub fn fast_default_configuration() -> bool {
+    !tsrs_core::compat::go_compatible_history()
         && crate::test_checkers().is_none()
         && !crate::compile::test_program_is_single_threaded()
-        && std::env::var_os("TSRS_CHECKER_ASSIGNMENT").is_none_or(|v| v.is_empty());
-    let path = repo_root().join("testdata/fast-baselines").join(suite).join(file);
-    (default_fast && path.is_file()).then_some(path)
+        && std::env::var_os("TSRS_CHECKER_ASSIGNMENT").is_none_or(|v| v.is_empty())
 }
 
 // Reference baselines are read as bytes and compared byte for byte, as Go's baseline.go does (`baseline_matches`).

@@ -126,7 +126,8 @@ repeats the upstream fixtures listed in `testdata/checker-determinism.txt` at 4 
 scheduler runs and eight seeded assignments per count.
 `--baselines all` includes errors, types, symbols, JavaScript/declaration emit, JavaScript maps and source-map
 records. The runner exits unsuccessfully on any baseline difference, crash, timeout or empty selection, except the
-differences listed in `testdata/known-differences.txt`, which it reports as `known` (the file's header has the rules). The gate also
+differences listed in `testdata/known-differences.txt` whose output is one the list accepts
+(`testdata/known-differences/`), which it reports as `known` (the file's header has the rules). The gate also
 rejects a testdata checkout at a different TypeScript source pin. Unsupported cases remain reported as skips.
 
 Without environment overrides, the raw `tsrs-test` command keeps upstream's single-threaded Go history so baseline

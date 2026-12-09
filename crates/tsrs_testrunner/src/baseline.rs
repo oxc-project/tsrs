@@ -155,18 +155,22 @@ pub(crate) fn first_difference(expected: Option<&str>, actual: &str) -> String {
     "line endings differ".to_string()
 }
 
-// first_difference for a reference read as bytes: a reference that differs only in bytes that aren't valid UTF-8 reads
-// the same as the output once decoded, so it says so instead.
-pub(crate) fn first_byte_difference(reference: Option<&[u8]>, actual: &str) -> String {
+// first_difference for a reference read as bytes. Two differences read the same as text: a reference file that exists
+// where the output is NoContent (`baseline_matches`), and a reference that differs only in bytes that aren't valid
+// UTF-8, which reads the same as the output once decoded.
+pub fn first_byte_difference(reference: Option<&[u8]>, actual: &str) -> String {
     let expected = reference.map(reference_text);
     if expected.as_deref() == Some(actual) {
-        return INVALID_UTF8_DIFFERENCE.to_string();
+        let invalid = reference.is_some_and(|bytes| std::str::from_utf8(bytes).is_err());
+        return if invalid { INVALID_UTF8_DIFFERENCE } else { NO_CONTENT_DIFFERENCE }.to_string();
     }
     first_difference(expected.as_deref(), actual)
 }
 
 pub const INVALID_UTF8_DIFFERENCE: &str =
     "the reference has bytes that aren't valid UTF-8 where the output has U+FFFD";
+
+pub const NO_CONTENT_DIFFERENCE: &str = "the output is <no content> but the reference file exists";
 
 pub fn unified_diff(expected: Option<&str>, actual: &str, name: &str) -> String {
     let expected = expected.unwrap_or(NO_CONTENT);

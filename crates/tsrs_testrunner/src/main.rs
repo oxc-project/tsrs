@@ -267,25 +267,22 @@ fn cmd_run(mut args: Args) {
                 r.sourcemap = Some((r.class, r.panic.clone()));
             }
         }
+        // The worker reported listed baselines as `known` or `stale` (known_differences::reclassify); here a run
+        // only notes which entries it compared.
         let id = item.id();
-        if !matches!(r.class, Class::Skip) {
-            let found = known.find(&id, "errors", mode);
-            r.class = known_differences::reclassify(r.class, found);
-            matched.extend(found.map(|entry| entry.line));
-        }
-        for (ext, extra) in [
-            ("types", &mut r.types),
-            ("symbols", &mut r.symbols),
-            ("js", &mut r.js),
-            ("js.map", &mut r.jsmap),
-            ("sourcemap.txt", &mut r.sourcemap),
-        ] {
-            if let Some((class, _)) = extra
-                && *class != Class::Skip
-            {
-                let found = known.find(&id, ext, mode);
-                *class = known_differences::reclassify(*class, found);
-                matched.extend(found.map(|entry| entry.line));
+        let classes = std::iter::once(("errors", Some(r.class))).chain(
+            [
+                ("types", &r.types),
+                ("symbols", &r.symbols),
+                ("js", &r.js),
+                ("js.map", &r.jsmap),
+                ("sourcemap.txt", &r.sourcemap),
+            ]
+            .map(|(ext, extra)| (ext, extra.as_ref().map(|(class, _)| *class))),
+        );
+        for (ext, class) in classes {
+            if class.is_some_and(|class| class != Class::Skip) {
+                matched.extend(known.find(&id, ext, mode).map(|entry| entry.line));
             }
         }
         let mut entry = report::Entry::from(&r);
@@ -451,16 +448,16 @@ fn cmd_show(mut args: Args) {
             let known = known_differences::load();
             let mode = known_differences::current_mode();
             let class_of = |id: &str, ext: &str, class: Class| {
-                let entry = known.find(id, ext, mode).filter(|_| class != Class::Skip);
-                let class = known_differences::reclassify(class, entry);
-                match entry {
-                    Some(entry) if class != Class::Pass => {
+                let list = known_differences::LIST;
+                match known.find(id, ext, mode) {
+                    Some(entry) if matches!(class, Class::Known | Class::Stale) => {
+                        format!("{} ({list}:{}: {})", class.as_str(), entry.line, entry.reason)
+                    }
+                    Some(entry) if matches!(class, Class::Fail | Class::Codes) => {
                         format!(
-                            "{} ({}:{}: {})",
+                            "{} (an output {list}:{} doesn't accept)",
                             class.as_str(),
-                            known_differences::LIST,
-                            entry.line,
-                            entry.reason
+                            entry.line
                         )
                     }
                     _ => class.as_str().to_string(),
@@ -485,7 +482,7 @@ fn cmd_show(mut args: Args) {
                     };
                     println!("-- .{ext}: {}", class_of(&id, ext, e.class));
                     if let Some(actual) = &e.actual {
-                        if e.class != Class::Pass {
+                        if !matches!(e.class, Class::Pass | Class::Stale) {
                             let diff = baseline::unified_diff(
                                 e.expected.as_deref(),
                                 actual,
@@ -513,15 +510,16 @@ fn cmd_show(mut args: Args) {
                                 .replace("\r\n", "\n")
                         );
                         println!("-- actual:\n{}", actual.replace("\r\n", "\n"));
-                    } else if r.class != Class::Pass {
-                        print!(
-                            "{}",
-                            baseline::unified_diff(
-                                r.expected.as_deref(),
-                                actual,
-                                &format!("{}.errors.txt", item.name)
-                            )
+                    } else if !matches!(r.class, Class::Pass | Class::Stale) {
+                        let diff = baseline::unified_diff(
+                            r.expected.as_deref(),
+                            actual,
+                            &format!("{}.errors.txt", item.name),
                         );
+                        if diff.is_empty() {
+                            println!("{}", r.diff);
+                        }
+                        print!("{diff}");
                     }
                 }
             }

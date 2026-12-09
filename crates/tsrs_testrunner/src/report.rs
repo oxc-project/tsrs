@@ -234,10 +234,12 @@ fn print_table_of(summary: &Summary, title: &str, class_of: impl Fn(&Entry) -> O
     }
 }
 
-// The baselines this run reported `known` or `stale`, with the entries of testdata/known-differences.txt.
+// The listed baselines of this run (testdata/known-differences.txt): `known`, `stale`, and those that differ from the
+// reference in a way their entry doesn't accept.
 pub fn print_known_differences(summary: &Summary, known: &KnownDifferences, mode: Mode) {
     let mut listed = Vec::new();
     let mut stale = Vec::new();
+    let mut unaccepted = Vec::new();
     for (id, e) in summary {
         let classes = std::iter::once(("errors", Some(e.class)))
             .chain(EXTRA_EXTS.iter().map(|&ext| (ext, e.extra(ext).map(|x| x.0))));
@@ -250,6 +252,12 @@ pub fn print_known_differences(summary: &Summary, known: &KnownDifferences, mode
                     crate::known_differences::LIST,
                     entry.line
                 )),
+                Some(Class::Fail | Class::Codes) => unaccepted.push(format!(
+                    "  {id} {ext}: an output {}:{} doesn't accept ({}/{id}/)",
+                    crate::known_differences::LIST,
+                    entry.line,
+                    crate::known_differences::OUTPUTS
+                )),
                 _ => {}
             }
         }
@@ -261,6 +269,10 @@ pub fn print_known_differences(summary: &Summary, known: &KnownDifferences, mode
     if !stale.is_empty() {
         println!("\nstale known differences: {}", stale.len());
         println!("{}", stale.join("\n"));
+    }
+    if !unaccepted.is_empty() {
+        println!("\nlisted baselines with an output the list doesn't accept: {}", unaccepted.len());
+        println!("{}", unaccepted.join("\n"));
     }
 }
 

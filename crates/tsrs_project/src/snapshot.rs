@@ -838,14 +838,16 @@ impl Snapshot {
             if !projects_with_new_program_structure.is_empty() || change.clean_file_cache {
                 let clean_files_start = Instant::now();
                 let mut removed_files = 0;
-                let projects = project_collection.projects();
+                // Each host's seen files, read once for the whole sweep instead of once per cached file and project
+                // (Go reads the field in `seenFile` for each pair).
+                let seen_files: Vec<_> = project_collection
+                    .projects()
+                    .iter()
+                    .filter_map(|project| project.host.as_ref()?.source_fs.seen_files())
+                    .collect();
                 fs.cache_files.range(|entry| {
-                    if projects.iter().any(|project| {
-                        project
-                            .host
-                            .as_ref()
-                            .is_some_and(|host| host.source_fs.seen_file(&entry.key()))
-                    }) {
+                    let path = entry.key();
+                    if seen_files.iter().any(|seen| seen.load(&path).is_some()) {
                         return true;
                     }
                     entry.delete();

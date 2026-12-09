@@ -753,9 +753,10 @@ impl Orchestrator {
         }
         // tsrs-only (`queue_files_changed_since`): when the first build started.
         let build_started = std::time::SystemTime::now();
-        let mut result = self.build_or_clean_order(ctx, &order);
+        // tsrs-only: a watch session reports its first build in `watch`, once the watches are started.
+        let mut result = self.build_or_clean_order(ctx, &order, !watch);
         if watch && !ctx.is_canceled() {
-            self.watch(ctx, build_started);
+            self.watch(ctx, build_started, &mut result);
         }
         if ctx.is_canceled() {
             result.status = Some(ExitStatus::Cancelled);
@@ -803,8 +804,13 @@ impl Orchestrator {
         Some(order)
     }
 
-    // orchestrator.go:960
-    fn build_or_clean_order(&'static self, ctx: &Context, order: &[String]) -> OrchestratorResult {
+    // orchestrator.go:960 (`report`: tsrs-only, see `watch`)
+    fn build_or_clean_order(
+        &'static self,
+        ctx: &Context,
+        order: &[String],
+        report: bool,
+    ) -> OrchestratorResult {
         if ctx.is_canceled() {
             return OrchestratorResult {
                 status: Some(ExitStatus::Cancelled),
@@ -901,7 +907,7 @@ impl Orchestrator {
         }
         if ctx.is_canceled() {
             build_result.status = Some(ExitStatus::Cancelled);
-        } else {
+        } else if report {
             build_result.report(self);
         }
         build_result
@@ -1117,7 +1123,12 @@ impl Orchestrator {
     }
 
     // orchestrator.go:555 Watch
-    fn watch(&'static self, ctx: &Context, build_started: std::time::SystemTime) {
+    fn watch(
+        &'static self,
+        ctx: &Context,
+        build_started: std::time::SystemTime,
+        first_build: &mut OrchestratorResult,
+    ) {
         {
             let mut state = self.wm.lock();
             if self.opts.testing.is_none() {
@@ -1139,6 +1150,14 @@ impl Orchestrator {
         }
         if self.opts.testing.is_none() {
             self.queue_files_changed_since(build_started);
+        }
+        // tsrs-only: Go reports the first build before `Watch` starts the watches (`buildOrCleanOrder`), so a file
+        // saved as soon as "Watching for file changes." is printed can be missed; here it would also be queued by
+        // `queue_files_changed_since`, and its event, which arrives ~12 ms later on macOS, would run a second cycle.
+        // As in `--watch` (watcher.go `doBuild`), the status line comes once the watches are started, after any
+        // error starting them.
+        first_build.report(self);
+        if self.opts.testing.is_none() {
             self.freer.after_cycle();
         }
         self.start_signature_job();
@@ -1292,7 +1311,7 @@ impl Orchestrator {
             return;
         }
         let order = self.order.lock().unwrap().clone();
-        self.build_or_clean_order(ctx, &order);
+        self.build_or_clean_order(ctx, &order, true);
         if ctx.is_canceled() {
             return;
         }

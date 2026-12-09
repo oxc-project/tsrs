@@ -814,7 +814,8 @@ impl BuildTask {
         }
     }
 
-    // tsrs-only (watch mode): after an event overflow, the changes are not known; the next build is a full one.
+    // tsrs-only (watch mode): the task's next build, in this cycle or a later one, is a full one. After an event
+    // overflow the changes are not known; a new file list or a directory event changes more than the files they name.
     pub(crate) fn forget_unbuilt_watch_changes(&self) {
         *self.unbuilt_watch_changes.lock().unwrap() = None;
     }

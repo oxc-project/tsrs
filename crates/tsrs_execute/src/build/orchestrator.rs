@@ -1420,7 +1420,10 @@ impl Orchestrator {
             if resolved.file_names() != new_config.file_names() {
                 self.host().resolved_references.store(path, Some(new_config));
                 *task.resolved.lock().unwrap() = Some(new_config);
+                // The program the task built last has the old file list: its next build, in this cycle or (when the
+                // task is up to date, as when the new file is no newer than the outputs) a later one, is a full one.
                 task.set_watch_changes(None);
+                task.forget_unbuilt_watch_changes();
                 task.reset_status();
                 *needs_update = true;
             }
@@ -1437,8 +1440,11 @@ impl Orchestrator {
                 && WatchManager::is_path_under_watch(state, p, &self.compare_paths_options)
                 && self.directory_change_matters(p)
         }) {
+            // The directory can change what a module resolves to (a package moved into a node_modules): each task's
+            // next build is a full one, whether it builds in this cycle or, up to date now, in a later one.
             for config in &order {
                 let task = self.get_task(&self.to_path(config));
+                task.forget_unbuilt_watch_changes();
                 task.reset_status();
                 task.built.reset();
                 task.done.reset();

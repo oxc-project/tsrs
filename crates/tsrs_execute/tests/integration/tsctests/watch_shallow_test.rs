@@ -773,6 +773,84 @@ fn build_watch_same_timestamp_edit() {
     assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
 }
 
+// tsrs's own. A new root file no newer than the project's outputs (copied with its time kept) changes the file list
+// (orchestrator.go:726) but leaves the project up to date (buildtask.go `getUpToDateStatus`), so Go builds nothing.
+// Its next build, for an edit of another file, makes a new program from the new file list (buildtask.go:273) and
+// reports the new file's error.
+#[test]
+fn build_watch_new_root_file_with_old_time() {
+    let sys = new_sys(
+        "/app",
+        &[
+            ("/app/tsconfig.json", r#"{"compilerOptions":{"composite":true},"include":["src"]}"#),
+            ("/app/src/a.ts", "export const a = 1;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("Found 0 errors"), "{}", w.output());
+    let mod_time = w.mod_time("/app/src/a.ts").unwrap();
+    w.write("/app/src/b.ts", r#"export const b: number = "x";"#);
+    System::fs(w.sys).chtimes("/app/src/b.ts", mod_time, mod_time).unwrap();
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/b.ts")]);
+    let output = w.output();
+    assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+
+    w.write("/app/src/a.ts", "export const a = 2;");
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/a.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322") && output.contains("b.ts"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
+}
+
+// tsrs's own. A package moved into a node_modules directory, with its files' times kept, has only the directory's event:
+// Go finds the project up to date (orchestrator.go:735, then buildtask.go `getUpToDateStatus`) and builds nothing. Its
+// next build, for an edit of the importing file, makes a new program (buildtask.go:273), which resolves the import to
+// the moved package.
+#[test]
+fn build_watch_moved_in_package_with_old_times() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["src/a.ts"]}"#,
+            ),
+            ("/app/src/a.ts", r#"import { value } from "pkg"; export const n: number = value;"#),
+            ("/app/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
+            ("/app/node_modules/pkg/index.d.ts", "export declare const value: number;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("Found 0 errors"), "{}", w.output());
+    let mod_time = w.mod_time("/app/src/a.ts").unwrap();
+    for (path, content) in [
+        ("/app/src/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
+        ("/app/src/node_modules/pkg/index.d.ts", "export declare const value: string;"),
+    ] {
+        w.write(path, content);
+        System::fs(w.sys).chtimes(path, mod_time, mod_time).unwrap();
+    }
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/node_modules")]);
+    let output = w.output();
+    assert!(output.contains("File change detected"), "{output}");
+    assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+
+    w.write(
+        "/app/src/a.ts",
+        r#"import { value } from "pkg"; export const n: number = value; export const k = 1;"#,
+    );
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/a.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
+}
+
 // tsrs's own. Go's directory rule (`filterRelevantChanges`) keeps the event of a new directory under a watch that the
 // build did not see and the config does not exclude, even when no wildcard can match it: the cycle reports that an
 // incremental compilation starts, builds the program again and finds nothing new.

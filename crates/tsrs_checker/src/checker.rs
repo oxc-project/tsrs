@@ -1355,13 +1355,11 @@ pub struct Checker {
     /// (`get_lazy_mapped_type_member`, `get_lazy_mapped_type_index_infos`) as one: while any is, a member table may be
     /// incomplete.
     pub(crate) members_resolving: u32,
-    /// tsrs: member resolutions in progress that mark a type's members resolved before they are final
-    /// (`resolve_anonymous_type_members` and `resolve_mapped_type_members` set empty or partial members first): while
-    /// any is, a type can read as resolved with members it will not keep (`get_member_layout`).
-    pub(crate) partial_members_resolving: u32,
-    /// tsrs: `get_base_types` resolutions in progress, the `ResolvedBaseTypes` entries of `type_resolutions` that are
-    /// still open (`get_member_layout`).
-    pub(crate) base_types_resolving: u32,
+    /// tsrs: `get_base_types`, `resolve_declared_members` and `get_resolved_members_or_exports_of_symbol` calls in
+    /// progress, the work on members that `members_resolving` does not count. While any is, a member table can be read
+    /// before it is final: members resolved meanwhile are reset when the base types are done, declared members show
+    /// before their index infos, and a symbol's early-bound members before its late-bound ones (`get_member_layout`).
+    pub(crate) member_tables_resolving: u32,
     /// tsrs-only: in-progress resolutions `find_resolution_cycle_start_index` found (wrapping; `effect_free_since`).
     pub(crate) resolution_cycles: u32,
     /// The last `program.get_emit_module_format_of_file` answer (`emit_module_format_of_file`).
@@ -1853,8 +1851,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         intersection_recursion_ids: FxHashMap::default(),
         members_reset_epoch: 0,
         members_resolving: 0,
-        partial_members_resolving: 0,
-        base_types_resolving: 0,
+        member_tables_resolving: 0,
         resolution_cycles: 0,
         last_emit_module_format: None,
         context_free_types: FxHashMap::default(),
@@ -2412,8 +2409,7 @@ impl Checker {
             intersection_recursion_ids: FxHashMap::default(),
             members_reset_epoch: 0,
             members_resolving: 0,
-            partial_members_resolving: 0,
-            base_types_resolving: 0,
+            member_tables_resolving: 0,
             resolution_cycles: 0,
             context_free_types: base.context_free_types.clone(),
             any_type: base.any_type,

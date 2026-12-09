@@ -585,6 +585,7 @@ impl Checker {
     pub(crate) fn resolve_declared_members(&mut self, t: P<Type>) -> &'static InterfaceType {
         let d = t.as_interface_type();
         if !d.declared_members_resolved.get() {
+            self.member_tables_resolving += 1;
             let members = self.get_members_of_symbol(t.symbol().unwrap());
             d.declared_members_resolved.set(true);
             d.declared_members.set(members);
@@ -598,6 +599,7 @@ impl Checker {
             d.declared_construct_signatures.set(alloc_vec(construct_signatures));
             let index_infos = self.get_index_infos_of_symbol(t.symbol().unwrap());
             d.declared_index_infos.set(alloc_vec(index_infos));
+            self.member_tables_resolving -= 1;
         }
         d
     }

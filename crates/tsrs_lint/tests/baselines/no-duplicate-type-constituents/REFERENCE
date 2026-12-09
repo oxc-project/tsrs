@@ -1,2 +1,5 @@
-tsgolint 8122e6884cffc7819f84b0792e654f1717a71ca1
+tsgolint 3d46112936cef45cc46f34071ebcec98f0ad76be
 typescript-go 2bd066d87f5bafd315be9f40889d0a60b9e58e0b
+
+Scoped rule refresh for 3d46112936cef45cc46f34071ebcec98f0ad76be (oxc-project/tsgolint#1592, fixing #1574 and #1575).
+Existing cases are unchanged; the new cases are appended.

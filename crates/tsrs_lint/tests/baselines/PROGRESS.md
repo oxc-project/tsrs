@@ -13,11 +13,11 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | consistent-return | Updated to 0a392960 |
 | consistent-type-exports | Updated to 2570759c |
 | dot-notation | Updated to 7d27be54 |
-| no-array-delete | Updated to Go HEAD |
+| no-array-delete | Updated to 5717c616 (tsgolint #1597) |
 | no-base-to-string | Updated to cf7d3e9a |
 | no-confusing-void-expression | Updated to ebed7309 |
-| no-deprecated | Updated to 171becb5 |
-| no-duplicate-type-constituents | Updated to 8122e688 |
+| no-deprecated | Updated to 451b730e (tsgolint #1595) |
+| no-duplicate-type-constituents | Updated to 3d461129 (tsgolint #1592) |
 | no-floating-promises | Updated to 1696fe03 |
 | no-for-in-array | Updated to Go HEAD |
 | no-implied-eval | Updated to Go HEAD |
@@ -26,11 +26,11 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-misused-spread | Updated to Go HEAD |
 | no-mixed-enums | Updated to ddba56df |
 | no-redundant-type-constituents | Updated to Go HEAD |
-| no-unnecessary-boolean-literal-compare | Updated to ada797a9 |
+| no-unnecessary-boolean-literal-compare | Updated to f34954b2 (tsgolint #1593) |
 | no-unnecessary-condition | Updated to 6753fe58 |
 | no-unnecessary-qualifier | Updated to db8a0556 |
 | no-unnecessary-template-expression | Updated to fc051153 |
-| no-unnecessary-type-conversion | Updated to 9bb54d2d |
+| no-unnecessary-type-conversion | Updated to 545623a6 (tsgolint #1596) |
 | no-unnecessary-type-arguments | Updated to c03595f3 |
 | no-unnecessary-type-parameters | Updated to Go HEAD |
 | no-unnecessary-type-assertion | Updated to 10bed749 |
@@ -77,4 +77,4 @@ These rules extend the original 59-rule inventory. Their source revisions are re
 
 | Rule | Status |
 | --- | --- |
-| no-generated-empty-object-type | Updated to 9da3e7ec |
+| no-generated-empty-object-type | Updated to 0b0a7d1b (tsgolint #1594) |

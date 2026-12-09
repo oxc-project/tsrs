@@ -35,12 +35,11 @@
           "Options": {
             "allow": [
               {
+                "from": "file",
                 "name": [
-                  "deprecatedValue",
-                  "renamed"
+                  "deprecatedValue"
                 ],
-                "path": "./deprecated.ts",
-                "from": "file"
+                "path": "./deprecated.ts"
               }
             ]
           },
@@ -87,17 +86,17 @@
           },
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecated",
-                "description": "`deprecatedValue` is deprecated."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 35,
                 "end": 50
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedValue` is deprecated."
+              }
             }
           ]
         },
@@ -121,11 +120,11 @@
           "Options": {
             "allow": [
               {
-                "path": "./missing.ts",
-                "from": "file",
                 "name": [
                   "deprecatedValue"
-                ]
+                ],
+                "path": "./missing.ts",
+                "from": "file"
               }
             ]
           },
@@ -778,10 +777,10 @@
           "Options": {
             "allow": [
               {
-                "from": "file",
                 "name": [
                   "A"
-                ]
+                ],
+                "from": "file"
               }
             ]
           },
@@ -838,10 +837,10 @@
           "Options": {
             "allow": [
               {
-                "from": "file",
                 "name": [
                   "privateProp"
-                ]
+                ],
+                "from": "file"
               }
             ]
           },
@@ -878,11 +877,11 @@
           "Options": {
             "allow": [
               {
+                "package": "fs",
                 "from": "package",
                 "name": [
                   "exists"
-                ],
-                "package": "fs"
+                ]
               }
             ]
           },
@@ -1262,6 +1261,529 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nconst f = (/** @deprecated */ dep: number) => 1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst dep = 1;\nconst f = (dep: number) => dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst dep = 1;\nconst f = (dep) => dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst dep = 1;\nconst f = ({ dep }: { dep: number }) => dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @deprecated */\nclass Dep {}\nconst f = () => class {};\nconst g = () => class Dep {};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj2: {\n  ok?: number;\n  /** @deprecated */\n  def?: number;\n};\nconst def = 1;\nconst { ok = def } = obj2;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const arr: number[] & {\n  /** @deprecated */\n  d?: number;\n  /** @deprecated */\n  rest?: number;\n};\nconst d = 1;\nconst [x = d, ...rest] = arr;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  ok: number;\n  /** @deprecated */\n  rest: number;\n};\nconst { ok, ...rest } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: { a: number };\n/** @deprecated */\nconst { a: local } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const arr: number[];\n/** @deprecated */\nconst [x] = arr;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: { ok: number; extra: number };\n/** @deprecated */\nconst { ok, ...rest } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: { a: number };\n/** @deprecated */\nconst { a } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  a?: number;\n  /** @deprecated */\n  local?: number;\n  /** @deprecated */\n  fallback?: number;\n};\nconst key = 'a';\nconst fallback = 1;\nconst { [key]: local = fallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  'a'?: number;\n  /** @deprecated */\n  local?: number;\n  /** @deprecated */\n  fallback?: number;\n};\nconst fallback = 1;\nconst { 'a': local = fallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Obj {\n  ok?: number;\n  /** @deprecated */\n  def?: number;\n}\nconst def = 1;\nfunction f({ ok = def }: Obj) {\n  return ok;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst fallback = 'x';\ntry {} catch ({ message: msg = fallback }: any) {\n  void msg;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass C {\n  /** @deprecated */\n  #secret = 1;\n  m() {\n    return #secret in this;\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "secret"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n};\nconst key = 'fn';\nobj['fn'](1);\n(obj['fn'])(1);\nobj[key](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Obj {\n  /** @deprecated */\n  fn?(x: string): void;\n  fn?(x: number): void;\n}\ndeclare const obj: Obj | undefined;\nobj?.['fn']?.(1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nclass C {\n  /** @deprecated */\n  constructor(x: string);\n  constructor(x: number);\n  constructor(x: string | number) {}\n}\nconst obj = { C };\nnew obj['C'](1);\nnew (obj['C'])(1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  tag(strings: TemplateStringsArray, x: string): void;\n  tag(strings: TemplateStringsArray, x: number): void;\n};\nobj['tag']`${1}`;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface A {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n}\ninterface B {\n  fn(x: number): void;\n}\ndeclare const obj: A | B;\nobj['fn'](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  cb: {\n    /** @deprecated */\n    (x: string): void;\n    (x: number): void;\n  };\n};\nobj['cb'](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k'](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              "k"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "Fn"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Obj {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n}\ndeclare const obj: undefined | Obj;\nobj?.['fn']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "Obj"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Obj {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n}\ndeclare const obj: undefined | Obj;\nobj?.['fn']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "fn"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nimport * as imported from './deprecated';\nimported['deprecatedFunctionWithOverloads']();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Foo {\n  /** @deprecated */\n  bar: number;\n}\ndeclare const f: Foo;\nconst key = 'bar';\nf['bar'];\nf[key];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "name": [
+                  "bar"
+                ],
+                "from": "file"
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Foo {\n  /** @deprecated */\n  bar: number;\n}\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              "bar"
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface BarType {\n  value: number;\n}\ninterface Foo {\n  /** @deprecated */\n  bar: BarType;\n}\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "BarType"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n};\nobj['fn']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "fn"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare module 'my-pkg' {\n  export interface Foo {\n    /** @deprecated */\n    bar: number;\n  }\n}\nimport type { Foo } from 'my-pkg';\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "package",
+                "name": [
+                  "bar"
+                ],
+                "package": "my-pkg"
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n'abc'['substr'](0, 1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "lib",
+                "name": [
+                  "substr"
+                ]
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nimport type { Foo } from './element-access-allow';\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "bar"
+                ],
+                "path": "./element-access-allow.ts"
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {
+            "element-access-allow.ts": "export interface Foo {\n  /** @deprecated */\n  bar: number;\n}\n"
+          },
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nimport * as barrel from './element-access-barrel';\nbarrel['fn']();\nbarrel['val'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "fn",
+                  "val"
+                ],
+                "path": "./element-access-origin.ts"
+              }
+            ]
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {
+            "element-access-origin.ts": "/** @deprecated */\nexport function fn() {}\n/** @deprecated */\nexport const val = 1;\n",
+            "element-access-barrel.ts": "export { fn, val } from './element-access-origin';\n"
+          },
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -1287,7 +1809,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -1297,7 +1818,8 @@
               "range": {
                 "pos": 192,
                 "end": 193
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -1359,16 +1881,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 62,
+                "end": 63
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 63,
-                "pos": 62
               }
             }
           ]
@@ -1395,6 +1917,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -1402,10 +1925,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 56,
-                "pos": 55
-              },
-              "kind": 0
+                "pos": 55,
+                "end": 56
+              }
             }
           ]
         },
@@ -1431,17 +1953,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 62,
                 "end": 63
               },
               "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`a` is deprecated."
-              }
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -1467,16 +1989,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 63,
-                "end": 72
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`aLongName` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 72
               }
             }
           ]
@@ -1503,8 +2025,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
@@ -1513,7 +2033,9 @@
               "range": {
                 "pos": 66,
                 "end": 67
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -1539,6 +2061,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
@@ -1548,8 +2071,7 @@
               "range": {
                 "pos": 74,
                 "end": 75
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -1611,17 +2133,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecated",
-                "description": "`a` is deprecated."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 67,
                 "end": 68
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1655,8 +2177,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 69,
-                "pos": 68
+                "pos": 68,
+                "end": 69
               }
             }
           ]
@@ -1691,8 +2213,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 71,
-                "pos": 70
+                "pos": 70,
+                "end": 71
               }
             }
           ]
@@ -1755,17 +2277,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "end": 69,
-                "pos": 68
-              },
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 68,
+                "end": 69
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -1791,17 +2313,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecated",
-                "description": "`a` is deprecated."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 68,
                 "end": 69
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1827,16 +2349,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 64
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 63,
-                "end": 64
               }
             }
           ]
@@ -1863,17 +2385,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 63,
+                "end": 64
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 63,
-                "end": 64
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1899,17 +2421,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 63,
-                "end": 64
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 63,
+                "end": 64
+              }
             }
           ]
         },
@@ -1935,17 +2457,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 84,
+                "end": 85
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 84,
-                "end": 85
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1971,17 +2493,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 91,
+                "end": 92
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 91,
-                "end": 92
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2007,17 +2529,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 66,
-                "end": 67
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 67
+              }
             }
           ]
         },
@@ -2043,17 +2565,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 70,
-                "end": 71
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 70,
+                "end": 71
+              }
             }
           ]
         },
@@ -2087,30 +2609,30 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`test` is deprecated."
-              },
-              "file_path": "file.ts",
               "range": {
                 "end": 108,
                 "pos": 104
-              }
-            },
-            {
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`test` is deprecated."
               },
-              "file_path": "file.ts",
+              "file_path": "file.ts"
+            },
+            {
               "range": {
-                "end": 150,
-                "pos": 146
-              }
+                "pos": 146,
+                "end": 150
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`test` is deprecated."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2136,16 +2658,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 96,
-                "end": 100
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`test` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 96,
+                "end": 100
               }
             }
           ]
@@ -2216,8 +2738,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 73,
-                "end": 74
+                "end": 74,
+                "pos": 73
               }
             }
           ]
@@ -2280,16 +2802,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 60,
+                "end": 61
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 60,
-                "end": 61
               }
             }
           ]
@@ -2316,16 +2838,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "end": 68,
-                "pos": 67
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 68,
+                "pos": 67
               }
             }
           ]
@@ -2360,8 +2882,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 69,
-                "end": 70
+                "end": 70,
+                "pos": 69
               }
             }
           ]
@@ -2396,8 +2918,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 68,
-                "end": 69
+                "end": 69,
+                "pos": 68
               }
             }
           ]
@@ -2461,8 +2983,8 @@
           "Diagnostics": [
             {
               "range": {
-                "end": 181,
-                "pos": 180
+                "pos": 180,
+                "end": 181
               },
               "kind": 0,
               "rule": "no-deprecated",
@@ -2496,17 +3018,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
-                "end": 108,
-                "pos": 107
+                "pos": 107,
+                "end": 108
               },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -2532,8 +3054,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
@@ -2542,7 +3062,9 @@
               "range": {
                 "pos": 102,
                 "end": 103
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -2568,16 +3090,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 125,
-                "end": 126
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 125,
+                "end": 126
               }
             }
           ]
@@ -2604,6 +3126,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -2613,8 +3136,7 @@
               "range": {
                 "pos": 129,
                 "end": 130
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -2720,8 +3242,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 133,
-                "end": 134
+                "end": 134,
+                "pos": 133
               }
             }
           ]
@@ -2748,6 +3270,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -2757,8 +3280,7 @@
               "range": {
                 "pos": 129,
                 "end": 130
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -2785,8 +3307,8 @@
           "Diagnostics": [
             {
               "range": {
-                "end": 158,
-                "pos": 157
+                "pos": 157,
+                "end": 158
               },
               "kind": 0,
               "rule": "no-deprecated",
@@ -2820,17 +3342,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 179,
+                "end": 180
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`b` is deprecated. Use b(value)."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 179,
-                "end": 180
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2856,17 +3378,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 105,
-                "end": 106
-              }
+                "end": 106,
+                "pos": 105
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -2892,17 +3414,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 100,
+                "end": 101
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 100,
-                "end": 101
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2928,17 +3450,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 123,
+                "end": 124
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 123,
-                "end": 124
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2964,7 +3486,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
@@ -2974,7 +3495,8 @@
                 "pos": 130,
                 "end": 131
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -3000,17 +3522,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "deprecated",
+                "description": "`b` is deprecated."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 129,
                 "end": 130
               },
               "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`b` is deprecated."
-              },
-              "file_path": "file.ts"
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -3036,17 +3558,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 127,
+                "end": 128
+              },
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 128,
-                "pos": 127
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -3186,8 +3708,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 105,
-                "pos": 104
+                "pos": 104,
+                "end": 105
               },
               "kind": 0,
               "rule": "no-deprecated"
@@ -3216,17 +3738,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 111,
-                "end": 112
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 111,
+                "end": 112
+              }
             }
           ]
         },
@@ -3260,8 +3782,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 107,
-                "pos": 106
+                "pos": 106,
+                "end": 107
               }
             }
           ]
@@ -3288,17 +3810,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "end": 298,
-                "pos": 294
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`fail` is deprecated. since v10.0.0 - use fail([message]) or other assert functions instead."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "end": 298,
+                "pos": 294
+              }
             }
           ]
         },
@@ -3360,17 +3882,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 77,
-                "end": 78
-              },
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
-              }
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 78,
+                "pos": 77
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -3396,7 +3918,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -3406,7 +3927,8 @@
               "range": {
                 "pos": 81,
                 "end": 82
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -3432,16 +3954,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 61,
-                "end": 62
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 62,
+                "pos": 61
               }
             }
           ]
@@ -3468,16 +3990,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 89,
-                "end": 90
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 89,
+                "end": 90
               }
             }
           ]
@@ -3504,8 +4026,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
@@ -3514,7 +4034,9 @@
               "range": {
                 "pos": 144,
                 "end": 145
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -3540,6 +4062,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -3547,10 +4070,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 158,
-                "end": 161
-              },
-              "kind": 0
+                "end": 161,
+                "pos": 158
+              }
             }
           ]
         },
@@ -3576,17 +4098,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 102,
+                "end": 103
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 102,
-                "end": 103
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3648,6 +4170,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -3655,10 +4178,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 93,
-                "end": 94
-              },
-              "kind": 0
+                "end": 94,
+                "pos": 93
+              }
             }
           ]
         },
@@ -3720,6 +4242,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
@@ -3728,9 +4252,7 @@
               "range": {
                 "pos": 81,
                 "end": 82
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -3792,16 +4314,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "react.tsx",
+              "range": {
+                "pos": 107,
+                "end": 108
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
-              },
-              "file_path": "react.tsx",
-              "range": {
-                "pos": 107,
-                "end": 108
               }
             }
           ]
@@ -3828,17 +4350,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
-                "end": 150,
-                "pos": 149
+                "pos": 149,
+                "end": 150
               },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`A` is deprecated."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3864,16 +4386,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 191,
-                "end": 192
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`B` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 191,
+                "end": 192
               }
             }
           ]
@@ -3900,17 +4422,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`anchor` is deprecated."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 139,
-                "end": 145
-              }
+                "end": 145,
+                "pos": 139
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -3936,17 +4458,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 165,
+                "end": 171
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`anchor` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 165,
-                "end": 171
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -3972,6 +4494,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -3981,8 +4504,7 @@
               "range": {
                 "pos": 148,
                 "end": 154
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -4008,6 +4530,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -4015,10 +4538,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 136,
-                "end": 139
-              },
-              "kind": 0
+                "end": 139,
+                "pos": 136
+              }
             }
           ]
         },
@@ -4080,7 +4602,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 143,
                 "end": 158
@@ -4090,7 +4611,8 @@
               "message": {
                 "id": "deprecated",
                 "description": "`DeprecatedClass` is deprecated."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4116,16 +4638,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 99
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`deprecatedVariable` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 81,
-                "end": 99
               }
             }
           ]
@@ -4160,29 +4682,29 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "deprecated",
+                "description": "`DeprecatedClass` is deprecated."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 83,
                 "end": 98
               },
               "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`DeprecatedClass` is deprecated."
-              },
-              "file_path": "file.ts"
+              "rule": "no-deprecated"
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "end": 120,
-                "pos": 117
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`foo` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 120
               }
             }
           ]
@@ -4245,17 +4767,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 85,
-                "end": 96
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`NormalClass` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "end": 96,
+                "pos": 85
+              }
             }
           ]
         },
@@ -4281,6 +4803,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`NormalClass` is deprecated."
@@ -4289,9 +4813,7 @@
               "range": {
                 "pos": 78,
                 "end": 89
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -4317,17 +4839,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 81,
+                "end": 92
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`NormalClass` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 81,
-                "end": 92
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4353,6 +4875,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -4360,10 +4883,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 74,
-                "end": 85
-              },
-              "kind": 0
+                "end": 85,
+                "pos": 74
+              }
             }
           ]
         },
@@ -4389,17 +4911,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 77,
-                "end": 91
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`normalVariable` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 77,
+                "end": 91
+              }
             }
           ]
         },
@@ -4425,7 +4947,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -4435,7 +4956,8 @@
               "range": {
                 "pos": 81,
                 "end": 95
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -4497,6 +5019,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
                 "pos": 105,
                 "end": 123
@@ -4506,8 +5029,7 @@
               "message": {
                 "id": "deprecated",
                 "description": "`deprecatedVariable` is deprecated."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -4533,17 +5055,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
-                "pos": 77,
-                "end": 91
+                "end": 91,
+                "pos": 77
               },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`normalFunction` is deprecated."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4569,17 +5091,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 81,
+                "end": 95
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`normalFunction` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 81,
-                "end": 95
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4605,17 +5127,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "end": 82,
+                "pos": 68
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`normalFunction` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 68,
-                "end": 82
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -4649,8 +5171,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 91,
-                "pos": 77
+                "pos": 77,
+                "end": 91
               }
             }
           ]
@@ -4713,8 +5235,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`deprecatedFunctionWithOverloads` is deprecated."
@@ -4723,7 +5243,9 @@
               "range": {
                 "pos": 94,
                 "end": 125
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -4932,16 +5454,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 97,
+                "end": 127
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`ClassWithDeprecatedConstructor` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 127,
-                "pos": 97
               }
             }
           ]
@@ -4968,17 +5490,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`ClassWithDeprecatedConstructor` is deprecated."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 85,
                 "end": 115
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`ClassWithDeprecatedConstructor` is deprecated."
+              }
             }
           ]
         },
@@ -5120,8 +5642,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 103,
-                "end": 143
+                "end": 143,
+                "pos": 103
               }
             }
           ]
@@ -5148,6 +5670,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`ReexportedClassWithDeprecatedConstructor` is deprecated. Reason"
@@ -5156,9 +5680,7 @@
               "range": {
                 "pos": 81,
                 "end": 121
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -5220,16 +5742,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 121
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`ReexportedClassWithDeprecatedConstructor` is deprecated. Reason"
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 81,
-                "end": 121
               }
             }
           ]
@@ -5277,17 +5799,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 96,
+                "end": 103
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`default` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 96,
-                "end": 103
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -5313,17 +5835,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 83,
+                "end": 86
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`Foo` is deprecated."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 83,
-                "end": 86
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -5349,17 +5871,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecated",
-                "description": "`Foo` is deprecated."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 90,
                 "end": 93
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`Foo` is deprecated."
+              }
             }
           ]
         },
@@ -5385,17 +5907,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "end": 124,
-                "pos": 121
-              },
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`Foo` is deprecated."
-              }
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 121,
+                "end": 124
+              },
+              "kind": 0
             }
           ]
         },
@@ -5421,7 +5943,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -5431,7 +5952,8 @@
               "range": {
                 "pos": 83,
                 "end": 86
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -5493,17 +6015,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 114,
-                "end": 115
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 114,
+                "end": 115
+              }
             }
           ]
         },
@@ -5565,17 +6087,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`super` is deprecated. test reason"
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 145,
                 "end": 150
               },
-              "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`super` is deprecated. test reason"
-              }
+              "kind": 0
             }
           ]
         },
@@ -5674,7 +6196,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
@@ -5684,7 +6205,8 @@
               "range": {
                 "pos": 30,
                 "end": 36
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -5746,16 +6268,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 142,
+                "end": 143
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 142,
-                "end": 143
               }
             }
           ]
@@ -5818,6 +6340,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
                 "pos": 120,
                 "end": 121
@@ -5827,8 +6350,7 @@
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -5854,17 +6376,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
-                "description": "`##b` is deprecated."
+                "description": "`#b` is deprecated."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 109,
-                "pos": 107
-              }
+                "pos": 107,
+                "end": 109
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -5890,7 +6412,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -5900,7 +6421,8 @@
               "range": {
                 "pos": 105,
                 "end": 108
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -5926,8 +6448,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
@@ -5936,7 +6456,9 @@
               "range": {
                 "pos": 127,
                 "end": 128
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -5962,17 +6484,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`2` is deprecated."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 130,
-                "pos": 129
+                "pos": 129,
+                "end": 130
               },
-              "kind": 0,
-              "rule": "no-deprecated"
+              "kind": 0
             }
           ]
         },
@@ -5998,16 +6520,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "end": 202,
-                "pos": 193
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`b` is deprecated. reason for deprecation"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 193,
+                "end": 202
               }
             }
           ]
@@ -6034,17 +6556,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`b` is deprecated. reason for deprecation"
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 206,
-                "end": 209
-              }
+                "end": 209,
+                "pos": 206
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -6070,8 +6592,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
@@ -6080,7 +6600,9 @@
               "range": {
                 "pos": 130,
                 "end": 133
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -6106,8 +6628,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`b` is deprecated."
@@ -6116,7 +6636,9 @@
               "range": {
                 "pos": 135,
                 "end": 144
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -6186,8 +6708,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 36,
-                "pos": 18
+                "pos": 18,
+                "end": 36
               }
             }
           ]
@@ -6214,7 +6736,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
@@ -6224,7 +6745,8 @@
               "range": {
                 "pos": 23,
                 "end": 24
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -6271,17 +6793,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 40,
-                "end": 43
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`bar` is deprecated."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 40,
+                "end": 43
+              }
             }
           ]
         },
@@ -6343,17 +6865,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "end": 230,
+                "pos": 219
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`searchPaths` is deprecated. use newMethod() instead"
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 219,
-                "end": 230
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -6451,19 +6973,21 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 644,
-                "end": 646
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`\"\"` is deprecated. Use code instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 644,
+                "end": 646
               }
             },
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`\"\"` is deprecated. Use code instead."
@@ -6472,9 +6996,7 @@
               "range": {
                 "pos": 696,
                 "end": 700
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             },
             {
               "kind": 0,
@@ -6485,8 +7007,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 750,
-                "end": 761
+                "end": 761,
+                "pos": 750
               }
             },
             {
@@ -6503,56 +7025,56 @@
               }
             },
             {
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`statusCode` is deprecated. Use status instead."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 871,
                 "end": 881
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`statusCode` is deprecated. Use status instead."
+              }
             },
             {
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`statusCode` is deprecated. Use status instead."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 926,
                 "end": 940
               },
               "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`statusCode` is deprecated. Use status instead."
-              },
-              "file_path": "file.ts"
+              "rule": "no-deprecated"
             },
             {
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`statusCode` is deprecated. Use status instead."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 990,
-                "end": 1006
-              },
-              "kind": 0
-            },
-            {
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`statusCode` is deprecated. Use status instead."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 1070,
-                "pos": 1060
+                "end": 1006,
+                "pos": 990
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`statusCode` is deprecated. Use status instead."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`statusCode` is deprecated. Use status instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 1060,
+                "end": 1070
+              }
             },
             {
               "kind": 0,
@@ -6614,17 +7136,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 247,
-                "end": 257
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`statusCode` is deprecated. Use status instead."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 247,
+                "end": 257
+              }
             }
           ]
         },
@@ -6650,17 +7172,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`field` is deprecated."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 119,
-                "pos": 114
-              }
+                "pos": 114,
+                "end": 119
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -6686,17 +7208,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 132,
+                "end": 137
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`field` is deprecated."
               },
-              "file_path": "react.tsx",
-              "range": {
-                "pos": 132,
-                "end": 137
-              }
+              "file_path": "react.tsx"
             }
           ]
         },
@@ -6722,8 +7244,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`deprecatedVariable` is deprecated."
@@ -6732,7 +7252,9 @@
               "range": {
                 "pos": 58,
                 "end": 76
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             }
           ]
         },
@@ -6794,17 +7316,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`method` is deprecated. Use other."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 134,
                 "end": 140
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`method` is deprecated. Use other."
+              }
             }
           ]
         },
@@ -6866,7 +7388,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -6876,7 +7397,8 @@
               "range": {
                 "pos": 51,
                 "end": 69
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -6918,6 +7440,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
@@ -6927,12 +7450,9 @@
               "range": {
                 "pos": 203,
                 "end": 211
-              },
-              "kind": 0
+              }
             },
             {
-              "kind": 0,
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`oldLet` is deprecated. Use replacementLet instead."
@@ -6941,20 +7461,22 @@
               "range": {
                 "pos": 213,
                 "end": 219
-              }
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
             },
             {
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`oldVar` is deprecated. Use replacementVar instead."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 221,
                 "end": 227
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`oldVar` is deprecated. Use replacementVar instead."
+              }
             }
           ]
         },
@@ -7022,19 +7544,21 @@
           },
           "Diagnostics": [
             {
+              "range": {
+                "pos": 109,
+                "end": 115
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`constA` is deprecated. reason for constA"
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 109,
-                "end": 115
-              }
+              "file_path": "file.ts"
             },
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`constMultiline` is deprecated. reason for constMultiline"
@@ -7043,9 +7567,7 @@
               "range": {
                 "pos": 117,
                 "end": 131
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             },
             {
               "kind": 0,
@@ -7056,12 +7578,11 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 135,
-                "end": 145
+                "end": 145,
+                "pos": 135
               }
             },
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
@@ -7071,32 +7592,33 @@
               "range": {
                 "pos": 147,
                 "end": 151
-              }
+              },
+              "kind": 0
             },
             {
-              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`constReexported` is deprecated. reason for constReexported"
               },
               "file_path": "file.ts",
               "range": {
-                "end": 168,
-                "pos": 153
+                "pos": 153,
+                "end": 168
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated"
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 170,
-                "end": 181
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`constInline` is deprecated. reason for constInline"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 170,
+                "end": 181
               }
             }
           ]
@@ -7123,17 +7645,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`oldValue` is deprecated. Inline reason."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 91,
                 "end": 99
               },
-              "kind": 0,
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`oldValue` is deprecated. Inline reason."
-              }
+              "kind": 0
             }
           ]
         },
@@ -7159,17 +7681,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-deprecated",
-              "message": {
-                "id": "deprecated",
-                "description": "`oldValue` is deprecated."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 76,
                 "end": 84
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`oldValue` is deprecated."
+              }
             }
           ]
         },
@@ -7205,20 +7727,19 @@
           },
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 58,
-                "end": 63
-              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`value` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 63
               }
             },
             {
-              "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
@@ -7228,7 +7749,8 @@
               "range": {
                 "pos": 65,
                 "end": 70
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -7275,6 +7797,8 @@
               "rule": "no-deprecated"
             },
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`Widget` is deprecated."
@@ -7283,9 +7807,7 @@
               "range": {
                 "pos": 261,
                 "end": 267
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7319,17 +7841,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`f` is deprecated. Use the new overload."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 154,
                 "end": 155
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`f` is deprecated. Use the new overload."
+              },
+              "file_path": "file.ts"
             },
             {
               "message": {
@@ -7404,17 +7926,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecatedWithReason",
-                "description": "`a` is deprecated. Use `b` instead."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 122,
                 "end": 123
               },
               "kind": 0,
-              "rule": "no-deprecated"
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`a` is deprecated. Use `b` instead."
+              }
             }
           ]
         },
@@ -7440,6 +7962,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`a` is deprecated. Use `b` instead."
@@ -7448,9 +7972,7 @@
               "range": {
                 "pos": 126,
                 "end": 127
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7476,6 +7998,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`a` is deprecated. Use `b` instead."
@@ -7484,9 +8008,7 @@
               "range": {
                 "pos": 118,
                 "end": 119
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7512,6 +8034,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`a` is deprecated. Use `b` instead."
@@ -7520,9 +8044,7 @@
               "range": {
                 "pos": 156,
                 "end": 157
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7548,6 +8070,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`a` is deprecated. Use `b` instead."
@@ -7557,8 +8080,7 @@
                 "pos": 118,
                 "end": 119
               },
-              "kind": 0,
-              "rule": "no-deprecated"
+              "kind": 0
             }
           ]
         },
@@ -7620,6 +8142,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`a` is deprecated."
@@ -7629,8 +8152,7 @@
                 "pos": 100,
                 "end": 103
               },
-              "kind": 0,
-              "rule": "no-deprecated"
+              "kind": 0
             }
           ]
         },
@@ -7656,6 +8178,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`b` is deprecated. Use `c` instead."
@@ -7664,9 +8188,7 @@
               "range": {
                 "pos": 153,
                 "end": 154
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7700,19 +8222,21 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "end": 70,
+                "pos": 67
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`old` is deprecated. Use replacement."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 67,
-                "end": 70
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             },
             {
+              "kind": 0,
+              "rule": "no-deprecated",
               "message": {
                 "id": "deprecatedWithReason",
                 "description": "`old` is deprecated. Use replacement."
@@ -7721,9 +8245,7 @@
               "range": {
                 "pos": 122,
                 "end": 125
-              },
-              "kind": 0,
-              "rule": "no-deprecated"
+              }
             }
           ]
         },
@@ -7749,17 +8271,1874 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "deprecated",
-                "description": "`x` is deprecated."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 118,
                 "end": 121
               },
               "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`x` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst dep = 1;\nconst f = () => dep;\nconst g = async () => dep;\nconst h = () => (dep);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 4,
+              "Column": 17,
+              "EndLine": 0,
+              "EndColumn": 20,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 23,
+              "EndLine": 0,
+              "EndColumn": 26,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 18,
+              "EndLine": 0,
+              "EndColumn": 21,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 51,
+                "end": 54
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 78,
+                "end": 81
+              },
+              "kind": 0,
               "rule": "no-deprecated"
+            },
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 100,
+                "end": 103
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  dep: number;\n};\nconst f = () => obj.dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 24,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 84
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface P {\n  /** @deprecated */\n  dep: number;\n}\nconst f = ({ dep }: P) => dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 69
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nconst f = (/** @deprecated */ dep: number) => dep;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 2,
+              "Column": 47,
+              "EndLine": 0,
+              "EndColumn": 50,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 50
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst dep = 1;\nconst f = (x = dep) => x;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 4,
+              "Column": 16,
+              "EndLine": 0,
+              "EndColumn": 19,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`dep` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 50,
+                "end": 53
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj1: {\n  /** @deprecated */\n  a?: number;\n  /** @deprecated */\n  local?: number;\n  /** @deprecated */\n  fallback?: number;\n};\nconst fallback = 1;\nconst { a: local = fallback } = obj1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 11,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 170,
+                "end": 171
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj1: {\n  /** @deprecated */\n  a?: number;\n};\nconst { a: local } = obj1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 69,
+                "end": 70
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Obj {\n  /** @deprecated */\n  a?: number;\n}\nconst fallback = 1;\nfunction f({ a: local = fallback }: Obj) {\n  return local;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 87,
+                "end": 88
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  ok?: number;\n};\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { ok = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 32,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 120,
+                "pos": 102
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  a?: number;\n};\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { a = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 13,
+              "EndLine": 0,
+              "EndColumn": 31,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 118
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 121,
+                "end": 139
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  a?: number;\n};\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { a: local = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 20,
+              "EndLine": 0,
+              "EndColumn": 38,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 118
+              }
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 128,
+                "end": 146
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const arr: number[];\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst [x = deprecatedFallback] = arr;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 12,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 90,
+                "end": 108
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  a: {\n    /** @deprecated */\n    b: number;\n  };\n};\nconst { a: { b } } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 104,
+                "end": 105
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 109,
+                "end": 110
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`b` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  a?: {\n    /** @deprecated */\n    b?: number;\n  };\n};\nconst defaultA = { b: 1 };\nconst fallback = 2;\nconst { a: { b: localB = fallback } = defaultA } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 11,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 11,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 153,
+                "end": 154
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`b` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 158,
+                "end": 159
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  a?: {\n    /** @deprecated */\n    b?: number;\n  };\n};\nconst { a: { b } = {} } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`b` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 90,
+                "end": 91
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: { a?: number };\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { a: local = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 20,
+              "EndLine": 0,
+              "EndColumn": 38,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 104,
+                "end": 122
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: { a?: number };\n/** @deprecated */\nconst deprecatedKey = 'a';\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { [deprecatedKey]: local = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 23,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 34,
+              "EndLine": 0,
+              "EndColumn": 52,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedKey` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 140,
+                "end": 153
+              }
+            },
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 182,
+                "pos": 164
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: { 'a'?: number };\n/** @deprecated */\nconst deprecatedFallback = 1;\nconst { 'a': local = deprecatedFallback } = obj;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 22,
+              "EndLine": 0,
+              "EndColumn": 40,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 108,
+                "end": 126
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Item {\n  /** @deprecated */\n  a?: number;\n  /** @deprecated */\n  local?: number;\n  /** @deprecated */\n  fallback?: number;\n}\ndeclare const items: Item[];\nconst fallback = 1;\nfor (const { a: local = fallback } of items) {\n  void local;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 12,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 198,
+                "end": 199
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n/** @deprecated */\nconst deprecatedFallback = 'x';\ntry {} catch ({ message: msg = deprecatedFallback }: any) {\n  void msg;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 4,
+              "Column": 32,
+              "EndLine": 0,
+              "EndColumn": 50,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 83,
+                "end": 101
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`deprecatedFallback` is deprecated."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: { a: number };\n/** @deprecated */\nconst { a: local } = obj;\nvoid local;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 11,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 85,
+                "end": 90
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`local` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const arr: number[];\n/** @deprecated */\nconst [x] = arr;\nvoid x;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 7,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`x` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 71,
+                "end": 72
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: { ok: number; extra: number };\n/** @deprecated */\nconst { ok, ...rest } = obj;\nvoid rest;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 5,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`rest` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 104,
+                "end": 108
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  a: number;\n  b: number;\n};\n/** @deprecated */\nconst { a, b } = obj;\nvoid a;\nvoid b;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 7,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 10,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 7,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 99,
+                "end": 100
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 118,
+                "end": 119
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`a` is deprecated."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`b` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 126,
+                "end": 127
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nasync function probe() {\n  const { val } = await import('./destructure-barrel');\n  void val;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 14,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {
+            "destructure-origin.ts": "/** @deprecated */\nexport const val = 1;\n",
+            "destructure-barrel.ts": "export { val } from './destructure-origin';\n"
+          },
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`val` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 36,
+                "end": 39
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nclass C {\n  /** @deprecated */\n  #secret = 1;\n  /** @deprecated Use #other. */\n  #old() {}\n  /** @deprecated */\n  get #val() {\n    return 1;\n  }\n  set #val(v: number) {}\n  m() {\n    this.#old();\n    this.#val = this.#val;\n    if (#secret in this) {\n      return this.#secret;\n    }\n    return 0;\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 13,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 14,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 14,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 14,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 14,
+              "Column": 22,
+              "EndLine": 0,
+              "EndColumn": 26,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 15,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 16,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 16,
+              "Column": 19,
+              "EndLine": 0,
+              "EndColumn": 26,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`#old` is deprecated. Use #other."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 192,
+                "pos": 188
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`#val` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 205,
+                "end": 209
+              }
+            },
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`#val` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 217,
+                "end": 221
+              },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`#secret` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 231,
+                "end": 238
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`#secret` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 268,
+                "end": 275
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  fn(x: string): void;\n  fn(x: number): void;\n};\nconst key = 'fn';\nobj['fn']('x');\n(obj['fn'])('x');\nobj[key]('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 10,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 114,
+                "end": 118
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`fn` is deprecated."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`fn` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 131,
+                "end": 135
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`fn` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 148,
+                "end": 151
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Obj {\n  /** @deprecated Use number overload. */\n  fn?(x: string): void;\n  fn?(x: number): void;\n}\ndeclare const obj: Obj | undefined;\nobj?.['fn']?.('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 8,
+              "Column": 7,
+              "EndLine": 0,
+              "EndColumn": 11,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`fn` is deprecated. Use number overload."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 151,
+                "end": 155
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nclass C {\n  /** @deprecated */\n  constructor(x: string);\n  constructor(x: number);\n  constructor(x: string | number) {}\n}\nconst obj = { C };\nnew obj['C']('x');\nnew (obj['C'])('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 12,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 10,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 13,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`C` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 150,
+                "end": 153
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`C` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 170,
+                "end": 173
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  tag(strings: TemplateStringsArray, x: string): void;\n  tag(strings: TemplateStringsArray, x: number): void;\n};\nobj['tag']`${'x'}`;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`tag` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 160,
+                "end": 165
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  /** @deprecated */\n  fn: (x: number) => void;\n};\nobj['fn'](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 6,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`fn` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 77,
+                "end": 81
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const obj: {\n  cb: {\n    /** @deprecated */\n    (x: string): void;\n    (x: number): void;\n  };\n};\nobj['cb']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 9,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`cb` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 111,
+                "end": 115
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface A {\n  /** @deprecated Reason A */\n  fn: (x: number) => void;\n}\ninterface B {\n  /** @deprecated Reason B */\n  fn: (x: number) => void;\n}\ndeclare const obj: A | B;\nobj['fn'](1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 11,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`fn` is deprecated. Reason A"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 177,
+                "end": 181
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 126,
+                "end": 129
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`k` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "k"
+                ]
+              }
+            ]
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 126,
+                "end": 129
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`k` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Fn {\n  /** @deprecated */\n  (x: string): void;\n  (x: number): void;\n}\ndeclare const dict: Record<string, Fn>;\ndict['k']('x');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 8,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              "other"
+            ]
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 126,
+                "end": 129
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`k` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Foo {\n  /** @deprecated */\n  bar: number;\n}\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 7,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "other"
+                ]
+              }
+            ]
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "deprecated",
+                "description": "`bar` is deprecated."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 79,
+                "end": 84
+              },
+              "kind": 0,
+              "rule": "no-deprecated"
+            }
+          ]
+        },
+        {
+          "Code": "\n'abc'['substr'](0, 1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecatedWithReason",
+              "Line": 2,
+              "Column": 7,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "substr"
+                ]
+              }
+            ]
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecatedWithReason",
+                "description": "`substr` is deprecated. A legacy feature for browser compatibility"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 7,
+                "end": 15
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\nimport type { Foo } from './element-access-allow';\ndeclare const f: Foo;\nf['bar'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              {
+                "from": "file",
+                "name": [
+                  "bar"
+                ],
+                "path": "./file.ts"
+              }
+            ]
+          },
+          "Tsx": false,
+          "Files": {
+            "element-access-allow.ts": "export interface Foo {\n  /** @deprecated */\n  bar: number;\n}\n"
+          },
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 76,
+                "end": 81
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`bar` is deprecated."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nimport * as barrel from './element-access-barrel';\nbarrel['fn']();\nbarrel['val'];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "deprecated",
+              "Line": 3,
+              "Column": 8,
+              "EndLine": 0,
+              "EndColumn": 12,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "deprecated",
+              "Line": 4,
+              "Column": 8,
+              "EndLine": 0,
+              "EndColumn": 13,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allow": [
+              {
+                "path": "./element-access-barrel.ts",
+                "from": "file",
+                "name": [
+                  "fn",
+                  "val"
+                ]
+              }
+            ]
+          },
+          "Tsx": false,
+          "Files": {
+            "element-access-barrel.ts": "export { fn, val } from './element-access-origin';\n",
+            "element-access-origin.ts": "/** @deprecated */\nexport function fn() {}\n/** @deprecated */\nexport const val = 1;\n"
+          },
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 59,
+                "end": 63
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`fn` is deprecated."
+              }
+            },
+            {
+              "range": {
+                "end": 80,
+                "pos": 75
+              },
+              "kind": 0,
+              "rule": "no-deprecated",
+              "message": {
+                "id": "deprecated",
+                "description": "`val` is deprecated."
+              },
+              "file_path": "file.ts"
             }
           ]
         }
@@ -7813,11 +10192,11 @@
           "Options": {
             "allow": [
               {
+                "path": "./file.ts",
                 "from": "file",
                 "name": [
                   "deprecatedValue"
-                ],
-                "path": "./file.ts"
+                ]
               }
             ]
           },
@@ -7827,16 +10206,16 @@
           },
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 70
+              },
               "kind": 0,
               "rule": "no-deprecated",
               "message": {
                 "id": "deprecated",
                 "description": "`deprecatedValue` is deprecated."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 55,
-                "end": 70
               }
             }
           ]
@@ -7861,11 +10240,11 @@
           "Options": {
             "allow": [
               {
+                "path": "./missing.ts",
                 "from": "file",
                 "name": [
                   "deprecatedValue"
-                ],
-                "path": "./missing.ts"
+                ]
               }
             ]
           },

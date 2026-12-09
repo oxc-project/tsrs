@@ -62,7 +62,29 @@ fn source_range(range: TextRange) -> Range {
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
-fn fixes(context: &RuleContext<'_>, constituent: P<Node>, kind: UnionOrIntersection) -> Vec<Fix> {
+fn unwrap_single_constituent(mut node: P<Node>) -> P<Node> {
+    loop {
+        match node.kind() {
+            Kind::ParenthesizedType => node = node.as_parenthesized_type_node().type_,
+            Kind::UnionType | Kind::IntersectionType => {
+                if let [single] = type_nodes(node) {
+                    node = *single;
+                    continue;
+                }
+                return node;
+            }
+            _ => return node,
+        }
+    }
+}
+
+fn fixes(
+    context: &RuleContext<'_>,
+    constituent: P<Node>,
+    inner: P<Node>,
+    inner_range: Range,
+    kind: UnionOrIntersection,
+) -> Vec<Fix> {
     let parent = unwinded_parent_type(constituent, kind.kind()).unwrap();
     let constituent_pos = constituent.pos().expect_source("parsed lint node");
     let scan_start = type_nodes(parent)
@@ -85,14 +107,24 @@ fn fixes(context: &RuleContext<'_>, constituent: P<Node>, kind: UnionOrIntersect
         }
         scanner.scan();
     }
-    let inner = ast::skip_type_parentheses(constituent);
-    let mut fixes = vec![remove_range(trim_node_range(context.source_file, inner))];
+    let mut fixes = vec![remove_range(inner_range)];
     let mut wrapper = constituent;
     while wrapper != inner {
         let range = trim_node_range(context.source_file, wrapper);
-        fixes.push(remove_range(Range { pos: range.pos, end: range.pos + 1 }));
-        fixes.push(remove_range(Range { pos: range.end - 1, end: range.end }));
-        wrapper = wrapper.type_node().unwrap();
+        match wrapper.kind() {
+            Kind::ParenthesizedType => {
+                fixes.push(remove_range(Range { pos: range.pos, end: range.pos + 1 }));
+                fixes.push(remove_range(Range { pos: range.end - 1, end: range.end }));
+                wrapper = wrapper.as_parenthesized_type_node().type_;
+            }
+            Kind::UnionType | Kind::IntersectionType => {
+                fixes.push(remove_range(Range { pos: range.pos, end: range.pos + 1 }));
+                wrapper = type_nodes(wrapper)[0];
+            }
+            _ => unreachable!(
+                "unwrap_single_constituent only unwraps parens, unions, and intersections"
+            ),
+        }
     }
     if found_before {
         fixes.push(remove_range(Range { pos: previous_start, end: previous_start + 1 }));
@@ -170,16 +202,15 @@ fn report(
         let text = &context.source_file.text()[range.pos as usize..range.end as usize];
         vec![LabeledRange { label: format!("Type '{text}' is first declared here."), range }]
     });
+    let inner = unwrap_single_constituent(constituent);
+    let inner_range = trim_node_range(context.source_file, inner);
     let fixes = if with_fix && context.options.fix {
-        fixes(context, constituent, kind)
+        fixes(context, constituent, inner, inner_range, kind)
     } else {
         Vec::new()
     };
-    let inner = ast::skip_type_parentheses(constituent);
-    let range = Range {
-        pos: trim_node_range(context.source_file, inner).pos,
-        end: trim_node_range(context.source_file, constituent).end,
-    };
+    let range =
+        Range { pos: inner_range.pos, end: trim_node_range(context.source_file, constituent).end };
     context.report_diagnostic(Diagnostic {
         range: Some(range),
         message,
@@ -286,6 +317,38 @@ fn report_duplicate(
     report(context, with_fix, kind, message, constituent, Some(previous));
 }
 
+fn unwrap_nested_constituents(
+    mut node: P<Node>,
+    kind: UnionOrIntersection,
+) -> Option<&'static [P<Node>]> {
+    loop {
+        let without_parens = ast::skip_type_parentheses(node);
+        if without_parens.kind() != kind.kind() {
+            return None;
+        }
+        let types = type_nodes(without_parens);
+        if let [single] = types {
+            node = *single;
+            continue;
+        }
+        return Some(types);
+    }
+}
+
+fn has_non_undefined_constituent(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+    let node = ast::skip_type_parentheses(node);
+    if node.kind() == Kind::UnionType {
+        return node
+            .as_union_type_node()
+            .types()
+            .nodes()
+            .iter()
+            .any(|&child| has_non_undefined_constituent(context, child));
+    }
+    let t = context.checker.get_type_at_location(node);
+    !t.flags().intersects(TypeFlags::Undefined)
+}
+
 fn check_duplicate_recursively(
     context: &mut RuleContext<'_>,
     with_fix: bool,
@@ -299,7 +362,7 @@ fn check_duplicate_recursively(
         unique_constituents.iter().find(|&&unique| is_same_ast_node(unique, constituent))
     {
         report_duplicate(context, with_fix, kind, constituent, previous);
-        return true;
+        return with_fix;
     }
     let t = context.checker.get_type_at_location(constituent);
     if t.flags().intersects(TypeFlags::Intrinsic)
@@ -309,12 +372,31 @@ fn check_duplicate_recursively(
     }
     if let Some(&previous) = cached_types.get(&t) {
         report_duplicate(context, with_fix, kind, constituent, previous);
-        return true;
+        return with_fix;
     }
-    if optional_parameter && t.flags().intersects(TypeFlags::Undefined) {
+    if let Some(types) = unwrap_nested_constituents(constituent, kind) {
+        let mut all_previous_removed = true;
+        for (index, &child) in types.iter().enumerate() {
+            if !check_duplicate_recursively(
+                context,
+                index < types.len() - 1 || !all_previous_removed,
+                kind,
+                child,
+                unique_constituents,
+                cached_types,
+                optional_parameter,
+            ) {
+                all_previous_removed = false;
+            }
+        }
+        cached_types.entry(t).or_insert(constituent);
+        unique_constituents.push(constituent);
+        return false;
+    }
+    let removed = if optional_parameter && t.flags().intersects(TypeFlags::Undefined) {
         report(
             context,
-            true,
+            with_fix,
             UnionOrIntersection::Union,
             RuleMessage {
                 id: "unnecessary".into(),
@@ -324,29 +406,13 @@ fn check_duplicate_recursively(
             constituent,
             None,
         );
-    }
+        with_fix
+    } else {
+        false
+    };
     cached_types.insert(t, constituent);
     unique_constituents.push(constituent);
-    let inner = ast::skip_type_parentheses(constituent);
-    if inner.kind() != kind.kind() {
-        return false;
-    }
-    let types = type_nodes(inner);
-    let mut all_previous_removed = true;
-    for (index, &constituent) in types.iter().enumerate() {
-        if !check_duplicate_recursively(
-            context,
-            index < types.len() - 1 || !all_previous_removed,
-            kind,
-            constituent,
-            unique_constituents,
-            cached_types,
-            optional_parameter,
-        ) {
-            all_previous_removed = false;
-        }
-    }
-    false
+    removed
 }
 
 impl NoDuplicateTypeConstituents {
@@ -390,19 +456,24 @@ impl Rule for NoDuplicateTypeConstituents {
                     && !parent
                         .parent()
                         .is_some_and(|owner| ast::is_parameter_property_declaration(parent, owner))
-            });
+            })
+            && has_non_undefined_constituent(context, node);
         let mut cached_types = FxHashMap::default();
         let mut unique_constituents = Vec::new();
-        for &constituent in type_nodes(node) {
-            check_duplicate_recursively(
+        let types = type_nodes(node);
+        let mut all_previous_removed = true;
+        for (index, &constituent) in types.iter().enumerate() {
+            if !check_duplicate_recursively(
                 context,
-                true,
+                index < types.len() - 1 || !all_previous_removed,
                 kind,
                 constituent,
                 &mut unique_constituents,
                 &mut cached_types,
                 optional_parameter,
-            );
+            ) {
+                all_previous_removed = false;
+            }
         }
     }
 }

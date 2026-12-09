@@ -1,2 +1,4 @@
-tsgolint ada797a9a5f1684b39e40a966e77183c59f4e2d2
+tsgolint f34954b2eb62be64d1317f475d267777c1c53e55
 typescript-go 2bd066d87f5bafd315be9f40889d0a60b9e58e0b
+
+Scoped rule refresh for f34954b2eb62be64d1317f475d267777c1c53e55 (oxc-project/tsgolint#1593, fixes #1576-#1579).

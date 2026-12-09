@@ -101,6 +101,11 @@ pub struct ProgramOptions {
     /// `stealing_enabled`). The test runner turns it off for the programs of a test with a check order; nothing else
     /// does.
     pub work_stealing: bool,
+    /// tsrs-only: a loader round whose files are known up front goes to a pool sized to them (`load_pool`) instead
+    /// of the whole worker pool. The project system sets it: an API request or language server loads many programs
+    /// one after another, most of a few hundred files, and waking every worker for each small round cost more than
+    /// it gained.
+    pub size_load_pool: bool,
 }
 
 impl ProgramOptions {
@@ -125,6 +130,7 @@ impl ProgramOptions {
             min_parallel_round_files: 2,
             build_checkers: false,
             work_stealing: true,
+            size_load_pool: false,
         }
     }
 
@@ -155,6 +161,7 @@ impl ProgramOptions {
             min_parallel_round_files: 2,
             build_checkers: false,
             work_stealing: true,
+            size_load_pool: config.size_load_pool,
         }
     }
 
@@ -167,6 +174,7 @@ impl ProgramOptions {
             project_name: self.project_name.clone(),
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
+            size_load_pool: self.size_load_pool,
         }
     }
 }
@@ -180,6 +188,7 @@ pub struct ProgramConfig {
     project_name: String,
     pub(crate) skip_module_resolution: bool,
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
+    pub(crate) size_load_pool: bool,
 }
 
 impl ProgramConfig {
@@ -538,8 +547,31 @@ pub fn worker_pool() -> &'static rayon::ThreadPool {
                     .map_or(1, std::num::NonZero::get)
                     .min(PARSE_THREAD_CAP)
             });
-        rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(256 << 20).build().unwrap()
+        build_worker_pool(threads)
     })
+}
+
+fn build_worker_pool(threads: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(256 << 20).build().unwrap()
+}
+
+// tsrs-only: files per thread of a sized loader step (`load_pool`). On 16 cores (Graviton4), in API requests that open
+// every project of five real monorepos, 16 was 1-3% faster than 32, which was 1.5% slower than the whole pool on one.
+const LOAD_FILES_PER_THREAD: usize = 16;
+
+/// The pool for a parallel loader step over `files` known files of a program that sizes it
+/// (`ProgramOptions::size_load_pool`): about one thread per `LOAD_FILES_PER_THREAD` files, at least two (a step of a
+/// few files can still hold the large lib files), rounded up to a power of two, and the whole worker pool once that
+/// reaches its size.
+pub fn load_pool(files: usize) -> &'static rayon::ThreadPool {
+    // Pools of 2, 4, 8 and 16 threads, each built when a step first needs it.
+    static POOLS: [OnceLock<rayon::ThreadPool>; 4] = [const { OnceLock::new() }; 4];
+    let full = worker_pool();
+    let threads = files.div_ceil(LOAD_FILES_PER_THREAD).next_power_of_two().max(2);
+    if threads >= full.current_num_threads().min(PARSE_THREAD_CAP) {
+        return full;
+    }
+    POOLS[threads.trailing_zeros() as usize - 1].get_or_init(|| build_worker_pool(threads))
 }
 
 // program.go:317

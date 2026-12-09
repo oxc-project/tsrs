@@ -957,6 +957,14 @@ impl FilesParser {
             && loader.opts.config.resolved_project_reference_paths().is_empty()
             && !loader.opts.config.compiler_options().unwrap().lib_replacement.is_true();
         loader.files_parser.speculated = true;
+        // The round that walks ahead keeps the whole pool: how many files it parses is known only once it has run (a
+        // few roots can import thousands of files). Another round of a program that sizes its pool parses just
+        // `to_parse`, so it gets a pool sized to them.
+        let pool = if speculate || !loader.opts.size_load_pool {
+            crate::program::worker_pool()
+        } else {
+            crate::program::load_pool(to_parse.len())
+        };
         // The last flag: a root file of the program (fileregions.rs `parse_task`).
         let jobs: Vec<(TaskId, Arc<str>, Path, bool, bool)> = to_parse
             .into_iter()
@@ -985,7 +993,7 @@ impl FilesParser {
         let timings = loader.opts.config.compiler_options().unwrap().diagnostics_enabled() || stats;
         let parse_start = tsrs_core::phases::Timer::new(timings);
         let cpu_before: Vec<f64> = if stats {
-            crate::program::worker_pool().broadcast(|_| crate::checkerpool::thread_cpu_seconds())
+            pool.broadcast(|_| crate::checkerpool::thread_cpu_seconds())
         } else {
             Vec::new()
         };
@@ -994,7 +1002,7 @@ impl FilesParser {
             SourceFileMetaData,
             Option<P<SourceFile>>,
             Option<Box<PrefetchedResolutions>>,
-        )> = crate::program::worker_pool().install(|| {
+        )> = pool.install(|| {
             rayon::scope(|scope| {
                 let spec = &spec;
                 jobs.into_par_iter()
@@ -1078,7 +1086,6 @@ impl FilesParser {
                 "Program:     stats: longest job",
             ];
 
-            let pool = crate::program::worker_pool();
             let cpu_after: Vec<f64> = pool.broadcast(|_| crate::checkerpool::thread_cpu_seconds());
             let per_thread: Vec<[u64; tsrs_core::festats::CATS]> =
                 pool.broadcast(|_| tsrs_core::festats::take_thread());

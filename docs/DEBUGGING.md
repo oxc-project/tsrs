@@ -414,7 +414,7 @@ corpus took fewer than 1,000 steps. Off under `--checkerAssignment go`.
 | variable | values | effect |
 | --- | --- | --- |
 | `TSRS_DEAD_RETURN_INFERENCE` | unset (off in Go history, on in fast mode), `0`/`off`, `1`/`on` (on in every mode) | `0` walks to the end as tsgo does |
-| `TSRS_DEAD_RETURN_BUDGET` | default `100000` | the steps (including those of walks nested in it) after which the walk stops |
+| `TSRS_DEAD_RETURN_BUDGET` | default `100000` | the walk's own steps after which it stops (steps of other walks that run during it, such as resolving a member's type, do not count) |
 
 ## Shared declaration results between checkers: `TSRS_SHARED_RESULTS`
 

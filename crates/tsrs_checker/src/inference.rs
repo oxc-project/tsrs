@@ -88,19 +88,28 @@ impl Checker {
         n.inference_priority.set(InferencePriority::MAX_VALUE);
         n.contravariant.set(false);
         n.step_budget.set(budget);
-        n.step_start.set(self.infer_memo.steps);
-        self.infer_from_types_memo(n, source, target);
+        n.steps.set(0);
+        if budget == 0 {
+            self.infer_from_types_memo(n, source, target);
+        } else {
+            // The memo could answer a walk that would run out with a finished walk's outcome, skipping its steps, so
+            // whether the budget runs out would depend on what the memo holds, which varies with check order.
+            self.infer_from_types(n, source, target);
+        }
         let out_of_steps = n.out_of_steps.get();
         self.put_inference_state(n);
         out_of_steps
     }
 
-    /// Whether a walk with a step budget has used it up; once it has, every step returns at once.
-    fn out_of_steps(&self, n: P<InferenceState>) -> bool {
-        if !n.out_of_steps.get()
-            && self.infer_memo.steps.wrapping_sub(n.step_start.get()) > n.step_budget.get()
-        {
-            n.out_of_steps.set(true);
+    /// Counts a step of a walk with a step budget; true once the walk has used the budget up, after which every step
+    /// returns at once.
+    fn out_of_steps(n: P<InferenceState>) -> bool {
+        if !n.out_of_steps.get() {
+            let steps = n.steps.get().saturating_add(1);
+            n.steps.set(steps);
+            if steps > n.step_budget.get() {
+                n.out_of_steps.set(true);
+            }
         }
         n.out_of_steps.get()
     }
@@ -113,7 +122,7 @@ impl Checker {
         target: P<Type>,
     ) {
         self.infer_memo.steps = self.infer_memo.steps.wrapping_add(1);
-        if n.step_budget.get() != 0 && self.out_of_steps(n) {
+        if n.step_budget.get() != 0 && Self::out_of_steps(n) {
             return;
         }
         let mut source = source;

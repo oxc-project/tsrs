@@ -11,9 +11,12 @@ use std::process::Command;
 const TSGO_INSTANTIATIONS_1: u64 = 1_106_032;
 const TSGO_INSTANTIATIONS_4: u64 = 1_107_287;
 
+fn regression(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/regressions").join(name)
+}
+
 fn case() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/regressions/return-inference-class-copies")
+    regression("return-inference-class-copies")
 }
 
 fn expected(file: &str) -> String {
@@ -22,8 +25,15 @@ fn expected(file: &str) -> String {
 
 /// The diagnostics and the instantiation count of one run.
 fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (String, u64) {
+    run_project(dir, ".", args, env)
+}
+
+/// `run` for the project `project` (a directory or a tsconfig file) in `dir`.
+fn run_project(dir: &Path, project: &str, args: &[&str], env: &[(&str, &str)]) -> (String, u64) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
-    cmd.current_dir(dir).args(["-p", ".", "--pretty", "false", "--extendedDiagnostics"]).args(args);
+    cmd.current_dir(dir)
+        .args(["-p", project, "--pretty", "false", "--extendedDiagnostics"])
+        .args(args);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("TSRS_") {
             cmd.env_remove(name);
@@ -113,4 +123,60 @@ fn only_walks_that_cannot_add_a_candidate_stop() {
         "a.ts(5,37): error TS2589: Type instantiation is excessively deep and possibly infinite.\n"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Which of call.ts and heavy.ts the program of `project` lists, and so one checker checks, first.
+fn checked_first(dir: &Path, project: &str) -> &'static str {
+    let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
+        .current_dir(dir)
+        .args(["-p", project, "--listFilesOnly"])
+        .output()
+        .unwrap();
+    let files = String::from_utf8(out.stdout).unwrap();
+    let position = |name: &str| files.find(name).unwrap_or_else(|| panic!("{name} in {files}"));
+    if position("call.ts") < position("heavy.ts") { "call.ts" } else { "heavy.ts" }
+}
+
+// testdata/regressions/return-inference-nested-resolution: `trivial()`'s budgeted walk from `Context` to its return
+// type takes three steps of its own, but when call.ts is checked before heavy.ts its step into `p` resolves
+// `typeof heavy` and so checks `heavy`'s initializer, whose own walk has no budget and takes 383,600 steps. Only the
+// budgeted walk's own steps count, so --fast prints tsgo-ref's output (expected.txt) whichever file is checked first,
+// at every checker count and assignment.
+#[test]
+fn steps_of_other_walks_made_during_the_walk_do_not_count() {
+    let dir = regression("return-inference-nested-resolution");
+    let tsgo = std::fs::read_to_string(dir.join("expected.txt")).unwrap();
+    for (project, first) in
+        [("tsconfig.json", "call.ts"), ("tsconfig.heavy-first.json", "heavy.ts")]
+    {
+        assert_eq!(checked_first(&dir, project), first, "{project}");
+        let runs: [&[&str]; 5] = [
+            &["--fast", "--singleThreaded"],
+            &["--fast", "--checkers", "2"],
+            &["--fast", "--checkers", "4"],
+            &["--fast", "--checkers", "4", "--checkerAssignment", "random:1"],
+            &["--fast", "--checkers", "4", "--checkerAssignment", "random:2"],
+        ];
+        for args in runs {
+            assert_eq!(run_project(&dir, project, args, &[]).0, tsgo, "{project} {args:?}");
+        }
+    }
+}
+
+// In return-inference-class-copies/memoized.ts, relating `plugin` to two function types makes the walk that
+// `plugin()`'s budgeted walk makes, but with no budget, and the inference memo stores the second of them. The budgeted
+// walk does not use the memo, so --fast reports the TS2589 at the call with the memo on, off or in shadow mode (shadow
+// mode would walk a hit again with the budget). Default mode prints tsgo-ref's output (expected.memoized.txt).
+#[test]
+fn the_budgeted_walk_does_not_use_the_inference_memo() {
+    let project = "tsconfig.memoized.json";
+    let fast = expected("expected.memoized.fast.txt");
+    for memo in ["1", "0", "shadow"] {
+        let env = [("TSRS_INFER_MEMO", memo)];
+        let args = ["--fast", "--singleThreaded"];
+        assert_eq!(run_project(&case(), project, &args, &env).0, fast, "{memo}");
+    }
+    assert_eq!(run_project(&case(), project, &["--fast", "--checkers", "4"], &[]).0, fast);
+    let tsgo = expected("expected.memoized.txt");
+    assert_eq!(run_project(&case(), project, &["--singleThreaded"], &[]).0, tsgo);
 }

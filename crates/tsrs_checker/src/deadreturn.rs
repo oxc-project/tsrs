@@ -11,15 +11,16 @@
 //! millions of steps: elysia's `app.use(OpenAPI(a))` took 10.2M `inferFromTypes` steps, created 5.5M types and spent
 //! 6.6 of the config's 7.3 s there, and tsgo's instantiation limits (TS2589, TS5114) fire inside the walk.
 //!
-//! In fast mode such a walk gets a budget of `BUDGET` `inferFromTypes` steps, counting those of walks nested in it.
-//! When it runs out, the walk stops, the second walk is skipped (it could add nothing either), and the call reports
-//! TS2589, the error TypeScript gives when it stops instantiating, so the user sees that checking gave up there. A walk
-//! under the budget runs to the end, as in tsgo. Stopping changes no inference: the walk could add no candidate, and the
-//! return mapper it feeds is left unset, as after a finished walk that adds none. What it changes is output where tsgo
-//! walks past the budget: the call gets this TS2589 whether or not tsgo's own limits fire inside the walk, and errors
-//! those limits would have reported later in the walk (TS2589, TS5114) are not reported. The type and instantiation
-//! counters drop. Nested walks the inference memo answers count no steps, so whether a walk close to the budget stops
-//! can depend on what the memo holds, which varies between runs with several checkers. `TSRS_DEAD_RETURN_INFERENCE=0`
+//! In fast mode such a walk gets a budget of `BUDGET` `inferFromTypes` steps of its own. Steps of other walks that run
+//! while it does (a member type it resolves for the first time can check a whole initializer) do not count, and the
+//! walk does not go through the inference memo, so whether it runs out depends only on the two types, not on what was
+//! checked or cached before it (check order, checker count). When it runs out, the walk stops, the second walk is
+//! skipped (it could add nothing either), and the call reports TS2589, the error TypeScript gives when it stops
+//! instantiating, so the user sees that checking gave up there. A walk under the budget runs to the end, as in tsgo.
+//! Stopping changes no inference: the walk could add no candidate, and the return mapper it feeds is left unset, as
+//! after a finished walk that adds none. What it changes is output where tsgo walks past the budget: the call gets this
+//! TS2589 whether or not tsgo's own limits fire inside the walk, and errors those limits would have reported later in
+//! the walk (TS2589, TS5114) are not reported. The type and instantiation counters drop. `TSRS_DEAD_RETURN_INFERENCE=0`
 //! turns it off; `=1` forces it on under Go-compatible history too; `TSRS_DEAD_RETURN_BUDGET=<steps>` sets the budget.
 //!
 //! "Names none of them" is read from the declared return type annotation, so it is decided only where the

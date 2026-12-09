@@ -338,10 +338,9 @@ impl ParsedCommandLine {
             let (file_glob, recursive_file_glob) = self.file_glob_patterns();
             let mut globs: Vec<Glob> = Vec::with_capacity(wildcard_directories.len());
             globs.extend(wildcard_directories.iter().filter_map(|(dir, recursive)| {
-                let pattern = format!(
-                    "{}/{}",
-                    tspath::normalize_path(dir),
-                    if *recursive { &recursive_file_glob } else { &file_glob }
+                let pattern = tspath::combine_paths(
+                    dir,
+                    &[if *recursive { recursive_file_glob.as_str() } else { file_glob.as_str() }],
                 );
                 glob::parse(&pattern).ok()
             }));

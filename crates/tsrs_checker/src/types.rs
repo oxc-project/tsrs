@@ -2258,6 +2258,22 @@ impl Checker {
         t: P<Type>,
         key: ast::HashedName<'_>,
     ) -> Option<P<Symbol>> {
+        self.get_member_hashed_inlined(t, key)
+    }
+
+    /// `get_member_hashed`, always inlined, for `get_property_of_object_type_hashed`, its hottest caller. It is part of
+    /// the recursive member lookups (`get_property_at` calls back into it through base types), and whether LLVM inlined
+    /// it there changed with unrelated edits to them (`#[inline]` did not bring it back).
+    #[expect(
+        clippy::inline_always,
+        reason = "out of line it cost freeCodeCamp's e2e config 1.2% of its instructions; inlined into every caller of get_member_hashed instead, others lost up to 2.6%"
+    )]
+    #[inline(always)]
+    pub(crate) fn get_member_hashed_inlined(
+        &mut self,
+        t: P<Type>,
+        key: ast::HashedName<'_>,
+    ) -> Option<P<Symbol>> {
         if let Some(members) = t.as_structured_type().members() {
             return members.lookup_hashed(key);
         }
@@ -2297,10 +2313,7 @@ impl Checker {
                 member = Some(self.instantiate_symbol(symbol, lazy.mapper.get()));
                 self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
             } else {
-                member = self.get_property_of_type(
-                    lazy.base_types.get()[base_index as usize],
-                    symbol.name(),
-                );
+                member = self.get_inherited_layout_member(lazy, index, base_index as usize, symbol);
             }
             slots[index].set(member);
         }
@@ -2463,6 +2476,10 @@ pub struct MemberLayout {
     pub(crate) id: u32,                      // Unique identifier for the member layout
     pub(crate) members: SymbolTable, // Uninstantiated symbols keyed by property name; an entry's position is its slot
     pub(crate) base_indices: ThinSlice<i32>, // Indices of base types for each member (-1 if locally declared)
+    /// tsrs: for each member, its slot in the layout of the base type it is inherited from (`u16::MAX` for a declared
+    /// member, one from a base without a layout, or a slot past `u16::MAX`); empty when no base has a layout. Two bytes
+    /// a member: four cost large projects about 0.5% of their peak memory. See `Checker::get_inherited_layout_member`.
+    pub(crate) base_slots: ThinSlice<u16>,
     pub(crate) layout_properties: OvOptionThinSliceCell<P<Symbol>>, // Lazily created list of layout properties (the symbols in members)
 }
 

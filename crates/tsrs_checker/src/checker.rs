@@ -1288,6 +1288,8 @@ pub struct Checker {
         crate::basedmap::Based<PackedMap<CacheHashKey, P<MemberLayout>>>,
     pub(crate) layout_members: SymbolTable,
     pub(crate) layout_base_indices: Vec<i32>,
+    /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
+    pub(crate) layout_base_slots: Vec<u16>,
     /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,
@@ -1815,6 +1817,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         member_layout_cache: crate::basedmap::Based::default(),
         layout_members: SymbolTable::default(),
         layout_base_indices: Vec::new(),
+        layout_base_slots: Vec::new(),
         layout_member_symbols_created: 0,
         object_types_without_abstract_construct_signatures: FxHashMap::default(),
         structured_type_base_constraints: FxHashMap::default(),
@@ -2364,6 +2367,7 @@ impl Checker {
             member_layout_cache: crate::basedmap::Based::over(&base.member_layout_cache),
             layout_members: SymbolTable::default(),
             layout_base_indices: Vec::new(),
+            layout_base_slots: Vec::new(),
             layout_member_symbols_created: base.layout_member_symbols_created,
             object_types_without_abstract_construct_signatures: base
                 .object_types_without_abstract_construct_signatures

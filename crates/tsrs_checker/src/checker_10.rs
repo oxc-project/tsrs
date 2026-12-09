@@ -3736,7 +3736,7 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         if t.flags().intersects(TypeFlags::Object) {
             self.resolve_structured_type_members(t);
-            let symbol = self.get_member_hashed(t, key);
+            let symbol = self.get_member_hashed_inlined(t, key);
             if let Some(symbol) = symbol
                 && self.symbol_is_value(symbol)
             {

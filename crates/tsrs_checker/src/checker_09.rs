@@ -2945,6 +2945,52 @@ impl Checker {
         None
     }
 
+    /// tsrs: Go's `getPropertyOfType(baseType, symbol.Name)` in `getPropertyAt` for member `index` of `lazy`'s layout,
+    /// `symbol`, inherited from base type `base_index`. The layout records the slot the member had in that base's
+    /// layout when it was made. While that slot of the base's layout still holds `symbol` (layout keys are unique, so
+    /// the slot is where a search for the name ends), and the base is resolved and has no member table, the lookup is
+    /// `get_property_at(base, slot)` and the value test after it: read the slot directly instead of hashing the name
+    /// and searching the base's members. Every class of a chain of N classes instantiates the whole chain below it
+    /// with its own `this`, and each level looks its inherited members up in the level below, so the searches grow
+    /// with the square of N (a project with a chain of about 100 classes spent a fifth of its check in them). Anything
+    /// else takes the full lookup. Out of line, so that `get_property_at`, which is inlined into hot member lookups,
+    /// stays small.
+    #[inline(never)]
+    pub(crate) fn get_inherited_layout_member(
+        &mut self,
+        lazy: P<LazyState>,
+        index: usize,
+        base_index: usize,
+        symbol: P<Symbol>,
+    ) -> Option<P<Symbol>> {
+        let base = lazy.base_types.get()[base_index];
+        let base_slot = lazy.layout.base_slots.get().get(index).map(|&slot| usize::from(slot));
+        let name = symbol.name();
+        // A type with a lazy state is an object type that is not mapped, so it is its own reduced apparent type.
+        if let Some(base_slot) = base_slot
+            && base.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            && let Some(lazy) = get_lazy_state(base)
+            && base_slot < lazy.layout.members.len()
+            && lazy.layout.members.symbol_at(base_slot) == symbol
+            && base.as_structured_type().members().is_none()
+            && !base.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
+        {
+            match self.get_property_at(base, base_slot) {
+                Some(symbol) if self.symbol_is_value(symbol) => return Some(symbol),
+                // The slot is filled now, so the full lookup below reads it without instantiating anything again.
+                Some(_) => {}
+                None => {
+                    let key = HashedName::new(name);
+                    if !self.may_be_augment_member(key) {
+                        return None;
+                    }
+                    return self.get_augmenting_property_of_object_type(base, key);
+                }
+            }
+        }
+        self.get_property_of_type(base, name)
+    }
+
     /// The end of `get_property_of_type_ex` for an object type `t` (a reduced apparent type) with no value member
     /// named `key`: the property of `Function`, `CallableFunction`, `NewableFunction` or `Object` that augments `t`.
     fn get_augmenting_property_of_object_type(
@@ -3676,19 +3722,22 @@ impl Checker {
 
     // checker.go:19656
     fn create_member_layout(&mut self, t: P<Type>, base_types: &[P<Type>]) -> P<MemberLayout> {
-        // Reuse self.layout_members and self.layout_base_indices to avoid repeated allocations
+        // Reuse self.layout_members, self.layout_base_indices and self.layout_base_slots to avoid repeated allocations
         let layout_members = std::mem::take(&mut self.layout_members);
         let mut layout_base_indices = std::mem::take(&mut self.layout_base_indices);
-        let mut add_member = |symbol: P<Symbol>, base_index: i32| {
+        let mut base_slots = std::mem::take(&mut self.layout_base_slots);
+        let mut has_layout_base = false;
+        let mut add_member = |symbol: P<Symbol>, base_index: i32, base_slot: u16| {
             if layout_members.insert_if_absent(symbol.name(), symbol).is_ok() {
                 layout_base_indices.push(base_index);
+                base_slots.push(base_slot);
             }
         };
         // Add declared members
         if let Some(declared_members) = t.as_interface_type().declared_members.get() {
             for (id, symbol) in declared_members.entries() {
                 if self.is_named_member(symbol, id) {
-                    add_member(symbol, -1);
+                    add_member(symbol, -1, u16::MAX);
                 }
             }
         }
@@ -3699,18 +3748,19 @@ impl Checker {
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
                 self.resolve_structured_type_members(base_type);
+                has_layout_base = true;
                 let base_members =
                     &base_type.as_type_reference().lazy.get().unwrap().layout.members;
                 for i in 0..base_members.len() {
                     let symbol = base_members.symbol_at(i);
                     if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32);
+                        add_member(symbol, base_index as i32, u16::try_from(i).unwrap_or(u16::MAX));
                     }
                 }
             } else {
                 for &symbol in self.get_properties_of_type(base_type) {
                     if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32);
+                        add_member(symbol, base_index as i32, u16::MAX);
                     }
                 }
             }
@@ -3719,13 +3769,20 @@ impl Checker {
             id: self.member_layout_count,
             members: layout_members.clone_value(),
             base_indices: ThinSlice::new(alloc_slice(&layout_base_indices)),
+            base_slots: if has_layout_base {
+                ThinSlice::new(alloc_slice(&base_slots))
+            } else {
+                ThinSlice::default()
+            },
             layout_properties: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
         });
         self.member_layout_count += 1;
         layout_members.clear();
         layout_base_indices.clear();
+        base_slots.clear();
         self.layout_members = layout_members;
         self.layout_base_indices = layout_base_indices;
+        self.layout_base_slots = base_slots;
         layout
     }
 }

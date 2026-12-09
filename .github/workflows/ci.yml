@@ -116,8 +116,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ts-ref/tsc/go.mod
+          cache-dependency-path: ts-ref/tsc/go.sum
+
+      # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines.
+      - name: Dump Go scenarios
+        run: tools/oracle/tsctests/dump.sh
+
       # Warnings fail the build; Lint's clippy covers the targets no test builds (tool binaries without tests).
       - name: Workspace tests
+        env:
+          TSCTESTS_REQUIRE_DUMP: "1"
         run: cargo test --profile ci --locked --config 'build.warnings="deny"'
 
   conformance:

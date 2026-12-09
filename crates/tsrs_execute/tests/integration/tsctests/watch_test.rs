@@ -15,7 +15,7 @@ use tsrs_fswatch::{Event, EventKind};
 use super::mockwatch::FileChange;
 use super::{
     LATE_EVENT_WRITE, Scenario, ScenarioEdit, ScenarioFile, ScenarioOp, apply_ops, execute_command,
-    new_test_sys, run_scenario,
+    execute_command_with_context, new_test_sys, run_scenario,
 };
 
 const LIB_FILE: &str = "/home/src/tslibs/TS/Lib/lib.esnext.full.d.ts";
@@ -182,8 +182,7 @@ Edit [",
 }
 
 // contentmapper_watch_test.go:295. Replacing the mapper package in the configuration closes its process and spawns the
-// new one; removing the mapper closes that one; adding it back spawns another. Go then cancels the command and sees the
-// last process close; the tsrs watch takes no context to cancel.
+// new one; removing the mapper closes that one; adding it back spawns another; cancelling the command closes the last.
 #[test]
 fn content_mapper_watch_lifecycle() {
     const PROJECT: &str = "/home/src/workspaces/project";
@@ -231,7 +230,9 @@ fn content_mapper_watch_lifecycle() {
         };
         let sys = new_test_sys(&test);
         let mut baseline = String::new();
-        let mut watcher = execute_command(sys, &mut baseline, &test.args).expect("a watcher");
+        let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        let mut watcher =
+            execute_command_with_context(&ctx, sys, &mut baseline, &test.args).expect("a watcher");
         let counts = || {
             (
                 sys.content_mapper_spawns.load(Ordering::SeqCst),
@@ -251,7 +252,7 @@ fn content_mapper_watch_lifecycle() {
                 path: config_file_name.clone(),
                 deleted: false,
             }]);
-            watcher.do_cycle(&tsrs_compiler::Context::default());
+            watcher.do_cycle(&ctx);
         };
 
         edit_config(&config(Some("mapper-b")));
@@ -262,6 +263,14 @@ fn content_mapper_watch_lifecycle() {
 
         edit_config(&config(Some("mapper-a")));
         assert_eq!(counts(), (3, 2), "{args:?}: mapper-a is added back");
+
+        // The host closes itself with the command's context, on another thread; Go waits for that close.
+        cancel.call();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while counts().1 < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(counts(), (3, 3), "{args:?}: cancelling the command closes the last mapper");
     }
 }
 

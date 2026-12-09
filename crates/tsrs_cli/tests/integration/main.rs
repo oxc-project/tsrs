@@ -4,6 +4,7 @@
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
 mod api_contentmapper;
+mod api_cwd_rooted;
 mod api_memory_test;
 mod api_test;
 mod async_generator_missing_yield_type;

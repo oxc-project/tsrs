@@ -40,7 +40,8 @@ fn resolve_module_name_standalone_and_static() {
             quote(&dir.dir())
         ),
     );
-    assert_eq!(get(&r, "resolvedModule"), &Value::Null);
+    // Go `ResolveModuleNameResult.ResolvedModule` is `omitempty`: an unresolved name answers `{}`.
+    assert_eq!(json::marshal(&r).unwrap(), "{}");
 
     // Static entries feed createProgram: "virtual" resolves to src/real.ts without any file named virtual.
     let main = dir
@@ -232,7 +233,7 @@ fn create_module_resolver_keeps_path_options_as_sent() {
     assert_eq!(str_of(get(&found, "resolvedModule.resolvedFileName")), generated);
     let r = resolver(r#"{"rootDirs":["proj/src","proj/generated"]}"#);
     let missing = call(&s, "resolveModuleName", &module(&r, "./gen"));
-    assert_eq!(get(&missing, "resolvedModule"), &Value::Null);
+    assert_eq!(json::marshal(&missing).unwrap(), "{}");
 }
 
 // A program build that panics on an unrooted typeRoots entry crashes Go's server. tsrs answers the panic as an error,

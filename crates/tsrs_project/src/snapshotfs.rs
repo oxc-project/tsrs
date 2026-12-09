@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1118,15 +1118,19 @@ fn has_open_file_within(
 }
 
 // sourceFS is a vfs.FS that sources files from a FileSource and tracks seen files.
-// (`tracking`, `source` and `seenFiles` are reassigned after construction by `compilerHost.freeze` and
-// `updateProgram`, hence the locks. Both run on the snapshot-building thread after the program build that read this
-// file system has joined, so readers never wait; reads borrow through the guard instead of cloning the `Arc`s.)
+// Go reassigns `tracking`, `source` and `seenFiles` after construction (`compilerHost.freeze`, `updateProgram`). Each
+// is replaced at most once, on the snapshot-building thread after the program build that read this file system has
+// joined, so the replacements are set-once overrides of the construction values rather than locked fields.
 pub struct SourceFS {
     tracking: AtomicBool,
     to_path: ToPath,
     missing_directories: Option<Arc<SyncSet<Path>>>,
-    seen_files: RwLock<Option<Arc<SyncMap<Path, String>>>>,
-    source: RwLock<Arc<dyn FileSource>>,
+    seen_files: Option<Arc<SyncMap<Path, String>>>,
+    // A cloned program's host takes over the previous host's seen files (`set_seen_files`).
+    inherited_seen_files: OnceLock<Option<Arc<SyncMap<Path, String>>>>,
+    source: Arc<dyn FileSource>,
+    // `freeze` replaces the builder with the finished snapshot's file system. The builder stays referenced.
+    frozen_source: OnceLock<Arc<dyn FileSource>>,
 }
 
 // snapshotfs.go:777
@@ -1144,8 +1148,10 @@ pub(crate) fn new_source_fs(
         tracking: AtomicBool::new(tracking),
         to_path,
         missing_directories,
-        seen_files: RwLock::new(seen_files),
-        source: RwLock::new(source),
+        seen_files,
+        inherited_seen_files: OnceLock::new(),
+        source,
+        frozen_source: OnceLock::new(),
     }
 }
 
@@ -1154,20 +1160,31 @@ impl SourceFS {
         (self.to_path)(file_name)
     }
 
+    fn source_ref(&self) -> &dyn FileSource {
+        self.frozen_source.get().unwrap_or(&self.source).as_ref()
+    }
+
     pub(crate) fn source(&self) -> Arc<dyn FileSource> {
-        self.source.read().unwrap().clone()
+        Arc::clone(self.frozen_source.get().unwrap_or(&self.source))
     }
 
     pub(crate) fn set_source(&self, source: Arc<dyn FileSource>) {
-        *self.source.write().unwrap() = source;
+        assert!(self.frozen_source.set(source).is_ok(), "set_source can only be called once");
+    }
+
+    fn seen_files_ref(&self) -> Option<&Arc<SyncMap<Path, String>>> {
+        self.inherited_seen_files.get().unwrap_or(&self.seen_files).as_ref()
     }
 
     pub(crate) fn seen_files(&self) -> Option<Arc<SyncMap<Path, String>>> {
-        self.seen_files.read().unwrap().clone()
+        self.seen_files_ref().cloned()
     }
 
     pub(crate) fn set_seen_files(&self, seen_files: Option<Arc<SyncMap<Path, String>>>) {
-        *self.seen_files.write().unwrap() = seen_files;
+        assert!(
+            self.inherited_seen_files.set(seen_files).is_ok(),
+            "set_seen_files can only be called once"
+        );
     }
 
     // snapshotfs.go:792
@@ -1194,7 +1211,7 @@ impl SourceFS {
         if !self.is_tracking() {
             return;
         }
-        if let Some(seen_files) = &*self.seen_files.read().unwrap()
+        if let Some(seen_files) = self.seen_files_ref()
             && seen_files.load(path).is_none()
         {
             seen_files.store(path.clone(), file_name.to_string());
@@ -1203,7 +1220,7 @@ impl SourceFS {
 
     // snapshotfs.go:803
     pub(crate) fn seen_file(&self, path: &Path) -> bool {
-        match &*self.seen_files.read().unwrap() {
+        match self.seen_files_ref() {
             None => false,
             Some(seen_files) => seen_files.load(path).is_some(),
         }
@@ -1211,7 +1228,7 @@ impl SourceFS {
 
     // snapshotfs.go:810
     pub(crate) fn seen_file_or_missing_parent_directory(&self, path: &Path) -> bool {
-        if self.seen_files.read().unwrap().as_ref().is_some_and(|s| s.load(path).is_some()) {
+        if self.seen_files_ref().is_some_and(|s| s.load(path).is_some()) {
             return true;
         }
         if let Some(missing_directories) = &self.missing_directories
@@ -1238,27 +1255,27 @@ impl FileHandleSource for SourceFS {
     // snapshotfs.go:830
     fn get_file(&self, file_name: &str) -> Option<Arc<dyn FileHandle>> {
         self.track(file_name);
-        self.source.read().unwrap().get_file(file_name)
+        self.source_ref().get_file(file_name)
     }
 
     // snapshotfs.go:903
     fn get_file_by_path(&self, file_name: &str, path: &Path) -> Option<Arc<dyn FileHandle>> {
         self.track_path(file_name, path);
-        self.source.read().unwrap().get_file_by_path(file_name, path)
+        self.source_ref().get_file_by_path(file_name, path)
     }
 }
 
 impl FS for SourceFS {
     // snapshotfs.go:879
     fn use_case_sensitive_file_names(&self) -> bool {
-        self.source.read().unwrap().fs().use_case_sensitive_file_names()
+        self.source_ref().fs().use_case_sensitive_file_names()
     }
 
     // snapshotfs.go:918
     fn file_exists(&self, path: &str) -> bool {
         let path_key = (self.to_path)(path);
         self.track_path(path, &path_key);
-        self.source.read().unwrap().file_exists(path, &path_key)
+        self.source_ref().file_exists(path, &path_key)
     }
 
     // snapshotfs.go:861
@@ -1288,7 +1305,7 @@ impl FS for SourceFS {
 
     // snapshotfs.go:841
     fn directory_exists(&self, path: &str) -> bool {
-        let exists = self.source.read().unwrap().fs().directory_exists(path);
+        let exists = self.source_ref().fs().directory_exists(path);
         if !exists
             && self.is_tracking()
             && let Some(missing_directories) = &self.missing_directories
@@ -1300,16 +1317,16 @@ impl FS for SourceFS {
 
     // snapshotfs.go:856
     fn get_accessible_entries(&self, path: &str) -> Entries {
-        self.source.read().unwrap().get_accessible_entries(path)
+        self.source_ref().get_accessible_entries(path)
     }
 
     // snapshotfs.go:874
     fn stat(&self, path: &str) -> Option<FileInfo> {
-        self.source.read().unwrap().fs().stat(path)
+        self.source_ref().fs().stat(path)
     }
 
     // snapshotfs.go:869
     fn realpath(&self, path: &str) -> String {
-        self.source.read().unwrap().fs().realpath(path)
+        self.source_ref().fs().realpath(path)
     }
 }

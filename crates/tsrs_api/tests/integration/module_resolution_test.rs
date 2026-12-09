@@ -233,7 +233,7 @@ fn create_module_resolver_keeps_path_options_as_sent() {
     assert_eq!(str_of(get(&found, "resolvedModule.resolvedFileName")), generated);
     let r = resolver(r#"{"rootDirs":["proj/src","proj/generated"]}"#);
     let missing = call(&s, "resolveModuleName", &module(&r, "./gen"));
-    assert_eq!(get(&missing, "resolvedModule"), &Value::Null);
+    assert_eq!(json::marshal(&missing).unwrap(), "{}");
 }
 
 // A program build that panics on an unrooted typeRoots entry crashes Go's server. tsrs answers the panic as an error,

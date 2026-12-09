@@ -3906,6 +3906,9 @@ impl Checker {
                 }
                 WindowConstraint::Base(c) => match c.try_as_constrained_type() {
                     Some(constrained) => constrained.resolved_base_constraint.set(None),
+                    None if c.flags().intersects(TypeFlags::Intersection) => {
+                        c.as_intersection_type().set_resolved_base_constraint(None);
+                    }
                     None => {
                         self.structured_type_base_constraints.remove(&c);
                     }

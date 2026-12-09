@@ -3766,7 +3766,16 @@ impl Checker {
                 | TypeFlags::Index,
         ) || Self::is_generic_tuple_type(t)
         {
-            let constraint = self.get_resolved_base_constraint(t, BaseConstraintStack::default());
+            // `getTypeFacts` asks this for every intersection it meets: read a resolved one without the call.
+            let resolved = if t.flags().intersects(TypeFlags::Intersection) {
+                t.as_intersection_type().resolved_base_constraint()
+            } else {
+                None
+            };
+            let constraint = match resolved {
+                Some(constraint) => constraint,
+                None => self.get_resolved_base_constraint(t, BaseConstraintStack::default()),
+            };
             if constraint != self.no_constraint_type && constraint != self.circular_constraint_type
             {
                 return Some(constraint);
@@ -3840,6 +3849,9 @@ impl Checker {
         if self.resolved_base_constraint_of(t).is_none() {
             match t.try_as_constrained_type() {
                 Some(constrained) => constrained.resolved_base_constraint.set(Some(constraint)),
+                None if t.flags().intersects(TypeFlags::Intersection) => {
+                    t.as_intersection_type().set_resolved_base_constraint(Some(constraint));
+                }
                 None => {
                     self.structured_type_base_constraints.insert(t, constraint);
                 }
@@ -3849,12 +3861,15 @@ impl Checker {
         constraint
     }
 
-    /// Go `t.AsConstrainedType().resolvedBaseConstraint` (structured types keep it in
+    /// Go `t.AsConstrainedType().resolvedBaseConstraint` (structured types other than intersections keep it in
     /// `structured_type_base_constraints`).
     #[inline]
     pub(crate) fn resolved_base_constraint_of(&self, t: P<Type>) -> Option<P<Type>> {
         match t.try_as_constrained_type() {
             Some(constrained) => constrained.resolved_base_constraint.get(),
+            None if t.flags().intersects(TypeFlags::Intersection) => {
+                t.as_intersection_type().resolved_base_constraint()
+            }
             None => self.structured_type_base_constraints.get(&t).copied(),
         }
     }

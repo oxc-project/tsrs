@@ -82,7 +82,8 @@ fn append_path_to_directory(directory: &str, path: &str) -> String {
     }
 }
 
-fn has_rooted_url_suffix(path: &str) -> bool {
+// rooted_path.go:106
+pub fn has_rooted_url_suffix(path: &str) -> bool {
     if !has_url_root(path) {
         return false;
     }
@@ -90,7 +91,8 @@ fn has_rooted_url_suffix(path: &str) -> bool {
     after_scheme.contains(['?', '#'])
 }
 
-fn has_url_root(path: &str) -> bool {
+// rooted_path.go:114
+pub fn has_url_root(path: &str) -> bool {
     matches!(get_encoded_root_length(path), EncodedRootLength::Url(_)) && path.contains("://")
 }
 

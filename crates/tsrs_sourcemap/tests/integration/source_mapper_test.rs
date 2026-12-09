@@ -397,13 +397,23 @@ fn test_source_mapper_ignores_out_of_range_source_index() {
     assert_eq!(source_position(&mapper), None);
 }
 
+// Go's host for this test and the next has no file at the URL, so it can't tell a rejected URL from a missing file.
+// This host has one, so resolving the URL instead of rejecting it maps the position.
 #[test]
 fn test_source_mapper_ignores_source_url_suffix() {
+    const SOURCE_URL: &str = "https://example.com/source.ts?version=1";
     let mapper = mapper_for_source_case(
         r#"{"version":3,"file":"out.d.ts","sources":["https://example.com/source.ts?version=1"],"names":[],"mappings":"AAAA"}"#,
-        &[],
+        &[(SOURCE_URL, "source")],
     );
     assert_eq!(source_position(&mapper), None);
+    assert_eq!(
+        mapper.get_generated_position(&DocumentPosition {
+            file_name: SOURCE_URL.to_string(),
+            pos: 0,
+        }),
+        None
+    );
 }
 
 #[test]
@@ -415,6 +425,29 @@ fn test_source_mapper_ignores_external_map_url_suffix() {
         "declare const value: number;\n//# sourceMappingURL=https://example.com/out.d.ts.map?version=1"
             .to_string(),
     );
+    files.insert(
+        "https://example.com/out.d.ts.map?version=1".to_string(),
+        r#"{"version":3,"file":"out.d.ts","sources":["source.ts"],"names":[],"mappings":"AAAA"}"#
+            .to_string(),
+    );
     let host = TestHost { files };
     assert!(get_document_position_mapper(&host, generated_file).is_none());
+}
+
+// source_mapper.go:67: `createDocumentPositionMapper` returns nil when the map's `file` is a URL with a query or
+// fragment, so `convertDocumentToSourceMapper` does too.
+#[test]
+fn source_mapper_rejects_generated_file_url_suffix() {
+    let mut files = FxHashMap::default();
+    files.insert("https://example.com/out.d.ts?version=1".to_string(), "generated".to_string());
+    files.insert("/project/out/source.ts".to_string(), "source".to_string());
+    let host = TestHost { files };
+    assert!(
+        convert_document_to_source_mapper(
+            &host,
+            r#"{"version":3,"file":"https://example.com/out.d.ts?version=1","sources":["source.ts"],"names":[],"mappings":"AAAA"}"#,
+            "/project/out/out.d.ts.map",
+        )
+        .is_none()
+    );
 }

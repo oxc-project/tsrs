@@ -132,7 +132,12 @@ pub fn main(args: &[String]) -> Result<()> {
         return Err("--timeout is too large".into());
     }
     let settings = Settings {
-        work: option_path(&root, &options, "--work-dir", "bench/.work"),
+        // Outside the checkout: a project under it resolves packages it does not declare from the repository's own
+        // node_modules (storybook's `vite-plus/versions` import finds tsrs's vite-plus dev dependency).
+        work: options.get("--work-dir").map_or_else(
+            || std::env::temp_dir().join("tsrs-determinism-work"),
+            |dir| root.join(dir),
+        ),
         snapshots: option_path(&root, &options, "--snapshots-dir", "tasks/determinism/snapshots"),
         out: option_path(
             &root,
@@ -332,7 +337,7 @@ fn prepare(settings: &Settings, input: &Input) -> Result<()> {
 fn summary(settings: &Settings, mode: &str, projects: usize, cases: &[Case]) -> Result<()> {
     let per_project = match mode {
         "check" => ASSIGNMENTS.len() * 2 * REPETITIONS,
-        "regressions" => 1 + 2 * (REPETITIONS + regressions::SEEDS),
+        "regressions" => 2 + 2 * (REPETITIONS + regressions::SEEDS),
         _ => 1,
     };
     write_json(

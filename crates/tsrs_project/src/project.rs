@@ -732,6 +732,7 @@ impl Project {
             opts.create_checker_pool = Some(create_checker_pool);
             opts.create_module_resolver = Some(create_module_resolver);
             opts.regions = Some(Arc::default());
+            opts.size_load_pool = true;
             new_program_result =
                 new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }

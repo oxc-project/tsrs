@@ -317,8 +317,12 @@ pub(crate) fn process_all_program_files(
         root_files.iter().enumerate().map(lookup).collect()
     } else {
         use rayon::prelude::*;
-        crate::program::worker_pool()
-            .install(|| root_files.par_iter().enumerate().map(lookup).collect())
+        let pool = if opts.size_load_pool {
+            crate::program::load_pool(root_files.len())
+        } else {
+            crate::program::worker_pool()
+        };
+        pool.install(|| root_files.par_iter().enumerate().map(lookup).collect())
     };
     for (index, looked_up) in looked_up.into_iter().enumerate() {
         let Some((abs_path, (resolved_file, diagnostic), path)) = looked_up else {

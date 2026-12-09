@@ -155,6 +155,11 @@ impl FrameTaint {
 pub struct FlowMemo {
     pub(crate) mode: FlowMemoMode,
     slots: Vec<Slot>,
+    /// One byte per slot: a fingerprint of the slot's (flow node, key), 0 while the slot is empty. A lookup reads the
+    /// tag first and reads the slot only when the tags match. Most lookups miss (about 7 in 8 on flow-heavy projects),
+    /// and the tags (4 KB) stay in cache where the slots (128 KB) mostly do not: the slot load was the walk's biggest
+    /// stall (notes/perf-flow-memo-tags.md).
+    tags: Vec<u8>,
     /// Shadow mode: the full reference key of each slot, to prove that no two references share a hashed key.
     shadow_keys: Vec<Option<Box<[u8]>>>,
     /// Shadow mode: where each slot's value came from (reference node, depth), for reports.
@@ -177,6 +182,7 @@ impl FlowMemo {
         FlowMemo {
             mode: mode_from_env(),
             slots: Vec::new(),
+            tags: Vec::new(),
             shadow_keys: Vec::new(),
             shadow_origin: Vec::new(),
             shadow_origin_next: (None, 0),
@@ -310,11 +316,16 @@ impl FlowMemo {
         }
     }
 
-    fn slot_index(&self, flow: P<FlowNode>, key: u128) -> usize {
-        let h = (flow.key() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    /// The slot of (flow node, key) and its tag: the index takes bits 32.. of the hash (at most 24 of them), the tag
+    /// the top byte, never 0.
+    #[inline]
+    fn slot_index(&self, flow: P<FlowNode>, key: u128) -> (usize, u8) {
+        let h = ((flow.key() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ (key as u64)
-            ^ ((key >> 64) as u64).rotate_left(29);
-        (h.wrapping_mul(0xFF51_AFD7_ED55_8CCD) >> 32) as usize & (self.slots.len() - 1)
+            ^ ((key >> 64) as u64).rotate_left(29))
+        .wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        let tag = (h >> 56) as u8;
+        ((h >> 32) as usize & (self.slots.len() - 1), tag | u8::from(tag == 0))
     }
 
     #[inline]
@@ -322,7 +333,12 @@ impl FlowMemo {
         if self.slots.is_empty() {
             return None;
         }
-        let slot = &self.slots[self.slot_index(flow, key)];
+        let (i, tag) = self.slot_index(flow, key);
+        // Different tags: the slot holds another (flow node, key) or nothing.
+        if self.tags[i] != tag {
+            return None;
+        }
+        let slot = &self.slots[i];
         if slot.flow == Some(flow) && slot.key == key {
             return slot.t.map(|t| MemoHit {
                 t,
@@ -345,13 +361,15 @@ impl FlowMemo {
     ) {
         if self.slots.is_empty() {
             self.slots = vec![Slot::default(); 1 << table_bits()];
+            self.tags = vec![0; 1 << table_bits()];
             if self.mode == FlowMemoMode::Shadow {
                 self.shadow_keys = vec![None; 1 << table_bits()];
                 self.shadow_origin = vec![(None, 0); 1 << table_bits()];
             }
         }
-        let i = self.slot_index(flow, key);
+        let (i, tag) = self.slot_index(flow, key);
         self.slots[i] = Slot { key, flow: Some(flow), t: Some(t), height, epoch, count_reset };
+        self.tags[i] = tag;
         if self.mode == FlowMemoMode::Shadow {
             self.shadow_keys[i] = Some(self.key_buf.clone().into_boxed_slice());
             self.shadow_origin[i] = self.shadow_origin_next;
@@ -360,7 +378,7 @@ impl FlowMemo {
 
     /// Shadow mode: the answer `lookup` found, with what its slot holds now.
     pub(crate) fn shadow_hit(&self, flow: P<FlowNode>, key: u128, hit: MemoHit) -> ShadowHit {
-        let i = self.slot_index(flow, key);
+        let (i, _) = self.slot_index(flow, key);
         ShadowHit {
             flow,
             hit,

@@ -3697,7 +3697,9 @@ impl Checker {
         let source = get_target_type(t).unwrap();
         let substituted;
         let base_types =
-            if base_types.iter().any(|&b| Self::get_layout_base_mapped_type(b).is_some()) {
+            if base_types.iter().any(|&b| Self::get_layout_base_mapped_type(b).is_some())
+                && !self.is_resolving_base_types()
+            {
                 substituted = self.get_layout_base_types(base_types);
                 &substituted[..]
             } else {
@@ -3724,6 +3726,11 @@ impl Checker {
     // the key literal types, the template type and the modifiers type's members all exist since the earlier base
     // was listed. The first three are computed here in the same order (they count instantiations), the symbols
     // only when something reads this base's properties.
+    //
+    // None of this happens while base types are being resolved: members resolved then can be partial, and are reset
+    // when that resolution ends (`get_base_types`, `canonicalize_base_type_cycles`). Go lists such a base then, from
+    // the partial members, and keeps what it listed; an exemplar listed then would stand for bases listed after the
+    // reset, and a base replaced then would resolve its members after the reset, from the full ones.
     fn get_layout_base_types(&mut self, base_types: &[P<Type>]) -> Vec<P<Type>> {
         // Go resolves the reference bases while computing the key, before createMemberLayout lists the other
         // bases in order; the listing is done here, in that order, so that exemplars can be found.
@@ -3825,6 +3832,10 @@ impl Checker {
     /// steps of `get_properties_of_type(base_type)`, which it continues).
     fn get_layout_base_exemplar(&mut self, base_type: P<Type>) -> Option<P<Type>> {
         let mapped = Self::get_layout_base_mapped_type(base_type)?;
+        // An intersection already reduced to never lists no properties (`get_properties_of_type` of never).
+        if base_type.object_flags().intersects(ObjectFlags::IsNeverIntersection) {
+            return None;
+        }
         // The first steps of `get_properties_of_type(base_type)`: for an intersection, `isMappingOfSameObjectType`
         // reads the modifiers type of its first constituent, then `somePropertyReducesToNever` gets the reduced
         // apparent type of each constituent before resolving its members, which starts with the constraint.
@@ -3880,9 +3891,20 @@ impl Checker {
             return;
         }
         if base_type.flags().intersects(TypeFlags::Intersection) {
-            if base_type.as_union_or_intersection_type().resolved_properties().is_none_or(|props| {
-                props.iter().any(|p| p.check_flags().intersects(CheckFlags::SyntheticProperty))
-            }) {
+            // `somePropertyReducesToNever` (checker.go:22669) only combines a name found in more than one constituent,
+            // so an intersection where no name is does not reduce to never, nor do its replacements, whose constituents
+            // have the same names. The flags of the listed properties cannot tell: a property merged from instantiations
+            // of one declaration with identical types, or from methods, is not a `SyntheticProperty`. The listing has
+            // each name once, so it is as long as the constituents' own listings together exactly when none repeats.
+            let Some(props) = base_type.as_union_or_intersection_type().resolved_properties()
+            else {
+                return;
+            };
+            let mut constituent_props = 0;
+            for &t in base_type.types() {
+                constituent_props += self.get_properties_of_type(t).len();
+            }
+            if constituent_props != props.len() {
                 return;
             }
             // A type literal stands for its other instantiations, which this base's replacements resolve later than
@@ -3905,6 +3927,21 @@ impl Checker {
         }
         let key = Self::get_layout_base_exemplar_key(base_type, mapped, modifiers_type);
         self.layout_base_exemplars.entry(key).or_insert(base_type);
+    }
+
+    /// Whether base types are being resolved, when members resolved may be reset (`get_layout_base_types`).
+    fn is_resolving_base_types(&self) -> bool {
+        self.type_resolutions
+            .iter()
+            .any(|r| r.property_name == TypeSystemPropertyName::ResolvedBaseTypes)
+    }
+
+    /// Members were reset: the exemplars and what they told of the mapped types they replaced are dropped, as the
+    /// other memos over members are. None was listed from members a reset can change (`get_layout_base_types` does
+    /// nothing while base types are being resolved); this keeps a stale one from outliving the reset if that changes.
+    fn forget_layout_base_exemplars(&mut self) {
+        self.layout_base_exemplars.clear();
+        self.mapped_types_without_index_infos.clear();
     }
 
     // checker.go:19636
@@ -4097,6 +4134,7 @@ impl Checker {
             // Nearly always the members are not resolved yet, and nothing is reset.
             if flags.intersects(ObjectFlags::MembersResolved) {
                 self.forget_indexed_access_memo();
+                self.forget_layout_base_exemplars();
                 self.members_reset_epoch += 1;
                 self.augment_filter = None; // t may be one of the filter's four types: its members are resolved again
             }
@@ -4164,6 +4202,7 @@ impl Checker {
         // Accesses resolved during the first pass (a heritage clause's `B["a" | "b"]`) read the base types and members
         // reset here, and so may the constraints cached then.
         self.forget_indexed_access_memo();
+        self.forget_layout_base_exemplars();
         for constraint in constraints {
             match constraint {
                 WindowConstraint::IndexedAccess(c) => {

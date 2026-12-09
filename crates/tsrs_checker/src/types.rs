@@ -2296,9 +2296,14 @@ impl Checker {
                 member = Some(self.instantiate_symbol(symbol, lazy.mapper.get()));
                 self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
             } else {
-                member = self.get_property_of_type(
+                // The layout lists every property of the base type, including members of a module type that come
+                // from an `export type *` declaration, which getPropertyOfType doesn't return by default.
+                // tsrs: from microsoft/TypeScript#65823; without it Go leaves this slot nil and crashes.
+                member = self.get_property_of_type_ex(
                     lazy.base_types.get()[base_index as usize],
                     symbol.name(),
+                    false, /*skipObjectFunctionPropertyAugment*/
+                    true,  /*includeTypeOnlyMembers*/
                 );
             }
             slots[index].set(member);

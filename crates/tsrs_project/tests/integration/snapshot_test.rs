@@ -197,6 +197,72 @@ fn idle_cleanup_releases_unused_configured_projects() {
     session.close();
 }
 
+// Not in Go, where the collector frees what nothing reaches. A snapshot build freezes the compiler host of each
+// project it rebuilds, and the host keeps the build's file-system builder as long as the program lives: the builder
+// must not keep a file that the same build dropped from the cache.
+#[test]
+fn rebuilt_project_host_does_not_keep_files_its_build_swept_from_the_cache() {
+    const INDEX: &str = "import \"./old\";";
+    const SECOND: &str = "export const second = 2;";
+    let old = "export const old = 1;\n".repeat(64);
+    let session = setup(&[
+        (
+            "/b/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true},"files":["index.ts","second.ts"]}"#,
+        ),
+        ("/b/index.ts", INDEX),
+        ("/b/second.ts", SECOND),
+        ("/b/old.ts", &old),
+    ]);
+    let ctx = Context::background();
+    let index = uri("file:///b/index.ts");
+    let old_path = Path::from("/b/old.ts");
+    session.did_open_file(
+        &ctx,
+        index.clone(),
+        1,
+        INDEX.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.wait_for_background_tasks();
+    let cached_old = Arc::downgrade(
+        session.snapshot().fs.cache_files.get(&old_path).expect("old.ts is read from disk").arc(),
+    );
+
+    // One snapshot: the edit drops old.ts from b's program, and opening second.ts rebuilds b and sweeps the cache.
+    session.did_change_file(
+        &ctx,
+        index,
+        2,
+        vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+            whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                text: "export {};".to_string(),
+            }),
+            ..Default::default()
+        }],
+    );
+    session.did_open_file(
+        &ctx,
+        uri("file:///b/second.ts"),
+        1,
+        SECOND.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    session.wait_for_background_tasks();
+
+    let snapshot = session.snapshot();
+    let project =
+        snapshot.project_collection.configured_project(&Path::from("/b/tsconfig.json")).unwrap();
+    assert!(project.program.unwrap().get_source_file("/b/old.ts").is_none());
+    assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
+    assert!(
+        cached_old.upgrade().is_none(),
+        "the rebuilt project's compiler host must not keep the swept old.ts"
+    );
+    drop(project);
+    session.close();
+}
+
 // snapshot_test.go:327
 #[test]
 fn idle_cleanup_retains_api_projects_and_files() {

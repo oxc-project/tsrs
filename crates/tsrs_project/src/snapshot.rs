@@ -974,6 +974,8 @@ impl Snapshot {
         }
 
         auto_import_host.dispose();
+        // The hosts frozen above still reference the builder; everything they read from now on is in `snapshot_fs`.
+        fs.release();
 
         logger.logf(format_args!(
             "Finished cloning snapshot {} into snapshot {} in {:?}",

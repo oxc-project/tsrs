@@ -288,19 +288,21 @@ impl Watcher {
             &[],
         ));
         self.watch_set_dirty = true;
-        if self.do_build(ctx, &mut state).is_err() {
+        if self.do_build(ctx, &mut state, true).is_err() {
             wm.force_overflow();
-        }
-        if self.testing.is_none() && !ctx.is_canceled() {
-            self.queue_files_changed_during_build();
         }
     }
 
     // tsrs-only: the watches start after the first build, so a file saved while that build ran (after it was read)
     // has no event; Go misses the edit until the next save (tsgo too). A file whose modification time is no longer
     // the one it was parsed at is queued as a change, and the first cycle picks it up. One stat per source file
-    // (about 15 ms for 9k files), once.
-    fn queue_files_changed_during_build(&self) {
+    // (about 15 ms for 9k files), once, before the first build's status line (`do_build`): a file saved as soon as
+    // "Watching for file changes." is printed would otherwise be queued here too, and its event, which arrives ~12 ms
+    // later on macOS, would run a second cycle (as `-b --watch`, orchestrator.rs `watch`).
+    fn queue_files_changed_during_build(&self, ctx: &Context) {
+        if self.testing.is_some() || ctx.is_canceled() {
+            return;
+        }
         let fs = self.sys.fs();
         let mut changed: Vec<String> = Vec::new();
         for path in self.source_file_cache.keys() {
@@ -603,7 +605,7 @@ impl Watcher {
                 &[],
             )
         });
-        if self.do_build(ctx, &mut state).is_err() {
+        if self.do_build(ctx, &mut state, false).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
         }
@@ -671,10 +673,12 @@ impl Watcher {
         self.seen_directories.contains(&self.to_path(path))
     }
 
+    // `first`: tsrs-only, the session's first build (`queue_files_changed_during_build`).
     fn do_build(
         &mut self,
         ctx: &Context,
         state: &mut WatchState,
+        first: bool,
     ) -> Result<(), tsrs_fswatch::Error> {
         if let Some(err) = ctx.err() {
             return Err(tsrs_fswatch::Error::new(err.to_string()));
@@ -814,6 +818,9 @@ impl Watcher {
 
         if let Err(err) = self.reconcile_watches(state, &seen) {
             self.sys.write(&format!("{}\n", err.message()));
+            if first {
+                self.queue_files_changed_during_build(ctx);
+            }
             // tsrs-only: the build's diagnostics and status line still go out (Go returns here and prints neither);
             // the status line also flushes the output, which would otherwise hold the error until the next cycle.
             self.report_error_count(result.diagnostics.len());
@@ -830,6 +837,9 @@ impl Watcher {
             }
         }
 
+        if first {
+            self.queue_files_changed_during_build(ctx);
+        }
         self.report_error_count(result.diagnostics.len());
         self.free_replaced_program();
         self.start_signature_job();

@@ -153,6 +153,13 @@ crates/tsrs_checker/src/types.rs	restore_bits	block	logic	this function's contra
 crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_after_mimalloc_start	block	boundary	sets one integer option; mimalloc reads it on each later OS allocation.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_huge_pages	block	boundary	glibc passes `argc` argument pointers.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_huge_pages	block	boundary	glibc's argument and environment strings are NUL-terminated and live as long as the process.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_huge_pages	block	boundary	glibc's environment vector is NULL-terminated; this stops at its end.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_huge_pages	block	boundary	sets one integer option; mimalloc reads it when it starts, right after this constructor.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	fast_heap_huge_pages	block	boundary	sets the arena reservation size; mimalloc reads it when it starts, right after this constructor.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)
 crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling thread's heap; no arguments to get wrong.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_collect	extern	boundary		keep	OS, FFI or allocator call
@@ -164,6 +171,54 @@ crates/tsrs_cli/src/signals.rs	exit_with_signal	block	boundary	signal, sigemptys
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_handler` has the signature Windows calls and stays valid for the process.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`set` and `signal` are valid for the call.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	sigaction with a null new action only reads the disposition; signal only changes the disposition	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	block	boundary	caller upholds `GlobalAlloc::alloc` contract.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	block	boundary	caller upholds `GlobalAlloc::alloc` contract. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	fn	boundary		keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc_zeroed	block	boundary	caller upholds `GlobalAlloc::alloc_zeroed` contract.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc_zeroed	block	boundary	caller upholds `GlobalAlloc::alloc_zeroed` contract. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc_zeroed	fn	boundary		keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::dealloc	block	boundary	`layout.size() < POOL_MIN`, so `ptr` was allocated by `MiMalloc`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::dealloc	block	boundary	caller upholds `GlobalAlloc::dealloc` contract.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::dealloc	fn	boundary		keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::realloc	block	boundary	both old and new sizes are `< POOL_MIN`, so `ptr` belongs to `MiMalloc`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::realloc	block	boundary	caller upholds `GlobalAlloc::realloc` contract.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::realloc	fn	boundary		keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	advise_range	block	boundary	`[ptr, ptr + len)` lies inside the pool's mmap reservation; `MADV_HUGEPAGE` is advisory only.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	advise_range	fn	boundary	Caller holds `LOCK`; `st` is initialized; `end_pages <= POOL_PAGES`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	fresh anonymous no-reserve mapping for per-page boundary tags.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	fresh anonymous no-reserve mapping; no existing references.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	names the anonymous VMA just mapped; ignored on kernels before 5.17.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	the pool mapping just created, unused.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	unaligned prefix of the mapping just created, unused.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	block	boundary	unaligned suffix of the mapping just created, unused.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	ensure_init	fn	boundary	Caller holds `LOCK`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	impl GlobalAlloc for FastThpAlloc	impl	boundary	Every allocation returned is suitably aligned for `layout`, disjoint from live blocks, and freed by the	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	impl Sync for PoolCell	impl	boundary	Every access to `PoolCell` is serialized by `LOCK`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	link_free	block	boundary	`[idx, idx + pages)` is a free 4 KiB-aligned block owned by the pool and large enough for `FreeNode`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	link_free	block	boundary	`head` is a valid free block currently at the head of `st.buckets[b]`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	link_free	block	boundary	`idx` and `idx + pages - 1` are strictly less than `POOL_PAGES`, the length of `st.meta`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	link_free	fn	boundary	Caller holds `LOCK`; `st` is initialized; `[idx, idx + pages)` is a disjoint free range within `st.bumped`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	mimalloc_huge_pages_at	block	boundary	`LOCK` serializes exclusive access to `STATE`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	mimalloc_huge_pages_now	block	boundary	sets one integer option; mimalloc reads it on each later OS allocation. It does not allocate.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	node_ptr	fn	boundary	`base` is the 2 MiB-aligned pool base and `idx < POOL_PAGES` is the start of a free block.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_alloc	block	boundary	`LOCK` serializes exclusive access to `STATE` and all pool metadata/free lists.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_alloc	block	boundary	`p` points to `pages * PAGE >= size` exclusively owned bytes just allocated.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_alloc_cold	block	boundary	delegated to `MiMalloc` with the caller's validated layout.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_alloc_cold	block	boundary	delegated to `MiMalloc` with the caller's validated layout. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_alloc_cold	fn	boundary	Matches `GlobalAlloc::alloc` / `alloc_zeroed` requirements for `layout`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_dealloc	block	boundary	`LOCK` serializes exclusive access to `STATE`; `ptr` is a live `pages`-page block in `[st.base, st.base + POOL	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_dealloc_cold	block	boundary	`ptr` does not lie in the pool, so it came from `MiMalloc` with `layout`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_dealloc_cold	fn	boundary	Matches `GlobalAlloc::dealloc` requirements for `(ptr, layout)`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_realloc_cold	block	boundary	`new_layout` has non-zero `new_size` and valid `layout.align()` per `GlobalAlloc::realloc`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_realloc_cold	block	boundary	`ptr` and `new_ptr` are non-overlapping and valid for `min(old, new)` bytes; `ptr` is then freed.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_realloc_cold	block	boundary	`ptr` came from `MiMalloc` and stays in `MiMalloc`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_realloc_cold	block	boundary	pool is disabled, so `ptr` came from `MiMalloc` and stays in `MiMalloc`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_realloc_cold	fn	boundary	Matches `GlobalAlloc::realloc` requirements for `(ptr, layout, new_size)`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	pool_try_realloc_in_place	block	boundary	`LOCK` serializes exclusive access to `STATE`; `ptr` is a live `old_pages`-page block inside the pool.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	unlink_free	block	boundary	`idx` is a valid free block owned by the pool.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	unlink_free	block	boundary	`next` is a valid free block linked after `idx`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	unlink_free	block	boundary	`prev` is a valid free block linked before `idx`.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	unlink_free	fn	boundary	Caller holds `LOCK`; `st` is initialized; `(idx, pages)` is currently linked in `st.buckets[bucket_of(pages)]`	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::deref	block	logic	`from_raw`'s contract: the checker is alive and exclusively ours until release.	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::deref_mut	block	logic	`from_raw`'s contract: the checker is alive and exclusively ours until release.	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::from_raw	fn	logic	Until `release` runs, the caller guarantees that `checker` stays alive and that nothing else accesses it	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type

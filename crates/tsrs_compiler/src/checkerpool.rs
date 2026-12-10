@@ -920,6 +920,7 @@ impl CheckerPoolImpl {
             if tsrs_core::memsplit::program_reports() {
                 tsrs_core::memsplit::report("parse end");
             }
+            tsrs_core::allocator::parse_ended(self.checker_count);
             // The parse workers are done allocating: the checker threads continue in their arenas.
             if !self.single_threaded {
                 if self.checker_count > 1 {

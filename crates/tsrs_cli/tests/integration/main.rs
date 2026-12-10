@@ -29,6 +29,8 @@ mod default_emit;
 mod deferred_type_argument_check;
 mod document_identifier_trailing_slash;
 mod document_uri_trailing_slash_not_normalized;
+#[cfg(all(target_os = "linux", target_env = "gnu", not(feature = "system-alloc")))]
+mod fast_heap_huge_pages;
 mod flow_limit;
 mod flow_memo;
 mod free_leaf_files;

@@ -93,6 +93,7 @@
     "oracle:syntax-cases": "node crates/tsrs_api_transport/tests/fixtures/go_syntax_oracle_cases.mjs",
     "oracle:refs-record": "node crates/tsrs_ls/testdata/refs_smoke/drive.mjs",
     "fuzz:parser": "node tools/fuzz/parser.mjs",
+    "fuzz:member-layout": "node tools/fuzz/member-layout.mjs",
     "mutate": "node tools/mutate/mutate.mjs",
     "lsp:memory": "node tools/lsp-mem/lsp_mem.mjs",
     "types:sample": "node tools/project-types-sample.mjs",

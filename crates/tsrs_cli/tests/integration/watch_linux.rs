@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 struct Watch {
@@ -71,7 +71,11 @@ impl Watch {
                     "a second cycle started: {line}; watch log:\n{}",
                     self.log.join("\n")
                 ),
-                Err(_) => return,
+                Err(RecvTimeoutError::Timeout) => return,
+                Err(RecvTimeoutError::Disconnected) => panic!(
+                    "tsrs exited while the watch should be idle; watch log:\n{}",
+                    self.log.join("\n")
+                ),
             }
         }
     }

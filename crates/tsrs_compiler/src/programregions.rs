@@ -12,6 +12,13 @@ use std::thread::ThreadId;
 use rustc_hash::FxHashMap;
 use tsrs_core::arena::{Region, RegionScope};
 
+/// First chunk of a thread's region. A program touches about one region per loader thread (38 on 32 cores), most of
+/// which hold little (about 200 KiB on average for kibana's projects). A first chunk of at most a quarter of a slab
+/// (`arena::SLAB_SIZE`, 1 MiB) is carved from the thread's shared slab; a larger one takes a slab of its own that
+/// counts in full against the compressed-pointer range (#1357: 1 MiB first chunks held 27 of the 32 GiB with 5 GiB
+/// used when all of kibana's projects were open). Regions grow by a quarter of their size.
+const FIRST_CHUNK: usize = 64 << 10;
+
 #[derive(Default)]
 pub struct ProgramRegions(pub Mutex<FxHashMap<ThreadId, Region>>);
 
@@ -23,7 +30,7 @@ impl ProgramRegions {
             .lock()
             .unwrap()
             .entry(std::thread::current().id())
-            .or_insert_with(|| Region::new_scratch(1 << 20))
+            .or_insert_with(|| Region::new_scratch(FIRST_CHUNK))
             .clone();
         region.enter()
     }

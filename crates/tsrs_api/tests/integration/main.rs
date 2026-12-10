@@ -1,3 +1,4 @@
+mod arena_range_test;
 mod batch_test;
 mod build_test;
 mod callbackfs_test;
@@ -14,7 +15,7 @@ mod checker_test;
 mod common;
 mod config_memory_test;
 mod config_test;
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(unix)]
 mod isolated;
 mod memory_test;
 mod merged_interface_test;

@@ -95,6 +95,20 @@ pub struct Chunks {
 static CHUNKS: Mutex<Chunks> =
     Mutex::new(Chunks { next: GRANULE, free: BTreeMap::new(), live: 0, peak: GRANULE });
 
+/// Aborts on a full range, saying what fills it and how to stay within it.
+#[cold]
+fn exhausted(live: usize) -> ! {
+    eprintln!(
+        "tsrs: the arena address range is exhausted ({} MiB of the {} GiB range in use). It holds the compiler data \
+         of every project open in this process: open fewer projects at once (release API snapshots, close files) or \
+         split the work across processes. A build of tsrs with the tsrs_core/plain-ptrs feature has no such limit \
+         (it uses more memory).",
+        live >> 20,
+        RESERVE >> 30
+    );
+    std::process::abort()
+}
+
 #[cold]
 fn fail(what: &str) -> ! {
     let live = CHUNKS.try_lock().map_or(0, |c| c.live);
@@ -243,8 +257,9 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
     }
     let base = base();
     let Some(off) = c.take(size, align) else {
+        let live = c.live;
         drop(c);
-        fail("the arena address range is exhausted");
+        exhausted(live);
     };
     drop(c);
     // SAFETY: inside the reservation.

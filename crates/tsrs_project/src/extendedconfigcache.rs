@@ -55,6 +55,17 @@ pub(crate) fn new_extended_config_cache() -> ExtendedConfigCache {
                 entry.hash == 0 || entry.hash != hash(&entry.extended_config_cache_entry, args)
             },
         )),
+        // Not in Go. A parse makes its snapshot an owner of the configs it resolves, and the snapshot releases the
+        // configs of the value it gets back. Another snapshot's parse, stored first, can list other configs: one
+        // created or deleted in between, or seen differently by a file system that remembers a lookup. Returning it
+        // would leave this snapshot owning a config it never releases, or listing one it never acquired that the
+        // owner pass of `clone_snapshot` then finds released.
+        Some(Box::new(
+            |stored: &Arc<ExtendedConfigCacheEntry>, parsed: &Arc<ExtendedConfigCacheEntry>| {
+                stored.extended_config_cache_entry.extended_file_names()
+                    == parsed.extended_config_cache_entry.extended_file_names()
+            },
+        )),
     )
 }
 

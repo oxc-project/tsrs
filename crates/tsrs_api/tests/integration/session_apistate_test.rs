@@ -2,14 +2,16 @@
 // session (`Session::new_lsp_session`, `getCurrentLanguageServerSnapshot`). Requests go through `handle_request`, so
 // the params are decoded as on the wire.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use tsrs_core::context::Context;
 use tsrs_core::json::{self, Value};
 use tsrs_core::tspath::Path;
 use tsrs_lsproto as lsproto;
 use tsrs_project::{SessionInit, SessionOptions};
-use tsrs_vfs::{FS, bundled, vfstest};
+use tsrs_vfs::{FS, bundled, vfstest, wrapvfs};
 
 use tsrs_api::handler::{ApiResult, Handler, Response};
 use tsrs_api::session::{Session, SessionOptions as ApiSessionOptions};
@@ -20,11 +22,19 @@ fn setup_in(
     files: &[(&str, &str)],
     current_directory: &str,
 ) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
-    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(Arc::new(vfstest::from_map(
+    let fs = test_fs(files);
+    (new_project_session(Arc::clone(&fs), current_directory), fs)
+}
+
+fn test_fs(files: &[(&str, &str)]) -> Arc<dyn FS> {
+    Arc::new(bundled::wrap_fs(Arc::new(vfstest::from_map(
         files.iter().map(|(k, v)| (k.to_string(), vfstest::MapFile::from(v.to_string()))),
         false, /*useCaseSensitiveFileNames*/
-    ))));
-    let project_session = tsrs_project::new_session(&SessionInit {
+    ))))
+}
+
+fn new_project_session(fs: Arc<dyn FS>, current_directory: &str) -> Arc<tsrs_project::Session> {
+    tsrs_project::new_session(&SessionInit {
         background_ctx: Context::background(),
         options: Arc::new(SessionOptions {
             current_directory: current_directory.to_string(),
@@ -33,7 +43,7 @@ fn setup_in(
             position_encoding: lsproto::PositionEncodingKind::UTF8,
             ..Default::default()
         }),
-        fs: Arc::clone(&fs),
+        fs,
         client: None,
         logger: None,
         npm_executor: None,
@@ -41,8 +51,7 @@ fn setup_in(
         content_mapper_logger: None,
         parse_cache: None,
         content_mapped_parse_cache: None,
-    });
-    (project_session, fs)
+    })
 }
 
 pub fn setup(files: &[(&str, &str)]) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
@@ -1015,6 +1024,216 @@ fn concurrent_reparses_into_circular_extends_release_every_config() {
     for session in &sessions {
         session.close();
     }
+    let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
+    assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
+    project_session.close();
+}
+
+// Holds the first `file_exists` call on a path ending in `suffix` after `armed` is set, once the call has its answer,
+// until the test sends on `resume`: the snapshot making the call then waits at a known point of its parse while the
+// test changes files and builds other snapshots.
+struct Pause {
+    suffix: &'static str,
+    armed: AtomicBool,
+    paused: Mutex<mpsc::Sender<()>>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
+struct ResumeOnDrop(mpsc::Sender<()>);
+
+impl Drop for ResumeOnDrop {
+    fn drop(&mut self) {
+        // The held snapshot may have finished or panicked already.
+        let _ = self.0.send(());
+    }
+}
+
+fn pausing_fs(
+    files: &[(&str, &str)],
+    suffix: &'static str,
+) -> (Arc<dyn FS>, Arc<Pause>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (paused, on_pause) = mpsc::channel();
+    let (resume, on_resume) = mpsc::channel();
+    let pause = Arc::new(Pause {
+        suffix,
+        armed: AtomicBool::new(false),
+        paused: Mutex::new(paused),
+        resume: Mutex::new(on_resume),
+    });
+    let inner: &'static dyn FS = Box::leak(Box::new(test_fs(files)));
+    let hook = Arc::clone(&pause);
+    let fs = wrapvfs::wrap(
+        inner,
+        wrapvfs::Replacements {
+            file_exists: Some(Box::new(move |path| {
+                let exists = inner.file_exists(path);
+                if path.ends_with(hook.suffix) && hook.armed.swap(false, Ordering::SeqCst) {
+                    hook.paused.lock().unwrap().send(()).unwrap();
+                    hook.resume.lock().unwrap().recv().unwrap();
+                }
+                exists
+            })),
+            ..Default::default()
+        },
+    );
+    (Arc::new(fs), pause, on_pause, resume)
+}
+
+// Not a Go test. `shared/a.json` extends `./missing` and `c.json`; `./missing` resolves to `missing.json` only while
+// that file exists. A snapshot parses `a.json` without the entry's lock (microsoft/TypeScript#65302) and is held once
+// it has resolved `a.json`'s `extends` and, if `missing.json` existed, acquired it: when it looks for `shared/d`, the
+// extensionless name `c.json` extends. Meanwhile `missing.json` is created or deleted and another snapshot stores
+// `a.json` with the other chain. The held snapshot must get back the chain its own parse acquired. With `reparse`, it
+// finds `a.json` cached for another snapshot but `c.json` released, so it parses again through `parse_and_acquire`
+// (microsoft/TypeScript#65304); otherwise nothing is cached and it parses through `load_and_acquire`.
+fn snapshot_parsing_a_chain_another_snapshot_changes(
+    missing_at_start: bool,
+    reparse: bool,
+    release_other_first: bool,
+) {
+    const SHARED_A: &str = "/home/projects/shared/a.json";
+    const MISSING: &str = "/home/projects/shared/missing.json";
+    const A_EXTENDS: &str = r#"{ "extends": ["./missing", "./c.json"] }"#;
+    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+    const PROJECTS: [&str; 4] = [
+        "/home/projects/p0/tsconfig.json",
+        "/home/projects/p1/tsconfig.json",
+        "/home/projects/p2/tsconfig.json",
+        "/home/projects/p3/tsconfig.json",
+    ];
+    let mut files = vec![
+        (PROJECTS[0], ROOT),
+        (PROJECTS[1], ROOT),
+        (PROJECTS[2], ROOT),
+        (PROJECTS[3], ROOT),
+        ("/home/projects/p0/a.ts", "export const a = 0;"),
+        ("/home/projects/p1/a.ts", "export const a = 1;"),
+        ("/home/projects/p2/a.ts", "export const a = 2;"),
+        ("/home/projects/p3/a.ts", "export const a = 3;"),
+        (SHARED_A, if reparse { r#"{ "extends": "./b.json" }"# } else { A_EXTENDS }),
+        ("/home/projects/shared/b.json", r#"{ "compilerOptions": { "strict": true } }"#),
+        ("/home/projects/shared/c.json", r#"{ "extends": "./d" }"#),
+        ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
+    ];
+    if missing_at_start {
+        files.push((MISSING, "{}"));
+    }
+    let (fs, pause, paused, resume) = pausing_fs(&files, "/shared/d");
+    let project_session = new_project_session(Arc::clone(&fs), "/");
+    let held_session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    let other_session = Session::new_lsp_session(Arc::clone(&project_session), false);
+
+    let mut other_snapshots = Vec::new();
+    if reparse {
+        other_snapshots.push(open_project_in_new_snapshot(&other_session, PROJECTS[0]));
+        fs.write_file(SHARED_A, A_EXTENDS).unwrap();
+        let changed = open_project_in_new_snapshot(&other_session, PROJECTS[1]);
+        release_snapshot(&other_session, changed);
+    }
+    pause.armed.store(true, Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        let held = scope.spawn(|| open_project_in_new_snapshot(&held_session, PROJECTS[2]));
+        // Resumes the held snapshot even when this thread panics first, so the scope can join it.
+        let resume = ResumeOnDrop(resume);
+        paused
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the snapshot never looked for shared/d");
+        if missing_at_start {
+            fs.remove(MISSING).unwrap();
+        } else {
+            fs.write_file(MISSING, "{}").unwrap();
+        }
+        let other = open_project_in_new_snapshot(&other_session, PROJECTS[3]);
+        if release_other_first {
+            release_snapshot(&other_session, other);
+        } else {
+            other_snapshots.push(other);
+        }
+        drop(resume);
+        match held.join() {
+            Ok(snapshot) => release_snapshot(&held_session, snapshot),
+            Err(panic) => panic!(
+                "the held snapshot panicked: {}",
+                panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or_default()
+            ),
+        }
+    });
+    for snapshot in other_snapshots {
+        release_snapshot(&other_session, snapshot);
+    }
+    held_session.close();
+    other_session.close();
+    let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
+    assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
+    project_session.close();
+}
+
+// The other snapshot creates `missing.json`, stores `a.json` listing it and is released while the held snapshot
+// reparses `a.json` without it. Returning the stored value listed `missing.json`, which the held snapshot never
+// acquired, and the owner pass of its clone panicked with "OwnerCache.AddOwner: entry not found".
+#[test]
+fn reparse_racing_a_snapshot_that_adds_a_config_returns_its_own_chain() {
+    snapshot_parsing_a_chain_another_snapshot_changes(false, true, true);
+}
+
+// The other snapshot deletes `missing.json` after the held snapshot acquired it, and stores `a.json` without it first.
+// Returning the stored value left the held snapshot owning `missing.json` without listing it, so it never released it.
+#[test]
+fn load_racing_a_snapshot_that_drops_a_config_releases_its_own_chain() {
+    snapshot_parsing_a_chain_another_snapshot_changes(true, false, false);
+}
+
+// The same through `parse_and_acquire`.
+#[test]
+fn reparse_racing_a_snapshot_that_drops_a_config_releases_its_own_chain() {
+    snapshot_parsing_a_chain_another_snapshot_changes(true, true, false);
+}
+
+// Not a Go test. `shared/a.json` extends `./x`, which resolves to `x.json` until a file named `x` appears, and
+// `y.json`. A snapshot finds `a.json` cached with `x.json` still owned by another snapshot but `y.json` released, so it
+// reparses `a.json`, now to `x` and `y.json`. It used to join `x.json` before it found `y.json` released, and then
+// never released it.
+#[test]
+fn cache_hit_that_reparses_joins_none_of_the_cached_chain() {
+    const SHARED_A: &str = "/home/projects/shared/a.json";
+    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+    const PROJECTS: [&str; 3] = [
+        "/home/projects/p0/tsconfig.json",
+        "/home/projects/p1/tsconfig.json",
+        "/home/projects/p2/tsconfig.json",
+    ];
+    const X_HOLDER: &str = "/home/projects/px/tsconfig.json";
+    let (project_session, fs) = setup(&[
+        (PROJECTS[0], ROOT),
+        (PROJECTS[1], ROOT),
+        (PROJECTS[2], ROOT),
+        (X_HOLDER, r#"{ "extends": "../shared/x.json", "compilerOptions": { "noLib": true } }"#),
+        ("/home/projects/p0/a.ts", "export const a = 0;"),
+        ("/home/projects/p1/a.ts", "export const a = 1;"),
+        ("/home/projects/p2/a.ts", "export const a = 2;"),
+        ("/home/projects/px/a.ts", "export const x = 0;"),
+        (SHARED_A, r#"{ "extends": "./b.json" }"#),
+        ("/home/projects/shared/b.json", "{}"),
+        ("/home/projects/shared/x.json", "{}"),
+        ("/home/projects/shared/y.json", "{}"),
+    ]);
+    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+
+    let anchor = open_project_in_new_snapshot(&session, PROJECTS[0]);
+    fs.write_file(SHARED_A, r#"{ "extends": ["./x", "./y.json"] }"#).unwrap();
+    let changed = open_project_in_new_snapshot(&session, PROJECTS[1]);
+    let x_holder = open_project_in_new_snapshot(&session, X_HOLDER);
+    release_snapshot(&session, changed);
+    fs.write_file("/home/projects/shared/x", "{}").unwrap();
+    let snapshot = open_project_in_new_snapshot(&session, PROJECTS[2]);
+    for snapshot in [snapshot, x_holder, anchor] {
+        release_snapshot(&session, snapshot);
+    }
+    session.close();
     let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
     assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
     project_session.close();

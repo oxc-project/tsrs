@@ -1,5 +1,6 @@
 // Port of tsc/internal/project/ownercache_test.go (microsoft/TypeScript#65302), plus tests that are not in Go: races
-// on the methods microsoft/TypeScript#65304 added, a release race Go has too, and `parse_and_acquire`'s branches.
+// on the methods microsoft/TypeScript#65304 added, a release race Go has too, `parse_and_acquire`'s branches, and the
+// checks this port adds on what a load returns and which entries it joins.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -19,11 +20,12 @@ impl LoadArgs for NoArgs {
 fn new_cache(
     parse: impl Fn() -> Arc<u32> + Send + Sync + 'static,
 ) -> OwnerCache<u32, Arc<u32>, NoArgs> {
-    new_owner_cache(move |_: &u32, (): &()| parse(), None)
+    new_owner_cache(move |_: &u32, (): &()| parse(), None, None)
 }
 
 // The load arguments of the tests that act while a parse runs: `during_parse` runs inside the parse, which returns
-// `value`, and the stored value equal to `expired` (if any) counts as expired.
+// `value`, and the stored value equal to `expired` (if any) counts as expired. An odd and an even value are not
+// compatible.
 struct Hooked;
 
 struct HookArgs<'a> {
@@ -45,6 +47,7 @@ fn new_hooked_cache() -> OwnerCache<u32, Arc<u32>, Hooked> {
         Some(Box::new(|_: &u32, value: &Arc<u32>, args: &HookArgs<'_>| {
             args.expired == Some(**value)
         })),
+        Some(Box::new(|stored: &Arc<u32>, parsed: &Arc<u32>| **stored % 2 == **parsed % 2)),
     )
 }
 
@@ -86,6 +89,7 @@ fn concurrently_load_keys_that_load_each_other() {
                 }
                 *key
             },
+            None,
             None,
         )));
 
@@ -130,6 +134,7 @@ fn concurrent_loads_keep_first_stored_value() {
                 }
                 *value
             },
+            None,
             None,
         )));
 
@@ -192,11 +197,11 @@ fn joins_of_released_entries(
 }
 
 #[test]
-fn try_add_owner_never_joins_an_entry_its_last_owner_released() {
+fn try_add_owner_to_all_never_joins_an_entry_its_last_owner_released() {
     assert_eq!(
-        joins_of_released_entries(|cache| cache.try_add_owner(&0, 2)),
+        joins_of_released_entries(|cache| cache.try_add_owner_to_all(&[0], 2)),
         0,
-        "try_add_owner joined an entry after its last owner released it"
+        "try_add_owner_to_all joined an entry after its last owner released it"
     );
 }
 
@@ -306,10 +311,12 @@ fn reparse_stores_a_new_entry_when_the_stale_one_was_released() {
     assert!(cache.entries.load(&0).is_none(), "the new entry kept the released owner");
 }
 
-// Another load replaces the stale value while the reparse runs. The reparse keeps that value unless it has expired.
+// Another load replaces the stale value while the reparse runs. The reparse keeps that value and returns it unless it
+// has expired or is not compatible with the reparsed one; it returns its own value then, and stores it only if the
+// stored one expired.
 #[test]
-fn reparse_keeps_a_newer_value_unless_it_expired() {
-    for expired in [false, true] {
+fn reparse_keeps_a_newer_value_unless_it_expired_or_is_not_compatible() {
+    for (expired, parsed, returned, kept) in [(false, 4, 2, 2), (true, 4, 4, 4), (false, 3, 3, 2)] {
         let cache = new_hooked_cache();
         let stale = cache.load_and_acquire(&0, 0, &args(1));
         let replace = || {
@@ -318,15 +325,99 @@ fn reparse_keeps_a_newer_value_unless_it_expired() {
         let reparsed = cache.parse_and_acquire(
             &0,
             1,
-            &HookArgs { value: 3, during_parse: &replace, expired: expired.then_some(2) },
+            &HookArgs { value: parsed, during_parse: &replace, expired: expired.then_some(2) },
             &stale,
         );
-        assert_eq!(*reparsed, if expired { 3 } else { 2 }, "expired: {expired}");
-        assert!(Arc::ptr_eq(&cache.load_and_acquire(&0, 3, &args(4)), &reparsed));
+        assert_eq!(*reparsed, returned, "expired: {expired}, parsed: {parsed}");
+        let stored = cache.load_and_acquire(&0, 3, &args(5));
+        assert_eq!(*stored, kept, "expired: {expired}, parsed: {parsed}");
+        assert_eq!(Arc::ptr_eq(&stored, &reparsed), kept == returned);
         for owner in 0..=3 {
             assert!(cache.entries.load(&0).is_some(), "the entry lost an owner before {owner}");
             cache.release(&0, owner);
         }
         assert!(cache.entries.load(&0).is_none());
+    }
+}
+
+// The same for `load_and_acquire`: another load stores a value while this one parses, and this one returns that value
+// only if it is compatible with its own. The first value stored stays in the cache.
+#[test]
+fn load_returns_a_value_stored_while_it_parsed_only_if_compatible() {
+    for (parsed, returned) in [(4, 2), (3, 3)] {
+        let cache = new_hooked_cache();
+        let store = || {
+            cache.load_and_acquire(&0, 2, &args(2));
+        };
+        let loaded = cache.load_and_acquire(
+            &0,
+            1,
+            &HookArgs { value: parsed, during_parse: &store, expired: None },
+        );
+        assert_eq!(*loaded, returned, "parsed: {parsed}");
+        assert_eq!(*cache.load_and_acquire(&0, 3, &args(5)), 2, "parsed: {parsed}");
+        for owner in 1..=3 {
+            assert!(cache.entries.load(&0).is_some(), "the entry lost an owner before {owner}");
+            cache.release(&0, owner);
+        }
+        assert!(cache.entries.load(&0).is_none());
+    }
+}
+
+// A snapshot that finds one config of a cached chain with no live entry parses the chain again, and that parse can
+// list other configs, so it must not have joined the live ones.
+#[test]
+fn try_add_owner_to_all_joins_none_unless_all_are_live() {
+    let cache: &'static OwnerCache<u32, Arc<u32>, NoArgs> =
+        Box::leak(Box::new(new_cache(|| Arc::new(0))));
+    cache.load_and_acquire(&1, 1, &());
+    cache.load_and_acquire(&2, 1, &());
+    cache.load_and_acquire(&3, 1, &());
+    cache.release(&3, 1);
+    assert!(!cache.try_add_owner_to_all(&[1, 2, 3], 2));
+    // Two names of one config (a case-insensitive file system) give the same key twice. Not scoped: if the second
+    // lock of the same entry waits on the first, the call never returns, and the test must still fail.
+    let (done, joined) = mpsc::channel();
+    std::thread::spawn(move || done.send(cache.try_add_owner_to_all(&[2, 1, 2], 3)).unwrap());
+    assert!(joined.recv_timeout(TIMEOUT).expect("joining a key listed twice deadlocked"));
+    cache.release(&1, 1);
+    cache.release(&2, 1);
+    assert!(cache.entries.load(&1).is_some(), "entry 1 lost owner 3");
+    assert!(cache.entries.load(&2).is_some(), "entry 2 lost owner 3");
+    cache.release(&1, 3);
+    cache.release(&2, 3);
+    assert_eq!(cache.entries.size(), 0, "the call that returned false joined an entry");
+}
+
+// Two threads join the same two entries, listed in opposite orders, while a third keeps adding and dropping an owner
+// of each so their locks are often held. Neither join may wait on a lock the other holds.
+#[test]
+fn try_add_owner_to_all_never_deadlocks() {
+    const JOINS: u64 = 200_000;
+    let cache: &'static OwnerCache<u32, Arc<u32>, NoArgs> =
+        Box::leak(Box::new(new_cache(|| Arc::new(0))));
+    cache.load_and_acquire(&1, 0, &());
+    cache.load_and_acquire(&2, 0, &());
+    // Not scoped: on a deadlock the joins never return, and the test must still fail.
+    let (done, joins) = mpsc::channel();
+    for (thread, order) in [[1, 2], [2, 1], [1, 2]].into_iter().enumerate() {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let owner = thread as u64 + 1;
+            for _ in 0..JOINS {
+                if thread == 2 {
+                    cache.load_and_acquire(&order[0], owner, &());
+                    cache.release(&order[0], owner);
+                } else {
+                    assert!(cache.try_add_owner_to_all(&order, owner));
+                }
+            }
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..3 {
+        joins
+            .recv_timeout(6 * TIMEOUT)
+            .expect("joins of the same entries in opposite orders deadlocked");
     }
 }

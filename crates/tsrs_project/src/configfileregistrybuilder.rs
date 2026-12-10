@@ -1115,20 +1115,24 @@ impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
         // extends also land in the extended source files that `clone_snapshot` adds the snapshot as an owner of. Own
         // them now; if one has no live entry, parse again so this snapshot acquires the whole chain. Skip the configs on
         // the resolution stack: the caller is still parsing them.
-        for extended_file_name in entry.extended_config_cache_entry.extended_file_names() {
-            let extended_path = tspath::to_path(
-                &extended_file_name,
-                host.get_current_directory(),
-                host.fs().use_case_sensitive_file_names(),
-            );
-            if !resolution_stack.contains(&extended_path)
-                && !self.extended_config_cache.try_add_owner(&extended_path, self.snapshot_id)
-            {
-                return self
-                    .extended_config_cache
-                    .parse_and_acquire(path, self.snapshot_id, &args, &entry)
-                    .extended_config_cache_entry;
-            }
+        let extended_paths: Vec<Path> = entry
+            .extended_config_cache_entry
+            .extended_file_names()
+            .iter()
+            .map(|extended_file_name| {
+                tspath::to_path(
+                    extended_file_name,
+                    host.get_current_directory(),
+                    host.fs().use_case_sensitive_file_names(),
+                )
+            })
+            .filter(|extended_path| !resolution_stack.contains(extended_path))
+            .collect();
+        if !self.extended_config_cache.try_add_owner_to_all(&extended_paths, self.snapshot_id) {
+            return self
+                .extended_config_cache
+                .parse_and_acquire(path, self.snapshot_id, &args, &entry)
+                .extended_config_cache_entry;
         }
         entry.extended_config_cache_entry
     }

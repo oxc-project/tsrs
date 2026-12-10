@@ -6849,6 +6849,75 @@ fn parallel_rules_and_type_checking_match_serial_for_independent_modules() {
     }
 }
 
+// A tsconfig's own `checkers` caps the checkers its program runs with: neither `RAYON_NUM_THREADS` on a one-program
+// request nor the split of the thread budget over a two-program request raises it. The checkers come from
+// `TSRS_ASSIGNMENT_DUMP`, the checker each file went to, which the one-file program (one checker) does not write.
+#[test]
+fn tsconfig_checkers_caps_the_scheduled_checker_count() {
+    let root = std::env::current_dir().unwrap().join("target/lint-tsconfig-checkers");
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["capped", "small"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let options = r#""noLib":true,"types":[]"#;
+    std::fs::write(
+        root.join("capped/tsconfig.json"),
+        format!(r#"{{"compilerOptions":{{"checkers":2,{options}}},"include":["*.ts"]}}"#),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("small/tsconfig.json"),
+        format!(r#"{{"compilerOptions":{{{options}}},"include":["*.ts"]}}"#),
+    )
+    .unwrap();
+    let mut capped = Vec::new();
+    for index in 0..8 {
+        let path = root.join(format!("capped/{index}.ts"));
+        std::fs::write(&path, format!("export const value{index} = {index};\n")).unwrap();
+        capped.push(Value::String(path.to_string_lossy().into_owned()));
+    }
+    let small = root.join("small/only.ts");
+    std::fs::write(&small, "export const only = 0;\n").unwrap();
+    let two_programs =
+        [capped.clone(), vec![Value::String(small.to_string_lossy().into_owned())]].concat();
+    let dump = root.join("assignment").to_string_lossy().into_owned();
+    let dump_files = format!("{dump}.files.tsv");
+    for (programs, files) in [("one", capped), ("two", two_programs)] {
+        let input = json::marshal(&protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(files)),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-floating-promises".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+        ]))
+        .unwrap();
+        for fast in ["0", "1"] {
+            let _ = std::fs::remove_file(&dump_files);
+            let (status, frames) = run_raw_with_env(
+                &input,
+                &[],
+                &[("RAYON_NUM_THREADS", "8"), ("TSRS_FAST", fast), ("TSRS_ASSIGNMENT_DUMP", &dump)],
+            );
+            assert_eq!(status, 0, "{frames:?}");
+            let checkers: std::collections::BTreeSet<usize> = std::fs::read_to_string(&dump_files)
+                .unwrap()
+                .lines()
+                .map(|line| line.split('\t').nth(6).unwrap().parse().unwrap())
+                .collect();
+            assert_eq!(checkers, [0, 1].into(), "{programs} program(s), fast={fast}");
+        }
+    }
+}
+
 #[test]
 fn source_overrides_resolve_virtual_package_directories_and_glob_roots() {
     let base = std::env::current_dir().unwrap().join("target/lint-virtual-package-resolution");

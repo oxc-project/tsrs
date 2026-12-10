@@ -2096,6 +2096,36 @@ fn test_content_mappers_validation() {
             diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A.code(),
         ),
         (
+            "source extension contains slash",
+            r#"[{ "package": "x", "extensions": [".vue/foo"] }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "source extension contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue\\foo"] }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension key contains slash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue/foo": ".js"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension key contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue\\foo": ".js"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension value contains slash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue": ".js/foo"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension value contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue": ".js\\foo"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
             "built-in extension",
             r#"[{ "package": "x", "extensions": [".ts"] }]"#,
             diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
@@ -2318,6 +2348,61 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
                 "{test_name}: expected diagnostic {expected_code}, got errors: {:?}",
                 parsed.errors
             );
+        }
+    }
+}
+
+// tsconfigparsing_test.go: TestContentMapperCompoundExtensionValidation
+#[test]
+fn test_content_mapper_compound_extension_validation() {
+    for use_case_sensitive_file_names in [false, true] {
+        let mut extensions = vec![".y.z".to_string(), ".component.tsx.vue".to_string()];
+        for extension in tspath::ALL_SUPPORTED_EXTENSIONS_WITH_JSON.iter().copied().flatten() {
+            extensions.push(format!(".component{extension}"));
+            extensions.push(format!(".component{}", extension.to_uppercase()));
+        }
+        for extension in extensions {
+            let name = format!("{extension}/caseSensitive={use_case_sensitive_file_names}");
+            let tsconfig: &'static str = format!(
+                r#"{{ "contentMappers": [{{ "package": "mapper", "extensions": [{extension:?}] }}] }}"#
+            )
+            .leak();
+            let files: &'static [(&'static str, &'static str)] = vec![
+                ("/tsconfig.json", tsconfig),
+                ("/app.ts", "export {};"),
+                (
+                    "/node_modules/mapper/package.json",
+                    r#"{
+						"name": "mapper",
+						"typescript": { "contentMapper": { "exec": ["mapper"] } }
+					}"#,
+                ),
+            ]
+            .leak();
+            let host = new_vfs_parse_config_host(files, "/", use_case_sensitive_file_names);
+            let config = TestConfig {
+                json_text: tsconfig,
+                config_file_name: "tsconfig.json",
+                base_path: "/",
+                all_file_list: files,
+                existing_options: Some(CompilerOptions {
+                    run_external_code: Tristate::True,
+                    ..Default::default()
+                }),
+            };
+            let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+            if extension == ".y.z" || extension == ".component.tsx.vue" {
+                assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
+                assert_eq!(parsed.content_mapper_extensions(), [extension.as_str()], "{name}");
+            } else {
+                assert_eq!(parsed.errors.len(), 1, "{name}: {:?}", parsed.errors);
+                assert_eq!(
+                    parsed.errors[0].code(),
+                    diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
+                    "{name}"
+                );
+                assert_eq!(parsed.content_mapper_extensions().len(), 0, "{name}");
+            }
         }
     }
 }

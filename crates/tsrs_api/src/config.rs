@@ -126,10 +126,10 @@ fn to_rooted_file_path(path: &str, current_directory: &str) -> Result<String, &'
     if path.is_empty() {
         return Err("path must not be empty");
     }
-    if has_rooted_url_suffix(path) {
+    if tspath::has_rooted_url_suffix(path) {
         return Err("path must not contain a URL query or fragment");
     }
-    if is_relative(path) && has_url_root(current_directory) && path.contains(['?', '#']) {
+    if is_relative(path) && tspath::has_url_root(current_directory) && path.contains(['?', '#']) {
         return Err("relative URL path must not contain a query or fragment");
     }
     // path.go:409 `getNormalizedAbsolutePathFromDirectory`: unlike `tspath::get_normalized_absolute_path`, it appends
@@ -141,7 +141,7 @@ fn to_rooted_file_path(path: &str, current_directory: &str) -> Result<String, &'
     };
     let normalized = tspath::get_normalized_absolute_path_from_normalized_slashes(joined);
     if matches!(tspath::get_encoded_root_length(&normalized), tspath::EncodedRootLength::Relative)
-        || has_rooted_url_suffix(&normalized)
+        || tspath::has_rooted_url_suffix(&normalized)
     {
         return Err("path must be rooted");
     }
@@ -150,18 +150,6 @@ fn to_rooted_file_path(path: &str, current_directory: &str) -> Result<String, &'
 
 fn is_relative(path: &str) -> bool {
     matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Relative)
-}
-
-// rooted_path.go:106
-fn has_rooted_url_suffix(path: &str) -> bool {
-    has_url_root(path)
-        && path.split_once("://").is_some_and(|(_, after_scheme)| after_scheme.contains(['?', '#']))
-}
-
-// rooted_path.go:114
-fn has_url_root(path: &str) -> bool {
-    matches!(tspath::get_encoded_root_length(path), tspath::EncodedRootLength::Url(_))
-        && path.contains("://")
 }
 
 // The `tspath.Rooted*Path` methods that Go's `GetEffectiveTypeRoots` and `GetBuildInfoFileName` call. The API passes
@@ -235,7 +223,7 @@ fn append_path_with_leading_dot_segments(directory: &str, path: &str) -> Option<
 
 // rooted_path.go:818 `rootedFilePathFromResolved`
 fn rooted_from_resolved(path: String) -> Result<String, String> {
-    if has_rooted_url_suffix(&path) {
+    if tspath::has_rooted_url_suffix(&path) {
         return Err("path must not contain a URL query or fragment".to_string());
     }
     Ok(path)
@@ -250,7 +238,7 @@ fn resolve_path(directory: &str, path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Ok(directory.to_string());
     }
-    if is_relative(path) && has_url_root(directory) && path.contains(['?', '#']) {
+    if is_relative(path) && tspath::has_url_root(directory) && path.contains(['?', '#']) {
         return Err("relative URL path must not contain a query or fragment".to_string());
     }
     if can_append_path_without_normalization(path) {
@@ -275,7 +263,7 @@ fn resolve_relative_file(directory: &str, path: &str) -> Result<String, String> 
     if path.is_empty() {
         return Ok(directory.to_string());
     }
-    if has_url_root(directory) && path.contains(['?', '#']) {
+    if tspath::has_url_root(directory) && path.contains(['?', '#']) {
         return Err("relative URL path must not contain a query or fragment".to_string());
     }
     // relative_path.go:70 `requiresResolution`
@@ -287,7 +275,7 @@ fn resolve_relative_file(directory: &str, path: &str) -> Result<String, String> 
 
 // rooted_path.go:86 `TryRootedPathFromNormalized`
 fn is_rooted_and_normalized(path: &str) -> bool {
-    if has_rooted_url_suffix(path) {
+    if tspath::has_rooted_url_suffix(path) {
         return false;
     }
     let root_length = tspath::get_root_length(path);

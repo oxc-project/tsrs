@@ -55,7 +55,7 @@ fn create_document_position_mapper(
     source_root_field: Option<&str>,
     null_sources: &[bool],
     map_path: &str,
-) -> DocumentPositionMapper {
+) -> Option<DocumentPositionMapper> {
     let map_directory = tspath::get_directory_path(map_path);
     // An explicit empty root is treated as absent for compatibility with established consumers.
     let source_url_prefix =
@@ -63,21 +63,25 @@ fn create_document_position_mapper(
             if root.ends_with('/') { root.to_string() } else { format!("{root}/") }
         });
     let generated_absolute_file_path =
-        tspath::get_normalized_absolute_path(&source_map.file, &map_directory);
+        try_resolve_source_map_path(&source_map.file, &map_directory)?;
+    let mut unmapped_sources: Vec<bool> =
+        (0..source_map.sources.len()).map(|i| null_sources.get(i) == Some(&true)).collect();
     let source_file_absolute_paths: Vec<String> = source_map
         .sources
         .iter()
         .enumerate()
         .map(|(i, source)| {
-            if null_sources.get(i) == Some(&true) {
+            if unmapped_sources[i] {
                 return String::new();
             }
             let with_prefix = format!("{source_url_prefix}{source}");
             if with_prefix.is_empty() {
-                map_path.to_string()
-            } else {
-                tspath::get_normalized_absolute_path(&with_prefix, &map_directory)
+                return map_path.to_string();
             }
+            try_resolve_source_map_path(&with_prefix, &map_directory).unwrap_or_else(|| {
+                unmapped_sources[i] = true;
+                String::new()
+            })
         })
         .collect();
     let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
@@ -87,7 +91,7 @@ fn create_document_position_mapper(
             rustc_hash::FxBuildHasher,
         );
     for (i, source) in source_file_absolute_paths.iter().enumerate() {
-        if null_sources.get(i) == Some(&true) {
+        if unmapped_sources[i] {
             continue;
         }
         source_to_source_index_map
@@ -119,8 +123,7 @@ fn create_document_position_mapper(
         let source_index = mapping.source_index.get();
         if let (Some(source_index), Some(source_line), Some(source_character)) =
             (source_index, mapping.source_line, mapping.source_character)
-            && source_file_absolute_paths.get(source_index as usize).is_some()
-            && null_sources.get(source_index as usize) != Some(&true)
+            && unmapped_sources.get(source_index as usize) == Some(&false)
         {
             let line_info =
                 host.get_ecma_line_info(&source_file_absolute_paths[source_index as usize]);
@@ -200,13 +203,25 @@ fn create_document_position_mapper(
             && a.source_position == b.source_position
     });
 
-    DocumentPositionMapper {
+    Some(DocumentPositionMapper {
         use_case_sensitive_file_names,
         source_file_absolute_paths,
         source_mappings_by_path,
         generated_absolute_file_path,
         generated_mappings,
+    })
+}
+
+// source_mapper.go:209. `None` for an empty path and for a URL with a query or fragment (`?version=1`), which
+// `TryRootedFilePathFromAbsolute` rejects.
+fn try_resolve_source_map_path(path: &str, directory: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
     }
+    if tspath::path_is_absolute(path) {
+        return tspath::try_rooted_path_from_absolute(path);
+    }
+    tspath::try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
 }
 
 // source_mapper.go:164
@@ -299,10 +314,10 @@ pub fn get_document_position_mapper(
     }
     possible_map_locations.push(format!("{generated_file_name}.map"));
     if let Some(result) = possible_map_locations.iter().find_map(|location| {
-        let map_file_name = tspath::get_normalized_absolute_path(
+        let map_file_name = try_resolve_source_map_path(
             location,
             &tspath::get_directory_path(generated_file_name),
-        );
+        )?;
         if let Some(map_file_contents) = host.read_file(&map_file_name) {
             return Some(convert_document_to_source_mapper(
                 host,
@@ -349,13 +364,13 @@ pub fn convert_document_to_source_mapper(
         return None;
     }
 
-    Some(create_document_position_mapper(
+    create_document_position_mapper(
         host,
         &parsed.source_map,
         parsed.source_root.as_deref(),
         &parsed.null_sources,
         map_file_name,
-    ))
+    )
 }
 
 // source_mapper.go:305

@@ -1296,6 +1296,10 @@ pub struct Checker {
     /// tsrs: mapped types whose index infos are known to be empty before their members are resolved: the
     /// mapped constituents of bases that `get_layout_base_exemplar` replaced.
     pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<Type>>,
+    /// tsrs: the parts of the base `get_layout_base_types` is listing that it watches (`note_layout_part_resolution`),
+    /// empty when it lists none, and whether one was resolved while other work on members was in progress.
+    pub(crate) layout_listing_parts: Vec<P<Type>>,
+    pub(crate) layout_listing_tainted: bool,
     /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,
@@ -1831,6 +1835,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         layout_base_slots: Vec::new(),
         layout_base_exemplars: FxHashMap::default(),
         mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
+        layout_listing_parts: Vec::new(),
+        layout_listing_tainted: false,
         layout_member_symbols_created: 0,
         object_types_without_abstract_construct_signatures: FxHashMap::default(),
         structured_type_base_constraints: FxHashMap::default(),
@@ -2385,6 +2391,8 @@ impl Checker {
             // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
             layout_base_exemplars: FxHashMap::default(),
             mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
+            layout_listing_parts: Vec::new(),
+            layout_listing_tainted: false,
             layout_member_symbols_created: base.layout_member_symbols_created,
             object_types_without_abstract_construct_signatures: base
                 .object_types_without_abstract_construct_signatures

@@ -658,8 +658,10 @@ impl Project {
         // Create the command line, potentially augmented with typing files
         let command_line = self.get_command_line_with_typings_files();
         // Memory regions: what the new program version allocates lives in its own region (memregions.rs). The
-        // command line above is memoized in the project and outlives the program, so it is made before.
-        let region = Region::new(1 << 20);
+        // command line above is memoized in the project and outlives the program, so it is made before. Building
+        // allocates mostly in the loader's regions (programregions.rs) and the files' own, and a first chunk over a
+        // quarter of a slab would take a slab of its own: 1 MiB of the compressed-pointer range per program (#1357).
+        let region = Region::new(64 << 10);
         let region_scope = region.enter();
         let reuse = !self.dirty_file_path.0.is_empty()
             && self.program.is_some_and(|program| Some(program.command_line()) == command_line);

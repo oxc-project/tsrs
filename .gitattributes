@@ -2,3 +2,4 @@ npm/tsrs/bin/tsrs text eol=lf
 npm/tsrs/bin/tsrs-lint text eol=lf
 npm/tsrs/tsdk/tsgo text eol=lf
 testdata/fast-baselines/** -text
+testdata/known-differences/** -text

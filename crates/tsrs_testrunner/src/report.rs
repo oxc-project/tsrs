@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::baseline::Class;
 use crate::compiler_runner::SUITES;
+use crate::known_differences::{KnownDifferences, Mode};
 use crate::pool::TestResult;
 
 #[derive(Clone)]
@@ -230,6 +231,48 @@ fn print_table_of(summary: &Summary, title: &str, class_of: impl Fn(&Entry) -> O
             print!(" {:>7}", counts.get(&c).copied().unwrap_or(0));
         }
         println!();
+    }
+}
+
+// The listed baselines of this run (testdata/known-differences.txt): `known`, `stale`, and those that differ from the
+// reference in a way their entry doesn't accept.
+pub fn print_known_differences(summary: &Summary, known: &KnownDifferences, mode: Mode) {
+    let mut listed = Vec::new();
+    let mut stale = Vec::new();
+    let mut unaccepted = Vec::new();
+    for (id, e) in summary {
+        let classes = std::iter::once(("errors", Some(e.class)))
+            .chain(EXTRA_EXTS.iter().map(|&ext| (ext, e.extra(ext).map(|x| x.0))));
+        for (ext, class) in classes {
+            let Some(entry) = known.find(id, ext, mode) else { continue };
+            match class {
+                Some(Class::Known) => listed.push(format!("  {id} {ext}: {}", entry.reason)),
+                Some(Class::Stale) => stale.push(format!(
+                    "  {id} {ext} now matches the reference; remove {}:{}",
+                    crate::known_differences::LIST,
+                    entry.line
+                )),
+                Some(Class::Fail | Class::Codes) => unaccepted.push(format!(
+                    "  {id} {ext}: an output {}:{} doesn't accept ({}/{id}/)",
+                    crate::known_differences::LIST,
+                    entry.line,
+                    crate::known_differences::OUTPUTS
+                )),
+                _ => {}
+            }
+        }
+    }
+    if !listed.is_empty() {
+        println!("\nknown differences ({}): {}", crate::known_differences::LIST, listed.len());
+        println!("{}", listed.join("\n"));
+    }
+    if !stale.is_empty() {
+        println!("\nstale known differences: {}", stale.len());
+        println!("{}", stale.join("\n"));
+    }
+    if !unaccepted.is_empty() {
+        println!("\nlisted baselines with an output the list doesn't accept: {}", unaccepted.len());
+        println!("{}", unaccepted.join("\n"));
     }
 }
 

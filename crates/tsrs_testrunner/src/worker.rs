@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::baseline::{self, Class};
 use crate::compiler_runner::{self, Outcome, TestItem};
 use crate::harnessutil::OptionTable;
+use crate::known_differences::{self, KnownDifferences, Mode};
 
 pub const WORKER_STACK_SIZE: usize = 256 << 20;
 
@@ -87,22 +88,25 @@ impl ExtraResult {
         ExtraResult { class, diff, expected: None, actual: None }
     }
 
-    fn classify(item: &TestItem, ext: &str, generated: &Result<String, String>) -> ExtraResult {
+    fn classify(
+        item: &TestItem,
+        ext: &str,
+        generated: &Result<String, String>,
+        known: &KnownDifferences,
+        mode: Mode,
+    ) -> ExtraResult {
         match generated {
             Err(panic) => ExtraResult::plain(Class::Crash, format!("panic: {panic}")),
             Ok(actual) => {
-                let expected =
+                let reference =
                     compiler_runner::read_reference_extra_baseline(&item.suite, &item.name, ext);
-                let class = if baseline::baseline_matches(expected.as_deref(), actual) {
-                    Class::Pass
+                let (class, diff) = if baseline::baseline_matches(reference.as_deref(), actual) {
+                    (Class::Pass, String::new())
                 } else {
-                    Class::Fail
+                    (Class::Fail, baseline::first_byte_difference(reference.as_deref(), actual))
                 };
-                let diff = if class == Class::Pass {
-                    String::new()
-                } else {
-                    baseline::first_difference(expected.as_deref(), actual)
-                };
+                let class = known.classify(&item.id(), ext, mode, class, actual);
+                let expected = reference.as_deref().map(baseline::reference_text);
                 ExtraResult { class, diff, expected, actual: Some(actual.clone()) }
             }
         }
@@ -125,6 +129,17 @@ pub fn results_dir() -> PathBuf {
 }
 
 pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
+    run_item_with(table, item, known_differences::load(), known_differences::current_mode())
+}
+
+// run_item with the list `known` (testdata/known-differences.txt) in `mode`. Only a compared output is reclassified:
+// a harness error (Outcome::Error) fails every baseline whether the list names it or not.
+pub fn run_item_with(
+    table: &OptionTable,
+    item: &TestItem,
+    known: &KnownDifferences,
+    mode: Mode,
+) -> ItemResult {
     let start = Instant::now();
     LAST_PANIC.with(|p| *p.borrow_mut() = None);
     *ANY_THREAD_PANIC.lock().unwrap() = None;
@@ -181,7 +196,7 @@ pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
                     extras
                         .push(("js", ExtraResult::plain(Class::Skip, "no js output".to_string())));
                 }
-                Some(js) => extras.push(("js", ExtraResult::classify(item, "js", js))),
+                Some(js) => extras.push(("js", ExtraResult::classify(item, "js", js, known, mode))),
             }
             // `.js.map` / `.sourcemap.txt`: a test whose generated baseline is `NoContent` and that has no reference
             // passes trivially in Go; it is reported as a skip so the pass counts mean something.
@@ -206,7 +221,9 @@ pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
                     {
                         (ext, ExtraResult::plain(Class::Skip, "no source maps".to_string()))
                     }
-                    Some(generated) => (ext, ExtraResult::classify(item, ext, generated)),
+                    Some(generated) => {
+                        (ext, ExtraResult::classify(item, ext, generated, known, mode))
+                    }
                 }),
             );
             match &types_and_symbols {
@@ -216,16 +233,19 @@ pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
                     }));
                 }
                 Some(t) => {
-                    extras.push(("types", ExtraResult::classify(item, "types", &t.types)));
-                    extras.push(("symbols", ExtraResult::classify(item, "symbols", &t.symbols)));
+                    for (ext, generated) in [("types", &t.types), ("symbols", &t.symbols)] {
+                        extras
+                            .push((ext, ExtraResult::classify(item, ext, generated, known, mode)));
+                    }
                 }
             }
-            let expected = compiler_runner::read_reference_baseline(&item.suite, &item.name);
-            r.class = baseline::classify(expected.as_deref(), &actual);
-            if r.class != Class::Pass {
-                r.diff = baseline::first_difference(expected.as_deref(), &actual);
+            let reference = compiler_runner::read_reference_baseline(&item.suite, &item.name);
+            let class = baseline::classify(reference.as_deref(), &actual);
+            if class != Class::Pass {
+                r.diff = baseline::first_byte_difference(reference.as_deref(), &actual);
             }
-            r.expected = expected;
+            r.class = known.classify(&item.id(), "errors", mode, class, &actual);
+            r.expected = reference.as_deref().map(baseline::reference_text);
             r.actual = Some(actual);
         }
     }
@@ -259,19 +279,20 @@ fn write_artifacts(item: &TestItem, r: &ItemResult) {
     let diff_path = dir.join(format!("{}.diff", item.name));
     let _ = std::fs::remove_file(&actual_path);
     let _ = std::fs::remove_file(&diff_path);
-    if r.class == Class::Pass || r.class == Class::Skip {
+    if matches!(r.class, Class::Pass | Class::Skip | Class::Stale) {
         return;
     }
     let _ = std::fs::create_dir_all(&dir);
     if let Some(actual) = &r.actual {
         let _ = std::fs::write(&actual_path, actual);
+        let diff = baseline::unified_diff(
+            r.expected.as_deref(),
+            actual,
+            &format!("{}.errors.txt", item.name),
+        );
         let _ = std::fs::write(
             &diff_path,
-            baseline::unified_diff(
-                r.expected.as_deref(),
-                actual,
-                &format!("{}.errors.txt", item.name),
-            ),
+            if diff.is_empty() { format!("{}\n", r.diff) } else { diff },
         );
     } else if let Some(p) = &r.panic {
         let _ = std::fs::write(&diff_path, format!("panic: {}\n  at {}\n", p.message, p.location));
@@ -294,19 +315,20 @@ fn write_extra_artifacts(item: &TestItem, r: &ItemResult) {
         let Some(e) = extra_result(r, ext) else {
             continue;
         };
-        if e.class == Class::Pass || e.class == Class::Skip {
+        if matches!(e.class, Class::Pass | Class::Skip | Class::Stale) {
             continue;
         }
         let _ = std::fs::create_dir_all(&dir);
         if let Some(actual) = &e.actual {
             let _ = std::fs::write(&actual_path, actual);
+            let diff = baseline::unified_diff(
+                e.expected.as_deref(),
+                actual,
+                &format!("{}.{ext}", item.name),
+            );
             let _ = std::fs::write(
                 &diff_path,
-                baseline::unified_diff(
-                    e.expected.as_deref(),
-                    actual,
-                    &format!("{}.{ext}", item.name),
-                ),
+                if diff.is_empty() { format!("{}\n", e.diff) } else { diff },
             );
         } else if !e.diff.is_empty() {
             let _ = std::fs::write(&diff_path, format!("{}\n", e.diff));

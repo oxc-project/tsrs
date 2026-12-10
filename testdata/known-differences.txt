@@ -1,0 +1,24 @@
+# Baselines where tsrs's output differs from the reference for a documented reason (`tsrs-test`,
+# crates/tsrs_testrunner/src/known_differences.rs), and the outputs each one accepts instead of the reference: the files
+# testdata/known-differences/<suite>/<variant>/<label>.<extension>, one per output (extension: errors.txt, types,
+# symbols, js, js.map or sourcemap.txt; label: what the output is, without dots). Each baseline is still compared byte
+# for byte: an output that is one of its entry's files is reported as `known` (lists known.txt and
+# <baseline>-known.txt), never as a pass, and doesn't fail the run. Any other difference fails as it would unlisted, and
+# so do a crash, a timeout and a harness error. An `expected` entry whose baseline matches the reference is reported as
+# `stale` and fails the run; a full run also fails on an entry of its mode that names no compared baseline. A baseline
+# is listed once. Fix tsrs rather than add an entry; an entry is for a difference the docs accept. To add or update an
+# accepted output, copy the run's <suite>/<variant>.<extension>.actual (`.errors.txt`: <variant>.actual.txt) from its
+# results directory.
+#
+# <suite/variant> <baseline> <mode> <kind> <reason, citing the docs/ or notes/ page that explains it>
+#   baseline: errors, types, symbols, js, js.map or sourcemap.txt
+#   mode: go (Go's check history: the raw tsrs-test default and the gate's go run), fast (fast mode's default
+#         configuration, the one testdata/fast-baselines is for: TSRS_FAST=1 with parallel programs and no --checkers
+#         or TSRS_CHECKER_ASSIGNMENT; the gate's default run) or all (every run, also single-threaded fast mode and the
+#         scheduling sweep)
+#   kind: expected (differs in every run of the mode) or varies (depends on scheduling: may match the reference or be
+#         one of the accepted outputs)
+
+compiler/regexInvalidUtf8WithUnicodeFlag js all expected The source has the invalid UTF-8 byte 0x80, which tsrs reads as U+FFFD; the emitted regular expression has U+FFFD where tsgo copies the byte (docs/DEFAULTS.md#command-line, docs/COMPATIBILITY.md)
+compiler/regexInvalidUtf8WithUnicodeFlag types all expected The source has the invalid UTF-8 byte 0x80, which tsrs reads as U+FFFD; the baseline's copy of the source line has U+FFFD where tsgo's has the byte (docs/DEFAULTS.md#command-line, docs/COMPATIBILITY.md)
+compiler/regexInvalidUtf8WithUnicodeFlag symbols all expected The source has the invalid UTF-8 byte 0x80, which tsrs reads as U+FFFD; the baseline's copy of the source line has U+FFFD where tsgo's has the byte (docs/DEFAULTS.md#command-line, docs/COMPATIBILITY.md)

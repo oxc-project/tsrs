@@ -151,7 +151,11 @@ It then compares every supported baseline (`--baselines all`) with upstream twic
 tsgo's single-threaded checker history with eager members, and in fast mode with canonical
 history, lazy members and work stealing. Last, it repeats the fixtures in
 `testdata/checker-determinism.txt` at 4 and 8 checkers, with ten fast-scheduler
-runs and eight seeded random assignments per count. Every run compares with the
+runs and eight seeded random assignments per count. Baselines listed in `testdata/known-differences.txt` are still
+compared: an output that is one the entry accepts (`testdata/known-differences/`) is reported as `known` (lists
+`known.txt` and `<baseline>-known.txt`) and doesn't fail the run, while any other difference, a harness error, an
+`expected` entry whose baseline matches (`stale`) or, on a full run, an entry that names no compared baseline does.
+Every run compares with the
 upstream baselines, so a crash shared by all schedules still fails. Add new
 upstream scheduling reproductions to that list.
 

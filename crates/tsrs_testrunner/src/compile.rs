@@ -31,8 +31,6 @@ use crate::tsbaseline;
 thread_local! {
     // harnessutil sourceFileCache: parsed library files are shared across the tests a worker runs.
     static SOURCE_FILE_CACHE: RefCell<FxHashMap<(String, String, bool, bool, String), P<SourceFile>>> = RefCell::new(FxHashMap::default());
-    // Whether the programs of the test this thread runs may steal work (`work_stealing`), set by `run`.
-    static WORK_STEALING: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 // cachedCompilerHost
@@ -329,12 +327,11 @@ fn compile_files_ex(
     let inner =
         compiler::new_compiler_host(current_directory, fs, &bundled::lib_path(), None, None, None);
     let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
-    let stealing = work_stealing();
     let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
         &host,
         config,
         harness_options,
-        &move |host, config| create_program_like(host, config, stealing),
+        &create_program_like,
     );
     let options = program.options().get();
     let emit =
@@ -370,9 +367,8 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
 fn create_program_like(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
-    work_stealing: bool,
 ) -> &'static dyn compiler::ProgramLike {
-    create_program_with_checkers(host, config, None, work_stealing, false)
+    create_program_with_checkers(host, config, None, false)
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers): an `incremental` program is wrapped in `incremental.NewProgram`
@@ -382,11 +378,9 @@ pub(crate) fn create_program_with_checkers(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
-    work_stealing: bool,
     checker_regions: bool,
 ) -> &'static dyn compiler::ProgramLike {
-    let program =
-        create_program(Arc::clone(&host), config, assign_checkers, work_stealing, checker_regions);
+    let program = create_program(Arc::clone(&host), config, assign_checkers, checker_regions);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
             inner: tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
@@ -409,7 +403,6 @@ fn create_program(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
-    work_stealing: bool,
     checker_regions: bool,
 ) -> &'static compiler::Program {
     let mut opts = compiler::ProgramOptions::new(config, host);
@@ -417,7 +410,6 @@ fn create_program(
         opts.single_threaded = Tristate::True;
     }
     opts.assign_checkers = assign_checkers;
-    opts.work_stealing = work_stealing;
     opts.checker_regions = checker_regions;
     compiler::new_program(&compiler::Context::default(), opts)
         .expect("a program without cancellation is always created")
@@ -633,8 +625,6 @@ pub(crate) fn run(item: &TestItem, table: &OptionTable) -> Outcome {
     {
         return Outcome::Skip(format!("Skipping in concurrent mode: {msg}"));
     }
-    WORK_STEALING
-        .set(no_work_stealing_reason(&basename).is_none() || crate::test_checkers().is_some());
     // compiler_runner.go runTest: the subtest's name.
     let test_name =
         if item.config.is_empty() { basename } else { format!("{basename} {}", item.config) };
@@ -932,37 +922,6 @@ fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>)
         chain: d.message_chain().iter().map(|c| convert(*c, files)).collect(),
         related: d.related_information().iter().map(|r| convert(*r, files)).collect(),
     }
-}
-
-// tsrs-only: fast mode's work stealing (`ProgramOptions::work_stealing`; Go has none) stays on in the programs of every
-// test, as on the command line, except in these, whose results depend on which files share a checker. Fast mode's
-// locality placement puts their a.ts and b.ts on different checkers: each then reports checkOrderAwaitedCycle's
-// circularity (TS1062) where Go's one checker reports it once, and clonedTypeParameterUnionOrder's union is made in
-// another order (notes/open-history-dependence.md). With the `default` check order nothing has asked a checker about
-// either file before the type-check pass, so stealing may move one of them to the other's checker, and the result
-// changed from run to run; without stealing it is the placement's in every run (notes/typescript-7.1-nightly-ports.md,
-// entry 190). The other orders, and every test whose queries or emit run before checking, keep stealing: a file its
-// checker has worked on stays there (checkerpool.rs `pin_touched`). The scheduling sweep (`tsrs-test --checkers`)
-// keeps stealing for these too.
-const NO_WORK_STEALING_TESTS: [(&str, &str); 2] = [
-    (
-        "checkOrderAwaitedCycle.ts",
-        "Where the awaited cycle is reported depends on whether a.ts and b.ts share a checker.",
-    ),
-    (
-        "clonedTypeParameterUnionOrder.ts",
-        "The order of the union's members depends on whether a.ts and b.ts share a checker.",
-    ),
-];
-
-// Why the programs of the test file `basename` are made without work stealing, if they are.
-pub fn no_work_stealing_reason(basename: &str) -> Option<&'static str> {
-    NO_WORK_STEALING_TESTS.iter().find(|(name, _)| *name == basename).map(|&(_, msg)| msg)
-}
-
-// Whether the programs of the test this thread runs may steal work (NO_WORK_STEALING_TESTS).
-fn work_stealing() -> bool {
-    WORK_STEALING.get()
 }
 
 // Whether the harness's programs are single-threaded (Go testutil.TestProgramIsSingleThreaded); tsrs-only: the

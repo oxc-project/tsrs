@@ -1,0 +1,6 @@
+literal-dropped.ts(17,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-dropped.ts(17,40): error TS2339: Property 'x' does not exist on type 'Lit<"a">'.
+literal-never.ts(7,3): error TS2339: Property 'x' does not exist on type 'wrap.Box'.
+literal-never.ts(19,21): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-never.ts(19,48): error TS2339: Property 'x' does not exist on type 'Lit<"a", "a">'.
+reads-base.ts(5,3): error TS2339: Property 'y' does not exist on type 'wrap.Box'.

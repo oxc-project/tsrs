@@ -397,6 +397,31 @@ impl TypeMapper {
         }
     }
 
+    /// What `map(t)` returns when that computes nothing (`None` otherwise): the simple and array mappers, a deferred
+    /// one for a type it does not map, and merged and composite mappers of those (a composite one only where its first
+    /// mapper leaves `t` alone; otherwise it instantiates).
+    pub(crate) fn map_known(&self, t: P<Type>) -> Option<P<Type>> {
+        match self.data() {
+            TypeMapperData::Simple { source, target } => Some(if t == source { target } else { t }),
+            TypeMapperData::Array { sources, targets } => {
+                Some(sources.iter().position(|&s| s == t).map_or(t, |i| targets[i]))
+            }
+            TypeMapperData::ArrayToSingle { sources, target } => {
+                Some(if sources.contains(&t) { target } else { t })
+            }
+            TypeMapperData::Deferred { data } => (!data.sources.contains(&t)).then_some(t),
+            TypeMapperData::Function { .. } | TypeMapperData::Inference { .. } => None,
+            TypeMapperData::Merged { m1, m2 } => m2.map_known(m1.map_known(t)?),
+            TypeMapperData::Composite { m1, m2 } => {
+                if m1.map_known(t)? == t {
+                    m2.map_known(t)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     pub fn kind(&self) -> TypeMapperKind {
         match self.data() {
             TypeMapperData::Simple { .. } => TypeMapperKind::Simple,

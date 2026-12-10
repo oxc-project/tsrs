@@ -164,6 +164,15 @@ pub fn command_line_with_testing(
     tsc_compilation(ctx, sys, host, P::new(command), testing)
 }
 
+/// tsrs-only: a one-shot `--fast` compilation (this process builds once and exits) tells the binary's allocator, which
+/// may then pack its large blocks into huge pages (`tsrs_core::allocator::one_shot_fast`). Not with a `--maxMemory`
+/// target, whose checker recycling relies on the heap giving memory back.
+fn one_shot_fast_heap(testing: Option<&'static dyn tsc::CommandLineTesting>) {
+    if testing.is_none() && tsrs_core::fast::enabled() && tsrs_compiler::max_memory() == 0 {
+        tsrs_core::allocator::one_shot_fast();
+    }
+}
+
 fn configure_performance(raw: &CompilerOptionsValue) {
     if let CompilerOptionsValue::Object(options) = raw
         && let Some(fast) = options.get("fast")
@@ -514,6 +523,7 @@ fn perform_compilation(
     if testing.is_none() && tsrs_core::fast::enabled() {
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
+    one_shot_fast_heap(testing);
     let mut program_options = ProgramOptions::new(config, host);
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
@@ -597,6 +607,7 @@ fn perform_incremental_compilation(
     if testing.is_none() && tsrs_core::fast::enabled() {
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
+    one_shot_fast_heap(testing);
     let options = config.compiler_options().unwrap();
     let read_build_info = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
@@ -768,6 +779,9 @@ fn tsc_build_compilation(
         && !tsrs_fswatch::default().available()
     {
         return not_supported(sys, "watch mode (--watch) on this platform");
+    }
+    if !build_command.compiler_options.watch.is_true() {
+        one_shot_fast_heap(testing);
     }
     let orchestrator = crate::build::new_orchestrator(crate::build::Options {
         sys,

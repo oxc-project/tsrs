@@ -195,7 +195,7 @@ fn run_compiler(
             });
             continue;
         };
-        let project_id = project["id"].as_str().ok_or("project response has no ID")?;
+        let project_id = project["handle"].as_u64().ok_or("project response has no handle")?;
         validate_tsconfig(dt, config, &project["parsedCommandLine"]["raw"], &mut outcome);
         let params = json!({ "snapshot": snapshot, "project": project_id });
         let mut diagnostics = Vec::new();
@@ -459,7 +459,7 @@ fn check_assertions(
     api: &mut Api,
     ast: &SourceAst,
     snapshot: u64,
-    project: &str,
+    project: u64,
     dt: &Path,
     config: &str,
     file_name: &str,
@@ -471,7 +471,7 @@ fn check_assertions(
         api: &mut Api,
         ast: &SourceAst,
         snapshot: u64,
-        project: &str,
+        project: u64,
         config: &str,
         relative: &str,
         text: &str,
@@ -482,9 +482,9 @@ fn check_assertions(
         if node.kind() == Kind::EndOfFile {
             return Ok(());
         }
+        // The decoder already maps the encoded UTF-16 positions to UTF-8 byte offsets.
         let pos = node.pos().expect_source("decoded source node");
-        let byte_pos = positions.byte_at(pos);
-        let byte_start = tsrs_scanner::skip_trivia(text, byte_pos as u32) as usize;
+        let byte_start = tsrs_scanner::skip_trivia(text, pos) as usize;
         let start = positions.utf16_at(byte_start);
         let line = positions.line_at(byte_start);
         if let Some(expected) = assertions.remove(&line) {
@@ -542,7 +542,10 @@ fn check_assertions(
                     config: config.to_string(),
                     file: relative.to_string(),
                     start: i64::from(start),
-                    end: node.end().expect_source("decoded source node") as i64,
+                    end: i64::from(
+                        positions
+                            .utf16_at(node.end().expect_source("decoded source node") as usize),
+                    ),
                     message: format!("expected type to be:\n  {expected}\ngot:\n  {actual}"),
                 });
             }

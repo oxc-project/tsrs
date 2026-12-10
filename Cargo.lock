@@ -1190,6 +1190,7 @@ version = "0.25.0"
 dependencies = [
  "base64",
  "libc",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tsrs_api_codec",

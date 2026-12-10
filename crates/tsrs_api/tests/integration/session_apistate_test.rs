@@ -749,6 +749,32 @@ fn open_projects_extending_into_circular_extends_report_circularity() {
     project_session.close();
 }
 
+// Not a Go test: the third case of microsoft/TypeScript#64824. Disposing the snapshot that first opened `outer` releases
+// the last owner of `cycle/tsconfig.json`, which the cached `cycle/a.json` still lists, so reopening `outer` used to
+// panic with "OwnerCache.AddOwner: entry not found".
+#[test]
+fn reopen_project_extending_into_circular_extends_after_release() {
+    const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
+    const OUTER: &str = "/home/projects/outer/tsconfig.json";
+    let (project_session, _) = setup(&[
+        (CYCLE, r#"{ "extends": "./a.json" }"#),
+        ("/home/projects/cycle/a.json", r#"{ "extends": "./tsconfig.json" }"#),
+        (OUTER, r#"{ "extends": "../cycle/a.json" }"#),
+        ("/home/projects/cycle/main.ts", "export const one = 1;"),
+        ("/home/projects/outer/main.ts", "export const two = 2;"),
+    ]);
+    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+
+    let first = open_project_in_new_snapshot(&session, OUTER);
+    let cycle = open_project_in_new_snapshot(&session, CYCLE);
+    assert_eq!(config_file_parsing_diagnostic_codes(&session, cycle, CYCLE), [18000.0]);
+    session.handle_request("release", format!(r#"{{"snapshot":{first}}}"#).as_bytes()).unwrap();
+    let reopened = open_project_in_new_snapshot(&session, OUTER);
+    assert_eq!(config_file_parsing_diagnostic_codes(&session, reopened, OUTER), [18000.0]);
+    session.close();
+    project_session.close();
+}
+
 // session_apistate_test.go:629 (microsoft/TypeScript#65304). No cycle: after `shared/a.json` switches from extending
 // `b.json` to `c.json` and the only snapshot that owned `c.json` is released, a cache hit on `a.json` used to leave
 // the next snapshot owning no entry for `c.json`.
@@ -788,5 +814,116 @@ fn reopen_project_after_extends_change_uses_new_extended_config() {
         tsrs_core::Tristate::False
     );
     session.close();
+    project_session.close();
+}
+
+// Not a Go test. API snapshots are cloned without the session's update lock and share its extended config cache, so
+// threads opening projects whose `extends` chains overlap race each snapshot's owner pass against other snapshots
+// releasing the last owners of the chain, and race the reparse of a cache hit that lost part of its chain against
+// other loads of the same config (microsoft/TypeScript#65304). A writer switches the shared chain between two tails
+// so cached entries expire while snapshots hold them. Every snapshot must build, and once all are released no entry
+// may be left owned.
+#[test]
+fn concurrent_snapshots_sharing_extended_configs_own_their_chains() {
+    const SHARED_B: &str = "/home/projects/shared/b.json";
+    const PROJECTS: [&str; 6] = [
+        "/home/projects/p0/tsconfig.json",
+        "/home/projects/p1/tsconfig.json",
+        "/home/projects/p2/tsconfig.json",
+        "/home/projects/p3/tsconfig.json",
+        "/home/projects/cycle/tsconfig.json",
+        "/home/projects/outer/tsconfig.json",
+    ];
+    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+    let (project_session, fs) = setup(&[
+        (PROJECTS[0], ROOT),
+        (PROJECTS[1], ROOT),
+        (PROJECTS[2], ROOT),
+        (PROJECTS[3], ROOT),
+        ("/home/projects/shared/a.json", r#"{ "extends": "./b.json" }"#),
+        (SHARED_B, r#"{ "extends": "./c.json" }"#),
+        ("/home/projects/shared/c.json", r#"{ "extends": "./d.json" }"#),
+        ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
+        ("/home/projects/shared/e.json", r#"{ "compilerOptions": { "strict": false } }"#),
+        (
+            PROJECTS[4],
+            r#"{ "extends": "./a.json", "compilerOptions": { "strict": true, "noLib": true } }"#,
+        ),
+        (
+            "/home/projects/cycle/a.json",
+            r#"{ "extends": "./tsconfig.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+        ),
+        (PROJECTS[5], r#"{ "extends": "../cycle/a.json", "compilerOptions": { "noLib": true } }"#),
+        ("/home/projects/p0/a.ts", "export const a = 0;"),
+        ("/home/projects/p1/a.ts", "export const a = 1;"),
+        ("/home/projects/p2/a.ts", "export const a = 2;"),
+        ("/home/projects/p3/a.ts", "export const a = 3;"),
+        ("/home/projects/cycle/main.ts", "export const a = 1;"),
+        ("/home/projects/outer/main.ts", "export const b = 1;"),
+    ]);
+    let sessions: Vec<_> =
+        std::iter::repeat_with(|| Session::new_lsp_session(Arc::clone(&project_session), false))
+            .take(6)
+            .collect();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for i in 0.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let tail = if i % 2 == 0 { "./e.json" } else { "./c.json" };
+                fs.write_file(SHARED_B, &format!(r#"{{ "extends": "{tail}" }}"#)).unwrap();
+                std::thread::yield_now();
+            }
+        });
+        #[expect(
+            clippy::needless_collect,
+            reason = "the workers run at once; a lazy iterator would run them in turn"
+        )]
+        let workers: Vec<_> = sessions
+            .iter()
+            .enumerate()
+            .map(|(worker, session)| {
+                scope.spawn(move || {
+                    for i in 0..60 {
+                        let config_file_name = PROJECTS[(worker + i) % PROJECTS.len()];
+                        let snapshot = open_project_in_new_snapshot(session, config_file_name);
+                        let options =
+                            snapshot_compiler_options(session, snapshot, config_file_name);
+                        match config_file_name {
+                            // `strict` reaches `outer` only through the config that closes the cycle; a cycle-root
+                            // snapshot caches `cycle/a.json` without it (the option loss of microsoft/TypeScript#65303,
+                            // not an ownership bug), so only the option `a.json` sets itself is checked.
+                            "/home/projects/outer/tsconfig.json" => {}
+                            "/home/projects/cycle/tsconfig.json" => {
+                                assert_eq!(options.strict, tsrs_core::Tristate::True);
+                            }
+                            _ => assert_ne!(options.strict, tsrs_core::Tristate::Unknown),
+                        }
+                        if config_file_name.contains("/cycle/")
+                            || config_file_name.contains("/outer/")
+                        {
+                            assert_eq!(options.no_unused_locals, tsrs_core::Tristate::True);
+                        }
+                        session
+                            .handle_request(
+                                "release",
+                                format!(r#"{{"snapshot":{snapshot}}}"#).as_bytes(),
+                            )
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        let panicked = workers.into_iter().filter_map(|worker| worker.join().err()).count();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(panicked, 0, "{panicked} of {} workers panicked", sessions.len());
+    });
+    for session in &sessions {
+        session.close();
+    }
+    assert_eq!(project_session.snapshot_host().extended_config_cache.entries.size(), 0);
     project_session.close();
 }

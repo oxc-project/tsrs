@@ -34,7 +34,7 @@ pub struct OwnerCache<K: Hash + Eq, V, A: LoadArgs> {
 }
 
 // ownercache.go:28
-pub(crate) fn new_owner_cache<K: Hash + Eq, V, A: LoadArgs>(
+pub fn new_owner_cache<K: Hash + Eq, V, A: LoadArgs>(
     parse: impl for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync + 'static,
     is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync>>,
 ) -> OwnerCache<K, V, A> {
@@ -43,7 +43,7 @@ pub(crate) fn new_owner_cache<K: Hash + Eq, V, A: LoadArgs>(
 
 impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
     // ownercache.go:38
-    pub(crate) fn load_and_acquire(&self, identity: &K, owner: u64, load_args: &A::Args<'_>) -> V {
+    pub fn load_and_acquire(&self, identity: &K, owner: u64, load_args: &A::Args<'_>) -> V {
         self.load_or_store_locked_entry(identity, |entry, loaded| {
             if !loaded
                 || self.is_expired.as_ref().is_some_and(|is_expired| {
@@ -74,7 +74,7 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
     // TryAddOwner adds an owner to a live entry like AddOwner, but returns
     // false instead of panicking when the entry was never stored or its last
     // owner released it.
-    pub(crate) fn try_add_owner(&self, identity: &K, owner: u64) -> bool {
+    pub fn try_add_owner(&self, identity: &K, owner: u64) -> bool {
         let Some(entry) = self.entries.load(identity) else {
             return false;
         };
@@ -87,7 +87,7 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
     }
 
     // ownercache.go:78
-    pub(crate) fn release(&self, identity: &K, owner: u64) {
+    pub fn release(&self, identity: &K, owner: u64) {
         let Some(entry) = self.entries.load(identity) else {
             return;
         };
@@ -137,7 +137,7 @@ impl<K: Hash + Eq + Clone, T, A: LoadArgs> OwnerCache<K, Arc<T>, A> {
     // stores the result with `owner` as an owner, unless another load stored a
     // live, unexpired value other than `stale` while it parsed; it returns the
     // stored value.
-    pub(crate) fn parse_and_acquire(
+    pub fn parse_and_acquire(
         &self,
         identity: &K,
         owner: u64,

@@ -1,6 +1,6 @@
 // watch_shallow_test.go: the tests that drive a `--watch` event by event (`SendEvents`, then `DoCycle`) rather than
 // through the scenario runner, which also sends an event for each parent directory of a changed file. All 17 of the
-// file's tests, and two of tsrs's own (`watch_same_timestamp_edit`, `watch_new_unmatched_directory_starts_a_cycle`).
+// file's tests, then tsrs's own from `watch_same_timestamp_edit` on.
 
 use rustc_hash::FxHashMap;
 use tsrs_core::CompilerOptions;
@@ -727,6 +727,128 @@ fn watch_same_timestamp_edit() {
             "{content}\n{output}"
         );
     }
+}
+
+// tsrs's own: `watch_same_timestamp_edit` for `-b --watch`. Go's build cycle reads every file again, and builds a
+// project whose last build reported errors whatever the file times (buildtask.go `getUpToDateStatus`), so an edit that
+// fixes the error and keeps the file's time clears it. Once the project built without errors, its outputs are newer
+// than the edited file, so Go finds it up to date and does not see the next such edit, until an edit of another file
+// builds the project again and reads that file too.
+#[test]
+fn build_watch_same_timestamp_edit() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["a.ts","b.ts"]}"#,
+            ),
+            ("/app/a.ts", r#"let n: number = "x";"#),
+            ("/app/b.ts", "let m = 1;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("TS2322"), "{}", w.output());
+    let mod_time = w.mod_time("/app/a.ts").unwrap();
+    for content in ["let n: number = 1;", r#"let n: number = "x";"#] {
+        w.write("/app/a.ts", content);
+        System::fs(w.sys).chtimes("/app/a.ts", mod_time, mod_time).unwrap();
+        assert_eq!(w.mod_time("/app/a.ts"), Some(mod_time));
+        w.sys.clear_output();
+        w.send(&[(UPDATE, "/app/a.ts")]);
+        let output = w.output();
+        assert!(output.contains("File change detected"), "{content}\n{output}");
+        assert!(
+            output.contains("Found 0 errors. Watching for file changes."),
+            "{content}\n{output}"
+        );
+        assert!(!output.contains("TS2322"), "{content}\n{output}");
+    }
+    w.write("/app/b.ts", "let m = 2;");
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/b.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
+}
+
+// tsrs's own. A new root file no newer than the project's outputs (copied with its time kept) changes the file list
+// (orchestrator.go:726) but leaves the project up to date (buildtask.go `getUpToDateStatus`), so Go builds nothing.
+// Its next build, for an edit of another file, makes a new program from the new file list (buildtask.go:273) and
+// reports the new file's error.
+#[test]
+fn build_watch_new_root_file_with_old_time() {
+    let sys = new_sys(
+        "/app",
+        &[
+            ("/app/tsconfig.json", r#"{"compilerOptions":{"composite":true},"include":["src"]}"#),
+            ("/app/src/a.ts", "export const a = 1;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("Found 0 errors"), "{}", w.output());
+    let mod_time = w.mod_time("/app/src/a.ts").unwrap();
+    w.write("/app/src/b.ts", r#"export const b: number = "x";"#);
+    System::fs(w.sys).chtimes("/app/src/b.ts", mod_time, mod_time).unwrap();
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/b.ts")]);
+    let output = w.output();
+    assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+
+    w.write("/app/src/a.ts", "export const a = 2;");
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/a.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322") && output.contains("b.ts"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
+}
+
+// tsrs's own. A package moved into a node_modules directory, with its files' times kept, has only the directory's event:
+// Go finds the project up to date (orchestrator.go:735, then buildtask.go `getUpToDateStatus`) and builds nothing. Its
+// next build, for an edit of the importing file, makes a new program (buildtask.go:273), which resolves the import to
+// the moved package.
+#[test]
+fn build_watch_moved_in_package_with_old_times() {
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["src/a.ts"]}"#,
+            ),
+            ("/app/src/a.ts", r#"import { value } from "pkg"; export const n: number = value;"#),
+            ("/app/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
+            ("/app/node_modules/pkg/index.d.ts", "export declare const value: number;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    assert!(w.output().contains("Found 0 errors"), "{}", w.output());
+    let mod_time = w.mod_time("/app/src/a.ts").unwrap();
+    for (path, content) in [
+        ("/app/src/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
+        ("/app/src/node_modules/pkg/index.d.ts", "export declare const value: string;"),
+    ] {
+        w.write(path, content);
+        System::fs(w.sys).chtimes(path, mod_time, mod_time).unwrap();
+    }
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/node_modules")]);
+    let output = w.output();
+    assert!(output.contains("File change detected"), "{output}");
+    assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+
+    w.write(
+        "/app/src/a.ts",
+        r#"import { value } from "pkg"; export const n: number = value; export const k = 1;"#,
+    );
+    w.sys.clear_output();
+    w.send(&[(UPDATE, "/app/src/a.ts")]);
+    let output = w.output();
+    assert!(output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
 }
 
 // tsrs's own. Go's directory rule (`filterRelevantChanges`) keeps the event of a new directory under a watch that the

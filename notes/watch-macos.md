@@ -56,7 +56,10 @@ it (debounce, cycle start, status line) adds under 1 ms.
 Since entry 162 of `typescript-7.1-nightly-ports.md`, `--watch` follows Go in three of these rows: Go's record of the
 files a build wrote replaces the own-outputs fix, and chmod, a late setup write and a new directory beside the project
 run a cycle again (with unchanged diagnostics), as dropping them could hide an edit that keeps the file's time or
-leave out a cycle Go reports. `-b --watch` keeps the last two fixes.
+leave out a cycle Go reports. `-b --watch` keeps only the new-directory fix: it also runs a cycle for chmod and a late
+setup write, and reads a file an event names again. The dropped events had also hidden a second cycle for a save just
+after its first status line (the rescan of files changed during the build took the save, then its event did): that
+line now prints once the watches are started and the rescan has run.
 
 ## Evaluated and rejected (do not redo)
 

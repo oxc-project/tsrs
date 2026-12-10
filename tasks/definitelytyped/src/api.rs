@@ -3,9 +3,11 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use base64::Engine;
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use tsrs_api_codec::{DecodedNode, NodeIndexTable, build_node_index_table, decode_source_file};
-use tsrs_ast::SourceFile;
+use tsrs_api_codec::format::HEADER_OFFSET_SOURCE_FILE_ID;
+use tsrs_api_codec::{DecodedNode, decode_nodes_with_callback};
+use tsrs_ast::{Kind, Node, SourceFile};
 use tsrs_core::P;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -21,7 +23,10 @@ pub struct Api {
 
 pub(crate) struct SourceAst {
     decoded: DecodedNode,
-    table: NodeIndexTable,
+    /// Each node's record index in the encoded AST, which request node handles must name.
+    indices: FxHashMap<P<Node>, usize>,
+    /// The server's node id for this file, which request node handles must also name.
+    source_file_id: u64,
 }
 
 impl SourceAst {
@@ -29,8 +34,9 @@ impl SourceAst {
         self.decoded.root().as_source_file_p()
     }
 
-    pub(crate) fn handle(&self, node: P<tsrs_ast::Node>) -> String {
-        tsrs_api_codec::node_handle(&self.table, self.file().get(), node)
+    /// The request form of a node handle, `"<index>.#<sourceFileID>"`.
+    pub(crate) fn handle(&self, node: P<Node>) -> String {
+        format!("{}.#{}", self.indices.get(&node).copied().unwrap_or(0), self.source_file_id)
     }
 }
 
@@ -97,7 +103,7 @@ impl Api {
     pub(crate) fn source_ast(
         &mut self,
         snapshot: u64,
-        project: &str,
+        project: u64,
         file: &str,
     ) -> Result<SourceAst> {
         let response = self.request(
@@ -106,9 +112,22 @@ impl Api {
         )?;
         let data = response["data"].as_str().ok_or("source file has no AST data")?;
         let data = base64::engine::general_purpose::STANDARD.decode(data)?;
-        let decoded = decode_source_file(&data)?;
-        let table = build_node_index_table(decoded.root().as_source_file_p().get());
-        Ok(SourceAst { decoded, table })
+        let source_file_id = data
+            .get(HEADER_OFFSET_SOURCE_FILE_ID..HEADER_OFFSET_SOURCE_FILE_ID + 8)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(u64::from_le_bytes)
+            .ok_or("source file AST has no header")?;
+        let mut indices = FxHashMap::default();
+        let decoded = decode_nodes_with_callback(
+            &data,
+            Some(&mut |node, index| {
+                indices.entry(node).or_insert(index);
+            }),
+        )?;
+        if decoded.root().kind() != Kind::SourceFile {
+            return Err("source file AST has no SourceFile root".into());
+        }
+        Ok(SourceAst { decoded, indices, source_file_id })
     }
 }
 

@@ -59,7 +59,9 @@ run a cycle again (with unchanged diagnostics), as dropping them could hide an e
 leave out a cycle Go reports. `-b --watch` keeps only the new-directory fix: it also runs a cycle for chmod and a late
 setup write, and reads a file an event names again. The dropped events had also hidden a second cycle for a save just
 after its first status line (the rescan of files changed during the build took the save, then its event did): that
-line now prints once the watches are started and the rescan has run.
+line now prints once the watches are started and the rescan has run. `--watch` printed its first status line before
+its rescan too, and ran the same second cycle (2 of 20 runs of `edits_after_the_first_build_are_seen_in_watch`
+passed); it now rescans first as well (20 of 20), and `watch_linux.rs` checks the order on Linux.
 
 ## Evaluated and rejected (do not redo)
 

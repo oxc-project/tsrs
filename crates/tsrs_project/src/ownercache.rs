@@ -70,6 +70,22 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
         st.owners.insert(owner);
     }
 
+    // ownercache.go:73 (microsoft/TypeScript#65304)
+    // TryAddOwner adds an owner to a live entry like AddOwner, but returns
+    // false instead of panicking when the entry was never stored or its last
+    // owner released it.
+    pub(crate) fn try_add_owner(&self, identity: &K, owner: u64) -> bool {
+        let Some(entry) = self.entries.load(identity) else {
+            return false;
+        };
+        let mut st = entry.mu.lock().unwrap();
+        if st.owners.is_empty() {
+            return false;
+        }
+        st.owners.insert(owner);
+        true
+    }
+
     // ownercache.go:78
     pub(crate) fn release(&self, identity: &K, owner: u64) {
         let Some(entry) = self.entries.load(identity) else {
@@ -110,5 +126,36 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
 
     pub(crate) fn len(&self) -> usize {
         self.entries.size()
+    }
+}
+
+// Go needs `V comparable` for `ParseAndAcquire`'s `entry.value == stale`, a pointer comparison; the Rust cache stores
+// `Arc`s, so the comparison is `Arc::ptr_eq`.
+impl<K: Hash + Eq + Clone, T, A: LoadArgs> OwnerCache<K, Arc<T>, A> {
+    // ownercache.go:87 (microsoft/TypeScript#65304)
+    // ParseAndAcquire parses the entry again without holding its lock and
+    // stores the result with `owner` as an owner, unless another load stored a
+    // live, unexpired value other than `stale` while it parsed; it returns the
+    // stored value.
+    pub(crate) fn parse_and_acquire(
+        &self,
+        identity: &K,
+        owner: u64,
+        load_args: &A::Args<'_>,
+        stale: &Arc<T>,
+    ) -> Arc<T> {
+        let value = (self.parse)(identity, load_args);
+        self.load_or_store_locked_entry(identity, |entry, loaded| {
+            if !loaded
+                || Arc::ptr_eq(entry.value.as_ref().unwrap(), stale)
+                || self.is_expired.as_ref().is_some_and(|is_expired| {
+                    is_expired(identity, entry.value.as_ref().unwrap(), load_args)
+                })
+            {
+                entry.value = Some(value);
+            }
+            entry.owners.insert(owner);
+            entry.value.clone().unwrap()
+        })
     }
 }

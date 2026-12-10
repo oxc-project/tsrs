@@ -42,19 +42,33 @@ pub fn new_owner_cache<K: Hash + Eq, V, A: LoadArgs>(
 }
 
 impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
-    // ownercache.go:38
+    // ownercache.go:38 (microsoft/TypeScript#65302)
+    // A live, unexpired entry is returned under its lock. Otherwise the value is parsed with no lock held, since an
+    // extended config's parse loads the configs it extends and two parses that enter a circular `extends` chain at
+    // different configs would each hold one entry's lock and wait for the other's. Concurrent loads may then each
+    // parse; the first value stored wins.
     pub fn load_and_acquire(&self, identity: &K, owner: u64, load_args: &A::Args<'_>) -> V {
-        self.load_or_store_locked_entry(identity, |entry, loaded| {
-            if !loaded
-                || self.is_expired.as_ref().is_some_and(|is_expired| {
-                    is_expired(identity, entry.value.as_ref().unwrap(), load_args)
-                })
+        if let Some(entry) = self.entries.load(identity) {
+            let mut st = entry.mu.lock().unwrap();
+            if !st.owners.is_empty()
+                && !self.expired(identity, st.value.as_ref().unwrap(), load_args)
             {
-                entry.value = Some((self.parse)(identity, load_args));
+                st.owners.insert(owner);
+                return st.value.clone().unwrap();
+            }
+        }
+        let value = (self.parse)(identity, load_args);
+        self.load_or_store_locked_entry(identity, |entry, loaded| {
+            if !loaded || self.expired(identity, entry.value.as_ref().unwrap(), load_args) {
+                entry.value = Some(value);
             }
             entry.owners.insert(owner);
             entry.value.clone().unwrap()
         })
+    }
+
+    fn expired(&self, identity: &K, value: &V, load_args: &A::Args<'_>) -> bool {
+        self.is_expired.as_ref().is_some_and(|is_expired| is_expired(identity, value, load_args))
     }
 
     // ownercache.go:60
@@ -87,13 +101,16 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
     }
 
     // ownercache.go:78
+    // Go deletes the key whenever the set is empty after the removal. A snapshot releases a config once for each of
+    // its configs that extends it, so a repeated release can load an entry that still has another owner, wait on its
+    // lock while that owner releases it and a new entry is stored under the key, and then delete the new entry. Only
+    // the call that removes the last owner deletes the key, which then still holds this entry.
     pub fn release(&self, identity: &K, owner: u64) {
         let Some(entry) = self.entries.load(identity) else {
             return;
         };
         let mut st = entry.mu.lock().unwrap();
-        st.owners.remove(&owner);
-        if st.owners.is_empty() {
+        if st.owners.remove(&owner) && st.owners.is_empty() {
             self.entries.delete(identity);
         }
     }
@@ -148,9 +165,7 @@ impl<K: Hash + Eq + Clone, T, A: LoadArgs> OwnerCache<K, Arc<T>, A> {
         self.load_or_store_locked_entry(identity, |entry, loaded| {
             if !loaded
                 || Arc::ptr_eq(entry.value.as_ref().unwrap(), stale)
-                || self.is_expired.as_ref().is_some_and(|is_expired| {
-                    is_expired(identity, entry.value.as_ref().unwrap(), load_args)
-                })
+                || self.expired(identity, entry.value.as_ref().unwrap(), load_args)
             {
                 entry.value = Some(value);
             }

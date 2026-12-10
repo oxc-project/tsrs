@@ -1114,7 +1114,7 @@ impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
         // microsoft/TypeScript#65304: a cache hit makes this snapshot an owner of `path` only, but the configs the entry
         // extends also land in the extended source files that `clone_snapshot` adds the snapshot as an owner of. Own
         // them now; if one has no live entry, parse again so this snapshot acquires the whole chain. Skip the configs on
-        // the resolution stack: the caller is still parsing them, some under their entry's lock.
+        // the resolution stack: the caller is still parsing them.
         for extended_file_name in entry.extended_config_cache_entry.extended_file_names() {
             let extended_path = tspath::to_path(
                 &extended_file_name,

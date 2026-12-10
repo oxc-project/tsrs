@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use tsrs_core::P;
-use tsrs_core::tspath::Path;
+use tsrs_core::tspath::{self, Path};
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
 
 use crate::overlayfs::Hash128;
@@ -70,6 +70,16 @@ fn hash(
             return 0;
         };
         hasher.update(fh.content().as_bytes());
+        // microsoft/TypeScript#65303: a config parsed with one it extends on the resolution stack stops there with
+        // TS18000 and has none of what the cycle brings in, so a load under a stack without that config parses again.
+        let path = tspath::to_path(
+            &file_name,
+            args.host.get_current_directory(),
+            args.host.fs().use_case_sensitive_file_names(),
+        );
+        if args.resolution_stack.contains(&path) {
+            hasher.update(file_name.as_bytes());
+        }
     }
     hasher.digest128()
 }

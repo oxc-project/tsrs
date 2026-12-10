@@ -3713,8 +3713,11 @@ impl Checker {
     }
 
     /// tsrs: `create_member_layout(source, base_types)` with each base that repeats the shape of a base listed earlier
-    /// replaced by that one (`get_layout_base_types`), which shares the layout created for it. The caller also keeps
-    /// it under its own key, so a later lookup with these bases finds it as Go would, without listing them.
+    /// replaced by that one (`get_layout_base_types`), shared by the layouts with the same replacements. The caller
+    /// also keeps it under its own key, so a later lookup with these bases finds it as Go would, without listing them.
+    /// The shared layouts are kept apart from `member_layout_cache`, where the key of a type whose base is an exemplar
+    /// itself can hold a layout created from the exemplar's members before they were final (its template can read
+    /// such a type while the exemplar is listed).
     fn create_member_layout_of_layout_bases(
         &mut self,
         source: P<Type>,
@@ -3725,11 +3728,11 @@ impl Checker {
             return self.create_member_layout(source, base_types);
         }
         let key = self.get_member_layout_key(source, &substituted);
-        if let Some(layout) = self.member_layout_cache.get(&key) {
+        if let Some(&layout) = self.layout_base_exemplar_layouts.get(&key) {
             return layout;
         }
         let layout = self.create_member_layout(source, &substituted);
-        self.member_layout_cache.insert(key, layout);
+        self.layout_base_exemplar_layouts.insert(key, layout);
         layout
     }
 
@@ -4028,6 +4031,7 @@ impl Checker {
     /// nothing while base types are being resolved); this keeps a stale one from outliving the reset if that changes.
     fn forget_layout_base_exemplars(&mut self) {
         self.layout_base_exemplars.clear();
+        self.layout_base_exemplar_layouts.clear();
         self.mapped_types_without_index_infos.clear();
     }
 

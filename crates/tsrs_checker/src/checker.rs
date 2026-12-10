@@ -1293,6 +1293,9 @@ pub struct Checker {
     /// tsrs: bases of member layouts whose properties another base with the same shape repeats, by shape
     /// (`get_layout_base_exemplar`).
     pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<Type>>,
+    /// tsrs: member layouts created with exemplars in place of bases, by the key of those bases
+    /// (`create_member_layout_of_layout_bases`).
+    pub(crate) layout_base_exemplar_layouts: FxHashMap<CacheHashKey, P<MemberLayout>>,
     /// tsrs: mapped types whose index infos are known to be empty before their members are resolved: the
     /// mapped constituents of bases that `get_layout_base_exemplar` replaced.
     pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<Type>>,
@@ -1834,6 +1837,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         layout_base_indices: Vec::new(),
         layout_base_slots: Vec::new(),
         layout_base_exemplars: FxHashMap::default(),
+        layout_base_exemplar_layouts: FxHashMap::default(),
         mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
         layout_listing_parts: Vec::new(),
         layout_listing_tainted: false,
@@ -2390,6 +2394,7 @@ impl Checker {
             layout_base_slots: Vec::new(),
             // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
             layout_base_exemplars: FxHashMap::default(),
+            layout_base_exemplar_layouts: FxHashMap::default(),
             mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
             layout_listing_parts: Vec::new(),
             layout_listing_tainted: false,

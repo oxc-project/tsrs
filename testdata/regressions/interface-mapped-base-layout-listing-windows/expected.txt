@@ -3,6 +3,10 @@ constraint-declared.ts(16,27): error TS2313: Type parameter 'K' has a circular c
 constraint-literal.ts(11,13): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
 constraint-literal.ts(11,39): error TS2339: Property 'foo' does not exist on type 'Base<M, "a">'.
 constraint-literal.ts(12,27): error TS2313: Type parameter 'K' has a circular constraint.
+exemplar-layout-index.ts(5,25): error TS2339: Property 'foo' does not exist on type 'wrap.Inner'.
+exemplar-layout-index.ts(8,11): error TS2322: Type 'T' is not assignable to type 'string'.
+exemplar-layout-index.ts(13,6): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+exemplar-layout.ts(6,3): error TS2339: Property 'not' does not exist on type 'wrap.Inner'.
 literal-instantiation.ts(8,3): error TS2339: Property 'foo' does not exist on type 'wrap.Box'.
 literal-instantiation.ts(18,21): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
 literal-instantiation.ts(18,48): error TS2339: Property 'x' does not exist on type 'Lit<"a", "a">'.

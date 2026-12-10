@@ -2819,7 +2819,7 @@ impl Checker {
         self.note_layout_part_resolution(t);
         self.members_resolving += 1;
         let member = self.create_lazy_mapped_type_member(t, lazy, name);
-        self.members_resolving -= 1;
+        self.end_members_resolving();
         member
     }
 
@@ -2905,7 +2905,7 @@ impl Checker {
                 },
             );
             lazy.resolving.set(false);
-            self.members_resolving -= 1;
+            self.end_members_resolving();
             if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
                 return t.as_structured_type().index_infos();
             }

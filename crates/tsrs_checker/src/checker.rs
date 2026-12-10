@@ -1202,6 +1202,25 @@ pub struct Checker {
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
     pub(crate) indexed_access_union_memo: FxHashMap<(P<Type>, P<Type>, u32), Option<P<Type>>>,
+    /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
+    pub(crate) index_type_memo: FxHashMap<u64, crate::checker_13::SteadyMemoEntry<P<Type>>>,
+    /// tsrs-only (`--fast`): cached `is_generic_mapped_type` results for mapped types with `as` clauses.
+    pub(crate) generic_mapped_memo: FxHashMap<P<Type>, crate::checker_13::SteadyMemoEntry<bool>>,
+    /// tsrs-only (`--fast`): depth-scoped `generic_mapped_memo` while `members_resolving > 0` (cleared as each depth exits).
+    pub(crate) resolving_generic_mapped_memo:
+        Vec<FxHashMap<P<Type>, crate::checker_13::SteadyMemoEntry<bool>>>,
+    /// tsrs-only (`--fast`): depth-scoped `alias_instantiation_memo` while `members_resolving > 0` (cleared as each depth exits).
+    pub(crate) resolving_alias_memo: Vec<
+        FxHashMap<
+            crate::checker_11::AliasInstantiationMemoKey,
+            crate::checker_13::SteadyMemoEntry<P<Type>>,
+        >,
+    >,
+    /// tsrs-only (`--fast`): expensive union/intersection/indexed-access types verified at creation to belong to a
+    /// top-level `TypeAlias` whose free type variables are completely determined by `t.alias().type_arguments()`.
+    pub(crate) verified_top_level_alias_types: Set<P<Type>>,
+    /// tsrs-only (`--fast`): bumped whenever a `members_resolving` frame exits, to detect nested member resolutions during a call.
+    pub(crate) members_resolving_gen: u32,
     /// How many times `forget_indexed_access_memo` emptied `indexed_access_union_memo`.
     pub(crate) indexed_access_memo_resets: u32,
     pub(crate) template_literal_types: PackedMap<CacheHashKey, P<Type>>,
@@ -1759,6 +1778,12 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
         indexed_access_union_memo: FxHashMap::default(),
+        index_type_memo: FxHashMap::default(),
+        generic_mapped_memo: FxHashMap::default(),
+        resolving_generic_mapped_memo: Vec::new(),
+        resolving_alias_memo: Vec::new(),
+        verified_top_level_alias_types: Set::default(),
+        members_resolving_gen: 0,
         union_ref_arg_indices: FxHashMap::default(),
         indexed_access_memo_resets: 0,
         template_literal_types: PackedMap::default(),
@@ -2316,6 +2341,12 @@ impl Checker {
             node_file_cache: Vec::new(),
             last_emit_module_format: None,
             indexed_access_union_memo: FxHashMap::default(),
+            index_type_memo: FxHashMap::default(),
+            generic_mapped_memo: FxHashMap::default(),
+            resolving_generic_mapped_memo: Vec::new(),
+            resolving_alias_memo: Vec::new(),
+            verified_top_level_alias_types: base.verified_top_level_alias_types.clone(),
+            members_resolving_gen: 0,
             union_ref_arg_indices: FxHashMap::default(),
             indexed_access_memo_resets: 0,
             template_literal_types: base.template_literal_types.clone(),

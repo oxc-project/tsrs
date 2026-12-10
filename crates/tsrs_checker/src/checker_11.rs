@@ -1,4 +1,12 @@
 use crate::*;
+
+/// tsrs-only (`--fast`): key for `Checker::resolving_alias_memo`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct AliasInstantiationMemoKey {
+    pub(crate) type_id: u32,
+    pub(crate) arity: u8,
+    pub(crate) args: [u32; 4],
+}
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use tsrs_ast as ast;
@@ -1415,7 +1423,7 @@ impl Checker {
     }
 
     // checker.go:22571
-    fn push_active_mapper(&mut self, mapper: P<TypeMapper>) {
+    pub(crate) fn push_active_mapper(&mut self, mapper: P<TypeMapper>) {
         // The cap may contain an empty cache from popActiveMapper; reuse it (here: the caches past `active_mappers`).
         if self.active_mappers.len() == self.active_type_mappers_caches.len() {
             self.active_type_mappers_caches.push(PackedMap::default());
@@ -1424,7 +1432,7 @@ impl Checker {
     }
 
     // checker.go:22586
-    fn pop_active_mapper(&mut self) {
+    pub(crate) fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
         // Clear the cache, but leave it in the list for later reuse.
         let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
@@ -1439,7 +1447,7 @@ impl Checker {
     }
 
     // checker.go:22596
-    fn find_active_mapper(&self, mapper: P<TypeMapper>) -> Option<usize> {
+    pub(crate) fn find_active_mapper(&self, mapper: P<TypeMapper>) -> Option<usize> {
         find_last_index(&self.active_mappers, |&m| m == mapper)
     }
 
@@ -1500,6 +1508,362 @@ impl Checker {
                     ObjectFlags::None,
                 ),
         );
+        result
+    }
+
+    /// tsrs-only (`--fast`): structural pre-filter run once when a top-level generic type alias is created, so cheap
+    /// aliases like `T | undefined` or `T & {}` are never tracked or hashed during instantiation.
+    #[inline]
+    pub(crate) fn is_memoizable_alias_type(t: P<Type>) -> bool {
+        let flags = t.flags();
+        if flags.intersects(TypeFlags::UnionOrIntersection) {
+            let mut source = t;
+            if flags.intersects(TypeFlags::Union)
+                && let Some(origin) = t.as_union_type().origin()
+                && origin.flags().intersects(TypeFlags::UnionOrIntersection)
+            {
+                source = origin;
+            }
+            return source.types().iter().any(|&u| {
+                u.flags().intersects(
+                    TypeFlags::Conditional
+                        | TypeFlags::IndexedAccess
+                        | TypeFlags::Index
+                        | TypeFlags::TemplateLiteral,
+                ) || u.object_flags().intersects(ObjectFlags::Mapped)
+            });
+        }
+        if flags.intersects(TypeFlags::IndexedAccess) {
+            let d = t.as_indexed_access_type();
+            let obj = d.object_type().unwrap();
+            let idx = d.index_type().unwrap();
+            return obj.object_flags().intersects(ObjectFlags::Mapped)
+                || obj.flags().intersects(
+                    TypeFlags::Conditional
+                        | TypeFlags::IndexedAccess
+                        | TypeFlags::UnionOrIntersection,
+                )
+                || idx.flags().intersects(
+                    TypeFlags::Index
+                        | TypeFlags::Conditional
+                        | TypeFlags::IndexedAccess
+                        | TypeFlags::Union,
+                );
+        }
+        false
+    }
+
+    /// tsrs-only (`--fast`): whether `alias_symbol` is declared at top level (file or namespace), so it cannot capture
+    /// type parameters from an enclosing function, class, or block.
+    pub(crate) fn is_top_level_type_alias(alias_symbol: P<Symbol>) -> bool {
+        let mut declaration = get_declaration_of_kind(alias_symbol, Kind::TypeAliasDeclaration);
+        if declaration.is_none() {
+            declaration = get_declaration_of_kind(alias_symbol, Kind::JSTypeAliasDeclaration);
+        }
+        match declaration {
+            Some(declaration) => find_ancestor_or_quit(declaration.parent(), |n| match n.kind() {
+                Kind::SourceFile => FindAncestorResult::True,
+                Kind::ModuleDeclaration | Kind::ModuleBlock => FindAncestorResult::False,
+                _ => FindAncestorResult::Quit,
+            })
+            .is_some(),
+            None => false,
+        }
+    }
+
+    fn is_pure_substitution_mapper(m: P<TypeMapper>, depth: u8) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        match m.data() {
+            TypeMapperData::Simple { .. }
+            | TypeMapperData::Array { .. }
+            | TypeMapperData::ArrayToSingle { .. } => true,
+            TypeMapperData::Merged { m1, m2 } | TypeMapperData::Composite { m1, m2 } => {
+                Self::is_pure_substitution_mapper(m1, depth - 1)
+                    && Self::is_pure_substitution_mapper(m2, depth - 1)
+            }
+            TypeMapperData::Deferred { .. }
+            | TypeMapperData::Function { .. }
+            | TypeMapperData::Inference { .. } => false,
+        }
+    }
+
+    /// Maps a type parameter through a pure substitution mapper without mutating checker state or creating types.
+    fn map_pure_type_param(m: P<TypeMapper>, tp: P<Type>, depth: u8) -> Option<P<Type>> {
+        if depth == 0 {
+            return None;
+        }
+        let tp = get_non_distributed_type_parameter(tp)?;
+        match m.data() {
+            TypeMapperData::Simple { source, target } => {
+                Some(if tp == source { target } else { tp })
+            }
+            TypeMapperData::Array { sources, targets } => {
+                for (i, &s) in sources.iter().enumerate() {
+                    if tp == s {
+                        return Some(targets[i]);
+                    }
+                }
+                Some(tp)
+            }
+            TypeMapperData::ArrayToSingle { sources, target } => {
+                Some(if sources.contains(&tp) { target } else { tp })
+            }
+            TypeMapperData::Merged { m1, m2 } => {
+                // `Merged` maps through `m1`, then `m2` (`mapper.rs` `map`). Pure mappers leave non-type-parameters alone.
+                let t1 = Self::map_pure_type_param(m1, tp, depth - 1)?;
+                if t1.flags().intersects(TypeFlags::TypeParameter) {
+                    Self::map_pure_type_param(m2, t1, depth - 1)
+                } else {
+                    Some(t1)
+                }
+            }
+            TypeMapperData::Composite { m1, m2 } => {
+                let t1 = Self::map_pure_type_param(m1, tp, depth - 1)?;
+                if t1.flags().intersects(TypeFlags::TypeParameter) {
+                    Self::map_pure_type_param(m2, t1, depth - 1)
+                } else if !t1.flags().intersects(TypeFlags::StructuredOrInstantiable)
+                    || (t1
+                        .object_flags_lazy()
+                        .intersects(ObjectFlags::CouldContainTypeVariablesComputed)
+                        && !t1
+                            .object_flags_lazy()
+                            .intersects(ObjectFlags::CouldContainTypeVariables))
+                {
+                    Some(t1)
+                } else {
+                    None
+                }
+            }
+            TypeMapperData::Deferred { .. }
+            | TypeMapperData::Function { .. }
+            | TypeMapperData::Inference { .. } => None,
+        }
+    }
+
+    fn try_alias_instantiation_memo_key(
+        &mut self,
+        t: P<Type>,
+        m: P<TypeMapper>,
+    ) -> Option<AliasInstantiationMemoKey> {
+        if self.member_tables_resolving != 0
+            || self.instantiation_stack.len() >= 50
+            || self.instantiation_count >= 5_000_000
+        {
+            return None;
+        }
+        let ta = t.alias()?;
+        let ta_args = ta.type_arguments();
+        if ta_args.is_empty() || ta_args.len() > 4 {
+            return None;
+        }
+        if !Self::is_pure_substitution_mapper(m, 8) {
+            return None;
+        }
+        let mut mapped = [0u32; 4];
+        for (i, &arg) in ta_args.iter().enumerate() {
+            let v = if arg.flags().intersects(TypeFlags::TypeParameter) {
+                Self::map_pure_type_param(m, arg, 8)?
+            } else if !self.could_contain_type_variables(arg) {
+                arg
+            } else {
+                return None;
+            };
+            mapped[i] = v.id.0;
+        }
+        Some(AliasInstantiationMemoKey {
+            type_id: t.id.0,
+            arity: ta_args.len() as u8,
+            args: mapped,
+        })
+    }
+
+    fn lookup_alias_instantiation_memo(
+        &mut self,
+        key: AliasInstantiationMemoKey,
+    ) -> (Option<P<Type>>, Option<crate::checker_13::SteadyMemoEntry<P<Type>>>) {
+        if self.members_resolving == 0 {
+            return (None, None);
+        }
+        let idx = (self.members_resolving - 1) as usize;
+        let scoped = self.resolving_alias_memo.get(idx).and_then(|map| map.get(&key).copied());
+        if let Some(crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }) =
+            scoped
+            && epoch == self.members_reset_epoch
+            && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+        {
+            self.instantiation_count += instantiations;
+            self.total_instantiation_count += instantiations;
+            return (Some(result), scoped);
+        }
+        (None, scoped)
+    }
+
+    fn record_alias_instantiation_memo(
+        &mut self,
+        t: P<Type>,
+        key: AliasInstantiationMemoKey,
+        prev: Option<crate::checker_13::SteadyMemoEntry<P<Type>>>,
+        mark: crate::checker_13::EffectMark,
+        start_resolving: u32,
+        start_gen: u32,
+        result: P<Type>,
+    ) {
+        if result != t
+            && result.alias().symbol() == t.alias().symbol()
+            && result.alias().type_arguments().len() == t.alias().type_arguments().len()
+            && Self::is_memoizable_alias_type(result)
+        {
+            self.verified_top_level_alias_types.add(result);
+        }
+        if start_resolving == 0
+            || self.members_resolving != start_resolving
+            || !self.steady_memo_clean(mark)
+            || result == self.error_type
+        {
+            return;
+        }
+        let instantiations =
+            self.total_instantiation_count.saturating_sub(mark.total_instantiation_count);
+        if instantiations < 8 {
+            return;
+        }
+        let epoch = self.members_reset_epoch;
+        let idx = (start_resolving - 1) as usize;
+        if self.resolving_alias_memo.len() <= idx {
+            self.resolving_alias_memo.resize_with(idx + 1, FxHashMap::default);
+        }
+        let entry = if let Some(crate::checker_13::SteadyMemoEntry::SeenOnce {
+            result: prev_res,
+            instantiations: prev_insts,
+            epoch: prev_epoch,
+        }) = prev
+            && prev_res == result
+            && prev_epoch == epoch
+            && self.members_resolving_gen == start_gen
+            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count)
+            && instantiations == prev_insts
+        {
+            crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }
+        } else {
+            crate::checker_13::SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
+        };
+        self.resolving_alias_memo[idx].insert(key, entry);
+    }
+
+    #[inline(never)]
+    fn instantiate_memoized_union_or_intersection(
+        &mut self,
+        t: P<Type>,
+        m: P<TypeMapper>,
+    ) -> P<Type> {
+        let memo_ctx = if let Some(key) = self.try_alias_instantiation_memo_key(t, m) {
+            let (hit, prev) = self.lookup_alias_instantiation_memo(key);
+            if let Some(result) = hit {
+                return result;
+            }
+            Some((
+                key,
+                prev,
+                self.effect_mark(),
+                self.members_resolving,
+                self.members_resolving_gen,
+            ))
+        } else {
+            None
+        };
+        let mut source = t;
+        if t.flags().intersects(TypeFlags::Union)
+            && let Some(origin) = t.as_union_type().origin()
+            && origin.flags().intersects(TypeFlags::UnionOrIntersection)
+        {
+            source = origin;
+        }
+        let types = source.types();
+        let changed = self.instantiate_types_changed(types, m);
+        let result = if changed.is_none() && t.alias().symbol().is_none() {
+            t
+        } else {
+            let new_types = changed.as_deref().unwrap_or(types);
+            let pending = self.instantiate_type_alias_pending(t.alias(), Some(m));
+            let alias = AliasArg::given_or_pending(None, pending.as_ref());
+            let result = if source.flags().intersects(TypeFlags::Intersection) {
+                self.get_intersection_type_ex(new_types, IntersectionFlags::None, alias)
+            } else {
+                self.get_union_type_ex(
+                    new_types,
+                    UnionReduction::Literal,
+                    alias,
+                    None, /*origin*/
+                )
+            };
+            if let Some(changed) = changed {
+                self.free_type_list(changed);
+            }
+            result
+        };
+        if let Some((key, prev, mark, start_resolving, start_gen)) = memo_ctx {
+            self.record_alias_instantiation_memo(
+                t,
+                key,
+                prev,
+                mark,
+                start_resolving,
+                start_gen,
+                result,
+            );
+        }
+        result
+    }
+
+    #[inline(never)]
+    fn instantiate_memoized_indexed_access(&mut self, t: P<Type>, m: P<TypeMapper>) -> P<Type> {
+        let memo_ctx = if let Some(key) = self.try_alias_instantiation_memo_key(t, m) {
+            let (hit, prev) = self.lookup_alias_instantiation_memo(key);
+            if let Some(result) = hit {
+                return result;
+            }
+            Some((
+                key,
+                prev,
+                self.effect_mark(),
+                self.members_resolving,
+                self.members_resolving_gen,
+            ))
+        } else {
+            None
+        };
+        let pending = self.instantiate_type_alias_pending(t.alias(), Some(m));
+        let alias = AliasArg::given_or_pending(None, pending.as_ref());
+        let d = t.as_indexed_access_type();
+        let object_type = self.instantiate_type(d.object_type().unwrap(), Some(m));
+        let result = if self.lazy_members
+            && let Some(fast) = self.try_fast_tuple_keyof_indexed_access(t, object_type, m)
+        {
+            crate::sitecount::hit("tuple literal index", "keyof T & K");
+            fast
+        } else {
+            let index_type = self.instantiate_type(d.index_type().unwrap(), Some(m));
+            self.get_indexed_access_type_ex(
+                object_type,
+                index_type,
+                d.access_flags.get(),
+                None, /*accessNode*/
+                alias,
+            )
+        };
+        if let Some((key, prev, mark, start_resolving, start_gen)) = memo_ctx {
+            self.record_alias_instantiation_memo(
+                t,
+                key,
+                prev,
+                mark,
+                start_resolving,
+                start_gen,
+                result,
+            );
+        }
         result
     }
 
@@ -1568,6 +1932,14 @@ impl Checker {
             }
             return t;
         } else if flags.intersects(TypeFlags::UnionOrIntersection) {
+            if self.members_resolving != 0
+                && !tsrs_core::compat::go_compatible_history()
+                && alias.is_none()
+                && t.alias().is_some()
+                && self.verified_top_level_alias_types.has(&t)
+            {
+                return self.instantiate_memoized_union_or_intersection(t, m);
+            }
             let mut source = t;
             if t.flags().intersects(TypeFlags::Union)
                 && let Some(origin) = t.as_union_type().origin()
@@ -1606,6 +1978,14 @@ impl Checker {
             let target = self.instantiate_type(t.target().unwrap(), Some(m));
             return self.get_index_type(target);
         } else if flags.intersects(TypeFlags::IndexedAccess) {
+            if self.members_resolving != 0
+                && !tsrs_core::compat::go_compatible_history()
+                && alias.is_none()
+                && t.alias().is_some()
+                && self.verified_top_level_alias_types.has(&t)
+            {
+                return self.instantiate_memoized_indexed_access(t, m);
+            }
             let pending = if alias.is_none() {
                 self.instantiate_type_alias_pending(t.alias(), Some(m))
             } else {

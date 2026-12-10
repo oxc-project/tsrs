@@ -1541,6 +1541,78 @@ pub fn reserve_stats() -> Option<(usize, usize)> {
     None
 }
 
+/// How the message of a full compressed-pointer range starts: the abort's, or the `String` panic payload's inside
+/// `range_exhaustion_unwinds`.
+pub const RANGE_EXHAUSTED: &str = "tsrs: the arena address range is exhausted";
+
+/// Compressed pointers: from now on, running out of the range inside `range_exhaustion_unwinds` panics.
+///
+/// Instead of aborting, for `tsrs --api`. Does nothing with plain pointers, which have no such range.
+pub fn unwind_on_range_exhaustion() {
+    #[cfg(compressed_ptrs)]
+    crate::reserve::unwind_on_exhaustion();
+}
+
+/// Makes running out of the compressed-pointer range on this thread panic instead of abort while the guard lives.
+///
+/// Only once the process allows it (`unwind_on_range_exhaustion`); the payload is a `String` starting with
+/// `RANGE_EXHAUSTED`. For work that unwinds safely to a catch that frees what it built: building a snapshot's projects
+/// (`tsrs_project` snapshot.rs) and the loader jobs of their programs (`tsrs_compiler` programregions.rs). Not
+/// checking: a checker's link store records a key before it allocates the key's slot, and unwinding in between would
+/// leave the key pointing past the end of the store.
+pub fn range_exhaustion_unwinds() -> RangeExhaustionUnwinds {
+    RangeExhaustionUnwinds {
+        #[cfg(compressed_ptrs)]
+        _scope: crate::reserve::UnwindScope::enter(),
+    }
+}
+
+/// `range_exhaustion_unwinds`.
+pub struct RangeExhaustionUnwinds {
+    #[cfg(compressed_ptrs)]
+    _scope: crate::reserve::UnwindScope,
+}
+
+/// Makes running out of the compressed-pointer range on this thread abort while the guard lives, even inside a
+/// `range_exhaustion_unwinds` guard made before it.
+///
+/// For work that runs nested in work that unwinds but must not unwind itself: an API request that a client sends from
+/// inside a callback (sync mode) runs on the thread that made the callback, which can be midway through building a
+/// snapshot, and the request can check.
+pub fn range_exhaustion_aborts() -> RangeExhaustionAborts {
+    RangeExhaustionAborts {
+        #[cfg(compressed_ptrs)]
+        _scope: crate::reserve::AbortScope::enter(),
+    }
+}
+
+/// `range_exhaustion_aborts`.
+pub struct RangeExhaustionAborts {
+    #[cfg(compressed_ptrs)]
+    _scope: crate::reserve::AbortScope,
+}
+
+/// Tests: compressed pointers run out of their range `limit` bytes into it (`None`: at its end). Does nothing with
+/// plain pointers.
+#[doc(hidden)]
+pub fn set_range_limit_for_tests(limit: Option<usize>) {
+    #[cfg(compressed_ptrs)]
+    crate::reserve::set_limit_for_tests(limit);
+    #[cfg(not(compressed_ptrs))]
+    let _ = limit;
+}
+
+/// Tests: compressed pointers run out of their range when an arena needs a chunk after arenas made `chunks` more where
+/// running out unwinds (`range_exhaustion_unwinds`), and there only (`None`: no such limit). Does nothing with plain
+/// pointers.
+#[doc(hidden)]
+pub fn set_range_chunks_left_for_tests(chunks: Option<usize>) {
+    #[cfg(compressed_ptrs)]
+    crate::reserve::set_chunks_left_for_tests(chunks);
+    #[cfg(not(compressed_ptrs))]
+    let _ = chunks;
+}
+
 /// Checks that only the owner mutates shared arena objects.
 ///
 /// Debug aid for the threading contract (checked builds only, opt-in with `TSRS_CHECK_SHARED=1`):

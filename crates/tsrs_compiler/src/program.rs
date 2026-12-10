@@ -303,7 +303,7 @@ pub struct Program {
     // tsrs-only: what `reuse_program` allocated for this program when its programs are freed (`checker_regions`):
     // the file list and the resolution data with its copy of the package.json cache table, about 40 KB per edit on a
     // 4k-file project. Last: the fields above point into it.
-    own_region: Option<tsrs_core::arena::Region>,
+    _own_region: Option<tsrs_core::arena::Region>,
 }
 
 impl std::ops::Deref for Program {
@@ -574,6 +574,12 @@ pub fn load_pool(files: usize) -> &'static rayon::ThreadPool {
     POOLS[threads.trailing_zeros() as usize - 1].get_or_init(|| build_worker_pool(threads))
 }
 
+/// How `new_program` failed after it made its program, which it then frees.
+enum Failed {
+    Cancelled(ContextError),
+    Unwound(Box<dyn std::any::Any + Send>),
+}
+
 // program.go:317
 // NewProgram stops loading new source files when ctx is cancelled.
 // An in-progress file read, parse, or module resolution must finish first.
@@ -595,7 +601,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
     let files = std::mem::take(&mut processed.files);
     let files_by_path = std::mem::take(&mut processed.files_by_path);
     let host = Arc::clone(&opts.host);
-    let mut p = Program {
+    let p = Program {
         opts: opts.program_config(),
         // Go's NewProgram compares paths with the host's case sensitivity (`caseSensitivity`), which has no current
         // directory. So IsGlobalTypingsFile is false when no typings location is set.
@@ -640,25 +646,44 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         work_stealing: opts.work_stealing,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
-        own_region: None,
+        _own_region: None,
     };
+    let p: &'static mut Program = Box::leak(Box::new(p));
+    // tsrs-only: the rest can unwind (`tsrs --api` running out of the compressed-pointer range while it builds a
+    // snapshot, tsrs_core ptr.rs `range_exhaustion_unwinds`). The program and the data it made (its processed files,
+    // project reference mapper and resolution host) would then be left to no one: it is freed as a cancelled one is,
+    // and the unwind goes on.
     // Go initializes the checker pool before verifying options; the pool factory takes the program by
-    // `&'static`, so here it runs after verification, once the program is leaked. Neither pool reads anything
-    // verification writes (checkers are created lazily).
-    tsrs_core::phases::time(p.options().diagnostics_enabled(), "Program: verify options", || {
-        p.verify_compiler_options();
-    });
-    p.collect_content_mapper_option_diagnostics();
-    let p: &'static Program = Box::leak(Box::new(p));
+    // `&'static`, so here it runs after verification. Neither pool reads anything verification writes (checkers are
+    // created lazily).
+    let timed = p.options().diagnostics_enabled();
+    let verified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tsrs_core::phases::time(timed, "Program: verify options", || p.verify_compiler_options());
+        p.collect_content_mapper_option_diagnostics();
+    }));
+    let p: &'static Program = p;
     // Go checks the context once the checker pool exists and leaves the program to the GC. The pool of a program no
     // one receives is never used, so the check comes first here, and a cancelled program is freed with the data it
-    // made (its processed files and project reference mapper).
-    if let Some(err) = ctx.err() {
+    // made.
+    let failed = verified
+        .err()
+        .map(Failed::Unwound)
+        .or_else(|| ctx.err().map(Failed::Cancelled))
+        .or_else(|| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
+            }))
+            .err()
+            .map(Failed::Unwound)
+        });
+    if let Some(failed) = failed {
         // SAFETY: the program has not left this function, and it shares nothing with another version.
         unsafe { free_unshared_program(p) };
-        return Err(err);
+        return match failed {
+            Failed::Cancelled(err) => Err(err),
+            Failed::Unwound(panic) => std::panic::resume_unwind(panic),
+        };
     }
-    p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
     Ok(p)
 }
 
@@ -882,7 +907,29 @@ impl Program {
             let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
             self.resolution_data.clone_data()
         };
-        let mut result = Program {
+        // tsrs-only: what allocates in the arena comes before the resolution host is leaked below. A snapshot build
+        // can unwind there (`tsrs --api` running out of the compressed-pointer range), and a leaked host would keep
+        // the compiler host, and the snapshot builder it refers to, alive. Making a snapshot program's checker pool
+        // (tsrs_project checkerpool.rs) does not allocate in the arena.
+        let index = self.files.iter().position(|file| file.path() == new_file_some.path()).unwrap();
+        let mut files = self.files.to_vec();
+        files[index] = new_file_some;
+        let mut files_by_path = self.files_by_path.clone();
+        files_by_path.insert(new_file_some.path().clone(), new_file_some);
+        for (i, &old_supplemental) in old_supplemental_files.iter().enumerate() {
+            let new_supplemental = new_supplemental_files[i];
+            let supplemental_index =
+                files.iter().position(|&file| file == old_supplemental).unwrap();
+            files[supplemental_index] = new_supplemental;
+            files_by_path.insert(new_supplemental.path().clone(), new_supplemental);
+        }
+        let files = {
+            let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
+            tsrs_core::alloc_vec(files)
+        };
+        let replaced_synthetic_imports =
+            self.replace_synthetic_imports(new_file_some, &new_supplemental_files);
+        let result = Program {
             opts: self.opts.clone(),
             resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(
                 &new_host,
@@ -893,8 +940,8 @@ impl Program {
             include_processor: IncludeProcessor::default(),
             module_resolution_error: None,
             compare_paths_options: self.compare_paths_options.clone(),
-            files: self.files,
-            files_by_path: FxHashMap::default(),
+            files,
+            files_by_path,
             processed: self.processed,
             project_reference_file_mapper: self.project_reference_file_mapper,
             processing_diagnostics: Mutex::new(self.processing_diagnostics().clone()),
@@ -923,32 +970,14 @@ impl Program {
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
             work_stealing: self.work_stealing,
-            replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
+            replaced_synthetic_imports,
             reused_from: std::ptr::from_ref(self) as usize,
-            own_region,
+            _own_region: own_region,
         };
         try_reuse(&result.unresolved_imports, &self.unresolved_imports);
         try_reuse(&result.tsgo_import_adjacency, &self.tsgo_import_adjacency);
         try_reuse(&result.known_symlinks, &self.known_symlinks);
         try_reuse(&result.package_names, &self.package_names);
-        let index =
-            result.files.iter().position(|file| file.path() == new_file_some.path()).unwrap();
-        let mut files = result.files.to_vec();
-        files[index] = new_file_some;
-        result.files_by_path.clone_from(&self.files_by_path);
-        result.files_by_path.insert(new_file_some.path().clone(), new_file_some);
-        for (i, &old_supplemental) in old_supplemental_files.iter().enumerate() {
-            let new_supplemental = new_supplemental_files[i];
-            let supplemental_index =
-                files.iter().position(|&file| file == old_supplemental).unwrap();
-            files[supplemental_index] = new_supplemental;
-            result.files_by_path.insert(new_supplemental.path().clone(), new_supplemental);
-        }
-        result.files = {
-            let _scope = result.own_region.as_ref().map(tsrs_core::arena::Region::enter);
-            tsrs_core::alloc_vec(files)
-        };
-        result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
         let result: &'static Program = Box::leak(Box::new(result));
         result.init_checker_pool(create_checker_pool, None, self.compiler_checker_pool());
         (Some(result), new_file, true)
@@ -1081,13 +1110,16 @@ impl Program {
     // (Go clones its two maps and replaces the files' entries. Here the maps stay the file loader's, shared with the
     // program built in full, and the new nodes go to `replaced_synthetic_imports`, keyed by the loader's node, which
     // the getters and include reasons read through: the same nodes come back.)
+    // Returns this program's `replaced_synthetic_imports` with those of the replaced files, for the program
+    // `reuse_program` makes from it.
     fn replace_synthetic_imports(
-        &mut self,
+        &self,
         new_file: P<SourceFile>,
         new_supplemental_files: &[P<SourceFile>],
-    ) {
+    ) -> FxHashMap<P<Node>, P<Node>> {
         let factory = NodeFactory::default();
         let processed = self.processed;
+        let mut replaced = self.replaced_synthetic_imports.clone();
         for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
             // In the file's memory: the nodes live as long as their parent.
             let _owner = tsrs_core::arena::enter_owner(file.addr());
@@ -1095,13 +1127,14 @@ impl Program {
             if let Some(&import) = processed.import_helpers_import_specifiers.get(path) {
                 let specifier =
                     new_synthetic_import(&factory, EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
-                self.replaced_synthetic_imports.insert(import, specifier);
+                replaced.insert(import, specifier);
             }
             if let Some(&jsx_import) = processed.jsx_runtime_import_specifiers.get(path) {
                 let specifier = new_synthetic_import(&factory, &jsx_import.module_reference, file);
-                self.replaced_synthetic_imports.insert(jsx_import.specifier, specifier);
+                replaced.insert(jsx_import.specifier, specifier);
             }
         }
+        replaced
     }
 
     // program.go:480

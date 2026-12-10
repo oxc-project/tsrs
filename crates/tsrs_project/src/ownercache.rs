@@ -141,6 +141,16 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
         }
     }
 
+    // Not in Go, where building a snapshot does not unwind: releases every entry `owner` owns, for a snapshot whose
+    // build unwound (`Snapshot::clone_snapshot`) after its config parses made it an owner, and that no snapshot will
+    // release. Parses run with no entry lock held, and nothing that runs under one allocates in the arena, so running
+    // out of the compressed-pointer range (`tsrs --api`) leaves the entries' values and locks intact.
+    pub(crate) fn release_owner(&self, owner: u64) {
+        for identity in self.entries.keys() {
+            self.release(&identity, owner);
+        }
+    }
+
     // ownercache.go:91
     // Go returns the entry locked and the caller unlocks it with `defer`; here the caller's code runs as `f`
     // while the lock is held.

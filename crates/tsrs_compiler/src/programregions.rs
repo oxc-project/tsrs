@@ -24,19 +24,28 @@ pub struct ProgramRegions(pub Mutex<FxHashMap<ThreadId, Region>>);
 
 impl ProgramRegions {
     /// Makes this thread's region of the set the allocation target until the scope is dropped.
-    fn enter(&self) -> RegionScope {
-        let region = self
-            .0
-            .lock()
-            .unwrap()
-            .entry(std::thread::current().id())
-            .or_insert_with(|| Region::new_scratch(FIRST_CHUNK))
-            .clone();
-        region.enter()
+    fn enter(&self) -> ProgramRegionScope {
+        // Loading files unwinds safely to the snapshot request that builds the program (`tsrs --api`).
+        let unwinds = tsrs_core::ptr::range_exhaustion_unwinds();
+        let thread = std::thread::current().id();
+        let existing = self.0.lock().unwrap().get(&thread).cloned();
+        let region = existing.unwrap_or_else(|| {
+            // Made with the set unlocked: making it can unwind, which must not poison the set for the other threads.
+            let region = Region::new_scratch(FIRST_CHUNK);
+            self.0.lock().unwrap().insert(thread, region.clone());
+            region
+        });
+        ProgramRegionScope { _region: region.enter(), _unwinds: unwinds }
     }
 }
 
+/// `ProgramRegions::enter`.
+pub struct ProgramRegionScope {
+    _region: RegionScope,
+    _unwinds: tsrs_core::ptr::RangeExhaustionUnwinds,
+}
+
 /// `ProgramRegions::enter` if the program has regions.
-pub fn enter(regions: Option<&ProgramRegions>) -> Option<RegionScope> {
+pub fn enter(regions: Option<&ProgramRegions>) -> Option<ProgramRegionScope> {
     regions.map(ProgramRegions::enter)
 }

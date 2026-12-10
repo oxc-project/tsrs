@@ -184,7 +184,21 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
                 existing_guard.ref_count += 1;
                 return f(&mut existing_guard, true);
             }
-            return f(&mut guard, false);
+            // tsrs-only: `f` makes the new entry's value under its lock (a parse) and can unwind, for one when a
+            // server runs out of the compressed-pointer range (`tsrs_core::ptr::unwind_on_range_exhaustion`). The
+            // entry is then removed and unlocked before unwinding further, not left without a value behind a
+            // poisoned lock: waiters see it deleted and retry, and a later request makes the value again.
+            return match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                f(&mut guard, false)
+            })) {
+                Ok(result) => result,
+                Err(panic) => {
+                    guard.ref_count = 0;
+                    self.entries.delete(key);
+                    drop(guard);
+                    std::panic::resume_unwind(panic)
+                }
+            };
         }
     }
 

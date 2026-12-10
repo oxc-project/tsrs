@@ -511,9 +511,13 @@ fn installing_a_package_resolves_its_import_in_build_watch() {
 }
 
 fn edits_after_the_first_build_are_seen(args: &[&str]) {
-    // Incremental, with outputs (the build info is read and written), and each edit made as soon as the previous cycle
-    // reported. (-b --watch once reused a file parsed before an edit: a stat from between cycles was still cached.)
-    // The outputs go outside the watched tree (as vscode's ../out), so that no cycle for them runs between the edits.
+    // Incremental, with outputs (the build info is read and written). (-b --watch once reused a file parsed before an
+    // edit: a stat from between cycles was still cached.) The outputs go outside the project (as vscode's ../out).
+    // The first edit is made as soon as the first build reported, and must not also be taken by the rescan of files
+    // changed during that build (-b --watch once printed "Watching for file changes." before it, so one save ran two
+    // cycles). FSEvents can report one write twice, which runs a second cycle as in tsgo: an edit's cycle may follow
+    // one that repeats the previous result. Each later edit waits until such a cycle has started, past the debounce's
+    // 50 ms, so that it cannot read the next edit.
     let name = format!("edits-{}", args[0].trim_start_matches('-'));
     let out =
         std::env::temp_dir().join(format!("tsrs-watch-{}-{name}", std::process::id())).join("out");
@@ -529,17 +533,33 @@ fn edits_after_the_first_build_are_seen(args: &[&str]) {
             ("src/b.ts", "export const b = 1;\n"),
         ],
     );
-    let mut watch = Watch::start_with(&dir, args);
-    for (file, content, count) in [
+    let mut watch = Watch::spawn(&dir, args);
+    let mut previous = watch.next_cycle();
+    for (i, (file, content, count)) in [
         ("src/a.ts", format!("export const a = 1;{ERR}"), 1),
         ("src/b.ts", format!("export const b = 1;{ERR}"), 2),
         ("src/a.ts", "export const a = 1;\n".to_string(), 1),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
         std::fs::write(dir.join(file), content).unwrap();
-        let errors = watch.next_cycle();
+        let mut errors = watch.next_cycle();
+        if errors == previous {
+            errors = watch.next_cycle();
+        }
         assert_eq!(errors.len(), count, "{errors:?}; watch log:\n{}", watch.log.join("\n"));
         assert_eq!(errors, fresh(&dir));
+        previous = errors;
     }
+    assert!(
+        !watch.log.iter().any(|line| line.contains("changed during the build")),
+        "an edit made after the first build was taken as one made during it; watch log:\n{}",
+        watch.log.join("\n")
+    );
     drop(watch);
     remove_project(&dir);
 }

@@ -549,7 +549,7 @@ fn run_in_region(
         );
         let unmatched_concurrency = ProgramConcurrency {
             checkers: rayon_num_threads().map(|n| n as i64),
-            single_threaded: Tristate::Unknown,
+            multi_program: false,
             min_parallel_round_files: 2,
         };
         let program = create_program(
@@ -610,13 +610,33 @@ const MAX_PROGRAM_THREADS: usize = 32;
 #[derive(Clone, Copy)]
 struct ProgramConcurrency {
     checkers: Option<i64>,
-    single_threaded: Tristate,
+    /// Set in multi-program requests, where a program held to one checker also loads and binds on one thread.
+    multi_program: bool,
     min_parallel_round_files: usize,
 }
 
+impl ProgramConcurrency {
+    /// The checker count and `single_threaded` a program runs with, given its tsconfig's `checkers`. That option caps
+    /// the scheduled count rather than being replaced by it: tsgo sizes the checker pool from it (checkerpool.go:328
+    /// newCheckerPoolWithAssignment), and lowering it is how a project bounds the memory a lint run takes.
+    fn resolve(self, configured: Option<i64>) -> (Option<i64>, Tristate) {
+        let checkers = match (self.checkers, configured) {
+            (Some(scheduled), Some(configured)) => Some(scheduled.min(configured)),
+            (scheduled, _) => scheduled,
+        };
+        let single_threaded = if self.multi_program && checkers.is_some_and(|n| n <= 1) {
+            Tristate::True
+        } else {
+            Tristate::Unknown
+        };
+        (checkers, single_threaded)
+    }
+}
+
 /// Splits the process thread budget (`RAYON_NUM_THREADS`, or available cores) between concurrent programs and
-/// per-program checkers. Single-program requests keep the compiler's own defaults; multi-program requests run
-/// largest-first so heavy programs start early without oversubscribing the machine or serializing on `RAYON_NUM_THREADS`.
+/// per-program checkers, which a tsconfig's own `checkers` caps (`ProgramConcurrency::resolve`). Single-program
+/// requests keep the compiler's own defaults; multi-program requests run largest-first so heavy programs start early
+/// without oversubscribing the machine or serializing on `RAYON_NUM_THREADS`.
 fn schedule_programs(
     programs: &[(String, Vec<(String, bool)>)],
 ) -> (usize, Vec<usize>, Vec<ProgramConcurrency>) {
@@ -624,7 +644,7 @@ fn schedule_programs(
     if programs.len() <= 1 {
         let concurrency = ProgramConcurrency {
             checkers: explicit.map(|n| n as i64),
-            single_threaded: Tristate::Unknown,
+            multi_program: false,
             min_parallel_round_files: 2,
         };
         return (1, (0..programs.len()).collect(), vec![concurrency; programs.len()]);
@@ -645,7 +665,7 @@ fn schedule_programs(
             if budget <= 1 {
                 return ProgramConcurrency {
                     checkers: Some(1),
-                    single_threaded: Tristate::True,
+                    multi_program: true,
                     min_parallel_round_files: 2,
                 };
             }
@@ -658,7 +678,7 @@ fn schedule_programs(
             };
             ProgramConcurrency {
                 checkers: Some(checkers as i64),
-                single_threaded: if checkers == 1 { Tristate::True } else { Tristate::Unknown },
+                multi_program: true,
                 min_parallel_round_files: if shared_pool_contended {
                     SHARED_POOL_MIN_PARALLEL_ROUND
                 } else {
@@ -771,7 +791,9 @@ fn create_program(
     loader_regions: Arc<tsrs_compiler::ProgramRegions>,
     shared: &Arc<Shared>,
 ) -> ProgramOwner {
-    if let Some(checkers) = concurrency.checkers {
+    let (checkers, single_threaded) =
+        concurrency.resolve(config.compiler_options().unwrap().checkers);
+    if let Some(checkers) = checkers {
         config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
             checkers: Some(checkers),
             ..(*config.compiler_options().unwrap()).clone()
@@ -793,7 +815,7 @@ fn create_program(
     config.file_names_by_path();
     let host = Arc::new(Host { host, shared: Arc::clone(shared), config });
     let mut options = ProgramOptions::new(config, host);
-    options.single_threaded = concurrency.single_threaded;
+    options.single_threaded = single_threaded;
     options.min_parallel_round_files = concurrency.min_parallel_round_files;
     options.use_source_of_project_reference = references;
     options.regions = Some(loader_regions);

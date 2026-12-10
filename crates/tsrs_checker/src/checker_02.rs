@@ -111,6 +111,9 @@ impl Checker {
         source_file: P<SourceFile>,
         check_unused: bool,
     ) {
+        if self.shared_results != crate::sharedresults::SharedResultsMode::Off {
+            self.shared_results_before_check_file(source_file);
+        }
         let saved_checking_file = self.checking_file.replace(source_file);
         if self.census_on() {
             let span =

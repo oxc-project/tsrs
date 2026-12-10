@@ -415,6 +415,17 @@ impl SnapshotFSBuilder {
         )
     }
 
+    /// Drops the previous snapshot's caches and this build's changes to them once the snapshot is built. The compiler
+    /// hosts frozen with the snapshot keep this builder referenced (see `SourceFS`), and would otherwise keep every
+    /// file the build removed or replaced for as long as their programs live. Not in Go, where `freeze` replaces the
+    /// hosts' only reference to the builder. Lookups after this read through to the file system.
+    pub fn release(&self) {
+        self.cache_files.release();
+        self.cache_directories.clear();
+        self.node_modules_realpath_aliases.release();
+        *self.source_backed_replacements.lock().unwrap() = Set::default();
+    }
+
     // snapshotfs.go:305
     pub(crate) fn delete_cache_entry(&self, entry: &Arc<SyncMapEntry<Path, CachedFile>>) {
         if let Some(file) = entry.value()
@@ -974,9 +985,7 @@ impl FileSource for SnapshotFSBuilder {
 
     // snapshotfs.go:323
     fn file_exists(&self, file_name: &str, path: &Path) -> bool {
-        if let Some(file) = self.cache_files.load_clean(path)
-            && file.matches_disk_text()
-        {
+        if self.cache_files.load_clean_with(path, |file| file.matches_disk_text()) == Some(true) {
             return true;
         }
         if let Some(entry) = self.cache_files.load(path) {
@@ -1001,7 +1010,7 @@ impl FileSource for SnapshotFSBuilder {
             &lower_entries,
             &directory,
             |path| {
-                if self.cache_files.load_clean(path).is_some() {
+                if self.cache_files.load_clean_with(path, |_| ()).is_some() {
                     return true;
                 }
                 self.cache_files.load(path).is_some_and(|entry| entry.value().is_some())
@@ -1129,7 +1138,8 @@ pub struct SourceFS {
     // A cloned program's host takes over the previous host's seen files (`set_seen_files`).
     inherited_seen_files: OnceLock<Option<Arc<SyncMap<Path, String>>>>,
     source: Arc<dyn FileSource>,
-    // `freeze` replaces the builder with the finished snapshot's file system. The builder stays referenced.
+    // `freeze` replaces the builder with the finished snapshot's file system. The builder stays referenced, emptied
+    // by `SnapshotFSBuilder::release`.
     frozen_source: OnceLock<Arc<dyn FileSource>>,
 }
 

@@ -135,6 +135,15 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
         }
     }
 
+    /// `clear` for a map that will not be refilled: also frees the shards' tables, which `clear` keeps.
+    pub fn clear_and_shrink(&self) {
+        for shard in self.initialized_shards() {
+            // Taken out first, so the entries drop after the shard is unlocked.
+            let table = std::mem::take(&mut *shard.write().unwrap());
+            drop(table);
+        }
+    }
+
     pub fn range(&self, mut f: impl FnMut(&K, &V) -> bool) {
         // Copy shards in index order before invoking callbacks, so callbacks may reenter or mutate the map.
         let entries: Vec<(K, V)> = self

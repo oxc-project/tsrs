@@ -1,6 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::Hash;
-use std::sync::{Arc, Mutex, Weak};
+use std::num::NonZero;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::collections::SyncMap as LockedMap;
@@ -298,12 +300,74 @@ pub struct SyncMap<K: Hash + Eq, T> {
 }
 
 struct SyncMapInner<K: Hash + Eq, T> {
-    base: SharedMap<K, T>,
+    // `None` for an empty base, which needs no lock to read and holds nothing to release.
+    base: Option<ReleasableBase<K, T>>,
     dirty: LockedMap<K, Arc<SyncMapEntry<K, T>>>,
+}
+
+// The base map, which `SyncMap::release` drops while the map itself stays referenced: a snapshot's file-system
+// builder outlives its build in the compiler hosts frozen with it, and would otherwise keep the previous snapshot's
+// files. Every program-building thread reads the base on each lookup, so one lock around it would have them all
+// write the same reader count; each thread slot holds its own `Arc` of the base behind its own lock instead.
+struct ReleasableBase<K, T> {
+    slots: Box<[BaseSlot<K, T>]>,
+}
+
+// 128 bytes: one cache line on Apple silicon, two on Graviton and x86.
+#[repr(align(128))]
+struct BaseSlot<K, T>(RwLock<Option<SharedMap<K, T>>>);
+
+impl<K, T> ReleasableBase<K, T> {
+    fn new(base: SharedMap<K, T>) -> ReleasableBase<K, T> {
+        let mut slots: Vec<BaseSlot<K, T>> =
+            std::iter::repeat_with(|| BaseSlot(RwLock::new(Some(Arc::clone(&base)))))
+                .take(base_slot_count() - 1)
+                .collect();
+        slots.push(BaseSlot(RwLock::new(Some(base))));
+        ReleasableBase { slots: slots.into_boxed_slice() }
+    }
+
+    // Runs `f` with this thread's slot read-locked; `None` once released.
+    fn read<R>(&self, f: impl FnOnce(&SharedMap<K, T>) -> R) -> Option<R> {
+        let slot = &self.slots[current_thread_slot() & (self.slots.len() - 1)];
+        slot.0.read().unwrap().as_ref().map(f)
+    }
+
+    fn release(&self) {
+        for slot in &self.slots {
+            // Taken out first, so the map drops after the slot is unlocked.
+            let base = slot.0.write().unwrap().take();
+            drop(base);
+        }
+    }
+}
+
+// One slot per thread that can run at once, as a power of two (threads past that share slots), at most 64.
+fn base_slot_count() -> usize {
+    static COUNT: OnceLock<usize> = OnceLock::new();
+    *COUNT.get_or_init(|| {
+        std::thread::available_parallelism().map_or(1, NonZero::get).next_power_of_two().min(64)
+    })
+}
+
+// A number for the current thread, assigned on its first read of a base.
+fn current_thread_slot() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    thread_local! {
+        static SLOT: Cell<usize> = const { Cell::new(usize::MAX) };
+    }
+    SLOT.with(|slot| {
+        if slot.get() == usize::MAX {
+            // Relaxed: only distinct numbers are needed; nothing is published with them.
+            slot.set(NEXT.fetch_add(1, Ordering::Relaxed));
+        }
+        slot.get()
+    })
 }
 
 // syncmap.go:197
 pub fn new_sync_map<K: Hash + Eq, T>(base: SharedMap<K, T>) -> SyncMap<K, T> {
+    let base = if base.is_empty() { None } else { Some(ReleasableBase::new(base)) };
     SyncMap { inner: Arc::new(SyncMapInner { base, dirty: LockedMap::default() }) }
 }
 
@@ -338,6 +402,17 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         })
     }
 
+    // The base value under `key`.
+    fn base_get(&self, key: &K) -> Option<Shared<T>> {
+        self.inner.base.as_ref()?.read(|base| base.get(key).cloned()).flatten()
+    }
+
+    // The whole base map, for walks that call back into the map.
+    fn base_map(&self) -> SharedMap<K, T> {
+        let base = self.inner.base.as_ref().and_then(|base| base.read(Arc::clone));
+        base.unwrap_or_default()
+    }
+
     // syncmap.go:204
     pub fn load(&self, key: &K) -> Option<Arc<SyncMapEntry<K, T>>> {
         if let Some(entry) = self.inner.dirty.load(key) {
@@ -346,14 +421,8 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
             }
             return Some(entry);
         }
-        if let Some(val) = self.inner.base.get(key) {
-            return Some(self.new_entry(
-                key.clone(),
-                Some(val.clone()),
-                Some(val.clone()),
-                false,
-                false,
-            ));
+        if let Some(val) = self.base_get(key) {
+            return Some(self.new_entry(key.clone(), Some(val.clone()), Some(val), false, false));
         }
         None
     }
@@ -362,11 +431,16 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
     // LoadClean returns the base value for key without allocating an entry,
     // provided the key has not been touched in the dirty map. Callers must
     // fall back to Load when ok is false.
-    pub fn load_clean(&self, key: &K) -> Option<&Shared<T>> {
+    pub fn load_clean(&self, key: &K) -> Option<Shared<T>> {
+        self.load_clean_with(key, Shared::clone)
+    }
+
+    /// `load_clean` that passes the value to `f` instead of returning a copy of its pointer.
+    pub fn load_clean_with<R>(&self, key: &K, f: impl FnOnce(&Shared<T>) -> R) -> Option<R> {
         if self.inner.dirty.load(key).is_some() {
             return None;
         }
-        self.inner.base.get(key)
+        self.inner.base.as_ref()?.read(|base| base.get(key).map(f)).flatten()
     }
 
     // syncmap.go:237
@@ -376,7 +450,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
         value: Shared<T>,
     ) -> (Option<Arc<SyncMapEntry<K, T>>>, bool) {
         // Check for existence in the base map first so the sync map access is atomic.
-        if let Some(base_value) = self.inner.base.get(&key) {
+        if let Some(base_value) = self.base_get(&key) {
             if let Some(dirty) = self.inner.dirty.load(&key) {
                 if dirty.mu.lock().unwrap().e.delete {
                     return (None, false);
@@ -384,13 +458,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
                 return (Some(dirty), true);
             }
             return (
-                Some(self.new_entry(
-                    key,
-                    Some(base_value.clone()),
-                    Some(base_value.clone()),
-                    false,
-                    false,
-                )),
+                Some(self.new_entry(key, Some(base_value.clone()), Some(base_value), false, false)),
                 true,
             );
         }
@@ -415,7 +483,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
             clippy::iter_over_hash_type,
             reason = "unspecified order, as in Go: Range ranges Go maps, so no caller can rely on an order"
         )]
-        for (key, value) in self.inner.base.iter() {
+        for (key, value) in self.base_map().iter() {
             if seen_in_dirty.contains(key) {
                 continue; // already processed in dirty entries
             }
@@ -438,7 +506,7 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
     ) -> (SharedMap<K, T>, bool) {
         let mut changed = false;
         let mut result: Option<FxHashMap<K, Shared<T>>> = None;
-        let base = &self.inner.base;
+        let base = &self.base_map();
 
         self.inner.dirty.range(|key, entry| {
             let st = entry.mu.lock().unwrap();
@@ -479,5 +547,14 @@ impl<K: Hash + Eq + Clone + Send + Sync, T: Cloneable + Clone> SyncMap<K, T> {
     // syncmap.go:364
     pub fn finalize_with(&self, hooks: FinalizationHooks<'_, K, T>) -> (SharedMap<K, T>, bool) {
         self.finalize_with_hooks(hooks)
+    }
+
+    /// Drops the base map and every change, leaving the map empty: what was finalized is all that is kept. Not in
+    /// Go, where nothing refers to a builder once its snapshot is built.
+    pub fn release(&self) {
+        if let Some(base) = &self.inner.base {
+            base.release();
+        }
+        self.inner.dirty.clear_and_shrink();
     }
 }

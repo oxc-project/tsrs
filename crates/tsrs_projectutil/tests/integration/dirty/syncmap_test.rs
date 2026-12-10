@@ -185,7 +185,7 @@ fn sync_map_load_clean() {
     let m = new_sync_map(Arc::clone(&base));
 
     let value = m.load_clean(&key("a")).expect("a is clean");
-    assert!(Shared::ptr_eq(value, &base[&key("a")]));
+    assert!(Shared::ptr_eq(&value, &base[&key("a")]));
     assert!(m.load_clean(&key("missing")).is_none());
 
     let entry = m.load(&key("a")).unwrap();
@@ -205,5 +205,39 @@ fn sync_map_load_clean() {
     assert!(m.load_clean(&key("d")).is_none(), "stored keys must fall back to Load");
 
     let value = m.load_clean(&key("c")).expect("c is clean");
-    assert!(Shared::ptr_eq(value, &base[&key("c")]));
+    assert!(Shared::ptr_eq(&value, &base[&key("c")]));
+}
+
+// Not in Go: a released map keeps neither the values it was based on nor the values it stored, changed or deleted.
+#[test]
+fn sync_map_release_drops_base_and_changes() {
+    let base = base_of(&[("kept", "kept"), ("changed", "before"), ("deleted", "deleted")]);
+    let weak = |k: &str| Arc::downgrade(base[&key(k)].arc());
+    let (kept, before, deleted) = (weak("kept"), weak("changed"), weak("deleted"));
+    let m = new_sync_map(base);
+
+    m.load(&key("changed")).unwrap().change(|v| v.data = "after".to_string());
+    m.load(&key("deleted")).unwrap().delete();
+    let (stored, _) =
+        m.load_or_store(key("stored"), Shared::new(TestValue { data: "stored".to_string() }));
+    let stored = Arc::downgrade(stored.unwrap().value().unwrap().arc());
+    let (finalized, changed) = m.finalize();
+    assert!(changed);
+    let after = Arc::downgrade(finalized[&key("changed")].arc());
+    drop(finalized);
+    assert!(before.upgrade().is_some(), "an unreleased map keeps the value a change replaced");
+
+    m.release();
+    for (name, value) in
+        [("kept", kept), ("before", before), ("deleted", deleted), ("after", after)]
+    {
+        assert!(
+            value.upgrade().is_none(),
+            "{name} must be dropped with the map's base and changes"
+        );
+    }
+    assert!(stored.upgrade().is_none(), "stored must be dropped with the map's changes");
+    assert!(m.load(&key("kept")).is_none());
+    assert!(m.load_clean(&key("kept")).is_none());
+    assert!(m.finalize().0.is_empty());
 }

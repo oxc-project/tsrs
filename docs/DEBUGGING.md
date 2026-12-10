@@ -401,6 +401,22 @@ notes/perf-heavy-files-infer-memo.md).
 | `TSRS_INFER_MEMO_STATS` | `1` | at exit, one line on stderr: lookups, hits, the `inferFromTypes` steps the hits skipped, stores, and why long walks were not stored (shadow mode prints it too) |
 | `TSRS_INFER_MEMO_MIN_STEPS` | default `16` | the shortest walk (in `inferFromTypes` steps) that is stored; lower stores more walks (more memory, more lookups that pay) |
 
+## Return-type inference that cannot add a candidate: `TSRS_DEAD_RETURN_INFERENCE`
+
+Before inferring a generic call's type arguments from its arguments, the checker infers from the call's contextual type
+to the signature's declared return type. When that return type names none of the signature's type parameters, the walk
+can add no candidate, but tsgo still compares the two types member by member. Between two copies of one large generic
+class (a package and the copy another package was built against) that can take millions of steps: elysia's
+`example/openapi.ts` spends 6.6 of its 7.3 s in one such walk (10.2M steps), and tsgo's TS2589 and TS5114 limits fire
+inside it. In fast mode the walk stops after a budget of `inferFromTypes` steps and the call reports TS2589, so the user
+sees that checking gave up there (`crates/tsrs_checker/src/deadreturn.rs`). Every other such walk in the top-400
+corpus took fewer than 1,000 steps. Off under `--checkerAssignment go`.
+
+| variable | values | effect |
+| --- | --- | --- |
+| `TSRS_DEAD_RETURN_INFERENCE` | unset (off in Go history, on in fast mode), `0`/`off`, `1`/`on` (on in every mode) | `0` walks to the end as tsgo does |
+| `TSRS_DEAD_RETURN_BUDGET` | default `100000` | the walk's own steps after which it stops (steps of other walks that run during it, such as resolving a member's type, do not count) |
+
 ## Shared declaration results between checkers: `TSRS_SHARED_RESULTS`
 
 On in one-shot `--fast` compilations (batch or incremental; not watch mode, `--build`, the language server, the API,

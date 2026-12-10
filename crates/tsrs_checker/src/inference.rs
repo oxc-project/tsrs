@@ -44,6 +44,8 @@ impl Checker {
         n.propagation_type.set(None);
         n.source_stack.borrow_mut().clear();
         n.target_stack.borrow_mut().clear();
+        n.step_budget.set(0);
+        n.out_of_steps.set(false);
         n.next.set(self.freeinference_state);
         self.freeinference_state = Some(n);
     }
@@ -68,6 +70,50 @@ impl Checker {
         self.put_inference_state(n);
     }
 
+    /// Covariant `infer_types` that stops after `budget` `inferFromTypes` steps, or never when `budget` is 0
+    /// (deadreturn.rs); true if it ran out.
+    pub(crate) fn infer_types_with_budget(
+        &mut self,
+        inferences: &[P<InferenceInfo>],
+        source: P<Type>,
+        target: P<Type>,
+        priority: InferencePriority,
+        budget: u32,
+    ) -> bool {
+        let n = self.get_inference_state();
+        n.inferences.borrow_mut().extend_from_slice(inferences);
+        n.original_source.set(Some(source));
+        n.original_target.set(Some(target));
+        n.priority.set(priority);
+        n.inference_priority.set(InferencePriority::MAX_VALUE);
+        n.contravariant.set(false);
+        n.step_budget.set(budget);
+        n.steps.set(0);
+        if budget == 0 {
+            self.infer_from_types_memo(n, source, target);
+        } else {
+            // The memo could answer a walk that would run out with a finished walk's outcome, skipping its steps, so
+            // whether the budget runs out would depend on what the memo holds, which varies with check order.
+            self.infer_from_types(n, source, target);
+        }
+        let out_of_steps = n.out_of_steps.get();
+        self.put_inference_state(n);
+        out_of_steps
+    }
+
+    /// Counts a step of a walk with a step budget; true once the walk has used the budget up, after which every step
+    /// returns at once.
+    fn out_of_steps(n: P<InferenceState>) -> bool {
+        if !n.out_of_steps.get() {
+            let steps = n.steps.get().saturating_add(1);
+            n.steps.set(steps);
+            if steps > n.step_budget.get() {
+                n.out_of_steps.set(true);
+            }
+        }
+        n.out_of_steps.get()
+    }
+
     // inference.go:65
     pub(crate) fn infer_from_types(
         &mut self,
@@ -76,6 +122,9 @@ impl Checker {
         target: P<Type>,
     ) {
         self.infer_memo.steps = self.infer_memo.steps.wrapping_add(1);
+        if n.step_budget.get() != 0 && Self::out_of_steps(n) {
+            return;
+        }
         let mut source = source;
         let mut target = target;
         if !self.could_contain_type_variables(target) || Self::is_no_infer_type(target) {
@@ -1347,6 +1396,9 @@ impl Checker {
     fn infer_from_properties(&mut self, n: P<InferenceState>, source: P<Type>, target: P<Type>) {
         let properties = self.get_properties_of_object_type(target);
         for &target_prop in properties {
+            if n.out_of_steps.get() {
+                return;
+            }
             let source_prop = self.get_property_of_type(source, target_prop.name());
             if let Some(source_prop) = source_prop {
                 let declarations = source_prop.declarations();
@@ -1383,6 +1435,9 @@ impl Checker {
             let target_signatures = self.get_signatures_of_type(target, kind);
             let target_len = target_signatures.len();
             for (i, &target_signature) in target_signatures.iter().enumerate() {
+                if n.out_of_steps.get() {
+                    return;
+                }
                 let source_index = (source_len + i).saturating_sub(target_len);
                 let base_signature = self.get_base_signature(source_signatures[source_index]);
                 let erased_signature = self.get_erased_signature(target_signature);

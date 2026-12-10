@@ -1135,6 +1135,8 @@ pub struct Checker {
     pub(crate) union_front_cache: crate::unioncache::UnionFrontCache,
     /// `TSRS_INFER_MEMO` (infermemo.rs; on by default, off under Go-compatible history).
     pub(crate) infer_memo: crate::infermemo::InferMemo,
+    /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
+    pub(crate) dead_return_budget: Option<u32>,
     /// `TSRS_SHARED_RESULTS` (sharedresults.rs; off by default, a research prototype).
     pub(crate) shared_results: crate::sharedresults::SharedResultsMode,
     pub(crate) shared_track: Box<crate::sharedresults::Track>,
@@ -1684,6 +1686,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
         union_front_cache: crate::unioncache::UnionFrontCache::new(),
         infer_memo: crate::infermemo::InferMemo::new(),
+        dead_return_budget: crate::deadreturn::dead_return_budget(),
         shared_results,
         shared_track,
         diagnostic_adds: 0,
@@ -2238,6 +2241,7 @@ impl Checker {
             census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
             union_front_cache: crate::unioncache::UnionFrontCache::new(),
             infer_memo: crate::infermemo::InferMemo::new(),
+            dead_return_budget: crate::deadreturn::dead_return_budget(),
             shared_results,
             shared_track,
             // A fork's history is the seed's, then its own (`fork`): it continues the seed's TS2590 bookkeeping and

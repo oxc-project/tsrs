@@ -3257,6 +3257,9 @@ bitflags! {
         const IsUntypedSignatureInJSFile = 1 << 6; // Indicates signature is from a js file and has no types
         const IsNonInferrable = 1 << 7; // Indicates signature comes from a non-inferrable type
         const IsSignatureCandidateForOverloadFailure = 1 << 8;
+        // tsrs: the cached answer of `return_type_names_no_type_parameter` (deadreturn.rs), never propagated.
+        const ReturnTypeNamesChecked = 1 << 9;
+        const ReturnTypeNamesNoTypeParameter = 1 << 10;
         // We do not propagate `IsInnerCallChain` or `IsOuterCallChain` to instantiated signatures, as that would result in us
         // attempting to add `| undefined` on each recursive call to `getReturnTypeOfSignature` when
         // instantiating the return type.

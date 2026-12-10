@@ -1,0 +1,11 @@
+memoized.ts(8,14): error TS2322: Type '<T>(options?: T | undefined) => App<{ docs: string; }>' is not assignable to type '() => AnyApp | Promise<AnyApp>'.
+  Type 'App<{ docs: string; }>' is not assignable to type 'AnyApp | Promise<AnyApp>'.
+    Type 'App<{ docs: string; }>' is not assignable to type 'AnyApp'.
+      Types have separate declarations of a private property 'state'.
+memoized.ts(9,14): error TS2322: Type '<T>(options?: T | undefined) => App<{ docs: string; }>' is not assignable to type '() => AnyApp | Promise<AnyApp>'.
+  Type 'App<{ docs: string; }>' is not assignable to type 'AnyApp | Promise<AnyApp>'.
+    Type 'App<{ docs: string; }>' is not assignable to type 'AnyApp'.
+      Types have separate declarations of a private property 'state'.
+memoized.ts(10,15): error TS2345: Argument of type 'App<{ docs: string; }>' is not assignable to parameter of type 'AnyApp | Promise<AnyApp>'.
+  Type 'App<{ docs: string; }>' is not assignable to type 'AnyApp'.
+    Types have separate declarations of a private property 'state'.

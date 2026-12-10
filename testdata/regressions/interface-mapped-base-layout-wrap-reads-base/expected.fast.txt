@@ -1,0 +1,3 @@
+wrap-reads-base.ts(5,31): error TS5115: Instantiations of the following types appear infinitely circular: 'Box', 'B0', 'C0'.
+wrap-reads-base.ts(7,32): error TS2313: Type parameter 'K' has a circular constraint.
+wrap-reads-base.ts(7,60): error TS2339: Property 'x' does not exist on type 'L0<any, any>'.

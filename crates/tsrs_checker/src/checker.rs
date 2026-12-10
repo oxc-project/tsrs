@@ -1292,6 +1292,19 @@ pub struct Checker {
     pub(crate) layout_base_indices: Vec<i32>,
     /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
     pub(crate) layout_base_slots: Vec<u16>,
+    /// tsrs: bases of member layouts whose properties another base with the same shape repeats, by shape
+    /// (`get_layout_base_exemplar`).
+    pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<Type>>,
+    /// tsrs: member layouts created with exemplars in place of bases, by the key of those bases
+    /// (`create_member_layout_of_layout_bases`).
+    pub(crate) layout_base_exemplar_layouts: FxHashMap<CacheHashKey, P<MemberLayout>>,
+    /// tsrs: mapped types whose index infos are known to be empty before their members are resolved: the
+    /// mapped constituents of bases that `get_layout_base_exemplar` replaced.
+    pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<Type>>,
+    /// tsrs: the parts of the base `get_layout_base_types` is listing that it watches (`note_layout_part_resolution`),
+    /// empty when it lists none, and whether one was resolved while other work on members was in progress.
+    pub(crate) layout_listing_parts: Vec<P<Type>>,
+    pub(crate) layout_listing_tainted: bool,
     /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,
@@ -1351,6 +1364,11 @@ pub struct Checker {
     /// (`get_lazy_mapped_type_member`, `get_lazy_mapped_type_index_infos`) as one: while any is, a member table may be
     /// incomplete.
     pub(crate) members_resolving: u32,
+    /// tsrs: `get_base_types`, `resolve_declared_members` and `get_resolved_members_or_exports_of_symbol` calls in
+    /// progress, the work on members that `members_resolving` does not count. While any is, a member table can be read
+    /// before it is final: members resolved meanwhile are reset when the base types are done, declared members show
+    /// before their index infos, and a symbol's early-bound members before its late-bound ones (`get_member_layout`).
+    pub(crate) member_tables_resolving: u32,
     /// tsrs-only: in-progress resolutions `find_resolution_cycle_start_index` found (wrapping; `effect_free_since`).
     pub(crate) resolution_cycles: u32,
     /// The last `program.get_emit_module_format_of_file` answer (`emit_module_format_of_file`).
@@ -1821,6 +1839,11 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         layout_members: SymbolTable::default(),
         layout_base_indices: Vec::new(),
         layout_base_slots: Vec::new(),
+        layout_base_exemplars: FxHashMap::default(),
+        layout_base_exemplar_layouts: FxHashMap::default(),
+        mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
+        layout_listing_parts: Vec::new(),
+        layout_listing_tainted: false,
         layout_member_symbols_created: 0,
         object_types_without_abstract_construct_signatures: FxHashMap::default(),
         structured_type_base_constraints: FxHashMap::default(),
@@ -1841,6 +1864,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         intersection_recursion_ids: FxHashMap::default(),
         members_reset_epoch: 0,
         members_resolving: 0,
+        member_tables_resolving: 0,
         resolution_cycles: 0,
         last_emit_module_format: None,
         context_free_types: FxHashMap::default(),
@@ -2372,6 +2396,12 @@ impl Checker {
             layout_members: SymbolTable::default(),
             layout_base_indices: Vec::new(),
             layout_base_slots: Vec::new(),
+            // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
+            layout_base_exemplars: FxHashMap::default(),
+            layout_base_exemplar_layouts: FxHashMap::default(),
+            mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
+            layout_listing_parts: Vec::new(),
+            layout_listing_tainted: false,
             layout_member_symbols_created: base.layout_member_symbols_created,
             object_types_without_abstract_construct_signatures: base
                 .object_types_without_abstract_construct_signatures
@@ -2396,6 +2426,7 @@ impl Checker {
             intersection_recursion_ids: FxHashMap::default(),
             members_reset_epoch: 0,
             members_resolving: 0,
+            member_tables_resolving: 0,
             resolution_cycles: 0,
             context_free_types: base.context_free_types.clone(),
             any_type: base.any_type,

@@ -1847,6 +1847,7 @@ impl Checker {
         let links = self.members_and_exports_links.get(symbol);
         let kind = resolution_kind as usize;
         if links[kind].get().is_none() {
+            self.member_tables_resolving += 1;
             let is_static = resolution_kind == MembersOrExportsResolutionKind::ResolvedExports;
             let mut early_symbols = symbol.exports();
             if !is_static {
@@ -1886,6 +1887,7 @@ impl Checker {
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
             links[kind].set(combined);
+            self.member_tables_resolving -= 1;
         }
         links[kind].get()
     }

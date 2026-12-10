@@ -192,6 +192,7 @@ Seeded fuzz and mutation generators use a deterministic JavaScript PRNG, so a se
 | Root command | Entry point |
 | --- | --- |
 | `vp run fuzz:parser` | `node tools/fuzz/parser.mjs` |
+| `vp run fuzz:member-layout` | `node tools/fuzz/member-layout.mjs` |
 
 ## mutate
 

@@ -3348,6 +3348,11 @@ impl Checker {
     #[inline(never)]
     fn index_infos_of_unresolved_structured_type(&mut self, t: P<Type>) -> &'static [P<IndexInfo>] {
         if t.flags().intersects(TypeFlags::StructuredType) {
+            if t.object_flags().intersects(ObjectFlags::Mapped)
+                && self.mapped_types_without_index_infos.contains(&t)
+            {
+                return &[];
+            }
             if let Some(lazy) = self.get_lazy_mapped_table(t) {
                 return self.get_lazy_mapped_type_index_infos(t, &lazy);
             }
@@ -3546,6 +3551,7 @@ impl Checker {
     #[inline(never)]
     fn resolve_structured_type_members_worker(&mut self, t: P<Type>) -> &'static StructuredType {
         if !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
+            self.note_layout_part_resolution(t);
             self.members_resolving += 1;
             if t.flags().intersects(TypeFlags::Object) {
                 if t.object_flags()
@@ -3694,9 +3700,406 @@ impl Checker {
         if let Some(layout) = self.member_layout_cache.get(&key) {
             return layout;
         }
-        let layout = self.create_member_layout(source, base_types);
+        let layout = if base_types.iter().any(|&b| Self::get_layout_base_mapped_type(b).is_some())
+            && self.members_resolving == 1
+            && self.member_tables_resolving == 0
+        {
+            self.create_member_layout_of_layout_bases(source, base_types)
+        } else {
+            self.create_member_layout(source, base_types)
+        };
         self.member_layout_cache.insert(key, layout);
         layout
+    }
+
+    /// tsrs: `create_member_layout(source, base_types)` with each base that repeats the shape of a base listed earlier
+    /// replaced by that one (`get_layout_base_types`), shared by the layouts with the same replacements. The caller
+    /// also keeps it under its own key, so a later lookup with these bases finds it as Go would, without listing them.
+    /// The shared layouts are kept apart from `member_layout_cache`, where the key of a type whose base is an exemplar
+    /// itself can hold a layout created from the exemplar's members before they were final (its template can read
+    /// such a type while the exemplar is listed).
+    fn create_member_layout_of_layout_bases(
+        &mut self,
+        source: P<Type>,
+        base_types: &[P<Type>],
+    ) -> P<MemberLayout> {
+        let substituted = self.get_layout_base_types(base_types);
+        if substituted[..] == *base_types {
+            return self.create_member_layout(source, base_types);
+        }
+        let key = self.get_member_layout_key(source, &substituted);
+        if let Some(&layout) = self.layout_base_exemplar_layouts.get(&key) {
+            return layout;
+        }
+        let layout = self.create_member_layout(source, &substituted);
+        self.layout_base_exemplar_layouts.insert(key, layout);
+        layout
+    }
+
+    // tsrs: an interface that extends an alias of a mapped type, or of an intersection led by one (vitest's
+    // `interface Assertion<T> extends VitestAssertion<Chai.Assertion, T>`, where `VitestAssertion<A, T> =
+    // { [K in keyof A]: ... } & ((type: string) => Assertion)`), gets a new base type, and in Go a new member layout,
+    // for every type argument: the layout key holds the base's type id, and creating the layout lists the base's
+    // properties, which builds every member of the mapped type. When the mapped type's keys come from the same
+    // object type as those of a base listed before, the two bases have the same property names, flags,
+    // declarations and order, and the earlier base stands in for this one in the layout (whose members are only
+    // read for those; a member of this type is still looked up in its own base, `get_property_at`).
+    //
+    // Checking is order-dependent, so the reuse path computes nothing of its own. The exemplar is found from facts
+    // already known (`find_layout_base_exemplar`, which only reads); a base without one is listed exactly as Go lists
+    // it. With one, the listing starts as Go's does and the base is checked as it goes (`match_layout_base_exemplar`):
+    // Go's listing first computes the modifiers type, apparent type and constraint (they count instantiations), then
+    // creates symbols and nothing else, since the key literal types, the template type and the modifiers type's
+    // members all exist once the exemplar was listed. The first three are computed, in Go's order, and the symbols
+    // only when something reads this base's properties. If a step shows the base differs, its listing continues from
+    // there as in Go.
+    //
+    // That holds only when both bases are listed from member tables that are final. So nothing happens here unless
+    // this type's own member resolution is the only work on members in progress: no other type's members are being
+    // resolved, nor a lazy mapped-type member (`members_resolving` is one), nor base types, declared members or a
+    // symbol's member table (`member_tables_resolving`). While one is, a table can be read before it is final:
+    // members resolved during base types are reset at its end, an anonymous or mapped type shows empty members first,
+    // declared members show before their index infos, a symbol's early-bound members before its late-bound ones. A
+    // base listed meanwhile can read such a table (through a type literal whose index signature reads the interface,
+    // or a computed property name): Go lists it then and keeps what it listed, but an exemplar listed then would stand
+    // for bases listed once the table is final, and a base replaced then would resolve its members later, from the
+    // final table. (The properties and reduction of a union or intersection are stored once, complete.)
+    //
+    // The parts of a base that the exemplar key names by identity are the same types in both bases, read in the same
+    // state. The parts it names by declaration (its mapped type, its instantiated type literals) are resolved from
+    // final tables in a replaced base, so they must have been in the exemplar too. A base is neither replaced nor
+    // recorded when one of them was resolved before its listing or the exemplar check (`is_layout_base_unresolved`),
+    // and the listing watches them from its first step (`note_layout_part_resolution`): it can open windows of its
+    // own, and a part resolved in one keeps what it read, as a type literal instantiated while its declared type is
+    // being resolved keeps no members. A base is recorded only when its listing resolved each part outside any.
+    fn get_layout_base_types(&mut self, base_types: &[P<Type>]) -> Vec<P<Type>> {
+        // createMemberLayout's order; `get_member_layout_key` has resolved the reference bases.
+        let mut result = Vec::with_capacity(base_types.len());
+        for &base_type in base_types {
+            if base_type
+                .object_flags()
+                .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
+            {
+                self.resolve_structured_type_members(base_type);
+                result.push(base_type);
+                continue;
+            }
+            if !self.is_layout_base_unresolved(base_type) {
+                self.get_properties_of_type(base_type);
+                result.push(base_type);
+                continue;
+            }
+            self.set_layout_listing_parts(base_type);
+            self.layout_listing_tainted = false;
+            if let Some(exemplar) = self.find_layout_base_exemplar(base_type)
+                && self.match_layout_base_exemplar(base_type, exemplar)
+            {
+                self.layout_listing_parts.clear();
+                result.push(exemplar);
+                continue;
+            }
+            self.get_properties_of_type(base_type);
+            self.layout_listing_parts.clear();
+            if !self.layout_listing_tainted {
+                self.add_layout_base_exemplar(base_type);
+            }
+            result.push(base_type);
+        }
+        result
+    }
+
+    /// The parts of `base_type` that `get_layout_base_exemplar_key` names by declaration: its mapped type and its
+    /// instantiated type literal constituents (`note_layout_part_resolution` watches them while it is listed).
+    fn set_layout_listing_parts(&mut self, base_type: P<Type>) {
+        self.layout_listing_parts.clear();
+        self.layout_listing_parts.push(Self::get_layout_base_mapped_type(base_type).unwrap());
+        if base_type.flags().intersects(TypeFlags::Intersection) {
+            for &t in &base_type.types()[1..] {
+                if Self::get_layout_base_type_literal_target(t).is_some_and(|target| target != t) {
+                    self.layout_listing_parts.push(t);
+                }
+            }
+        }
+    }
+
+    /// tsrs: called as the members of `t` start to be resolved, or one of them or its index infos to be looked up
+    /// lazily (`--fast`). While `get_layout_base_types` lists a base, this marks the listing when `t` is one of the
+    /// base's parts it watches and other work on members is in progress (the listing itself runs with
+    /// `members_resolving` at one): the part may read a table that is not final, and the base is not recorded.
+    #[inline]
+    pub(crate) fn note_layout_part_resolution(&mut self, t: P<Type>) {
+        if !self.layout_listing_parts.is_empty()
+            && (self.members_resolving != 1 || self.member_tables_resolving != 0)
+            && self.layout_listing_parts.contains(&t)
+        {
+            self.layout_listing_tainted = true;
+        }
+    }
+
+    /// The mapped type of a base `get_layout_base_types` may replace: the base itself or the first constituent of an
+    /// intersection with no other mapped constituent, an instantiated `{ [P in keyof T]: X }` without an `as` clause.
+    fn get_layout_base_mapped_type(base_type: P<Type>) -> Option<P<Type>> {
+        let mapped = if base_type.flags().intersects(TypeFlags::Intersection) {
+            let types = base_type.types();
+            if types[1..].iter().any(|t| t.object_flags().intersects(ObjectFlags::Mapped)) {
+                return None;
+            }
+            types[0]
+        } else {
+            base_type
+        };
+        if !mapped.flags().intersects(TypeFlags::Object)
+            || !mapped.object_flags().intersects(ObjectFlags::Mapped)
+            || mapped.as_mapped_type().target.get().is_none()
+            || mapped
+                .as_mapped_type()
+                .declaration
+                .get()
+                .unwrap()
+                .as_mapped_type_node()
+                .name_type
+                .is_some()
+            || !Self::is_mapped_type_with_keyof_constraint_declaration(mapped)
+        {
+            return None;
+        }
+        Some(mapped)
+    }
+
+    fn get_layout_base_exemplar_key(
+        base_type: P<Type>,
+        mapped: P<Type>,
+        modifiers_type: P<Type>,
+    ) -> CacheHashKey {
+        let mut b = KeyBuilder::default();
+        b.write_type(mapped.as_mapped_type().target.get().unwrap());
+        b.write_type(modifiers_type);
+        if base_type.flags().intersects(TypeFlags::Intersection) {
+            let types = base_type.types();
+            b.write_byte(b'&');
+            b.write_usize(types.len());
+            for &t in &types[1..] {
+                if let Some(target) = Self::get_layout_base_type_literal_target(t) {
+                    b.write_byte(b'~');
+                    b.write_type(target);
+                } else {
+                    b.write_type(t);
+                }
+            }
+        }
+        b.hash()
+    }
+
+    /// The declared type of a type literal (vitest 5's `(type: string) => Assertion<R, T>`), instantiated or not:
+    /// all its instantiations have the declared type's properties, and the exemplar test makes sure resolving them
+    /// creates no types.
+    fn get_layout_base_type_literal_target(t: P<Type>) -> Option<P<Type>> {
+        if !t.flags().intersects(TypeFlags::Object)
+            || t.object_flags() & (ObjectFlags::Anonymous | ObjectFlags::ReverseMapped)
+                != ObjectFlags::Anonymous
+            || !t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::TypeLiteral))
+        {
+            return None;
+        }
+        Some(t.as_object_type().target.get().unwrap_or(t))
+    }
+
+    /// The base recorded for `base_type`'s shape (`get_layout_base_exemplar_key`), found without computing anything
+    /// (this only reads, hence `&self`): the modifiers type must be known already (`get_known_modifiers_type`), and an
+    /// intersection must not have been reduced (its listing would start with its apparent type). It is a candidate
+    /// until `match_layout_base_exemplar` confirms it.
+    fn find_layout_base_exemplar(&self, base_type: P<Type>) -> Option<P<Type>> {
+        if self.layout_base_exemplars.is_empty() {
+            return None;
+        }
+        let mapped = Self::get_layout_base_mapped_type(base_type)?;
+        if base_type.flags().intersects(TypeFlags::Intersection)
+            && base_type.object_flags_lazy().intersects(ObjectFlags::IsNeverIntersectionComputed)
+        {
+            return None;
+        }
+        let modifiers_type = self.get_known_modifiers_type(mapped)?;
+        let key = Self::get_layout_base_exemplar_key(base_type, mapped, modifiers_type);
+        self.layout_base_exemplars.get(&key).copied()
+    }
+
+    /// The modifiers type of `mapped` if it is known without computing anything: computed before, or else what its
+    /// `keyof` operand's type maps to, when that type was resolved before (for another instantiation of the same
+    /// declaration) and is a type parameter the mapper maps by lookup alone (vitest's `A`, mapped to the same
+    /// `Chai.Assertion` in every `Assertion<T>`) or a type without type variables. `get_modifiers_type_from_mapped_type`
+    /// instantiates that type with the mapper, which for these does the same lookup.
+    fn get_known_modifiers_type(&self, mapped: P<Type>) -> Option<P<Type>> {
+        let m = mapped.as_mapped_type();
+        if let Some(modifiers_type) = m.modifiers_type.get() {
+            return Some(modifiers_type);
+        }
+        let node = Self::get_constraint_declaration_for_mapped_type(mapped)?.type_node()?;
+        if node.kind() != Kind::TypeReference {
+            return None;
+        }
+        let operand = self.type_node_links.try_get(node)?.resolved_type.get()?;
+        if operand.flags().intersects(TypeFlags::TypeParameter) {
+            return m.mapper.get()?.map_known(get_non_distributed_type_parameter(operand)?);
+        }
+        let flags = operand.object_flags_lazy();
+        (operand.flags().intersects(TypeFlags::Object)
+            && flags.intersects(ObjectFlags::CouldContainTypeVariablesComputed)
+            && !flags.intersects(ObjectFlags::CouldContainTypeVariables)
+            && operand.alias().is_none())
+        .then_some(operand)
+    }
+
+    /// Whether `exemplar` stands for `base_type`, checked while doing what Go's listing of the base does first, in its
+    /// order: for an intersection, `getReducedType` marks it reduced and reads its first constituent's modifiers type
+    /// (`isMappingOfSameObjectType`), then `somePropertyReducesToNever`, like the listing of a mapped base, gets the
+    /// mapped type's reduced apparent type, and resolving it starts with its constraint. The match needs the exemplar's
+    /// modifiers type (whose members its listing read in full, so its `keyof` reads nothing more), the mapped type as
+    /// its own apparent type, the exemplar's constraint, and none of the base's parts resolved meanwhile or resolved
+    /// while other work on members was in progress. On a mismatch the intersection's reduction is finished and the
+    /// caller lists the base: both continue where Go's listing is.
+    fn match_layout_base_exemplar(&mut self, base_type: P<Type>, exemplar: P<Type>) -> bool {
+        let mapped = Self::get_layout_base_mapped_type(base_type).unwrap();
+        let exemplar_mapped = Self::get_layout_base_mapped_type(exemplar).unwrap();
+        let exemplar_modifiers_type = exemplar_mapped.as_mapped_type().modifiers_type.get();
+        let same_modifiers_type = |mapped: P<Type>| {
+            mapped.as_mapped_type().modifiers_type.get() == exemplar_modifiers_type
+        };
+        if base_type.flags().intersects(TypeFlags::Intersection) {
+            let mapping_of_same_object_type = self.start_never_intersection_reduction(base_type);
+            let matched = !mapping_of_same_object_type
+                && same_modifiers_type(mapped)
+                && self.is_layout_listing_clean(base_type)
+                && self.match_layout_base_mapped_type(base_type, mapped, exemplar_mapped);
+            if !matched {
+                self.finish_never_intersection_reduction(base_type, mapping_of_same_object_type);
+                return false;
+            }
+        } else if !self.match_layout_base_mapped_type(base_type, mapped, exemplar_mapped) {
+            return false;
+        }
+        // Go has resolved the mapped type's members by now: its index infos are those of the exemplar's. Go has
+        // also reduced the intersection, finding no name in two constituents, as in the exemplar.
+        self.mapped_types_without_index_infos.insert(mapped);
+        true
+    }
+
+    /// `match_layout_base_exemplar`'s steps on the mapped type: its reduced apparent type (which reads the modifiers
+    /// type of a homomorphic one), then its constraint.
+    fn match_layout_base_mapped_type(
+        &mut self,
+        base_type: P<Type>,
+        mapped: P<Type>,
+        exemplar_mapped: P<Type>,
+    ) -> bool {
+        self.get_reduced_apparent_type(mapped) == mapped
+            && mapped.as_mapped_type().modifiers_type.get()
+                == exemplar_mapped.as_mapped_type().modifiers_type.get()
+            && self.is_layout_listing_clean(base_type)
+            && exemplar_mapped.as_mapped_type().constraint_type.get()
+                == Some(self.get_constraint_type_from_mapped_type(mapped))
+            && self.is_layout_listing_clean(base_type)
+    }
+
+    /// No part of the base being listed was resolved before (`is_layout_base_unresolved`), nor while other work on
+    /// members was in progress (`note_layout_part_resolution`).
+    fn is_layout_listing_clean(&self, base_type: P<Type>) -> bool {
+        !self.layout_listing_tainted && self.is_layout_base_unresolved(base_type)
+    }
+
+    /// Records a base whose properties were just listed as the exemplar for its shape, if it has one: the mapped
+    /// type's members were resolved in full from an object modifiers type without type variables, with no index
+    /// infos, and the base's properties are its constituents' own (no name occurs in two of them).
+    fn add_layout_base_exemplar(&mut self, base_type: P<Type>) {
+        let Some(mapped) = Self::get_layout_base_mapped_type(base_type) else {
+            return;
+        };
+        let resolved = mapped.as_structured_type();
+        if !mapped.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            || resolved.members().is_none()
+            || !resolved.index_infos().is_empty()
+            || self.get_reduced_apparent_type(mapped) != mapped
+            || self.get_reduced_apparent_type(base_type) != base_type
+        {
+            return;
+        }
+        let modifiers_type = self.get_modifiers_type_from_mapped_type(mapped);
+        if !modifiers_type.flags().intersects(TypeFlags::Object)
+            || self.could_contain_type_variables(modifiers_type)
+            || !self.get_index_infos_of_type(modifiers_type).is_empty()
+        {
+            return;
+        }
+        if base_type.flags().intersects(TypeFlags::Intersection) {
+            // `somePropertyReducesToNever` (checker.go:22669) only combines a name found in more than one constituent,
+            // so an intersection where no name is does not reduce to never, nor do its replacements, whose constituents
+            // have the same names. The flags of the listed properties cannot tell: a property merged from instantiations
+            // of one declaration with identical types, or from methods, is not a `SyntheticProperty`. The listing has
+            // each name once, so it is as long as the constituents' own listings together exactly when none repeats.
+            let Some(props) = base_type.as_union_or_intersection_type().resolved_properties()
+            else {
+                return;
+            };
+            let mut constituent_props = 0;
+            for &t in base_type.types() {
+                constituent_props += self.get_properties_of_type(t).len();
+            }
+            if constituent_props != props.len() {
+                return;
+            }
+            // A type literal stands for its other instantiations, which this base's replacements resolve later than
+            // Go would (for their signatures): only when that instantiates and creates nothing, i.e. its declared
+            // type has no index infos and no generic signatures. This instantiation must also have all of the
+            // declared type's members (one resolved while its declared type was being resolved has none).
+            for &t in &base_type.types()[1..] {
+                let Some(target) = Self::get_layout_base_type_literal_target(t) else {
+                    continue;
+                };
+                if !target.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+                    || !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+                {
+                    return;
+                }
+                let resolved = target.as_structured_type();
+                if !resolved.index_infos().is_empty()
+                    || resolved.signatures().iter().any(|s| !s.type_parameters().is_empty())
+                    || t.as_structured_type().properties().len() != resolved.properties().len()
+                    || t.as_structured_type().signatures().len() != resolved.signatures().len()
+                {
+                    return;
+                }
+            }
+        }
+        let key = Self::get_layout_base_exemplar_key(base_type, mapped, modifiers_type);
+        self.layout_base_exemplars.entry(key).or_insert(base_type);
+    }
+
+    /// Whether nothing has been read yet of the parts of `base_type` that `get_layout_base_exemplar_key` names by
+    /// declaration (`get_layout_base_types`): its mapped type's members are not resolved, nor looked up lazily
+    /// (`--fast`; the table keeps the index infos it read), and no instantiated type literal constituent's members are
+    /// resolved (under `--fast`, reducing the intersection resolves those and can leave the mapped type untouched).
+    fn is_layout_base_unresolved(&self, base_type: P<Type>) -> bool {
+        let Some(mapped) = Self::get_layout_base_mapped_type(base_type) else {
+            return false;
+        };
+        if mapped.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            || self.lazy_mapped_tables.get(&mapped).is_some()
+        {
+            return false;
+        }
+        !base_type.flags().intersects(TypeFlags::Intersection)
+            || base_type.types()[1..].iter().all(|&t| {
+                Self::get_layout_base_type_literal_target(t).is_none_or(|target| target == t)
+                    || !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            })
+    }
+
+    /// Members were reset: the exemplars and what they told of the mapped types they replaced are dropped, as the
+    /// other memos over members are. None was listed from members a reset can change (`get_layout_base_types` does
+    /// nothing while base types are being resolved); this keeps a stale one from outliving the reset if that changes.
+    fn forget_layout_base_exemplars(&mut self) {
+        self.layout_base_exemplars.clear();
+        self.layout_base_exemplar_layouts.clear();
+        self.mapped_types_without_index_infos.clear();
     }
 
     // checker.go:19636
@@ -3844,6 +4247,7 @@ impl Checker {
             if !self.push_type_resolution(t.into(), TypeSystemPropertyName::ResolvedBaseTypes) {
                 return data.resolved_base_types.get();
             }
+            self.member_tables_resolving += 1;
             let canonical = !tsrs_core::compat::go_compatible_history();
             if canonical {
                 self.base_types_depth += 1;
@@ -3869,6 +4273,7 @@ impl Checker {
                 panic!("Unhandled case in getBaseTypes");
             }
             // Go: `t.symbol.Declarations != nil`; a nil and an empty declaration list both iterate nothing.
+            self.member_tables_resolving -= 1;
             if !self.pop_type_resolution() {
                 if canonical {
                     self.base_types_circular.push(t);
@@ -3889,6 +4294,7 @@ impl Checker {
             // Nearly always the members are not resolved yet, and nothing is reset.
             if flags.intersects(ObjectFlags::MembersResolved) {
                 self.forget_indexed_access_memo();
+                self.forget_layout_base_exemplars();
                 self.members_reset_epoch += 1;
                 self.augment_filter = None; // t may be one of the filter's four types: its members are resolved again
             }
@@ -3956,6 +4362,7 @@ impl Checker {
         // Accesses resolved during the first pass (a heritage clause's `B["a" | "b"]`) read the base types and members
         // reset here, and so may the constraints cached then.
         self.forget_indexed_access_memo();
+        self.forget_layout_base_exemplars();
         for constraint in constraints {
             match constraint {
                 WindowConstraint::IndexedAccess(c) => {

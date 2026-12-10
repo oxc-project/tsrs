@@ -698,19 +698,35 @@ impl Checker {
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {
             if !t.object_flags_lazy().intersects(ObjectFlags::IsNeverIntersectionComputed) {
-                t.object_flags
-                    .set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersectionComputed);
-                if !self.is_mapping_of_same_object_type(t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
-                    t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersection);
-                }
+                let mapping_of_same_object_type = self.start_never_intersection_reduction(t);
+                self.finish_never_intersection_reduction(t, mapping_of_same_object_type);
             }
             if t.object_flags_lazy().intersects(ObjectFlags::IsNeverIntersection) {
                 return self.never_type;
             }
         }
         t
+    }
+
+    /// `getReducedType`'s first steps on an intersection not reduced yet: marks it reduced (not to never while it is
+    /// reduced) and tells whether it maps one object type, which reads its first constituent's modifiers type.
+    /// `finish_never_intersection_reduction` does the rest; the member layout's exemplar check takes the first steps
+    /// alone (`match_layout_base_exemplar`).
+    #[inline]
+    pub(crate) fn start_never_intersection_reduction(&mut self, t: P<Type>) -> bool {
+        t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersectionComputed);
+        self.is_mapping_of_same_object_type(t.types())
+    }
+
+    #[inline]
+    pub(crate) fn finish_never_intersection_reduction(
+        &mut self,
+        t: P<Type>,
+        mapping_of_same_object_type: bool,
+    ) {
+        if !mapping_of_same_object_type && self.some_property_reduces_to_never(t) {
+            t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersection);
+        }
     }
 
     // checker.go:22206

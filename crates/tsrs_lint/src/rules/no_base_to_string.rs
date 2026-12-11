@@ -50,7 +50,13 @@ struct Frame {
 ///
 /// That doesn't hold for a cycle through an intersection, where what a check computes also
 /// depends on which checks ran before it. When an intersection turns out to be in a cycle, the
-/// check starts over as `unshared` and computes on every path, as tsgolint does.
+/// whole check starts over as `unshared` and computes on every path, as tsgolint does. Any other
+/// cycle that check reaches is then computed on every path too. Certainties already in `values`
+/// stay.
+///
+/// Computing again ends because outside an intersection a certainty only moves from always
+/// through sometimes to never when one it relied on does, and every assumed certainty starts at
+/// always. A union, tuple or array rule that can move one the other way could repeat forever.
 #[derive(Default)]
 struct CertaintyMemo {
     values: FxHashMap<P<Type>, Usefulness>,

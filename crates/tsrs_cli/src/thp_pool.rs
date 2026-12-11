@@ -11,8 +11,7 @@
 //! 4 KiB pages: its huge-page option can only change while no other thread may read it, which a running check never
 //! guarantees.
 //!
-//! The pool's free lists sit behind one lock. Each thread also keeps up to `CACHE_BUDGET` pages of freed blocks of at
-//! most `CACHE_PAGES` pages in a cache shard of its own, so most small allocations and frees take no shared lock.
+//! The pool's free lists sit behind one lock.
 
 #![cfg(all(
     target_os = "linux",
@@ -22,7 +21,6 @@
 ))]
 
 use std::alloc::{GlobalAlloc, Layout};
-use std::cell::{Cell, UnsafeCell};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -37,15 +35,6 @@ const FREE_BIT: u32 = 1 << 31;
 const NONE: u32 = u32::MAX;
 const NUM_BUCKETS: usize = 64;
 
-/// Blocks of up to this many pages are cached per thread.
-const CACHE_PAGES: usize = 8;
-/// Cached blocks per page count and shard.
-const CACHE_DEPTH: usize = 4;
-/// Pages a shard caches at most, so threads hold little memory the others cannot use.
-const CACHE_BUDGET: usize = 16;
-/// Cache shards; threads take them in turn.
-const CACHE_SHARDS: usize = 64;
-
 #[repr(C)]
 struct FreeNode {
     prev: u32,
@@ -53,8 +42,7 @@ struct FreeNode {
 }
 
 /// The free lists and boundary tags. Every page below `bumped` belongs to one block, allocated or free, whose first and
-/// last pages carry its page count in `meta` (with `FREE_BIT` when free). A block in a thread's cache counts as
-/// allocated.
+/// last pages carry its page count in `meta` (with `FREE_BIT` when free).
 struct Heap {
     base: usize,
     meta: *mut u32,
@@ -389,105 +377,12 @@ impl Heap {
     }
 }
 
-/// Freed blocks of 1 to `CACHE_PAGES` pages that one thread keeps for its next allocations.
-struct CacheShard {
-    busy: AtomicBool,
-    cache: UnsafeCell<Cache>,
-}
-
-struct Cache {
-    pages: usize,
-    len: [u8; CACHE_PAGES],
-    blocks: [[u32; CACHE_DEPTH]; CACHE_PAGES],
-}
-
-// SAFETY: `cache` is read and written only by the thread that set `busy` from false to true, until it clears it.
-unsafe impl Sync for CacheShard {}
-
-/// Padded to its own cache lines, so that threads on neighboring shards do not share one.
-#[repr(align(128))]
-struct PaddedShard(CacheShard);
-
-impl CacheShard {
-    const fn new() -> CacheShard {
-        CacheShard {
-            busy: AtomicBool::new(false),
-            cache: UnsafeCell::new(Cache {
-                pages: 0,
-                len: [0; CACHE_PAGES],
-                blocks: [[0; CACHE_DEPTH]; CACHE_PAGES],
-            }),
-        }
-    }
-
-    /// Runs `f` on the cache unless another thread is using the shard (then `None`).
-    #[inline]
-    fn with<R>(&self, f: impl FnOnce(&mut Cache) -> R) -> Option<R> {
-        // Acquire pairs with the Release below, so this thread sees the last user's writes to `cache`.
-        if self.busy.swap(true, Ordering::Acquire) {
-            return None;
-        }
-        // SAFETY: `busy` was false and is now true: no other thread touches `cache` until the store below.
-        let r = f(unsafe { &mut *self.cache.get() });
-        self.busy.store(false, Ordering::Release);
-        Some(r)
-    }
-}
-
-impl Cache {
-    #[inline]
-    fn pop(&mut self, pages: usize) -> Option<u32> {
-        let len = &mut self.len[pages - 1];
-        if *len == 0 {
-            return None;
-        }
-        *len -= 1;
-        self.pages -= pages;
-        Some(self.blocks[pages - 1][*len as usize])
-    }
-
-    #[inline]
-    fn push(&mut self, pages: usize, idx: u32) -> bool {
-        let len = &mut self.len[pages - 1];
-        if *len as usize == CACHE_DEPTH || self.pages + pages > CACHE_BUDGET {
-            return false;
-        }
-        self.blocks[pages - 1][*len as usize] = idx;
-        *len += 1;
-        self.pages += pages;
-        true
-    }
-}
-
-static NEXT_SHARD: AtomicUsize = AtomicUsize::new(0);
-
-thread_local! {
-    // No destructor and a constant initializer: readable on every thread at any time, also while it exits.
-    static SHARD: Cell<usize> = const { Cell::new(usize::MAX) };
-}
-
-/// This thread's cache shard index, taken in turn on first use.
-#[inline]
-fn shard_index() -> usize {
-    SHARD.with(|s| {
-        let i = s.get();
-        if i != usize::MAX {
-            return i;
-        }
-        // Relaxed: only spreads threads over shards; the shards' own flags order their contents.
-        let i = NEXT_SHARD.fetch_add(1, Ordering::Relaxed) % CACHE_SHARDS;
-        s.set(i);
-        i
-    })
-}
-
-/// A pool: one 8 GiB reservation, its free lists, and the threads' cache shards.
+/// A pool: one 8 GiB reservation and its free lists.
 pub struct Pool {
     enabled: AtomicBool,
     /// The pool's base once mapped (0 before): blocks in `[base, base + POOL_BYTES)` are the pool's.
     base: AtomicUsize,
     heap: Mutex<Heap>,
-    shards: [PaddedShard; CACHE_SHARDS],
 }
 
 impl Pool {
@@ -496,7 +391,6 @@ impl Pool {
             enabled: AtomicBool::new(false),
             base: AtomicUsize::new(0),
             heap: Mutex::new(Heap::new()),
-            shards: [const { PaddedShard(CacheShard::new()) }; CACHE_SHARDS],
         }
     }
 
@@ -526,19 +420,6 @@ impl Pool {
         if pages == 0 || pages > POOL_PAGES {
             return None;
         }
-        // Relaxed: set before the cached block was freed, which happened before this thread took it (`with`).
-        let base = self.base.load(Ordering::Relaxed);
-        if pages <= CACHE_PAGES && base != 0 {
-            let shard = &self.shards[shard_index()].0;
-            if let Some(Some(idx)) = shard.with(|c| c.pop(pages)) {
-                let p = std::ptr::with_exposed_provenance_mut::<u8>(base + ((idx as usize) << 12));
-                if zeroed {
-                    // SAFETY: `p` starts a block of `pages * PAGE >= size` bytes that this call now owns.
-                    unsafe { std::ptr::write_bytes(p, 0, size) };
-                }
-                return Some(p);
-            }
-        }
         let (base, idx, dirty) = {
             let mut heap = self.heap();
             let base = heap.ensure_init()?;
@@ -560,13 +441,7 @@ impl Pool {
         let pages = size.div_ceil(PAGE);
         // Relaxed: `contains` already read it with Acquire on this thread.
         let base = self.base.load(Ordering::Relaxed);
-        let idx = (ptr.addr() - base) >> 12;
-        if pages <= CACHE_PAGES
-            && self.shards[shard_index()].0.with(|c| c.push(pages, idx as u32)) == Some(true)
-        {
-            return;
-        }
-        self.heap().free(idx, pages);
+        self.heap().free((ptr.addr() - base) >> 12, pages);
     }
 
     /// Resizes the block of `old_size` bytes at `ptr` (which `contains`) to `new_size` where it is, if it can.

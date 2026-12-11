@@ -454,15 +454,14 @@ fn perform_compilation(
     );
 
     // tsrs-only (notes/mem-free-leaf-files.md): a `--noEmit` check frees the tree of each file that nothing else
-    // refers to once it is checked. Not when anything reads the trees after the check pass: declaration
-    // diagnostics (`declaration`, `composite`), `--explainFiles` (the import nodes of each file), the tsctests harness,
-    // or Go's check history (`--checkerAssignment go`, a per-name cache that keeps another file's declarations).
+    // refers to once it is checked, in both check histories. Not when anything reads the trees after the check pass:
+    // declaration diagnostics (`declaration`, `composite`), `--explainFiles` (the import nodes of each file), or the
+    // tsctests harness.
     let options = config.compiler_options().unwrap();
     let leaf_freeing_allowed = testing.is_none()
         && options.no_emit.is_true()
         && !options.get_emit_declarations()
-        && !options.explain_files.is_true()
-        && !tsrs_core::compat::go_compatible_history();
+        && !options.explain_files.is_true();
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
             &options, false,
@@ -487,7 +486,10 @@ fn perform_compilation(
     let mut program_options = ProgramOptions::new(config, host);
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
-    program_options.checker_recycling = leaf_freeing_allowed;
+    // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
+    // checker has seen before a file: Go's check history keeps one checker per queue.
+    program_options.checker_recycling =
+        leaf_freeing_allowed && !tsrs_core::compat::go_compatible_history();
 
     start_tracing_if_needed(sys, &config);
     let parse_start =

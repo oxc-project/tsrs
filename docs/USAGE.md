@@ -49,15 +49,15 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Shared results | Off | One-shot compilations with more than one checker (not watch mode or `--build`): a checker builds an unannotated top-level variable's type from another checker's finished result instead of computing it again ([`TSRS_SHARED_RESULTS`](DEBUGGING.md#shared-declaration-results-between-checkers-tsrs_shared_results)) |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
-| Finished leaf files | Retained | Freed on eligible non-incremental, non-watch `--noEmit` runs |
+| Finished leaf files | Freed on eligible non-incremental, non-watch `--noEmit` runs | The same |
 
 The preset keeps compiler options such as `strict`, `skipLibCheck` and `noCheck` as configured. Lazy declaration
 parsing requires `skipLibCheck` or `noCheck`; in build mode every built project must qualify. Memory targets and
 persistent cost caches require their own size or path. Experimental shared type graphs remain off; see
 [internal switches](DEBUGGING.md#fast-mode-and-reference-defaults).
 
-Leaf freeing requires a Unix build with compressed pointers, canonical history, and a non-incremental,
-non-watch `--noEmit` run without declaration output or `--explainFiles`. By default, the checker upper bound
+Leaf freeing requires a Unix build with compressed pointers and a non-incremental, non-watch `--noEmit` run
+without declaration output or `--explainFiles`. It does not change diagnostics in either checker history. By default, the checker upper bound
 computed before files are loaded must be at most 16; reducing the count later for a small program does not
 enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
 [full eligibility rules](DEBUGGING.md#freeing-checked-leaf-files-tsrs_free_leaves).
@@ -69,9 +69,8 @@ enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
   cases can add or remove diagnostics, change their locations or message text, and change the exit status;
   see [known cases](../notes/open-history-dependence.md) and the
   [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do).
-- Fast mode reduces memory use through lazy type members, lazy declaration parsing and freeing finished leaf
-  files where eligible. Additional checker threads and caches can offset those savings; the overall speed and
-  peak-memory impact depends on the workload.
+- Fast mode reduces memory use through lazy type members and lazy declaration parsing. Additional checker threads
+  and caches can offset those savings; the overall speed and peak-memory impact depends on the workload.
 - In one-shot compilations, whether a checker computes a shared declaration's type or reuses another checker's
   result depends on which got there first, so the order in which types are created varies between runs. Type ids only
   break ties in a union's printed member order and in the recursion cutoff for deeply nested types; in principle a run

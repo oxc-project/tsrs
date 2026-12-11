@@ -466,7 +466,11 @@ pub(crate) fn classify(program: &Program) -> bool {
         if referred.contains(&file) || !adds_nothing(program, file) {
             continue;
         }
-        file.set_check_leaf(true);
+        // Whether the leaf's export table has an entry: asking a module with one resolves the queried symbol, which
+        // the checker's scans repeat where they skip the leaf (`Checker::is_unreadable_check_leaf`).
+        let has_exports =
+            file.symbol().and_then(|symbol| symbol.exports()).is_some_and(|exports| !exports.is_empty());
+        file.set_check_leaf(true, has_exports);
         leaves += 1;
         if stats() {
             leaf_bytes += region.used_bytes();

@@ -21,6 +21,7 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
         reserved1: *mut std::ffi::c_void,
     }
     unsafe extern "C" {
+        fn mi_heap_main() -> *mut std::ffi::c_void;
         fn mi_heap_visit_blocks(
             heap: *mut std::ffi::c_void,
             visit_blocks: bool,
@@ -53,8 +54,9 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
         true
     }
     let mut stats = tsrs_core::memsplit::HeapStats::default();
-    // SAFETY: a null heap is the main heap; the visitor only reads the areas. The callers' other threads are parked.
-    unsafe { mi_heap_visit_blocks(std::ptr::null_mut(), false, visit, (&raw mut stats).cast()) };
+    // mimalloc v3 rejects a null heap here, so the main heap is named explicitly.
+    // SAFETY: `mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.
+    unsafe { mi_heap_visit_blocks(mi_heap_main(), false, visit, (&raw mut stats).cast()) };
     stats
 }
 

@@ -312,10 +312,12 @@ fn a_larger_free_top_block_keeps_its_remainder() {
         separators.push(block(1));
     }
     let top = block(19);
-    pool.dealloc(top, 19 * PAGE);
+    // SAFETY: `top` is a live 19-page block of `pool`, not used again.
+    unsafe { pool.dealloc(top, 19 * PAGE) };
     // The eight 17-page blocks go in front of the 19-page one in the 16-19 page bucket.
     for &p in &seventeens {
-        pool.dealloc(p, 17 * PAGE);
+        // SAFETY: `p` is a live 17-page block of `pool`, not used again.
+        unsafe { pool.dealloc(p, 17 * PAGE) };
     }
     let a = block(18);
     let b = block(20);

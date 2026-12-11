@@ -298,7 +298,11 @@ impl Heap {
     }
 
     /// Frees the allocated block `(idx, pages)`, merging it with free neighbors.
-    fn free(&mut self, idx: usize, pages: usize) {
+    ///
+    /// # Safety
+    /// The heap is mapped and `(idx, pages)` is a block it handed out that is still allocated; nothing uses the block
+    /// afterwards.
+    unsafe fn free(&mut self, idx: usize, pages: usize) {
         debug_assert_eq!(self.tag(idx), pages as u32);
         debug_assert_eq!(self.tag(idx + pages - 1), pages as u32);
         let mut idx = idx as u32;
@@ -326,7 +330,10 @@ impl Heap {
     }
 
     /// Resizes the allocated block `(idx, old_pages)` to `new_pages` where it is, if the pages after it allow.
-    fn resize_in_place(&mut self, idx: usize, old_pages: usize, new_pages: usize) -> bool {
+    ///
+    /// # Safety
+    /// The heap is mapped and `(idx, old_pages)` is a block it handed out that is still allocated.
+    unsafe fn resize_in_place(&mut self, idx: usize, old_pages: usize, new_pages: usize) -> bool {
         debug_assert_eq!(self.tag(idx), old_pages as u32);
         debug_assert_eq!(self.tag(idx + old_pages - 1), old_pages as u32);
         if new_pages < old_pages {
@@ -436,16 +443,31 @@ impl Pool {
         Some(p)
     }
 
-    /// Frees the block of `size` bytes at `ptr`, which `contains`.
-    pub fn dealloc(&self, ptr: *mut u8, size: usize) {
+    /// Frees the block of `size` bytes at `ptr`.
+    ///
+    /// # Safety
+    /// `ptr` is a live block of this pool, from `alloc` or resized by `try_realloc_in_place`, whose size then had the
+    /// same number of pages as `size`; nothing uses it afterwards.
+    pub unsafe fn dealloc(&self, ptr: *mut u8, size: usize) {
         let pages = size.div_ceil(PAGE);
-        // Relaxed: `contains` already read it with Acquire on this thread.
+        // Relaxed: the `alloc` that returned `ptr` stored the base before that, so this thread sees it.
         let base = self.base.load(Ordering::Relaxed);
-        self.heap().free((ptr.addr() - base) >> 12, pages);
+        // SAFETY: the caller's contract: `ptr` starts a live block of `pages` pages in the pool's mapping at `base`.
+        unsafe { self.heap().free((ptr.addr() - base) >> 12, pages) };
     }
 
-    /// Resizes the block of `old_size` bytes at `ptr` (which `contains`) to `new_size` where it is, if it can.
-    pub fn try_realloc_in_place(&self, ptr: *mut u8, old_size: usize, new_size: usize) -> bool {
+    /// Resizes the block of `old_size` bytes at `ptr` to `new_size` where it is, if it can. On `false` the block is
+    /// unchanged.
+    ///
+    /// # Safety
+    /// `ptr` is a live block of this pool, from `alloc` or resized by this function, whose size then had the same
+    /// number of pages as `old_size`.
+    pub unsafe fn try_realloc_in_place(
+        &self,
+        ptr: *mut u8,
+        old_size: usize,
+        new_size: usize,
+    ) -> bool {
         let old_pages = old_size.div_ceil(PAGE);
         let Some(new_pages) = new_size.checked_add(PAGE - 1).map(|n| n / PAGE) else {
             return false;
@@ -453,9 +475,10 @@ impl Pool {
         if new_pages == old_pages {
             return true;
         }
-        // Relaxed: `contains` already read it with Acquire on this thread.
+        // Relaxed: the `alloc` that returned `ptr` stored the base before that, so this thread sees it.
         let idx = (ptr.addr() - self.base.load(Ordering::Relaxed)) >> 12;
-        self.heap().resize_in_place(idx, old_pages, new_pages)
+        // SAFETY: the caller's contract: `ptr` starts a live block of `old_pages` pages in the pool's mapping.
+        unsafe { self.heap().resize_in_place(idx, old_pages, new_pages) }
     }
 
     /// `GlobalAlloc::alloc` and `alloc_zeroed` for a layout of at least `POOL_MIN` bytes.
@@ -485,7 +508,9 @@ impl Pool {
     /// `ptr` came from this pool's `alloc_large` or `realloc_large` with `layout`.
     pub unsafe fn dealloc_large(&self, ptr: *mut u8, layout: Layout) {
         if self.contains(ptr) {
-            self.dealloc(ptr, layout.size());
+            // SAFETY: `ptr` lies in the pool, so the caller's contract makes it a live block that `alloc_large` or
+            // `realloc_large` sized to `layout.size()`.
+            unsafe { self.dealloc(ptr, layout.size()) };
             return;
         }
         // SAFETY: `ptr` does not lie in the pool, so it came from `MiMalloc` with `layout`.
@@ -507,7 +532,9 @@ impl Pool {
         if in_pool
             && new_size >= POOL_MIN
             && layout.align() <= PAGE
-            && self.try_realloc_in_place(ptr, layout.size(), new_size)
+            // SAFETY: `ptr` lies in the pool, so the caller's contract makes it a live block that `alloc_large` or
+            // `realloc_large` sized to `layout.size()`.
+            && unsafe { self.try_realloc_in_place(ptr, layout.size(), new_size) }
         {
             return ptr;
         }

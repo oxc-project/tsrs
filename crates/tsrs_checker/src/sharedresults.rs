@@ -633,10 +633,7 @@ impl Checker {
                 match self.shared_results_describe(t, declaration) {
                     Ok(desc) => {
                         count(if is_fn { &FN_PUBLISHED } else { &PUBLISHED });
-                        store().put(
-                            key,
-                            Entry::Desc(desc.into()),
-                        );
+                        store().put(key, Entry::Desc(desc.into()));
                         Ok(())
                     }
                     Err(reason) => {

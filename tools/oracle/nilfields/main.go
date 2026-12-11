@@ -60,10 +60,15 @@ func record(owner string, v reflect.Value) {
 }
 
 func visitNode(file *ast.SourceFile, n *ast.Node) {
-	if typ, ok := kindType[n.Kind]; ok {
-		st := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
-		record(st.Type().Name(), st)
+	typ, ok := kindType[n.Kind]
+	if !ok {
+		// parse recovers from panics per file, so exit outright: a stale kinds_gen.go would otherwise just leave
+		// fields out of the report.
+		fmt.Fprintf(os.Stderr, "no node type for kind %v in kinds_gen.go\n", n.Kind)
+		os.Exit(1)
 	}
+	st := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
+	record(st.Type().Name(), st)
 	for _, jsdoc := range n.JSDoc(file) {
 		visitNode(file, jsdoc)
 	}

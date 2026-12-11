@@ -94,7 +94,7 @@ func textRange(v reflect.Value) (int64, int64) {
 func (d *dumper) fields(n *ast.Node) {
 	typ, okT := kindType[n.Kind]
 	if !okT {
-		return
+		panic("no node type for kind " + kindName(n.Kind) + " in kinds_gen.go")
 	}
 	s := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
 	specs, ok := nodeFields[s.Type().Name()]

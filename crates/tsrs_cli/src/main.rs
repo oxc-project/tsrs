@@ -78,6 +78,24 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
     stats
 }
 
+// TSRS_MEM_SPLIT: mimalloc's heap plus the `--fast` huge-page pool, whose blocks mimalloc's walk does not see.
+#[cfg(not(feature = "system-alloc"))]
+fn heap_stats() -> tsrs_core::memsplit::HeapStats {
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64", not(miri)))]
+    {
+        thp_pool::add_mem_split(mimalloc_heap_stats())
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64",
+        not(miri)
+    )))]
+    {
+        mimalloc_heap_stats()
+    }
+}
+
 #[cfg(not(feature = "system-alloc"))]
 fn mimalloc_collect(force: bool) {
     unsafe extern "C" {
@@ -118,7 +136,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(tsrs_lint::cli::main(args[1..].to_vec()) as u8);
     }
     #[cfg(not(feature = "system-alloc"))]
-    tsrs_core::memsplit::set_heap_hooks(mimalloc_heap_stats, mimalloc_collect);
+    tsrs_core::memsplit::set_heap_hooks(heap_stats, mimalloc_collect);
     // main.go runMain: every command runs under signals::run_with_signals.
     signals::notify_interrupts();
     // main.go:65: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the

@@ -1154,21 +1154,10 @@ impl Checker {
                 None => {
                     if ast::node_is_missing(declaration.body()) {
                         self.any_type
-                    } else if self.shared_results == crate::sharedresults::SharedResultsMode::Off {
+                    } else if sig.mapper.get().is_some() {
                         self.get_return_type_from_body(declaration, CheckMode::Normal)
                     } else {
-                        match self.shared_results_enter_fn_return(sig, declaration) {
-                            crate::sharedresults::SharedEnter::Imported(t) => t,
-                            shared => {
-                                let t =
-                                    self.get_return_type_from_body(declaration, CheckMode::Normal);
-                                if let crate::sharedresults::SharedEnter::Compute(pending) = shared
-                                {
-                                    self.shared_results_exit_fn_return(declaration, *pending, t);
-                                }
-                                t
-                            }
-                        }
+                        self.return_type_from_body_shared(declaration)
                     }
                 }
             };

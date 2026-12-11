@@ -386,15 +386,10 @@ impl Checker {
         Some(sf)
     }
 
-    /// The file of `declaration` when the return type of `sig`, its signature, is shared (module docs).
-    fn shared_results_fn_eligible(
-        &mut self,
-        sig: P<Signature>,
-        declaration: P<Node>,
-    ) -> Option<P<SourceFile>> {
-        if sig.mapper.get().is_some()
-            || sig.target.get().is_some()
-            || declaration.type_node().is_some()
+    /// The file of `declaration` when the return type its body gives is shared (module docs). Callers pass only
+    /// declarations of signatures that are not instantiations.
+    fn shared_results_fn_eligible(&mut self, declaration: P<Node>) -> Option<P<SourceFile>> {
+        if declaration.type_node().is_some()
             || !declaration.type_parameters().is_empty()
             || ast::is_in_js_file(declaration)
         {
@@ -492,15 +487,30 @@ impl Checker {
         self.shared_results_begin_compute(declaration, decl_file, key, found)
     }
 
-    /// `shared_results_enter` for the return type of `sig`, before `getReturnTypeOfSignature` infers it from the body
-    /// of `declaration`.
+    /// `get_return_type_from_body(declaration, CheckMode::Normal)` through the store when sharing is on. Both places
+    /// that infer the return type of a function or getter declaration that is not an instantiation call it:
+    /// `getReturnTypeOfSignature` and `getTypeOfAccessors` (a getter read as a property), which infer the same type
+    /// from the same body, so they share one entry.
+    pub(crate) fn return_type_from_body_shared(&mut self, declaration: P<Node>) -> P<Type> {
+        if self.shared_results == SharedResultsMode::Off {
+            return self.get_return_type_from_body(declaration, CheckMode::Normal);
+        }
+        match self.shared_results_enter_fn_return(declaration) {
+            SharedEnter::Imported(t) => t,
+            shared => {
+                let t = self.get_return_type_from_body(declaration, CheckMode::Normal);
+                if let SharedEnter::Compute(pending) = shared {
+                    self.shared_results_exit_fn_return(declaration, *pending, t);
+                }
+                t
+            }
+        }
+    }
+
+    /// `shared_results_enter` for the return type that the body of `declaration` gives.
     #[inline(never)]
-    pub(crate) fn shared_results_enter_fn_return(
-        &mut self,
-        sig: P<Signature>,
-        declaration: P<Node>,
-    ) -> SharedEnter {
-        let Some(decl_file) = self.shared_results_fn_eligible(sig, declaration) else {
+    fn shared_results_enter_fn_return(&mut self, declaration: P<Node>) -> SharedEnter {
+        let Some(decl_file) = self.shared_results_fn_eligible(declaration) else {
             return SharedEnter::Plain;
         };
         let key = self.shared_results_key(declaration, 1);
@@ -526,7 +536,7 @@ impl Checker {
 
     /// `shared_results_exit` for the return type the body of `declaration` gave.
     #[inline(never)]
-    pub(crate) fn shared_results_exit_fn_return(
+    fn shared_results_exit_fn_return(
         &mut self,
         declaration: P<Node>,
         pending: Pending,

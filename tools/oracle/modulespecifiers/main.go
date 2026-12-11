@@ -13,8 +13,8 @@
 package main
 
 import (
-	"context"
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -156,7 +156,9 @@ func dumpSymlinks(program *compiler.Program) []string {
 	cache := program.GetSymlinkCache()
 	cache.DirectoriesByRealpath().Range(func(realpath tspath.PathKey, set *collections.SyncSet[tspath.RootedDirectoryPath]) bool {
 		for _, k := range set.ToSlice() {
-			entries = append(entries, string(realpath)+" <- "+string(k))
+			// Upstream now keys realpaths without the trailing separator the expected file and the Rust
+			// dump still carry, so add it back to keep the output format unchanged.
+			entries = append(entries, tspath.EnsureTrailingDirectorySeparator(string(realpath))+" <- "+string(k))
 		}
 		return true
 	})

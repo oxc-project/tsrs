@@ -58,9 +58,18 @@ var compilerVaryBy = func() *collections.Set[string] {
 	if err != nil {
 		panic(err)
 	}
+	// Fail loudly if upstream changes the generated layout, since a missing or empty list would silently
+	// change which variants every test gets.
+	block := regexp.MustCompile(`(?s)var compilerVaryBy = collections\.NewSetFromItems\((.*?)\n\)`).FindSubmatch(source)
+	if block == nil {
+		panic("compilerVaryBy not found in options_generated.go")
+	}
 	varyBy := collections.NewSetFromItems[string]()
-	for _, match := range regexp.MustCompile(`(?m)^\t"(\w+)",$`).FindAllStringSubmatch(string(source), -1) {
-		varyBy.Add(match[1])
+	for _, match := range regexp.MustCompile(`"(\w+)"`).FindAllSubmatch(block[1], -1) {
+		varyBy.Add(string(match[1]))
+	}
+	if varyBy.Len() == 0 {
+		panic("compilerVaryBy in options_generated.go has no entries")
 	}
 	varyBy.Add("checkorder")
 	return varyBy

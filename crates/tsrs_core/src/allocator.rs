@@ -1,16 +1,17 @@
 //! Startup policy shared by the binaries that use mimalloc as their global allocator.
 
-static PARSE_END: std::sync::OnceLock<fn(usize)> = std::sync::OnceLock::new();
+static ONE_SHOT_FAST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
-/// Registers `f` to run when a check's parse phase ends, before its checker threads start. It gets the checker count.
-pub fn at_parse_end(f: fn(usize)) {
-    let _ = PARSE_END.set(f);
+/// Registers `f` to run when the command line turns out to be a one-shot `--fast` compilation (`one_shot_fast`).
+pub fn on_one_shot_fast(f: fn()) {
+    let _ = ONE_SHOT_FAST.set(f);
 }
 
-/// Called by the checker pool once the program is parsed, with the number of checkers it is about to create.
-pub fn parse_ended(checkers: usize) {
-    if let Some(f) = PARSE_END.get() {
-        f(checkers);
+/// Called once the command line, response files included, is parsed and asks for a one-shot `--fast` compilation:
+/// not `--watch`, a language or API server, a lint run, or a `--maxMemory` target. Runs before the program is built.
+pub fn one_shot_fast() {
+    if let Some(f) = ONE_SHOT_FAST.get() {
+        f();
     }
 }
 

@@ -1,4 +1,4 @@
-//! Packed shared transparent-huge-page pool for `>= 4 KiB` allocations under `--fast` on Linux (glibc).
+//! Packed shared transparent-huge-page pool for `>= 4 KiB` allocations under one-shot `--fast` on 64-bit Linux (glibc).
 //!
 //! mimalloc v3 maps 1 GiB (or 64 MiB) arenas and gives each thread its own 64 KiB small and 512 KiB medium pages per
 //! size class. Advising mimalloc's heap with `MADV_HUGEPAGE` turns every partly touched 2 MiB block into a resident
@@ -7,16 +7,21 @@
 //! Routing allocations of at least 4 KiB (`Vec` buffers, `hashbrown::RawTable`s, source strings) into one shared
 //! 4 KiB-granularity coalescing pool packed into 2 MiB `MADV_HUGEPAGE` chunks eliminates per-thread medium/large page
 //! fragmentation: at most one partly filled 2 MiB tail exists across the whole process, and the first 2 MiB chunk
-//! stays on 4 KiB pages so tiny programs allocate zero huge pages. With `>= 4 KiB` allocations removed from mimalloc,
-//! small projects fit their entire `< 4 KiB` heap inside mimalloc's initial 64 MiB 4 KiB-page arena. Larger programs
-//! spill into later arenas, which get huge pages once the pool reaches a size set at parse end
-//! (`mimalloc_huge_pages_at`): with many checkers, a small program's per-thread pages would otherwise make its later
-//! arenas resident in whole 2 MiB blocks.
+//! stays on 4 KiB pages so tiny programs allocate zero huge pages. mimalloc's own heap (the `< 4 KiB` blocks) keeps its
+//! 4 KiB pages: its huge-page option can only change while no other thread may read it, which a running check never
+//! guarantees.
+//!
+//! The pool's free lists sit behind one lock.
 
-#![cfg(all(target_os = "linux", target_env = "gnu", not(any(feature = "system-alloc", miri))))]
+#![cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64",
+    not(any(feature = "system-alloc", miri))
+))]
 
 use std::alloc::{GlobalAlloc, Layout};
-use std::cell::UnsafeCell;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const PAGE: usize = 4096;
@@ -36,54 +41,21 @@ struct FreeNode {
     next: u32,
 }
 
-static POOL_ENABLED: AtomicBool = AtomicBool::new(false);
-static POOL_BASE: AtomicUsize = AtomicUsize::new(0);
-static LOCK: AtomicBool = AtomicBool::new(false);
-
-struct PoolCell(UnsafeCell<PoolState>);
-
-// SAFETY: Every access to `PoolCell` is serialized by `LOCK`.
-unsafe impl Sync for PoolCell {}
-
-struct PoolState {
+/// The free lists and boundary tags. Every page below `bumped` belongs to one block, allocated or free, whose first and
+/// last pages carry its page count in `meta` (with `FREE_BIT` when free).
+struct Heap {
     base: usize,
     meta: *mut u32,
-    bumped: usize,      // highest allocated 4 KiB page index
+    bumped: usize,      // pages handed out so far: every block lies below it
     advised_end: usize, // highest MADV_HUGEPAGE-checked 4 KiB page index (multiple of HUGE_PAGES)
     buckets: [u32; NUM_BUCKETS],
     bitmap: u64,
     init_failed: bool,
-    /// `bumped` from which mimalloc's heap gets huge pages too (`mimalloc_huge_pages_at`); `usize::MAX`: never, or done.
-    mimalloc_thp_at: usize,
 }
 
-static STATE: PoolCell = PoolCell(UnsafeCell::new(PoolState {
-    base: 0,
-    meta: std::ptr::null_mut(),
-    bumped: 0,
-    advised_end: 0,
-    buckets: [NONE; NUM_BUCKETS],
-    bitmap: 0,
-    init_failed: false,
-    mimalloc_thp_at: usize::MAX,
-}));
-
-#[inline]
-fn lock() {
-    // Acquire pairs with unlock's Release; Relaxed on failure avoids cache-line ping-pong while spinning.
-    while LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-        // Relaxed: spin read until the holder releases `LOCK`.
-        while LOCK.load(Ordering::Relaxed) {
-            std::hint::spin_loop();
-        }
-    }
-}
-
-#[inline]
-fn unlock() {
-    // Release publishes every mutation to `STATE` before the next thread acquires `LOCK`.
-    LOCK.store(false, Ordering::Release);
-}
+// SAFETY: `meta` points into the pool's own mapping, which lives for the process; `Pool` reaches a `Heap` only under
+// its mutex.
+unsafe impl Send for Heap {}
 
 #[inline]
 fn bucket_of(pages: usize) -> usize {
@@ -95,452 +67,501 @@ fn bucket_of(pages: usize) -> usize {
     (16 + (msb - 4) * 4 + sub).min(NUM_BUCKETS - 1)
 }
 
-/// # Safety
-/// `base` is the 2 MiB-aligned pool base and `idx < POOL_PAGES` is the start of a free block.
-#[inline]
-unsafe fn node_ptr(base: usize, idx: u32) -> *mut FreeNode {
-    std::ptr::with_exposed_provenance_mut::<FreeNode>(base + ((idx as usize) << 12))
-}
-
-/// # Safety
-/// Caller holds `LOCK`; `st` is initialized; `[idx, idx + pages)` is a disjoint free range within `st.bumped`.
-unsafe fn link_free(st: &mut PoolState, idx: u32, pages: u32) {
-    let b = bucket_of(pages as usize);
-    let head = st.buckets[b];
-    // SAFETY: `[idx, idx + pages)` is a free 4 KiB-aligned block owned by the pool and large enough for `FreeNode`.
-    let n = unsafe { &mut *node_ptr(st.base, idx) };
-    n.prev = NONE;
-    n.next = head;
-    if head != NONE {
-        // SAFETY: `head` is a valid free block currently at the head of `st.buckets[b]`.
-        unsafe { (*node_ptr(st.base, head)).prev = idx };
-    }
-    st.buckets[b] = idx;
-    st.bitmap |= 1u64 << b;
-    let tag = pages | FREE_BIT;
-    // SAFETY: `idx` and `idx + pages - 1` are strictly less than `POOL_PAGES`, the length of `st.meta`.
-    unsafe {
-        *st.meta.add(idx as usize) = tag;
-        *st.meta.add((idx + pages - 1) as usize) = tag;
-    }
-}
-
-/// # Safety
-/// Caller holds `LOCK`; `st` is initialized; `(idx, pages)` is currently linked in `st.buckets[bucket_of(pages)]`.
-unsafe fn unlink_free(st: &mut PoolState, idx: u32, pages: u32) {
-    let b = bucket_of(pages as usize);
-    // SAFETY: `idx` is a valid free block owned by the pool.
-    let n = unsafe { &*node_ptr(st.base, idx) };
-    let prev = n.prev;
-    let next = n.next;
-    if prev == NONE {
-        st.buckets[b] = next;
-        if next == NONE {
-            st.bitmap &= !(1u64 << b);
+impl Heap {
+    const fn new() -> Heap {
+        Heap {
+            base: 0,
+            meta: std::ptr::null_mut(),
+            bumped: 0,
+            advised_end: 0,
+            buckets: [NONE; NUM_BUCKETS],
+            bitmap: 0,
+            init_failed: false,
         }
-    } else {
-        // SAFETY: `prev` is a valid free block linked before `idx`.
-        unsafe { (*node_ptr(st.base, prev)).next = next };
     }
-    if next != NONE {
-        // SAFETY: `next` is a valid free block linked after `idx`.
-        unsafe { (*node_ptr(st.base, next)).prev = prev };
-    }
-}
 
-/// # Safety
-/// Caller holds `LOCK`; `st` is initialized; `end_pages <= POOL_PAGES`.
-unsafe fn advise_range(st: &mut PoolState, end_pages: usize) {
-    if end_pages >= st.mimalloc_thp_at {
-        st.mimalloc_thp_at = usize::MAX;
-        mimalloc_huge_pages_now();
+    #[inline]
+    fn node(&self, idx: u32) -> *mut FreeNode {
+        std::ptr::with_exposed_provenance_mut::<FreeNode>(self.base + ((idx as usize) << 12))
     }
-    let need_end = end_pages.next_multiple_of(HUGE_PAGES).min(POOL_PAGES);
-    if need_end <= st.advised_end {
-        return;
-    }
-    let adv_start = st.advised_end.max(FIRST_THP_CHUNK_PAGES);
-    if need_end > adv_start {
-        let ptr =
-            std::ptr::with_exposed_provenance_mut::<libc::c_void>(st.base + (adv_start << 12));
-        let len = (need_end - adv_start) << 12;
-        // SAFETY: `[ptr, ptr + len)` lies inside the pool's mmap reservation; `MADV_HUGEPAGE` is advisory only.
-        unsafe { libc::madvise(ptr, len, libc::MADV_HUGEPAGE) };
-    }
-    st.advised_end = need_end;
-}
 
-/// # Safety
-/// Caller holds `LOCK`.
-unsafe fn ensure_init(st: &mut PoolState) -> bool {
-    const PR_SET_VMA: libc::c_int = 0x5356_4d41;
-    const PR_SET_VMA_ANON_NAME: libc::c_ulong = 0;
-    if st.base != 0 {
-        return true;
+    #[inline]
+    fn tag(&self, idx: usize) -> u32 {
+        debug_assert!(idx < POOL_PAGES);
+        // SAFETY: `meta` holds `POOL_PAGES` tags once initialized, and every caller passes a page below `bumped`.
+        unsafe { *self.meta.add(idx) }
     }
-    if st.init_failed {
-        return false;
-    }
-    // SAFETY: fresh anonymous no-reserve mapping; no existing references.
-    let raw = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            POOL_BYTES + HUGE_BYTES,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
-            -1,
-            0,
-        )
-    };
-    if raw == libc::MAP_FAILED {
-        st.init_failed = true;
-        return false;
-    }
-    let raw_addr = raw.expose_provenance();
-    let aligned = (raw_addr + HUGE_BYTES - 1) & !(HUGE_BYTES - 1);
-    if aligned > raw_addr {
-        // SAFETY: unaligned prefix of the mapping just created, unused.
-        unsafe { libc::munmap(raw, aligned - raw_addr) };
-    }
-    let tail_start = aligned + POOL_BYTES;
-    let raw_end = raw_addr + POOL_BYTES + HUGE_BYTES;
-    if raw_end > tail_start {
-        // SAFETY: unaligned suffix of the mapping just created, unused.
+
+    #[inline]
+    fn set_tags(&mut self, idx: usize, pages: usize, tag: u32) {
+        debug_assert!(idx + pages <= POOL_PAGES);
+        // SAFETY: `idx` and `idx + pages - 1` are below `POOL_PAGES`, the length of `meta`.
         unsafe {
-            libc::munmap(std::ptr::with_exposed_provenance_mut(tail_start), raw_end - tail_start);
+            *self.meta.add(idx) = tag;
+            *self.meta.add(idx + pages - 1) = tag;
         }
     }
-    // SAFETY: fresh anonymous no-reserve mapping for per-page boundary tags.
-    let meta = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            POOL_PAGES * std::mem::size_of::<u32>(),
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
-            -1,
-            0,
-        )
-    };
-    if meta == libc::MAP_FAILED {
-        // SAFETY: the pool mapping just created, unused.
-        unsafe { libc::munmap(std::ptr::with_exposed_provenance_mut(aligned), POOL_BYTES) };
-        st.init_failed = true;
-        return false;
+
+    /// Links the free block `[idx, idx + pages)`, which no other block or list holds.
+    fn link_free(&mut self, idx: u32, pages: u32) {
+        let b = bucket_of(pages as usize);
+        let head = self.buckets[b];
+        // SAFETY: `[idx, idx + pages)` is a free 4 KiB-aligned block of the pool, mapped and large enough for a
+        // `FreeNode`; a raw write, since its bytes are whatever the last owner left.
+        unsafe { self.node(idx).write(FreeNode { prev: NONE, next: head }) };
+        if head != NONE {
+            // SAFETY: `head` starts a free block linked in `buckets[b]`, so it holds a `FreeNode`.
+            unsafe { (*self.node(head)).prev = idx };
+        }
+        self.buckets[b] = idx;
+        self.bitmap |= 1u64 << b;
+        self.set_tags(idx as usize, pages as usize, pages | FREE_BIT);
     }
 
-    let name = c"tsrs-thp-pool";
-    // SAFETY: names the anonymous VMA just mapped; ignored on kernels before 5.17.
-    unsafe {
-        libc::prctl(
-            PR_SET_VMA,
-            PR_SET_VMA_ANON_NAME,
-            aligned as libc::c_ulong,
-            POOL_BYTES as libc::c_ulong,
-            name.as_ptr() as libc::c_ulong,
-        );
-    }
-    st.base = aligned;
-    st.meta = meta.cast::<u32>();
-    // Release publishes `st.base` and `st.meta` to Acquire loads in `pool_dealloc_cold` and `pool_realloc_cold`.
-    POOL_BASE.store(aligned, Ordering::Release);
-    true
-}
-
-#[cold]
-#[inline(never)]
-fn pool_alloc(size: usize, zeroed: bool) -> Option<*mut u8> {
-    let pages = size.checked_add(PAGE - 1)? / PAGE;
-    if pages == 0 || pages > POOL_PAGES {
-        return None;
-    }
-    lock();
-    // SAFETY: `LOCK` serializes exclusive access to `STATE` and all pool metadata/free lists.
-    let res = unsafe {
-        let st = &mut *STATE.0.get();
-        if ensure_init(st) {
-            let b = bucket_of(pages);
-            let mut found: Option<(u32, u32)> = None;
-            if (st.bitmap & (1u64 << b)) != 0 {
-                let mut cur = st.buckets[b];
-                for _ in 0..8 {
-                    if cur == NONE {
-                        break;
-                    }
-                    let blk_pages = *st.meta.add(cur as usize) & !FREE_BIT;
-                    if blk_pages as usize >= pages {
-                        found = Some((cur, blk_pages));
-                        break;
-                    }
-                    cur = (*node_ptr(st.base, cur)).next;
-                }
-            }
-            if found.is_none() && b + 1 < NUM_BUCKETS {
-                let mask = st.bitmap & (!0u64 << (b + 1));
-                if mask != 0 {
-                    let b2 = mask.trailing_zeros() as usize;
-                    let cur = st.buckets[b2];
-                    let blk_pages = *st.meta.add(cur as usize) & !FREE_BIT;
-                    found = Some((cur, blk_pages));
-                }
-            }
-            if let Some((idx, blk_pages)) = found {
-                unlink_free(st, idx, blk_pages);
-                let rem = blk_pages - pages as u32;
-                if rem > 0 {
-                    link_free(st, idx + pages as u32, rem);
-                }
-                *st.meta.add(idx as usize) = pages as u32;
-                *st.meta.add(idx as usize + pages - 1) = pages as u32;
-                let p =
-                    std::ptr::with_exposed_provenance_mut::<u8>(st.base + ((idx as usize) << 12));
-                Some((p, true))
-            } else {
-                let mut start = st.bumped;
-                let mut reused_prefix = false;
-                if st.bumped > 0 {
-                    let m = *st.meta.add(st.bumped - 1);
-                    if (m & FREE_BIT) != 0 {
-                        let top_pages = (m & !FREE_BIT) as usize;
-                        let top_idx = (st.bumped - top_pages) as u32;
-                        if top_idx as usize + pages <= POOL_PAGES {
-                            unlink_free(st, top_idx, top_pages as u32);
-                            start = top_idx as usize;
-                            reused_prefix = true;
-                        }
-                    }
-                }
-                if start + pages > POOL_PAGES {
-                    None
-                } else {
-                    let new_end = start + pages;
-                    if new_end > st.bumped {
-                        st.bumped = new_end;
-                        advise_range(st, new_end);
-                    }
-                    *st.meta.add(start) = pages as u32;
-                    *st.meta.add(start + pages - 1) = pages as u32;
-                    let p = std::ptr::with_exposed_provenance_mut::<u8>(st.base + (start << 12));
-                    Some((p, reused_prefix))
-                }
+    /// Unlinks the free block `(idx, pages)` from `buckets[bucket_of(pages)]`.
+    fn unlink_free(&mut self, idx: u32, pages: u32) {
+        let b = bucket_of(pages as usize);
+        // SAFETY: `idx` starts a free block linked in `buckets[b]`, so it holds a `FreeNode`.
+        let FreeNode { prev, next } = unsafe { self.node(idx).read() };
+        if prev == NONE {
+            self.buckets[b] = next;
+            if next == NONE {
+                self.bitmap &= !(1u64 << b);
             }
         } else {
-            None
+            // SAFETY: `prev` starts the free block linked before `idx`.
+            unsafe { (*self.node(prev)).next = next };
         }
-    };
-    unlock();
-    match res {
-        Some((p, needs_zero)) => {
-            if zeroed && needs_zero {
-                // SAFETY: `p` points to `pages * PAGE >= size` exclusively owned bytes just allocated.
-                unsafe { std::ptr::write_bytes(p, 0, size) };
-            }
-            Some(p)
+        if next != NONE {
+            // SAFETY: `next` starts the free block linked after `idx`.
+            unsafe { (*self.node(next)).prev = prev };
         }
-        None => None,
     }
-}
 
-#[cold]
-#[inline(never)]
-fn pool_dealloc(ptr: *mut u8, size: usize) {
-    let pages = size.div_ceil(PAGE);
-    lock();
-    // SAFETY: `LOCK` serializes exclusive access to `STATE`; `ptr` is a live `pages`-page block in `[st.base, st.base + POOL_BYTES)`.
-    unsafe {
-        let st = &mut *STATE.0.get();
-        let mut idx = ((ptr.addr() - st.base) >> 12) as u32;
+    /// Advises the pool up to `end_pages` (rounded up to a huge page) for huge pages, past the first 2 MiB.
+    fn advise_range(&mut self, end_pages: usize) {
+        let need_end = end_pages.next_multiple_of(HUGE_PAGES).min(POOL_PAGES);
+        if need_end <= self.advised_end {
+            return;
+        }
+        let adv_start = self.advised_end.max(FIRST_THP_CHUNK_PAGES);
+        if need_end > adv_start {
+            let ptr = std::ptr::with_exposed_provenance_mut::<libc::c_void>(
+                self.base + (adv_start << 12),
+            );
+            let len = (need_end - adv_start) << 12;
+            // SAFETY: `[ptr, ptr + len)` lies inside the pool's mmap reservation; `MADV_HUGEPAGE` is advisory only.
+            unsafe { libc::madvise(ptr, len, libc::MADV_HUGEPAGE) };
+        }
+        self.advised_end = need_end;
+    }
+
+    /// Maps the pool on first use. Returns its base, or `None` if the mapping failed (then the pool stays unused).
+    fn ensure_init(&mut self) -> Option<usize> {
+        const PR_SET_VMA: libc::c_int = 0x5356_4d41;
+        const PR_SET_VMA_ANON_NAME: libc::c_ulong = 0;
+        if self.base != 0 {
+            return Some(self.base);
+        }
+        if self.init_failed {
+            return None;
+        }
+        // SAFETY: fresh anonymous no-reserve mapping; no existing references.
+        let raw = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                POOL_BYTES + HUGE_BYTES,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        if raw == libc::MAP_FAILED {
+            self.init_failed = true;
+            return None;
+        }
+        let raw_addr = raw.expose_provenance();
+        let aligned = (raw_addr + HUGE_BYTES - 1) & !(HUGE_BYTES - 1);
+        if aligned > raw_addr {
+            // SAFETY: unaligned prefix of the mapping just created, unused.
+            unsafe { libc::munmap(raw, aligned - raw_addr) };
+        }
+        let tail_start = aligned + POOL_BYTES;
+        let raw_end = raw_addr + POOL_BYTES + HUGE_BYTES;
+        if raw_end > tail_start {
+            // SAFETY: unaligned suffix of the mapping just created, unused.
+            unsafe {
+                libc::munmap(
+                    std::ptr::with_exposed_provenance_mut(tail_start),
+                    raw_end - tail_start,
+                );
+            }
+        }
+        // SAFETY: fresh anonymous no-reserve mapping for per-page boundary tags.
+        let meta = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                POOL_PAGES * std::mem::size_of::<u32>(),
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
+                -1,
+                0,
+            )
+        };
+        if meta == libc::MAP_FAILED {
+            // SAFETY: the pool mapping just created, unused.
+            unsafe { libc::munmap(std::ptr::with_exposed_provenance_mut(aligned), POOL_BYTES) };
+            self.init_failed = true;
+            return None;
+        }
+        let name = c"tsrs-thp-pool";
+        // SAFETY: names the anonymous VMA just mapped; ignored on kernels before 5.17.
+        unsafe {
+            libc::prctl(
+                PR_SET_VMA,
+                PR_SET_VMA_ANON_NAME,
+                aligned as libc::c_ulong,
+                POOL_BYTES as libc::c_ulong,
+                name.as_ptr() as libc::c_ulong,
+            );
+        }
+        self.base = aligned;
+        self.meta = meta.cast::<u32>();
+        Some(aligned)
+    }
+
+    /// A block of `pages` pages: its first page, and whether it may hold old bytes (fresh pages read as zero).
+    fn alloc(&mut self, pages: usize) -> Option<(usize, bool)> {
+        let b = bucket_of(pages);
+        let mut found: Option<(u32, u32)> = None;
+        if (self.bitmap & (1u64 << b)) != 0 {
+            let mut cur = self.buckets[b];
+            for _ in 0..8 {
+                if cur == NONE {
+                    break;
+                }
+                let blk_pages = self.tag(cur as usize) & !FREE_BIT;
+                if blk_pages as usize >= pages {
+                    found = Some((cur, blk_pages));
+                    break;
+                }
+                // SAFETY: `cur` starts a free block linked in `buckets[b]`.
+                cur = unsafe { (*self.node(cur)).next };
+            }
+        }
+        if found.is_none() && b + 1 < NUM_BUCKETS {
+            let mask = self.bitmap & (!0u64 << (b + 1));
+            if mask != 0 {
+                let cur = self.buckets[mask.trailing_zeros() as usize];
+                found = Some((cur, self.tag(cur as usize) & !FREE_BIT));
+            }
+        }
+        if let Some((idx, blk_pages)) = found {
+            self.unlink_free(idx, blk_pages);
+            let rem = blk_pages - pages as u32;
+            if rem > 0 {
+                self.link_free(idx + pages as u32, rem);
+            }
+            self.set_tags(idx as usize, pages, pages as u32);
+            return Some((idx as usize, true));
+        }
+        // Bump. A free block at the top joins the new block: it may be larger than `pages` (the list scan above stops
+        // after 8 blocks), and then its remainder stays free.
+        let mut start = self.bumped;
+        let mut dirty = false;
+        if self.bumped > 0 {
+            let top = self.tag(self.bumped - 1);
+            if (top & FREE_BIT) != 0 {
+                let top_pages = (top & !FREE_BIT) as usize;
+                let top_idx = self.bumped - top_pages;
+                if top_idx + pages <= POOL_PAGES {
+                    self.unlink_free(top_idx as u32, top_pages as u32);
+                    if top_pages > pages {
+                        self.link_free((top_idx + pages) as u32, (top_pages - pages) as u32);
+                    }
+                    start = top_idx;
+                    dirty = true;
+                }
+            }
+        }
+        if start + pages > POOL_PAGES {
+            return None;
+        }
+        let new_end = start + pages;
+        if new_end > self.bumped {
+            self.bumped = new_end;
+            self.advise_range(new_end);
+        }
+        self.set_tags(start, pages, pages as u32);
+        Some((start, dirty))
+    }
+
+    /// Frees the allocated block `(idx, pages)`, merging it with free neighbors.
+    fn free(&mut self, idx: usize, pages: usize) {
+        debug_assert_eq!(self.tag(idx), pages as u32);
+        debug_assert_eq!(self.tag(idx + pages - 1), pages as u32);
+        let mut idx = idx as u32;
         let mut blk_pages = pages as u32;
-        debug_assert_eq!(*st.meta.add(idx as usize), blk_pages);
-        debug_assert_eq!(*st.meta.add(idx as usize + pages - 1), blk_pages);
         if idx > 0 {
-            let m = *st.meta.add((idx - 1) as usize);
+            let m = self.tag(idx as usize - 1);
             if (m & FREE_BIT) != 0 {
                 let lp = m & !FREE_BIT;
                 let li = idx - lp;
-                unlink_free(st, li, lp);
+                self.unlink_free(li, lp);
                 idx = li;
                 blk_pages += lp;
             }
         }
         let end = (idx + blk_pages) as usize;
-        if end < st.bumped {
-            let m = *st.meta.add(end);
+        if end < self.bumped {
+            let m = self.tag(end);
             if (m & FREE_BIT) != 0 {
                 let rp = m & !FREE_BIT;
-                unlink_free(st, end as u32, rp);
+                self.unlink_free(end as u32, rp);
                 blk_pages += rp;
             }
         }
-        link_free(st, idx, blk_pages);
+        self.link_free(idx, blk_pages);
     }
-    unlock();
-}
 
-#[cold]
-#[inline(never)]
-fn pool_try_realloc_in_place(ptr: *mut u8, old_size: usize, new_size: usize) -> bool {
-    let old_pages = old_size.div_ceil(PAGE);
-    let Some(new_pages) = new_size.checked_add(PAGE - 1).map(|n| n / PAGE) else {
-        return false;
-    };
-    if new_pages == old_pages {
-        return true;
-    }
-    lock();
-    // SAFETY: `LOCK` serializes exclusive access to `STATE`; `ptr` is a live `old_pages`-page block inside the pool.
-    let ok = unsafe {
-        let st = &mut *STATE.0.get();
-        let idx = ((ptr.addr() - st.base) >> 12) as u32;
-        debug_assert_eq!(*st.meta.add(idx as usize), old_pages as u32);
-        debug_assert_eq!(*st.meta.add(idx as usize + old_pages - 1), old_pages as u32);
+    /// Resizes the allocated block `(idx, old_pages)` to `new_pages` where it is, if the pages after it allow.
+    fn resize_in_place(&mut self, idx: usize, old_pages: usize, new_pages: usize) -> bool {
+        debug_assert_eq!(self.tag(idx), old_pages as u32);
+        debug_assert_eq!(self.tag(idx + old_pages - 1), old_pages as u32);
         if new_pages < old_pages {
-            let rem = (old_pages - new_pages) as u32;
-            let free_idx = idx + new_pages as u32;
-            let mut free_pages = rem;
-            let end = (free_idx + free_pages) as usize;
-            if end < st.bumped {
-                let m = *st.meta.add(end);
+            let free_idx = idx + new_pages;
+            let mut free_pages = (old_pages - new_pages) as u32;
+            let end = free_idx + free_pages as usize;
+            if end < self.bumped {
+                let m = self.tag(end);
                 if (m & FREE_BIT) != 0 {
                     let rp = m & !FREE_BIT;
-                    unlink_free(st, end as u32, rp);
+                    self.unlink_free(end as u32, rp);
                     free_pages += rp;
                 }
             }
-            *st.meta.add(idx as usize) = new_pages as u32;
-            *st.meta.add(idx as usize + new_pages - 1) = new_pages as u32;
-            link_free(st, free_idx, free_pages);
-            true
+            self.set_tags(idx, new_pages, new_pages as u32);
+            self.link_free(free_idx as u32, free_pages);
+            return true;
+        }
+        let need = new_pages - old_pages;
+        let end = idx + old_pages;
+        if idx + new_pages > POOL_PAGES {
+            return false;
+        }
+        if end == self.bumped {
+            self.bumped = idx + new_pages;
+            self.advise_range(self.bumped);
         } else {
-            let need = new_pages - old_pages;
-            let end = idx as usize + old_pages;
-            if end == st.bumped && idx as usize + new_pages <= POOL_PAGES {
-                st.bumped = idx as usize + new_pages;
-                advise_range(st, st.bumped);
-                *st.meta.add(idx as usize) = new_pages as u32;
-                *st.meta.add(idx as usize + new_pages - 1) = new_pages as u32;
-                true
-            } else if end < st.bumped {
-                let m = *st.meta.add(end);
-                if (m & FREE_BIT) != 0 {
-                    let rp = (m & !FREE_BIT) as usize;
-                    if rp >= need {
-                        unlink_free(st, end as u32, rp as u32);
-                        let rem = rp - need;
-                        if rem > 0 {
-                            link_free(st, (idx as usize + new_pages) as u32, rem as u32);
-                        }
-                        *st.meta.add(idx as usize) = new_pages as u32;
-                        *st.meta.add(idx as usize + new_pages - 1) = new_pages as u32;
-                        true
-                    } else if end + rp == st.bumped && idx as usize + new_pages <= POOL_PAGES {
-                        unlink_free(st, end as u32, rp as u32);
-                        st.bumped = idx as usize + new_pages;
-                        advise_range(st, st.bumped);
-                        *st.meta.add(idx as usize) = new_pages as u32;
-                        *st.meta.add(idx as usize + new_pages - 1) = new_pages as u32;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
+            let m = self.tag(end);
+            if (m & FREE_BIT) == 0 {
+                return false;
+            }
+            let rp = (m & !FREE_BIT) as usize;
+            if rp >= need {
+                self.unlink_free(end as u32, rp as u32);
+                if rp > need {
+                    self.link_free((idx + new_pages) as u32, (rp - need) as u32);
                 }
+            } else if end + rp == self.bumped {
+                self.unlink_free(end as u32, rp as u32);
+                self.bumped = idx + new_pages;
+                self.advise_range(self.bumped);
             } else {
-                false
+                return false;
             }
         }
-    };
-    unlock();
-    ok
-}
-
-/// # Safety
-/// Matches `GlobalAlloc::alloc` / `alloc_zeroed` requirements for `layout`.
-#[cold]
-#[inline(never)]
-unsafe fn pool_alloc_cold(layout: Layout, zeroed: bool) -> *mut u8 {
-    // Relaxed: `enable` runs on the main thread before worker threads spawn.
-    if POOL_ENABLED.load(Ordering::Relaxed)
-        && layout.align() <= PAGE
-        && let Some(p) = pool_alloc(layout.size(), zeroed)
-    {
-        return p;
-    }
-    if zeroed {
-        // SAFETY: delegated to `MiMalloc` with the caller's validated layout.
-        unsafe { mimalloc_safe::MiMalloc.alloc_zeroed(layout) }
-    } else {
-        // SAFETY: delegated to `MiMalloc` with the caller's validated layout.
-        unsafe { mimalloc_safe::MiMalloc.alloc(layout) }
+        self.set_tags(idx, new_pages, new_pages as u32);
+        true
     }
 }
 
-/// # Safety
-/// Matches `GlobalAlloc::dealloc` requirements for `(ptr, layout)`.
-#[cold]
-#[inline(never)]
-unsafe fn pool_dealloc_cold(ptr: *mut u8, layout: Layout) {
-    // Acquire synchronizes with `ensure_init`'s Release store of `POOL_BASE`.
-    let base = POOL_BASE.load(Ordering::Acquire);
-    if base != 0 && ptr.addr().wrapping_sub(base) < POOL_BYTES {
-        pool_dealloc(ptr, layout.size());
-        return;
-    }
-    // SAFETY: `ptr` does not lie in the pool, so it came from `MiMalloc` with `layout`.
-    unsafe { mimalloc_safe::MiMalloc.dealloc(ptr, layout) }
+/// A pool: one 8 GiB reservation and its free lists.
+pub(crate) struct Pool {
+    enabled: AtomicBool,
+    /// The pool's base once mapped (0 before): blocks in `[base, base + POOL_BYTES)` are the pool's.
+    base: AtomicUsize,
+    heap: Mutex<Heap>,
 }
 
-/// # Safety
-/// Matches `GlobalAlloc::realloc` requirements for `(ptr, layout, new_size)`.
-#[cold]
-#[inline(never)]
-unsafe fn pool_realloc_cold(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-    // Relaxed: `enable` runs on the main thread before worker threads spawn; when disabled `POOL_BASE` is 0.
-    if !POOL_ENABLED.load(Ordering::Relaxed) {
-        // SAFETY: pool is disabled, so `ptr` came from `MiMalloc` and stays in `MiMalloc`.
-        return unsafe { mimalloc_safe::MiMalloc.realloc(ptr, layout, new_size) };
-    }
-    // Acquire synchronizes with `ensure_init`'s Release store of `POOL_BASE`.
-    let base = POOL_BASE.load(Ordering::Acquire);
-    let in_pool = base != 0 && ptr.addr().wrapping_sub(base) < POOL_BYTES;
-    if !in_pool && new_size < POOL_MIN {
-        // SAFETY: `ptr` came from `MiMalloc` and stays in `MiMalloc`.
-        return unsafe { mimalloc_safe::MiMalloc.realloc(ptr, layout, new_size) };
-    }
-    if in_pool
-        && new_size >= POOL_MIN
-        && layout.align() <= PAGE
-        && pool_try_realloc_in_place(ptr, layout.size(), new_size)
-    {
-        return ptr;
-    }
-    let Ok(new_layout) = Layout::from_size_align(new_size, layout.align()) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: `new_layout` has non-zero `new_size` and valid `layout.align()` per `GlobalAlloc::realloc`.
-    let new_ptr = unsafe { FastThpAlloc.alloc(new_layout) };
-    if !new_ptr.is_null() {
-        // SAFETY: `ptr` and `new_ptr` are non-overlapping and valid for `min(old, new)` bytes; `ptr` is then freed.
-        unsafe {
-            std::ptr::copy_nonoverlapping(ptr, new_ptr, layout.size().min(new_size));
-            FastThpAlloc.dealloc(ptr, layout);
+impl Pool {
+    pub(crate) const fn new() -> Pool {
+        Pool {
+            enabled: AtomicBool::new(false),
+            base: AtomicUsize::new(0),
+            heap: Mutex::new(Heap::new()),
         }
     }
-    new_ptr
+
+    /// Routes `>= 4 KiB` allocations of up to 4 KiB alignment here from now on.
+    pub(crate) fn enable(&self) {
+        // Relaxed: allocations made before or after it are both valid; `base` decides where a block is freed.
+        self.enabled.store(true, Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn heap(&self) -> std::sync::MutexGuard<'_, Heap> {
+        // Nothing panics while holding it; a poisoned lock still guards consistent lists.
+        self.heap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether `ptr` is a block of this pool.
+    #[inline]
+    pub(crate) fn contains(&self, ptr: *mut u8) -> bool {
+        // Acquire pairs with the Release in `alloc`, so a thread that sees the base also sees the heap behind it.
+        let base = self.base.load(Ordering::Acquire);
+        base != 0 && ptr.addr().wrapping_sub(base) < POOL_BYTES
+    }
+
+    /// `size` bytes from the pool, zeroed if asked, or `None` when the pool cannot serve them.
+    pub(crate) fn alloc(&self, size: usize, zeroed: bool) -> Option<*mut u8> {
+        let pages = size.checked_add(PAGE - 1)? / PAGE;
+        if pages == 0 || pages > POOL_PAGES {
+            return None;
+        }
+        let (base, idx, dirty) = {
+            let mut heap = self.heap();
+            let base = heap.ensure_init()?;
+            let (idx, dirty) = heap.alloc(pages)?;
+            (base, idx, dirty)
+        };
+        // Release publishes the mapped heap to `contains`; a repeated store of the same base is harmless.
+        self.base.store(base, Ordering::Release);
+        let p = std::ptr::with_exposed_provenance_mut::<u8>(base + (idx << 12));
+        if zeroed && dirty {
+            // SAFETY: `p` starts a block of `pages * PAGE >= size` bytes that this call now owns.
+            unsafe { std::ptr::write_bytes(p, 0, size) };
+        }
+        Some(p)
+    }
+
+    /// Frees the block of `size` bytes at `ptr`, which `contains`.
+    pub(crate) fn dealloc(&self, ptr: *mut u8, size: usize) {
+        let pages = size.div_ceil(PAGE);
+        // Relaxed: `contains` already read it with Acquire on this thread.
+        let base = self.base.load(Ordering::Relaxed);
+        self.heap().free((ptr.addr() - base) >> 12, pages);
+    }
+
+    /// Resizes the block of `old_size` bytes at `ptr` (which `contains`) to `new_size` where it is, if it can.
+    pub(crate) fn try_realloc_in_place(
+        &self,
+        ptr: *mut u8,
+        old_size: usize,
+        new_size: usize,
+    ) -> bool {
+        let old_pages = old_size.div_ceil(PAGE);
+        let Some(new_pages) = new_size.checked_add(PAGE - 1).map(|n| n / PAGE) else {
+            return false;
+        };
+        if new_pages == old_pages {
+            return true;
+        }
+        // Relaxed: `contains` already read it with Acquire on this thread.
+        let idx = (ptr.addr() - self.base.load(Ordering::Relaxed)) >> 12;
+        self.heap().resize_in_place(idx, old_pages, new_pages)
+    }
+
+    /// `GlobalAlloc::alloc` and `alloc_zeroed` for a layout of at least `POOL_MIN` bytes.
+    ///
+    /// # Safety
+    /// `layout` has a non-zero size.
+    pub(crate) unsafe fn alloc_large(&self, layout: Layout, zeroed: bool) -> *mut u8 {
+        // Relaxed: see `enable`.
+        if self.enabled.load(Ordering::Relaxed)
+            && layout.align() <= PAGE
+            && let Some(p) = self.alloc(layout.size(), zeroed)
+        {
+            return p;
+        }
+        if zeroed {
+            // SAFETY: delegated to `MiMalloc` with the caller's non-zero layout.
+            unsafe { mimalloc_safe::MiMalloc.alloc_zeroed(layout) }
+        } else {
+            // SAFETY: delegated to `MiMalloc` with the caller's non-zero layout.
+            unsafe { mimalloc_safe::MiMalloc.alloc(layout) }
+        }
+    }
+
+    /// `GlobalAlloc::dealloc` for a layout of at least `POOL_MIN` bytes.
+    ///
+    /// # Safety
+    /// `ptr` came from this pool's `alloc_large` or `realloc_large` with `layout`.
+    pub(crate) unsafe fn dealloc_large(&self, ptr: *mut u8, layout: Layout) {
+        if self.contains(ptr) {
+            self.dealloc(ptr, layout.size());
+            return;
+        }
+        // SAFETY: `ptr` does not lie in the pool, so it came from `MiMalloc` with `layout`.
+        unsafe { mimalloc_safe::MiMalloc.dealloc(ptr, layout) }
+    }
+
+    /// `GlobalAlloc::realloc` when the old or the new size is at least `POOL_MIN` bytes.
+    ///
+    /// # Safety
+    /// `ptr` came from this pool's `alloc_large`, `realloc_large` or (below `POOL_MIN`) `MiMalloc` with `layout`, and
+    /// `new_size` is non-zero and does not overflow `isize` when rounded up to `layout.align()`.
+    pub(crate) unsafe fn realloc_large(
+        &self,
+        ptr: *mut u8,
+        layout: Layout,
+        new_size: usize,
+    ) -> *mut u8 {
+        let in_pool = self.contains(ptr);
+        // Relaxed: see `enable`.
+        if !in_pool && (new_size < POOL_MIN || !self.enabled.load(Ordering::Relaxed)) {
+            // SAFETY: `ptr` came from `MiMalloc` and stays in `MiMalloc`.
+            return unsafe { mimalloc_safe::MiMalloc.realloc(ptr, layout, new_size) };
+        }
+        if in_pool
+            && new_size >= POOL_MIN
+            && layout.align() <= PAGE
+            && self.try_realloc_in_place(ptr, layout.size(), new_size)
+        {
+            return ptr;
+        }
+        let Ok(new_layout) = Layout::from_size_align(new_size, layout.align()) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: `new_layout` has the caller's non-zero `new_size` and valid alignment.
+        let new_ptr = unsafe {
+            if new_size >= POOL_MIN {
+                self.alloc_large(new_layout, false)
+            } else {
+                mimalloc_safe::MiMalloc.alloc(new_layout)
+            }
+        };
+        if !new_ptr.is_null() {
+            // SAFETY: `ptr` and `new_ptr` are distinct live blocks valid for `min(old, new)` bytes; `ptr` is then
+            // freed where it came from.
+            unsafe {
+                std::ptr::copy_nonoverlapping(ptr, new_ptr, layout.size().min(new_size));
+                if layout.size() >= POOL_MIN {
+                    self.dealloc_large(ptr, layout);
+                } else {
+                    mimalloc_safe::MiMalloc.dealloc(ptr, layout);
+                }
+            }
+        }
+        new_ptr
+    }
 }
 
-/// Global allocator wrapper that routes `>= 4 KiB` allocations to the shared huge-page pool when `--fast` enables it.
+static POOL: Pool = Pool::new();
+
+/// Global allocator wrapper that routes `>= 4 KiB` allocations to the shared huge-page pool once `enable` ran.
 pub struct FastThpAlloc;
 
-// SAFETY: Every allocation returned is suitably aligned for `layout`, disjoint from live blocks, and freed by the
-// matching `dealloc` (identified by range check against `[POOL_BASE, POOL_BASE + POOL_BYTES)`). When `POOL_ENABLED`
-// is false or `size < POOL_MIN`, calls pass directly through to `MiMalloc`.
+// SAFETY: Every allocation returned is suitably aligned for `layout` (the pool serves alignments up to 4 KiB with
+// 4 KiB-aligned blocks), disjoint from live blocks, and freed by the matching `dealloc` (identified by the range check
+// against the pool's reservation). Layouts below `POOL_MIN` and blocks outside the pool go to `MiMalloc`.
 unsafe impl GlobalAlloc for FastThpAlloc {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::alloc` contract.
-            return unsafe { pool_alloc_cold(layout, false) };
+            return unsafe { POOL.alloc_large(layout, false) };
         }
         // SAFETY: caller upholds `GlobalAlloc::alloc` contract.
         unsafe { mimalloc_safe::MiMalloc.alloc(layout) }
@@ -550,7 +571,7 @@ unsafe impl GlobalAlloc for FastThpAlloc {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::alloc_zeroed` contract.
-            return unsafe { pool_alloc_cold(layout, true) };
+            return unsafe { POOL.alloc_large(layout, true) };
         }
         // SAFETY: caller upholds `GlobalAlloc::alloc_zeroed` contract.
         unsafe { mimalloc_safe::MiMalloc.alloc_zeroed(layout) }
@@ -560,7 +581,7 @@ unsafe impl GlobalAlloc for FastThpAlloc {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::dealloc` contract.
-            unsafe { pool_dealloc_cold(ptr, layout) };
+            unsafe { POOL.dealloc_large(ptr, layout) };
             return;
         }
         // SAFETY: `layout.size() < POOL_MIN`, so `ptr` was allocated by `MiMalloc`.
@@ -571,37 +592,22 @@ unsafe impl GlobalAlloc for FastThpAlloc {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if (layout.size() | new_size) >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::realloc` contract.
-            return unsafe { pool_realloc_cold(ptr, layout, new_size) };
+            return unsafe { POOL.realloc_large(ptr, layout, new_size) };
         }
         // SAFETY: both old and new sizes are `< POOL_MIN`, so `ptr` belongs to `MiMalloc`.
         unsafe { mimalloc_safe::MiMalloc.realloc(ptr, layout, new_size) }
     }
 }
 
-/// Gives mimalloc's heap huge pages once the pool has handed out `bytes` (now, if it already has).
-///
-/// Called at parse end, before the checker threads start. Every arena mimalloc maps from then on is advised with
-/// `MADV_HUGEPAGE`; the first one (64 MiB, `MI_OPTION_ARENA_RESERVE`) stays on 4 KiB pages.
-pub fn mimalloc_huge_pages_at(bytes: usize) {
-    lock();
-    // SAFETY: `LOCK` serializes exclusive access to `STATE`.
-    let st = unsafe { &mut *STATE.0.get() };
-    if st.bumped * PAGE >= bytes {
-        st.mimalloc_thp_at = usize::MAX;
-        mimalloc_huge_pages_now();
-    } else {
-        st.mimalloc_thp_at = bytes.div_ceil(PAGE);
-    }
-    unlock();
-}
-
-fn mimalloc_huge_pages_now() {
-    // SAFETY: sets one integer option; mimalloc reads it on each later OS allocation. It does not allocate.
-    unsafe { crate::mi_option_set(crate::MI_OPTION_ALLOW_THP, 1) };
-}
-
-/// Enables the shared huge-page pool for `>= 4 KiB` allocations for the rest of this one-shot process.
+/// Enables the shared huge-page pool for `>= 4 KiB` allocations for the rest of this one-shot process. Called once the
+/// command line has been parsed (response files included) and turned out to be a one-shot `--fast` compilation;
+/// `TSRS_FAST_HEAP_HUGE_PAGES=0` keeps it off.
 pub fn enable() {
-    // Release publishes enablement before worker threads spawn.
-    POOL_ENABLED.store(true, Ordering::Release);
+    if std::env::var_os("TSRS_FAST_HEAP_HUGE_PAGES").is_some_and(|v| v == "0") {
+        return;
+    }
+    POOL.enable();
+    if tsrs_core::memsplit::enabled() {
+        eprintln!("tsrs mem split: huge-page pool on");
+    }
 }

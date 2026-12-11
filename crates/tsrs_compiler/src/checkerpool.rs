@@ -431,8 +431,8 @@ pub fn set_max_memory_from_cli(bytes: usize) {
     let _ = CLI_MAX_MEMORY.set(bytes);
 }
 
-// The target in bytes (0: off).
-fn max_memory() -> usize {
+/// The `--maxMemory` (or `TSRS_MAX_MEMORY`) target in bytes (0: off).
+pub fn max_memory() -> usize {
     static MAX: OnceLock<usize> = OnceLock::new();
     *MAX.get_or_init(|| {
         CLI_MAX_MEMORY
@@ -920,7 +920,6 @@ impl CheckerPoolImpl {
             if tsrs_core::memsplit::program_reports() {
                 tsrs_core::memsplit::report("parse end");
             }
-            tsrs_core::allocator::parse_ended(self.checker_count);
             // The parse workers are done allocating: the checker threads continue in their arenas.
             if !self.single_threaded {
                 if self.checker_count > 1 {

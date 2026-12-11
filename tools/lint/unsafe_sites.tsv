@@ -164,6 +164,7 @@ crates/tsrs_cli/src/signals.rs	exit_with_signal	block	boundary	signal, sigemptys
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_handler` has the signature Windows calls and stays valid for the process.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`set` and `signal` are valid for the call.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	sigaction with a null new action only reads the disposition; signal only changes the disposition	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/thp_pool.rs	CacheShard::with	block	boundary	`busy` was false and is now true: no other thread touches `cache` until the store below.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	block	boundary	caller upholds `GlobalAlloc::alloc` contract.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	block	boundary	caller upholds `GlobalAlloc::alloc` contract. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	FastThpAlloc::alloc	fn	boundary		keep	OS, FFI or allocator call (packed --fast THP pool)
@@ -192,6 +193,7 @@ crates/tsrs_cli/src/thp_pool.rs	Heap::unlink_free	block	boundary	`idx` starts a 
 crates/tsrs_cli/src/thp_pool.rs	Heap::unlink_free	block	boundary	`next` starts the free block linked after `idx`.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	Heap::unlink_free	block	boundary	`prev` starts the free block linked before `idx`.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	Pool::alloc	block	boundary	`p` starts a block of `pages * PAGE >= size` bytes that this call now owns.	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	Pool::alloc	block	boundary	`p` starts a block of `pages * PAGE >= size` bytes that this call now owns. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	Pool::alloc_large	block	boundary	delegated to `MiMalloc` with the caller's non-zero layout.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	Pool::alloc_large	block	boundary	delegated to `MiMalloc` with the caller's non-zero layout. #2	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	Pool::alloc_large	fn	boundary	`layout` has a non-zero size.	keep	OS, FFI or allocator call (packed --fast THP pool)
@@ -203,6 +205,7 @@ crates/tsrs_cli/src/thp_pool.rs	Pool::realloc_large	block	boundary	`ptr` came fr
 crates/tsrs_cli/src/thp_pool.rs	Pool::realloc_large	fn	boundary	`ptr` came from this pool's `alloc_large`, `realloc_large` or (below `POOL_MIN`) `MiMalloc` with `layout`, and	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	impl GlobalAlloc for FastThpAlloc	impl	boundary	Every allocation returned is suitably aligned for `layout` (the pool serves alignments up to 4 KiB with	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_cli/src/thp_pool.rs	impl Send for Heap	impl	boundary	`meta` points into the pool's own mapping, which lives for the process; `Pool` reaches a `Heap` only under	keep	OS, FFI or allocator call (packed --fast THP pool)
+crates/tsrs_cli/src/thp_pool.rs	impl Sync for CacheShard	impl	boundary	`cache` is read and written only by the thread that set `busy` from false to true, until it clears it.	keep	OS, FFI or allocator call (packed --fast THP pool)
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::deref	block	logic	`from_raw`'s contract: the checker is alive and exclusively ours until release.	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::deref_mut	block	logic	`from_raw`'s contract: the checker is alive and exclusively ours until release.	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_compiler/src/checkerpool.rs	CheckerHandle::from_raw	fn	logic	Until `release` runs, the caller guarantees that `checker` stays alive and that nothing else accesses it	safe-api-possible	a handle built from a raw checker pointer; lifetime is a pool lease / held checker, enforced at run time, not by the type

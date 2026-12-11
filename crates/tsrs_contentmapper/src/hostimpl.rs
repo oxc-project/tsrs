@@ -37,8 +37,8 @@ use crate::protocol_generated::{
     TransformParams, TransformResult,
 };
 
-// hostimpl.go:30
-const INITIALIZE_TIMEOUT_SECONDS: i32 = 5;
+// hostimpl.go:30 (microsoft/TypeScript#65901)
+const INITIALIZE_TIMEOUT_SECONDS: i32 = 10;
 
 // hostimpl.go:32
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(INITIALIZE_TIMEOUT_SECONDS as u64);

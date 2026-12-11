@@ -789,7 +789,7 @@ impl Closer for ExitOnCloseReadWriteCloser {
 }
 
 // host_test.go:402 (The mapper waits for the end of the test, Go's `<-t.Context().Done()`, which here is the drop of
-// `test_done`. The test takes the initialize timeout, five seconds, where Go's runs on synctest's fake clock.)
+// `test_done`. The test takes the initialize timeout, ten seconds, where Go's runs on synctest's fake clock.)
 #[test]
 fn test_host_reports_initialization_timeout_before_closing_process() {
     let (test_done, done) = mpsc::channel::<()>();
@@ -1719,7 +1719,7 @@ fn test_project_methods_after_host_close() {
 }
 
 // host_test.go:1184 (Go's synctest.Wait, then a check that Close has returned, becomes a bounded wait for Close to
-// return. The bound is below the five-second initialize timeout, so a Close that waits for the initialize request
+// return. The bound is below the ten-second initialize timeout, so a Close that waits for the initialize request
 // to time out fails too.)
 #[test]
 fn test_host_close_cancels_pending_requests() {

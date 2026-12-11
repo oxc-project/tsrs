@@ -1,4 +1,4 @@
-//! The inference walk memo (`TSRS_INFER_MEMO`, on by default, off under Go-compatible history; docs/DEBUGGING.md,
+//! The inference walk memo (`TSRS_INFER_MEMO`, on by default in every mode; docs/DEBUGGING.md,
 //! notes/perf-heavy-files-infer-memo.md).
 //!
 //! `inferTypes` walks a source type against a target type and adds candidates to the inference infos of the type
@@ -42,12 +42,16 @@
 //! One kind of creation is not stable: member layouts (`resolve_object_type_members`) instantiate a declared member
 //! symbol when a path first needs it, and a relation's path can depend on whether the other side's members are
 //! resolved yet, so a walk made later may instantiate member symbols the stored walk did not need (any later caller
-//! would instantiate them as well; when they are created is already history-dependent).
+//! would instantiate them as well; when they are created is already history-dependent). A hit would then create those
+//! symbols later than tsgo does. The memo is still on under Go-compatible history, where output must be tsgo's: shadow
+//! mode counts such walks, and none occurred in 838,864 hits over the 1,392 configs of the 400 most-starred TypeScript
+//! repositories, whose output stayed identical (notes/perf-heavy-files-infer-memo.md, "On in every mode").
 //!
 //! `TSRS_INFER_MEMO=shadow` also walks every hit (from the same starting state) and panics unless that walk creates
-//! nothing but such member symbols, has no other effects and ends in the stored outcome. `TSRS_INFER_MEMO=0` turns the memo off, `=1` forces it on under
-//! Go-compatible history too. `TSRS_INFER_MEMO_STATS=1` prints the totals on stderr at exit.
-//! `TSRS_INFER_MEMO_MIN_STEPS=<n>` sets the shortest walk that is stored (default `MIN_STEPS`).
+//! nothing but such member symbols, has no other effects and ends in the stored outcome; its totals count the walks
+//! that did create member symbols. `TSRS_INFER_MEMO=0` turns the memo off. `TSRS_INFER_MEMO_STATS=1` prints the
+//! totals on stderr at exit. `TSRS_INFER_MEMO_MIN_STEPS=<n>` sets the shortest walk that is stored (default
+//! `MIN_STEPS`).
 
 use crate::*;
 use std::sync::OnceLock;
@@ -70,13 +74,9 @@ fn env_mode() -> Option<InferMemoMode> {
     })
 }
 
-/// The mode for a checker created now: the environment's; by default on, except under Go-compatible history.
+/// The mode for a checker created now: the environment's; by default on, in every history mode.
 fn infer_memo_mode() -> InferMemoMode {
-    match env_mode() {
-        Some(mode) => mode,
-        None if tsrs_core::compat::go_compatible_history() => InferMemoMode::Off,
-        None => InferMemoMode::On,
-    }
+    env_mode().unwrap_or(InferMemoMode::On)
 }
 
 fn stats_on() -> bool {
@@ -109,6 +109,7 @@ static NOT_STORED_EFFECTS: AtomicU64 = AtomicU64::new(0);
 static NOT_STORED_CREATED: AtomicU64 = AtomicU64::new(0);
 static NOT_STORED_INSTANTIATED: AtomicU64 = AtomicU64::new(0);
 static NOT_STORED_TAINT: AtomicU64 = AtomicU64::new(0);
+static SHADOW_MEMBER_WALKS: AtomicU64 = AtomicU64::new(0);
 
 /// What a walk wrote to one inference info.
 #[derive(PartialEq, Eq, Debug)]
@@ -383,6 +384,7 @@ impl Checker {
         // member symbols the stored walk did not need, as any later caller could. Those are the only creations it may
         // make.
         let lazy_created = (self.layout_member_symbols_created - lazy_before) as u32;
+        count(lazy_created != 0, &SHADOW_MEMBER_WALKS, 1);
         let effects =
             Effects { created: before.created.wrapping_add(lazy_created), ..before } != after;
         let outcome = info_outcomes(n);
@@ -431,5 +433,11 @@ impl Checker {
             total(&NOT_STORED_INSTANTIATED),
             total(&NOT_STORED_TAINT)
         );
+        if env_mode() == Some(InferMemoMode::Shadow) {
+            eprintln!(
+                "tsrs: inference memo shadow: {} hits walked again created member symbols the stored walk did not",
+                total(&SHADOW_MEMBER_WALKS)
+            );
+        }
     }
 }

@@ -1133,7 +1133,7 @@ pub struct Checker {
     pub(crate) census: Option<Box<crate::workcensus::Census>>,
     /// `TSRS_UNION_CACHE` (unioncache.rs; on by default, off under Go-compatible history).
     pub(crate) union_front_cache: crate::unioncache::UnionFrontCache,
-    /// `TSRS_INFER_MEMO` (infermemo.rs; on by default, off under Go-compatible history).
+    /// `TSRS_INFER_MEMO` (infermemo.rs; on by default in every mode).
     pub(crate) infer_memo: crate::infermemo::InferMemo,
     /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
     pub(crate) dead_return_budget: Option<u32>,

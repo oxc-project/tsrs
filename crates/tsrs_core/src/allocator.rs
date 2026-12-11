@@ -7,8 +7,10 @@ pub fn on_one_shot_fast(f: fn()) {
     let _ = ONE_SHOT_FAST.set(f);
 }
 
-/// Called once the command line, response files included, is parsed and asks for a one-shot `--fast` compilation:
-/// not `--watch`, a language or API server, a lint run, or a `--maxMemory` target. Runs before the program is built.
+/// Called when the command line asks for a one-shot `--fast` compilation.
+///
+/// The command line is parsed by then, response files included. Not for `--watch`, a language or API server, a lint
+/// run, or a `--maxMemory` target. Runs before the program is built.
 pub fn one_shot_fast() {
     if let Some(f) = ONE_SHOT_FAST.get() {
         f();

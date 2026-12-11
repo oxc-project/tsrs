@@ -482,7 +482,7 @@ fn shard_index() -> usize {
 }
 
 /// A pool: one 8 GiB reservation, its free lists, and the threads' cache shards.
-pub(crate) struct Pool {
+pub struct Pool {
     enabled: AtomicBool,
     /// The pool's base once mapped (0 before): blocks in `[base, base + POOL_BYTES)` are the pool's.
     base: AtomicUsize,
@@ -491,7 +491,7 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
-    pub(crate) const fn new() -> Pool {
+    pub const fn new() -> Pool {
         Pool {
             enabled: AtomicBool::new(false),
             base: AtomicUsize::new(0),
@@ -501,7 +501,7 @@ impl Pool {
     }
 
     /// Routes `>= 4 KiB` allocations of up to 4 KiB alignment here from now on.
-    pub(crate) fn enable(&self) {
+    pub fn enable(&self) {
         // Relaxed: allocations made before or after it are both valid; `base` decides where a block is freed.
         self.enabled.store(true, Ordering::Relaxed);
     }
@@ -514,14 +514,14 @@ impl Pool {
 
     /// Whether `ptr` is a block of this pool.
     #[inline]
-    pub(crate) fn contains(&self, ptr: *mut u8) -> bool {
+    pub fn contains(&self, ptr: *mut u8) -> bool {
         // Acquire pairs with the Release in `alloc`, so a thread that sees the base also sees the heap behind it.
         let base = self.base.load(Ordering::Acquire);
         base != 0 && ptr.addr().wrapping_sub(base) < POOL_BYTES
     }
 
     /// `size` bytes from the pool, zeroed if asked, or `None` when the pool cannot serve them.
-    pub(crate) fn alloc(&self, size: usize, zeroed: bool) -> Option<*mut u8> {
+    pub fn alloc(&self, size: usize, zeroed: bool) -> Option<*mut u8> {
         let pages = size.checked_add(PAGE - 1)? / PAGE;
         if pages == 0 || pages > POOL_PAGES {
             return None;
@@ -556,7 +556,7 @@ impl Pool {
     }
 
     /// Frees the block of `size` bytes at `ptr`, which `contains`.
-    pub(crate) fn dealloc(&self, ptr: *mut u8, size: usize) {
+    pub fn dealloc(&self, ptr: *mut u8, size: usize) {
         let pages = size.div_ceil(PAGE);
         // Relaxed: `contains` already read it with Acquire on this thread.
         let base = self.base.load(Ordering::Relaxed);
@@ -570,12 +570,7 @@ impl Pool {
     }
 
     /// Resizes the block of `old_size` bytes at `ptr` (which `contains`) to `new_size` where it is, if it can.
-    pub(crate) fn try_realloc_in_place(
-        &self,
-        ptr: *mut u8,
-        old_size: usize,
-        new_size: usize,
-    ) -> bool {
+    pub fn try_realloc_in_place(&self, ptr: *mut u8, old_size: usize, new_size: usize) -> bool {
         let old_pages = old_size.div_ceil(PAGE);
         let Some(new_pages) = new_size.checked_add(PAGE - 1).map(|n| n / PAGE) else {
             return false;
@@ -592,7 +587,7 @@ impl Pool {
     ///
     /// # Safety
     /// `layout` has a non-zero size.
-    pub(crate) unsafe fn alloc_large(&self, layout: Layout, zeroed: bool) -> *mut u8 {
+    pub unsafe fn alloc_large(&self, layout: Layout, zeroed: bool) -> *mut u8 {
         // Relaxed: see `enable`.
         if self.enabled.load(Ordering::Relaxed)
             && layout.align() <= PAGE
@@ -613,7 +608,7 @@ impl Pool {
     ///
     /// # Safety
     /// `ptr` came from this pool's `alloc_large` or `realloc_large` with `layout`.
-    pub(crate) unsafe fn dealloc_large(&self, ptr: *mut u8, layout: Layout) {
+    pub unsafe fn dealloc_large(&self, ptr: *mut u8, layout: Layout) {
         if self.contains(ptr) {
             self.dealloc(ptr, layout.size());
             return;
@@ -627,12 +622,7 @@ impl Pool {
     /// # Safety
     /// `ptr` came from this pool's `alloc_large`, `realloc_large` or (below `POOL_MIN`) `MiMalloc` with `layout`, and
     /// `new_size` is non-zero and does not overflow `isize` when rounded up to `layout.align()`.
-    pub(crate) unsafe fn realloc_large(
-        &self,
-        ptr: *mut u8,
-        layout: Layout,
-        new_size: usize,
-    ) -> *mut u8 {
+    pub unsafe fn realloc_large(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let in_pool = self.contains(ptr);
         // Relaxed: see `enable`.
         if !in_pool && (new_size < POOL_MIN || !self.enabled.load(Ordering::Relaxed)) {

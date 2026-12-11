@@ -92,9 +92,10 @@ impl Ranges {
     }
 }
 
-fn bytes(b: &Block) -> &mut [u8] {
-    // SAFETY: `b` is a live allocation of `b.layout.size()` bytes that only this test writes.
-    unsafe { std::slice::from_raw_parts_mut(b.ptr, b.layout.size()) }
+fn bytes(b: &Block) -> &'static mut [u8] {
+    let (ptr, len) = (b.ptr, b.layout.size());
+    // SAFETY: `ptr` is a live allocation of `len` bytes that only this test writes, one call's slice at a time.
+    unsafe { std::slice::from_raw_parts_mut(ptr, len) }
 }
 
 /// The parts of a block the test writes and checks: its first and last 4 KiB (all of a smaller block).
@@ -157,7 +158,7 @@ fn alloc(pool: &Pool, rng: &mut Rng, sizes: Sizes) -> Block {
     b
 }
 
-fn free(pool: &Pool, b: Block) {
+fn free(pool: &Pool, b: &Block) {
     // SAFETY: `b` came from `alloc` or `realloc` with its layout.
     unsafe {
         if b.layout.size() >= PAGE {
@@ -168,7 +169,7 @@ fn free(pool: &Pool, b: Block) {
     }
 }
 
-fn realloc(pool: &Pool, rng: &mut Rng, sizes: Sizes, b: Block) -> Block {
+fn realloc(pool: &Pool, rng: &mut Rng, sizes: Sizes, b: &Block) -> Block {
     let new_size = draw_layout(rng, sizes).size();
     // SAFETY: `b` came from `alloc` or `realloc` with its layout; `new_size` is non-zero and small.
     let ptr = unsafe {
@@ -224,13 +225,13 @@ fn run(
             if rng.below(8) == 0 {
                 handoff.lock().unwrap().push(b);
             } else {
-                release(pool, ranges, b, "free");
+                release(pool, ranges, &b, "free");
             }
         } else {
             let b = live.swap_remove(rng.below(live.len()));
             check(&b, "realloc");
             ranges.lock().unwrap().remove(&b);
-            let b = realloc(pool, &mut rng, sizes, b);
+            let b = realloc(pool, &mut rng, sizes, &b);
             ranges.lock().unwrap().insert(&b);
             fill(&b);
             live.push(b);
@@ -238,19 +239,19 @@ fn run(
         if op % 64 == 0 {
             let handed = handoff.lock().unwrap().pop();
             if let Some(b) = handed {
-                release(pool, ranges, b, "free on another thread");
+                release(pool, ranges, &b, "free on another thread");
             }
         }
     }
     for b in live.into_iter().chain(pins) {
-        release(pool, ranges, b, "end");
+        release(pool, ranges, &b, "end");
     }
 }
 
 /// Checks and frees `b`, which stays in `ranges` until then.
-fn release(pool: &Pool, ranges: &Mutex<Ranges>, b: Block, what: &str) {
-    check(&b, what);
-    ranges.lock().unwrap().remove(&b);
+fn release(pool: &Pool, ranges: &Mutex<Ranges>, b: &Block, what: &str) {
+    check(b, what);
+    ranges.lock().unwrap().remove(b);
     free(pool, b);
 }
 
@@ -275,7 +276,7 @@ fn random_sequences_keep_live_blocks_apart() {
         let handoff = Mutex::new(Vec::new());
         run(pool, &ranges, &handoff, seed, 60_000, sizes);
         for b in handoff.into_inner().unwrap() {
-            release(pool, &ranges, b, "end");
+            release(pool, &ranges, &b, "end");
         }
     }
 }
@@ -293,7 +294,7 @@ fn random_sequences_on_eight_threads_keep_live_blocks_apart() {
             }
         });
         for b in handoff.into_inner().unwrap() {
-            release(pool, &ranges, b, "end");
+            release(pool, &ranges, &b, "end");
         }
     }
 }

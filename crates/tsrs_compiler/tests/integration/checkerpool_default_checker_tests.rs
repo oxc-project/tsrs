@@ -1,9 +1,11 @@
 use tsrs_compiler::checkerpool::{
     default_checkers_for_parallelism, fast_build_builders, fast_build_checkers,
+    fast_checkers_for_parallelism,
 };
 
-/// The default is every core up to 16, half the cores above that, never below Go's 4 or above 32: a 17-33 core
-/// machine keeps 16 (half its cores rounds below the small-machine count), 34 cores get 17, 64 or more get 32.
+/// Every core up to 16, half the cores above that, never below Go's 4 or above 32: a 17-33 core machine keeps 16 (half
+/// its cores rounds below the small-machine count), 34 cores get 17, 64 or more get 32. A one-shot `--fast` check
+/// keeps this many checkers for good and adds the rest as helpers; it caps a `-b --fast` project's checkers.
 #[test]
 fn every_core_up_to_sixteen_then_half_the_cores() {
     let table = [
@@ -25,6 +27,30 @@ fn every_core_up_to_sixteen_then_half_the_cores() {
     ];
     for (cores, checkers) in table {
         assert_eq!(default_checkers_for_parallelism(cores), checkers, "{cores} cores");
+    }
+}
+
+/// A one-shot `--fast` check gets every core, never below Go's 4 or above 32. Above
+/// `default_checkers_for_parallelism`'s count, the rest are helpers the memory budget may drop.
+#[test]
+fn fast_checks_every_core_up_to_thirty_two() {
+    let table = [
+        (1, 4),
+        (2, 4),
+        (4, 4),
+        (6, 6),
+        (8, 8),
+        (16, 16),
+        (18, 18),
+        (32, 32),
+        (33, 32),
+        (48, 32),
+        (64, 32),
+        (128, 32),
+    ];
+    for (cores, checkers) in table {
+        assert_eq!(fast_checkers_for_parallelism(cores), checkers, "{cores} cores");
+        assert!(checkers >= default_checkers_for_parallelism(cores), "{cores} cores");
     }
 }
 

@@ -79,6 +79,8 @@ pub struct Arena {
     registered: bool,
     /// Regions only: chunks are carved from the thread's large slabs (`Region::new_scratch_in_large_slabs`).
     large_slabs: bool,
+    /// Regions only: chunks >= `HUGE_THREAD_CHUNK` use 2 MiB THP slabs and double up to `MAX_CHUNK`.
+    huge_chunks: bool,
 }
 
 pub(crate) struct Residency {
@@ -113,7 +115,7 @@ pub struct Checkpoint {
 
 impl Arena {
     pub(crate) fn new() -> Arena {
-        Arena::with_first_chunk(FIRST_CHUNK, None, false, false)
+        Arena::with_first_chunk(FIRST_CHUNK, None, false, false, false)
     }
 
     fn with_first_chunk(
@@ -121,6 +123,7 @@ impl Arena {
         region: Option<Weak<RegionInner>>,
         registered: bool,
         large_slabs: bool,
+        huge_chunks: bool,
     ) -> Arena {
         let a = Arena {
             ptr: Cell::new(std::ptr::null_mut()),
@@ -136,6 +139,7 @@ impl Arena {
             slabs: RefCell::new(Vec::new()),
             registered,
             large_slabs,
+            huge_chunks,
         };
         a.new_chunk(first_chunk);
         a
@@ -194,7 +198,7 @@ impl Arena {
         // and the unused tail of a doubled chunk would dominate their footprint.
         // Compressed pointers: thread-arena chunks stop doubling at `MAX_CHUNK`, since every chunk takes its size out
         // of the fixed reservation, touched or not.
-        let next = if self.is_region() {
+        let next = if self.is_region() && !self.huge_chunks {
             (self.capacity.get() / 4).max(PAGE)
         } else {
             #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
@@ -220,7 +224,13 @@ impl Arena {
     }
 
     fn new_chunk(&self, size: usize) {
-        if self.up {
+        if self.huge_chunks {
+            let huge = HUGE_THREAD_CHUNK.filter(|&h| size >= h);
+            let size = size.next_multiple_of(huge.unwrap_or(PAGE));
+            let (base, slab) = own_slab_ex(size, huge.is_some());
+            self.slabs.borrow_mut().push(slab);
+            self.new_chunk_at(base, size);
+        } else if self.up {
             let size = size.next_multiple_of(CHUNK_ALIGN);
             let (base, slab) = slab_carve(size, self.large_slabs);
             self.slabs.borrow_mut().push(slab);
@@ -497,6 +507,7 @@ struct Slab {
     /// A chunk of a retired region (`Region::retire_on_free`) was carved from it: once every chunk is released, its
     /// pages go back to the system but its range is never handed out again (`slab_release`).
     retired: AtomicBool,
+    huge: bool,
 }
 
 const SLAB_SIZE: usize = 1 << 20;
@@ -548,9 +559,13 @@ static SLAB_CACHE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 const SLAB_CACHE_MAX: usize = 64;
 
 fn new_slab(size: usize, live: usize) -> *const Slab {
+    new_slab_ex(size, live, false)
+}
+
+fn new_slab_ex(size: usize, live: usize, huge: bool) -> *const Slab {
     let size = size.div_ceil(PAGE) * PAGE;
     #[cfg(compressed_ptrs)]
-    if size == SLAB_SIZE {
+    if !huge && size == SLAB_SIZE {
         let cached = SLAB_CACHE.lock().unwrap().pop();
         if let Some(addr) = cached {
             let base = std::ptr::with_exposed_provenance_mut::<u8>(addr);
@@ -559,17 +574,25 @@ fn new_slab(size: usize, live: usize) -> *const Slab {
                 size,
                 live: AtomicUsize::new(live),
                 retired: AtomicBool::new(false),
+                huge: false,
             }));
         }
     }
     let base =
-        os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), false);
+        os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), huge);
     Box::into_raw(Box::new(Slab {
         base,
         size,
         live: AtomicUsize::new(live),
         retired: AtomicBool::new(false),
+        huge,
     }))
+}
+
+fn own_slab_ex(size: usize, huge: bool) -> (*mut u8, *const Slab) {
+    let slab = new_slab_ex(size, 1, huge);
+    // SAFETY: just made.
+    (unsafe { (*slab).base }, slab)
 }
 
 fn slab_carve(size: usize, large: bool) -> (*mut u8, *const Slab) {
@@ -658,7 +681,7 @@ fn slab_release_ex(slab: *const Slab, retire: bool) {
     #[cfg(compressed_ptrs)]
     {
         let mut cache = SLAB_CACHE.lock().unwrap();
-        if s.size == SLAB_SIZE && cache.len() < SLAB_CACHE_MAX {
+        if !s.huge && s.size == SLAB_SIZE && cache.len() < SLAB_CACHE_MAX {
             cache.push(s.base.expose_provenance());
         } else {
             drop(cache);
@@ -865,7 +888,7 @@ impl Region {
     /// A new, empty region whose first chunk has at least `first_chunk` bytes (rounded up to a page).
     pub fn new(first_chunk: usize) -> Region {
         ANY_REGION.store(true, Ordering::Relaxed);
-        Region::new_in(first_chunk, true, false)
+        Region::new_in(first_chunk, true, false, false)
     }
 
     /// An unregistered region: like `new`, but its chunks are not in the
@@ -875,7 +898,12 @@ impl Region {
     /// Use `enter_scratch` for temporary data whose escaping caches must survive the region. A request that owns
     /// all cached data may use `enter` directly, retaining every participating region until all consumers are gone.
     pub fn new_scratch(first_chunk: usize) -> Region {
-        Region::new_in(first_chunk, false, false)
+        Region::new_in(first_chunk, false, false, false)
+    }
+
+    /// Scratch region backed by 2 MiB transparent huge-page chunks on Linux (matching thread arenas).
+    pub fn new_scratch_huge(first_chunk: usize) -> Region {
+        Region::new_in(first_chunk, false, false, true)
     }
 
     /// `new_scratch` for one of many regions that are mostly retired (`retire_on_free`) in an order unrelated to
@@ -883,7 +911,7 @@ impl Region {
     /// (`LARGE_SLAB_SIZE`), so the regions one thread made lie together and retired neighbours give their pages back
     /// in long runs, one system call (and one TLB flush on every core of the process) each.
     pub fn new_scratch_in_large_slabs(first_chunk: usize) -> Region {
-        Region::new_in(first_chunk, false, true)
+        Region::new_in(first_chunk, false, true, false)
     }
 
     /// `new`, with its chunks carved from the thread's large slabs (`LARGE_SLAB_SIZE`) rather than the standard slabs
@@ -891,16 +919,22 @@ impl Region {
     /// whole build shares), so that it does not keep their standard slabs from going back once they are freed.
     pub fn new_in_large_slabs(first_chunk: usize) -> Region {
         ANY_REGION.store(true, Ordering::Relaxed);
-        Region::new_in(first_chunk, true, true)
+        Region::new_in(first_chunk, true, true, false)
     }
 
-    fn new_in(first_chunk: usize, registered: bool, large_slabs: bool) -> Region {
+    fn new_in(
+        first_chunk: usize,
+        registered: bool,
+        large_slabs: bool,
+        huge_chunks: bool,
+    ) -> Region {
         Region(Arc::new_cyclic(|weak| RegionInner {
             arena: Box::new(Arena::with_first_chunk(
                 first_chunk.max(PAGE),
                 Some(Weak::clone(weak)),
                 registered,
                 large_slabs,
+                huge_chunks,
             )),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
             owners: Mutex::new(Vec::new()),

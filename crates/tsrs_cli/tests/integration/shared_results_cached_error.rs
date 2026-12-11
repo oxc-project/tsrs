@@ -16,6 +16,8 @@
 //   publisher.ts (with the dev profile; timing decides it in other builds).
 // - shared-results-cached-error-ignored: the same files and schedule with `// @ts-ignore` above `f`. The error can
 //   never print, so checker 0 keeps publishing and lib.ts's checker imports `v`.
+// - shared-results-cached-error-return: the first fixture with `v` replaced by a function `g` returning `!f()`, whose
+//   inferred return type checkers share too. checkers.txt is the first fixture's.
 //
 // On main, lib.ts lost TS2705 in nearly every run of the first fixture's schedule and of the later fixture's seeds.
 // Which checker gets there first still depends on timing, so the tests check the output of every run and require the
@@ -67,6 +69,7 @@ fn single_threaded_reports_ts2705_in_lib() {
         "shared-results-cached-error",
         "shared-results-cached-error-later",
         "shared-results-cached-error-ignored",
+        "shared-results-cached-error-return",
     ] {
         assert_eq!(tsrs(name, &["--singleThreaded"], &[]).0, expected(name), "{name}");
     }
@@ -74,11 +77,19 @@ fn single_threaded_reports_ts2705_in_lib() {
 
 #[test]
 fn an_error_found_while_checking_an_earlier_file_reaches_its_file() {
-    let name = "shared-results-cached-error";
+    pinned_schedule_keeps_the_error("shared-results-cached-error");
+}
+
+#[test]
+fn an_error_a_shared_return_type_skipped_reaches_its_file() {
+    pinned_schedule_keeps_the_error("shared-results-cached-error-return");
+}
+
+fn pinned_schedule_keeps_the_error(name: &str) {
     let expected = expected(name);
     let assignment = format!("file:{}", case(name).join("checkers.txt").display());
-    let build_info = std::env::temp_dir()
-        .join(format!("tsrs-shared-results-cached-error-{}.tsbuildinfo", std::process::id()));
+    let build_info =
+        std::env::temp_dir().join(format!("tsrs-{name}-{}.tsbuildinfo", std::process::id()));
     let build_info = build_info.to_str().unwrap();
     let fast = ["--fast", "--checkers", "2", "--checkerAssignment", assignment.as_str()];
     let incremental = [&fast[..], &["--incremental", "--tsBuildInfoFile", build_info]].concat();
@@ -87,11 +98,11 @@ fn an_error_found_while_checking_an_earlier_file_reaches_its_file() {
         for run in 0..RUNS {
             let _ = std::fs::remove_file(build_info);
             let (stdout, stderr) = tsrs(name, args, &[("TSRS_SHARED_RESULTS_STATS", "1")]);
-            assert_eq!(stdout, expected, "{args:?} run {run}");
+            assert_eq!(stdout, expected, "{name} {args:?} run {run}");
             importing_runs += usize::from(imported(&stderr) >= 1);
         }
-        // lib.ts's checker imported `v`, so the schedule is the one that lost the error.
-        assert!(importing_runs > 0, "{args:?}: no run imported `v`");
+        // lib.ts's checker imported the result, so the schedule is the one that lost the error.
+        assert!(importing_runs > 0, "{name} {args:?}: no run imported the result");
     }
     let _ = std::fs::remove_file(build_info);
 }

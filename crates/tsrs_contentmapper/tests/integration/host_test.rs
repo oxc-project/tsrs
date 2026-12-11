@@ -1719,7 +1719,7 @@ fn test_project_methods_after_host_close() {
 }
 
 // host_test.go:1184 (Go's synctest.Wait, then a check that Close has returned, becomes a bounded wait for Close to
-// return. The bound is below the five-second initialize timeout, so a Close that waits for the initialize request
+// return. The bound is below the ten-second initialize timeout, so a Close that waits for the initialize request
 // to time out fails too.)
 #[test]
 fn test_host_close_cancels_pending_requests() {

@@ -79,6 +79,23 @@ pub struct HeapStats {
     pub used: usize,
     /// Resident bytes of the pages' areas (`mincore`), header and partly initialized tail included.
     pub resident: usize,
+    /// The CLI's `--fast` huge-page pool, which serves `>= 4 KiB` blocks beside mimalloc (0 when off): bytes handed
+    /// out so far, bytes of live blocks, and resident bytes of what was handed out.
+    pub pool_capacity: usize,
+    pub pool_used: usize,
+    pub pool_resident: usize,
+}
+
+impl HeapStats {
+    /// Bytes of live blocks, the pool's included.
+    pub fn live(&self) -> usize {
+        self.used + self.pool_used
+    }
+
+    /// Resident bytes of the allocators' own areas, the pool's included.
+    pub fn in_areas(&self) -> usize {
+        self.resident + self.pool_resident
+    }
 }
 
 static HEAP_STATS: OnceLock<fn() -> HeapStats> = OnceLock::new();
@@ -224,6 +241,15 @@ pub fn report(what: &str) {
             mib(h.used),
             mib(h.resident)
         );
+        if h.pool_capacity > 0 {
+            let _ = writeln!(
+                out,
+                "  huge-page pool: {} MiB handed out, {} MiB live blocks, {} MiB resident",
+                mib(h.pool_capacity),
+                mib(h.pool_used),
+                mib(h.pool_resident)
+            );
+        }
     }
     // Relaxed (both): the checker threads added to them before the barrier this report runs behind.
     let stacks = CHECKER_STACKS.swap(0, Ordering::Relaxed);
@@ -348,10 +374,10 @@ mod linux {
             mib(arenas.used),
             mib(arena_slack),
             arena_other / super::MIB,
-            heap.map_or("?".into(), |h| mib(h.used)),
-            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.used))),
-            heap.map_or("?".into(), |h| mib(h.resident.saturating_sub(h.used))),
-            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.resident))),
+            heap.map_or("?".into(), |h| mib(h.live())),
+            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.live()))),
+            heap.map_or("?".into(), |h| mib(h.in_areas().saturating_sub(h.live()))),
+            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.in_areas()))),
             mib(buckets[1].rss),
             mib(buckets[3].rss),
             mib(rss_total)

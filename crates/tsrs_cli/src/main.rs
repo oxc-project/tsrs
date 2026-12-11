@@ -1,6 +1,26 @@
 // Miri (which cannot run mimalloc) and `system-alloc` builds (sanitizers, which see only the system allocator's
 // blocks) keep the system allocator.
-#[cfg(not(any(feature = "system-alloc", miri)))]
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64",
+    not(any(feature = "system-alloc", miri))
+))]
+mod thp_pool;
+
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64",
+    not(any(feature = "system-alloc", miri))
+))]
+#[global_allocator]
+static GLOBAL: thp_pool::FastThpAlloc = thp_pool::FastThpAlloc;
+
+#[cfg(all(
+    not(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64")),
+    not(any(feature = "system-alloc", miri))
+))]
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
@@ -58,6 +78,24 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
     stats
 }
 
+// TSRS_MEM_SPLIT: mimalloc's heap plus the `--fast` huge-page pool, whose blocks mimalloc's walk does not see.
+#[cfg(not(feature = "system-alloc"))]
+fn heap_stats() -> tsrs_core::memsplit::HeapStats {
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64", not(miri)))]
+    {
+        thp_pool::add_mem_split(mimalloc_heap_stats())
+    }
+    #[cfg(not(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64",
+        not(miri)
+    )))]
+    {
+        mimalloc_heap_stats()
+    }
+}
+
 #[cfg(not(feature = "system-alloc"))]
 fn mimalloc_collect(force: bool) {
     unsafe extern "C" {
@@ -75,6 +113,15 @@ fn mimalloc_collect(force: bool) {
 fn main() -> std::process::ExitCode {
     #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
     tsrs_core::allocator::init_mimalloc();
+    // A one-shot `--fast` compilation routes `>= 4 KiB` allocations to the shared packed huge-page pool, once the
+    // command line is parsed (`tsrs_execute`).
+    #[cfg(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_pointer_width = "64",
+        not(any(feature = "system-alloc", miri))
+    ))]
+    tsrs_core::allocator::on_one_shot_fast(thp_pool::enable);
     // `std::env::args()` panics on an argument that isn't UTF-8. tsgo keeps the bytes and its diagnostics format them
     // with `strings.ToValidUTF8`, so converting the same way up front prints the same text.
     let args: Vec<String> = std::env::args_os()
@@ -89,7 +136,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(tsrs_lint::cli::main(args[1..].to_vec()) as u8);
     }
     #[cfg(not(feature = "system-alloc"))]
-    tsrs_core::memsplit::set_heap_hooks(mimalloc_heap_stats, mimalloc_collect);
+    tsrs_core::memsplit::set_heap_hooks(heap_stats, mimalloc_collect);
     // main.go runMain: every command runs under signals::run_with_signals.
     signals::notify_interrupts();
     // main.go:65: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the

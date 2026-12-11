@@ -431,8 +431,8 @@ pub fn set_max_memory_from_cli(bytes: usize) {
     let _ = CLI_MAX_MEMORY.set(bytes);
 }
 
-// The target in bytes (0: off).
-fn max_memory() -> usize {
+/// The `--maxMemory` (or `TSRS_MAX_MEMORY`) target in bytes (0: off).
+pub fn max_memory() -> usize {
     static MAX: OnceLock<usize> = OnceLock::new();
     *MAX.get_or_init(|| {
         CLI_MAX_MEMORY

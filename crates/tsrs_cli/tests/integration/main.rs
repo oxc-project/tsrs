@@ -29,6 +29,13 @@ mod default_emit;
 mod deferred_type_argument_check;
 mod document_identifier_trailing_slash;
 mod document_uri_trailing_slash_not_normalized;
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64",
+    not(any(feature = "system-alloc", miri))
+))]
+mod fast_heap_huge_pages;
 mod flow_limit;
 mod flow_memo;
 mod free_leaf_files;
@@ -71,6 +78,13 @@ mod sourcemap_mid_character_position;
 mod split_check;
 mod symbol_name_literal_clone;
 mod sys_unix_test;
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64",
+    not(any(feature = "system-alloc", miri))
+))]
+mod thp_pool_ops;
 mod trace_resolution_order;
 mod union_too_complex_cross_product;
 mod unsupported_commands;

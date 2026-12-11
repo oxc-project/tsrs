@@ -15,10 +15,13 @@
 //!
 //! - **Publish.** A checker that computes such a type wraps the computation in a transparent flow memo frame
 //!   (flowmemo.rs). If the frame saw no transient state older than itself (an in-progress or circular resolution, a
-//!   resolving signature, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic outside
-//!   the declaration's own file, met no circularity and reported no TS2590, the result is a function of the program,
-//!   not of this checker's history. It is described in post order (`Desc`) and put in a process-wide store keyed by
-//!   the program and the declaration.
+//!   resolving signature, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic, met no
+//!   circularity and reported no TS2590, the result is a function of the program, not of this checker's history. It
+//!   is described in post order (`Desc`) and put in a process-wide store keyed by the program and the declaration.
+//!   A computation that reported a diagnostic is never shared, even one in the declaration's own file: the checker
+//!   that reports that file's diagnostics must compute the result itself, and an importer may already have cached
+//!   types built on it (an initializer that called the function) that a later check of the file would read instead
+//!   of computing them again.
 //! - **Diagnostics the importer skips.** A clean computation can still read a type this checker cached from one that
 //!   reported an error in another file, and only the checker that checks a file reports the file's diagnostics: an
 //!   importer that checks that file skips the computation and would never report the error. A checker that imports
@@ -31,9 +34,7 @@
 //!   own resolution stack, builds the type from the description with its own constructors instead: declared types of
 //!   the anchoring declarations, `createTypeReference`, literal types and `getUnionType`, all of which intern. It
 //!   ends at the same object its own computation would have ended at, since that computation would have built the
-//!   same interned types; shadow mode checks exactly that. A result whose computation reported diagnostics in the
-//!   declaration's file is not imported while checking that file, and a checker that imported one forgets it before
-//!   it checks that file, so the checker that reports the file's diagnostics computes the type itself.
+//!   same interned types; shadow mode checks exactly that.
 //! - **Not copied:** everything else the computation would have done in this checker: the types of the declarations
 //!   and expressions it went through, node links, relation and instantiation cache entries, the intermediate types.
 //!   They are computed again if and when this checker needs them, later than in a sequential history, so this
@@ -104,13 +105,6 @@ impl Drop for Guard {
     }
 }
 
-/// An imported result whose computation reported diagnostics in its declaration's file: the variable whose type, or
-/// the signature whose return type, this checker must compute itself before it checks that file.
-enum ImportedWithDiag {
-    Sym(P<Symbol>),
-    Sig(P<Signature>),
-}
-
 /// A checker's bookkeeping for the store, behind one pointer so that the checker grows by little while the prototype is
 /// off. `events`, `reentry_min` and `loop_serial` are written at the flow memo's taint sites in every mode.
 pub struct Track {
@@ -132,12 +126,6 @@ pub struct Track {
     /// a diagnostic to before the program collected their diagnostics, less those collected since: it publishes
     /// nothing while one is left.
     pub(crate) earlier_files: Vec<P<SourceFile>>,
-    /// The file of the declaration whose result is being computed, innermost (`None`: none).
-    pub(crate) diag_decl_file: Option<P<SourceFile>>,
-    /// That computation reported a diagnostic in another file.
-    pub(crate) diag_outside_file: bool,
-    /// Imported results that reported diagnostics, with the file whose check must compute them again.
-    imported_with_diags: Vec<(P<SourceFile>, ImportedWithDiag)>,
     /// Keeps this checker's program the store's while the checker lives; held for its drop.
     _guard: Option<Guard>,
 }
@@ -153,9 +141,6 @@ impl Track {
             loop_serial: u32::MAX,
             cross_file: Vec::new(),
             earlier_files: Vec::new(),
-            diag_decl_file: None,
-            diag_outside_file: false,
-            imported_with_diags: Vec::new(),
             _guard: guard,
         })
     }
@@ -252,8 +237,7 @@ enum Desc {
 
 #[derive(Clone)]
 enum Entry {
-    /// `had_diagnostics`: the computation reported diagnostics, all in `decl_file`, the declaration's file.
-    Desc { desc: Arc<[Desc]>, had_diagnostics: bool, decl_file: P<SourceFile> },
+    Desc(Arc<[Desc]>),
     /// Computed, but not describable or not clean: nobody needs to try again.
     No,
 }
@@ -335,8 +319,6 @@ pub struct Pending {
     calls_before: usize,
     inline_before: u32,
     serial_before: u32,
-    diag_file_before: Option<P<SourceFile>>,
-    diag_outside_before: bool,
     frame: crate::flowmemo::FlowFrame,
 }
 
@@ -354,45 +336,6 @@ impl Checker {
             diagnostics: self.diagnostic_adds,
             cycles: self.resolution_cycles,
             too_complex: self.too_complex_reports,
-        }
-    }
-
-    /// A diagnostic was added: remember whether it is outside the file of the declaration being computed.
-    #[inline]
-    pub(crate) fn shared_results_note_diagnostic(&mut self, file: Option<P<SourceFile>>) {
-        let track = &mut *self.shared_track;
-        if let Some(df) = track.diag_decl_file
-            && file != Some(df)
-        {
-            track.diag_outside_file = true;
-        }
-    }
-
-    /// Before this checker checks `source_file`: forget the imported results whose computation reported diagnostics in
-    /// it, so that checking the file computes them and reports those diagnostics, as without sharing.
-    #[inline]
-    pub(crate) fn shared_results_before_check_file(&mut self, source_file: P<SourceFile>) {
-        if self.shared_track.imported_with_diags.is_empty() {
-            return;
-        }
-        let mut i = 0;
-        let mut to_clear = Vec::new();
-        while i < self.shared_track.imported_with_diags.len() {
-            if self.shared_track.imported_with_diags[i].0 == source_file {
-                to_clear.push(self.shared_track.imported_with_diags.swap_remove(i).1);
-            } else {
-                i += 1;
-            }
-        }
-        for target in to_clear {
-            match target {
-                ImportedWithDiag::Sym(sym) => {
-                    self.value_symbol_links.get(sym).resolved_type.set(None);
-                }
-                ImportedWithDiag::Sig(sig) => {
-                    sig.resolved_return_type.set(None);
-                }
-            }
         }
     }
 
@@ -505,9 +448,6 @@ impl Checker {
         let calls_before = self.shared_track.resolving_calls.len();
         let inline_before = self.inline_level;
         let serial_before = self.flow_memo.source_now();
-        let diag_file_before = self.shared_track.diag_decl_file.replace(decl_file);
-        let diag_outside_before =
-            std::mem::replace(&mut self.shared_track.diag_outside_file, false);
         let frame = self.flow_frame_begin();
         SharedEnter::Compute(Box::new(Pending {
             declaration,
@@ -521,8 +461,6 @@ impl Checker {
             calls_before,
             inline_before,
             serial_before,
-            diag_file_before,
-            diag_outside_before,
             frame,
         }))
     }
@@ -542,16 +480,10 @@ impl Checker {
         let key = self.shared_results_key(declaration, 0);
         let found = store().get(key);
         if self.shared_results == SharedResultsMode::On
-            && let Some(Entry::Desc { desc, had_diagnostics, decl_file: entry_file }) = &found
-            && (!*had_diagnostics || self.checking_file != Some(*entry_file))
+            && let Some(Entry::Desc(desc)) = &found
             && !self.shared_results_resolving(symbol)
         {
             if let Some(t) = self.shared_results_build(desc) {
-                if *had_diagnostics {
-                    self.shared_track
-                        .imported_with_diags
-                        .push((*entry_file, ImportedWithDiag::Sym(symbol)));
-                }
                 count(&IMPORTED);
                 return SharedEnter::Imported(t);
             }
@@ -574,15 +506,9 @@ impl Checker {
         let key = self.shared_results_key(declaration, 1);
         let found = store().get(key);
         if self.shared_results == SharedResultsMode::On
-            && let Some(Entry::Desc { desc, had_diagnostics, decl_file: entry_file }) = &found
-            && (!*had_diagnostics || self.checking_file != Some(*entry_file))
+            && let Some(Entry::Desc(desc)) = &found
         {
             if let Some(t) = self.shared_results_build(desc) {
-                if *had_diagnostics {
-                    self.shared_track
-                        .imported_with_diags
-                        .push((*entry_file, ImportedWithDiag::Sig(sig)));
-                }
                 count(&FN_IMPORTED);
                 return SharedEnter::Imported(t);
             }
@@ -630,8 +556,6 @@ impl Checker {
             calls_before,
             inline_before,
             serial_before,
-            diag_file_before,
-            diag_outside_before,
             frame,
         } = pending;
         // Transparent: what the computation did reaches the enclosing frames as if this frame had not been begun.
@@ -644,16 +568,6 @@ impl Checker {
         track.reentry_min = reentry_before.min(reentry);
         let loop_serial = track.loop_serial;
         track.loop_serial = loop_before.min(loop_serial);
-        // A diagnostic this computation reported outside an enclosing computation's declaration file makes that one
-        // unclean too.
-        let diag_outside = track.diag_outside_file;
-        track.diag_decl_file = diag_file_before;
-        track.diag_outside_file = diag_outside_before
-            || (diag_file_before.is_some()
-                && (diag_outside
-                    || (after.diagnostics != before.diagnostics
-                        && diag_file_before != Some(decl_file))));
-        let had_diagnostics = after.diagnostics != before.diagnostics;
         // The flow memo's transient taint is stricter than this needs: it also counts state that began inside this
         // computation. Only what began before it makes the result depend on this checker's history.
         let unclean = if reentry < calls_before {
@@ -666,8 +580,8 @@ impl Checker {
             Some("not clean: flow depth or inlining limit")
         } else if flags & crate::flowmemo::FLAG_TYPE_CACHE != 0 {
             Some("not clean: flow type cache")
-        } else if had_diagnostics && diag_outside {
-            Some("not clean: diagnostics (other file)")
+        } else if after.diagnostics != before.diagnostics {
+            Some("not clean: diagnostics")
         } else if self.earlier_files_pending() {
             Some("not clean: a diagnostic in an earlier file not collected yet")
         } else if after.cycles != before.cycles {
@@ -678,7 +592,7 @@ impl Checker {
             None
         };
         let clean = unclean.is_none();
-        if let Some(Entry::Desc { desc, .. }) = &found
+        if let Some(Entry::Desc(desc)) = &found
             && self.shared_results == SharedResultsMode::Shadow
         {
             match self.shared_results_build(desc) {
@@ -711,7 +625,7 @@ impl Checker {
                         count(if is_fn { &FN_PUBLISHED } else { &PUBLISHED });
                         store().put(
                             key,
-                            Entry::Desc { desc: desc.into(), had_diagnostics, decl_file },
+                            Entry::Desc(desc.into()),
                         );
                         Ok(())
                     }

@@ -2023,9 +2023,6 @@ impl Checker {
             "Cannot report a Message-category diagnostic as an error."
         );
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
-        if self.shared_results != crate::sharedresults::SharedResultsMode::Off {
-            self.shared_results_note_diagnostic(diagnostic.file());
-        }
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
             if self.shared_results == crate::sharedresults::SharedResultsMode::On {
@@ -2039,9 +2036,6 @@ impl Checker {
     // checker.go:14229
     pub(crate) fn add_suggestion_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
-        if self.shared_results != crate::sharedresults::SharedResultsMode::Off {
-            self.shared_results_note_diagnostic(diagnostic.file());
-        }
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
             return self.suggestion_diagnostics.add(diagnostic);

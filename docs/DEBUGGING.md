@@ -602,10 +602,11 @@ saved as `.yml.bak` remain disabled.
 
 Build the Go reference with a patched copy of one Go file, without editing `ts-ref`: copy the file (e.g.
 `internal/checker/checker.go`) to scratch and patch it (e.g. print `runtime/debug.Stack()` at the error site). Write an
-overlay JSON that maps *both* the symlinked and the real path of the file to the copy. Then, in `ts-ref/tsc`, run
-`GOTOOLCHAIN=auto GOWORK=off go build -overlay <overlay.json> -o <bin> ./cmd/tsrs-oracle-testrunner` (the copy of
-`tools/oracle/testrunner/main.go`, placed as docs/PORTING.md "Reference tooling" describes) and `<bin> diags <regexp>`
-(one JSON line per variant of each test whose file name matches).
+overlay JSON (`{"Replace": {...}}`) that maps *both* the symlinked and the real path of the file to the copy. Then run
+`node tools/oracle/testrunner/run.mjs diags <regexp> --overlay <overlay.json>` (one JSON line per variant of each test
+whose file name matches). The script runs `tools/oracle/testrunner/tsrs_oracle_test.go` as a `go test` inside
+`ts-ref/tsc/internal/testrunner`, adding it through the same overlay mechanism, so the patched file is compiled in.
+What the patched code prints, to stdout or stderr, appears on the script's stderr.
 
 ## How to fix
 
@@ -627,5 +628,5 @@ overlay JSON that maps *both* the symlinked and the real path of the file to the
 `tsrs-test` always uses the Rust compiler and its option tables. The bootstrap `compiler` / `tsoptions` Cargo
 features, `--oracle`, `--options`, `TSRS_TEST_OPTIONS`, and early-port `--syntax-only` mode have been retired.
 Use normal conformance runs for diagnostics and `--baselines types,symbols,js,jsmap,sourcemap` for extra baselines.
-Go-captured diagnostic rendering remains a unit test; the Go oracle's `names` and `diags` commands remain available
-for comparisons. Its bootstrap `options` export has been removed.
+Go-captured diagnostic rendering remains a unit test; the Go oracle's `names` and `diags` commands
+(`node tools/oracle/testrunner/run.mjs names|diags`) remain available for comparisons. Its bootstrap `options` export has been removed.

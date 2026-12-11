@@ -481,6 +481,33 @@ impl Pool {
         unsafe { self.heap().resize_in_place(idx, old_pages, new_pages) }
     }
 
+    /// The pool's part of the `TSRS_MEM_SPLIT` heap figures: bytes handed out so far, bytes of live blocks, and
+    /// resident bytes of what was handed out. Walks every block, so only for the report.
+    pub fn mem_split(&self) -> (usize, usize, usize) {
+        let (base, bumped, live) = {
+            let heap = self.heap();
+            let mut live = 0;
+            let mut idx = 0;
+            while idx < heap.bumped {
+                let tag = heap.tag(idx);
+                let pages = (tag & !FREE_BIT) as usize;
+                debug_assert_ne!(pages, 0, "page {idx} starts a block of 0 pages");
+                if pages == 0 {
+                    break;
+                }
+                if (tag & FREE_BIT) == 0 {
+                    live += pages;
+                }
+                idx += pages;
+            }
+            (heap.base, heap.bumped, live)
+        };
+        // After the lock: `resident` allocates, which may come back to this pool.
+        let resident =
+            if base == 0 { 0 } else { tsrs_core::memsplit::resident(base, bumped * PAGE) };
+        (bumped * PAGE, live * PAGE, resident)
+    }
+
     /// `GlobalAlloc::alloc` and `alloc_zeroed` for a layout of at least `POOL_MIN` bytes.
     ///
     /// # Safety
@@ -614,6 +641,12 @@ unsafe impl GlobalAlloc for FastThpAlloc {
         // SAFETY: both old and new sizes are `< POOL_MIN`, so `ptr` belongs to `MiMalloc`.
         unsafe { mimalloc_safe::MiMalloc.realloc(ptr, layout, new_size) }
     }
+}
+
+/// Adds the shared huge-page pool's blocks to the `TSRS_MEM_SPLIT` heap figures (`tsrs_core::memsplit`).
+pub fn add_mem_split(stats: tsrs_core::memsplit::HeapStats) -> tsrs_core::memsplit::HeapStats {
+    let (pool_capacity, pool_used, pool_resident) = POOL.mem_split();
+    tsrs_core::memsplit::HeapStats { pool_capacity, pool_used, pool_resident, ..stats }
 }
 
 /// Enables the shared huge-page pool for `>= 4 KiB` allocations for the rest of this one-shot process. Called once the

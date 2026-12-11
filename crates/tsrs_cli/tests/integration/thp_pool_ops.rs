@@ -1,7 +1,8 @@
 // The `--fast` huge-page pool (src/thp_pool.rs, compiled in here) under long random sequences of allocate, free,
 // realloc and alloc_zeroed over many sizes and alignments: no two live blocks may overlap, every live block keeps the
-// bytes written to it (realloc all it keeps), and zeroed blocks read as zero. Each test uses a pool of its own, not the
-// process's allocator.
+// bytes written to it (realloc all it keeps), zeroed blocks read as zero, and the pool's live-byte count for
+// `TSRS_MEM_SPLIT` drops to zero once every block is freed. Each test uses a pool of its own, not the process's
+// allocator.
 
 #[path = "../../src/thp_pool.rs"]
 #[expect(
@@ -286,6 +287,11 @@ fn random_sequences_keep_live_blocks_apart() {
         for b in handoff.into_inner().unwrap() {
             release(pool, &ranges, &b, "end");
         }
+        assert_eq!(
+            pool.mem_split().1,
+            0,
+            "the pool still counts live bytes after every block was freed"
+        );
     }
 }
 
@@ -304,6 +310,11 @@ fn random_sequences_on_eight_threads_keep_live_blocks_apart() {
         for b in handoff.into_inner().unwrap() {
             release(pool, &ranges, &b, "end");
         }
+        assert_eq!(
+            pool.mem_split().1,
+            0,
+            "the pool still counts live bytes after every block was freed"
+        );
     }
 }
 
@@ -329,6 +340,9 @@ fn a_larger_free_top_block_keeps_its_remainder() {
     }
     let a = block(18);
     let b = block(20);
+    let (handed_out, live, resident) = pool.mem_split();
+    assert_eq!(live, (18 + 20 + 8) * PAGE, "live bytes");
+    assert!(live <= handed_out && resident <= handed_out, "{handed_out} {live} {resident}");
     let mut ranges = Ranges::default();
     for (ptr, pages) in [(a, 18), (b, 20)].into_iter().chain(separators.iter().map(|&p| (p, 1))) {
         ranges.insert(&Block {

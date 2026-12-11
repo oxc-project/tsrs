@@ -507,6 +507,8 @@ struct Slab {
     /// A chunk of a retired region (`Region::retire_on_free`) was carved from it: once every chunk is released, its
     /// pages go back to the system but its range is never handed out again (`slab_release`).
     retired: AtomicBool,
+    /// Made of 2 MiB huge pages (`own_slab_ex`), so it never goes into `SLAB_CACHE` for reuse as a standard slab.
+    #[cfg_attr(not(compressed_ptrs), expect(dead_code, reason = "only `SLAB_CACHE` reads it"))]
     huge: bool,
 }
 

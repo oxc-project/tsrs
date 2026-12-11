@@ -33,7 +33,7 @@ mod document_uri_trailing_slash_not_normalized;
     target_os = "linux",
     target_env = "gnu",
     target_pointer_width = "64",
-    not(feature = "system-alloc")
+    not(any(feature = "system-alloc", miri))
 ))]
 mod fast_heap_huge_pages;
 mod flow_limit;
@@ -82,7 +82,7 @@ mod sys_unix_test;
     target_os = "linux",
     target_env = "gnu",
     target_pointer_width = "64",
-    not(feature = "system-alloc")
+    not(any(feature = "system-alloc", miri))
 ))]
 mod thp_pool_ops;
 mod trace_resolution_order;

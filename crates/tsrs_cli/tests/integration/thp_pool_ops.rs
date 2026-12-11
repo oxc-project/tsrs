@@ -1,6 +1,7 @@
 // The `--fast` huge-page pool (src/thp_pool.rs, compiled in here) under long random sequences of allocate, free,
 // realloc and alloc_zeroed over many sizes and alignments: no two live blocks may overlap, every live block keeps the
-// bytes written to it, and zeroed blocks read as zero. Each test uses a pool of its own, not the process's allocator.
+// bytes written to it (realloc all it keeps), and zeroed blocks read as zero. Each test uses a pool of its own, not the
+// process's allocator.
 
 #[path = "../../src/thp_pool.rs"]
 #[expect(
@@ -92,45 +93,51 @@ impl Ranges {
     }
 }
 
-fn bytes(b: &Block) -> &'static mut [u8] {
-    let (ptr, len) = (b.ptr, b.layout.size());
-    // SAFETY: `ptr` is a live allocation of `len` bytes that only this test writes, one call's slice at a time.
-    unsafe { std::slice::from_raw_parts_mut(ptr, len) }
-}
-
-/// The parts of a block the test writes and checks: its first and last 4 KiB (all of a smaller block).
-fn windows(len: usize) -> [std::ops::Range<usize>; 2] {
-    [0..len.min(PAGE), len.saturating_sub(PAGE).max(PAGE.min(len))..len]
-}
-
-/// Fills `b`'s windows, the first 8 bytes with all ones: a pool that mistakes a live block for a free one then reads
-/// no list links from it, and the overlap check reports the mistake instead of a crash.
-fn fill(b: &Block) {
-    let data = bytes(b);
-    for w in windows(data.len()) {
-        data[w].fill(b.fill);
+/// The offset of the first of the `len` bytes at `ptr` that is not `fill`, except that the first `head` bytes must be
+/// 0xff. The test reads a block only through copies of bytes it wrote (or that `alloc_zeroed` zeroed), never through a
+/// reference into the block.
+fn mismatch(ptr: *const u8, len: usize, head: usize, fill: u8) -> Option<usize> {
+    let mut want = [fill; PAGE];
+    want[..head].fill(0xff);
+    let mut got = [0u8; PAGE];
+    let mut at = 0;
+    while at < len {
+        let n = (len - at).min(PAGE);
+        // SAFETY: `[ptr + at, ptr + at + n)` lies in a live block that only this thread uses, and its bytes are
+        // initialized.
+        unsafe { std::ptr::copy_nonoverlapping(ptr.add(at), got.as_mut_ptr(), n) };
+        if got[..n] != want[..n] {
+            return got[..n].iter().zip(&want[..n]).position(|(g, w)| g != w).map(|i| at + i);
+        }
+        want[..head].fill(fill);
+        at += n;
     }
-    let head = data.len().min(8);
-    data[..head].fill(0xff);
+    None
 }
 
-/// Checks the first window of `b` as far as its first `len` bytes reach.
+/// Writes all of `b`, the first 8 bytes all ones and the rest `b.fill`: a pool that mistakes a live block for a free
+/// one then reads no list links from it, and the overlap check reports the mistake instead of a crash.
+fn fill(b: &Block) {
+    let len = b.layout.size();
+    // SAFETY: `b.ptr` is a live block of `len` bytes that only this thread uses.
+    unsafe {
+        std::ptr::write_bytes(b.ptr, b.fill, len);
+        std::ptr::write_bytes(b.ptr, 0xff, len.min(8));
+    }
+}
+
+/// Checks the first `len` bytes of `b`, all of which `fill` wrote.
 fn check_prefix(b: &Block, len: usize, what: &str) {
-    let data = &bytes(b)[..len];
     let head = len.min(8);
-    assert!(data[..head].iter().all(|&x| x == 0xff), "{what}: {:p} lost its first bytes", b.ptr);
-    if let Some(at) = data[head..len.min(PAGE)].iter().position(|&x| x != b.fill) {
-        panic!("{what}: {:p} ({} bytes) changed at byte {}", b.ptr, b.layout.size(), head + at);
+    match mismatch(b.ptr, len, head, b.fill) {
+        Some(at) if at < head => panic!("{what}: {:p} lost its first bytes", b.ptr),
+        Some(at) => panic!("{what}: {:p} ({} bytes) changed at byte {at}", b.ptr, b.layout.size()),
+        None => {}
     }
 }
 
 fn check(b: &Block, what: &str) {
     check_prefix(b, b.layout.size(), what);
-    let data = bytes(b);
-    let [_, tail] = windows(data.len());
-    if let Some(at) = data[tail.clone()].iter().position(|&x| x != b.fill) {
-        panic!("{what}: {:p} ({} bytes) changed at byte {}", b.ptr, data.len(), tail.start + at);
-    }
 }
 
 fn alloc(pool: &Pool, rng: &mut Rng, sizes: Sizes) -> Block {
@@ -150,8 +157,9 @@ fn alloc(pool: &Pool, rng: &mut Rng, sizes: Sizes) -> Block {
     assert_eq!(ptr.addr() % layout.align(), 0, "{layout:?} misaligned at {ptr:p}");
     let b = Block { ptr, layout, fill: 1 + rng.below(250) as u8 };
     if zeroed {
-        assert!(
-            bytes(&b).iter().all(|&x| x == 0),
+        assert_eq!(
+            mismatch(ptr, layout.size(), 0, 0),
+            None,
             "alloc_zeroed({layout:?}) at {ptr:p} is not zero"
         );
     }
@@ -183,7 +191,7 @@ fn realloc(pool: &Pool, rng: &mut Rng, sizes: Sizes, b: &Block) -> Block {
     let layout = Layout::from_size_align(new_size, b.layout.align()).unwrap();
     assert_eq!(ptr.addr() % layout.align(), 0, "{layout:?} misaligned at {ptr:p}");
     let moved = Block { ptr, layout, fill: b.fill };
-    // The first window moved with the block, as far as both sizes cover it.
+    // Every byte moved with the block, as far as both sizes cover it.
     check_prefix(&moved, b.layout.size().min(new_size), "realloc");
     moved
 }

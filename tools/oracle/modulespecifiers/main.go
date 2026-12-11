@@ -13,6 +13,7 @@
 package main
 
 import (
+	"context"
 	"bufio"
 	"encoding/json"
 	"fmt"
@@ -93,24 +94,31 @@ func run(s *scenario) output {
 	for k, v := range s.Symlinks {
 		m[k] = vfstest.Symlink(v)
 	}
-	fs := bundled.WrapFS(vfstest.FromMap(m, s.CaseSensitive))
-	host := compiler.NewCompilerHost(s.Cwd, fs, bundled.LibPath(), nil, nil, nil)
-	config, errs := tsoptions.GetParsedCommandLineOfConfigFile(s.Config, &core.CompilerOptions{}, nil, host, nil)
+	caseSensitivity := tspath.CaseInsensitive
+	if s.CaseSensitive {
+		caseSensitivity = tspath.CaseSensitive
+	}
+	fs := bundled.WrapFS(vfstest.FromMap(m, caseSensitivity))
+	host := compiler.NewCompilerHost(fs, bundled.LibPath(), nil, nil, nil)
+	config, errs := tsoptions.GetParsedCommandLineOfConfigFile(tspath.RootedFilePath(tspath.RootedPathFromAbsolute(s.Config)), &core.CompilerOptions{}, nil, tsoptions.NewDefaultParseConfigHost(fs), nil)
 	o := output{Name: s.Name, Symlinks: []string{}, Results: []result{}}
 	if len(errs) > 0 || config == nil {
 		o.Symlinks = append(o.Symlinks, "config error")
 		return o
 	}
-	program := compiler.NewProgram(compiler.ProgramOptions{
+	program, err := compiler.NewProgram(context.Background(), compiler.ProgramOptions{
 		ProgramConfig: compiler.ProgramConfig{Config: config, SingleThreaded: core.TSTrue},
 		ProgramHosts:  compiler.ProgramHosts{Host: host},
 	})
+	if err != nil {
+		panic(err)
+	}
 
 	o.Symlinks = dumpSymlinks(program)
 
 	for _, r := range s.Requests {
 		res := result{From: r.From, To: r.To, Ending: r.Ending, Mode: r.Mode, Pref: r.Pref, Specifiers: []string{}}
-		file := program.GetSourceFile(r.From)
+		file := program.GetSourceFile(tspath.RootedFilePath(tspath.RootedPathFromAbsolute(r.From)))
 		if file == nil {
 			res.Error = "no importing file"
 			o.Results = append(o.Results, res)
@@ -125,7 +133,7 @@ func run(s *scenario) output {
 		}
 		specifiers, kind := modulespecifiers.GetModuleSpecifiersForFileWithInfo(
 			file,
-			r.To,
+			tspath.RootedFilePath(tspath.RootedPathFromAbsolute(r.To)),
 			program.Options(),
 			program,
 			prefs,
@@ -133,7 +141,9 @@ func run(s *scenario) output {
 			false,
 		)
 		if specifiers != nil {
-			res.Specifiers = specifiers
+			for _, sp := range specifiers {
+				res.Specifiers = append(res.Specifiers, string(sp))
+			}
 		}
 		res.Kind = int(kind)
 		o.Results = append(o.Results, res)
@@ -144,9 +154,9 @@ func run(s *scenario) output {
 func dumpSymlinks(program *compiler.Program) []string {
 	var entries []string
 	cache := program.GetSymlinkCache()
-	cache.DirectoriesByRealpath().Range(func(realpath tspath.Path, set *collections.SyncSet[string]) bool {
+	cache.DirectoriesByRealpath().Range(func(realpath tspath.PathKey, set *collections.SyncSet[tspath.RootedDirectoryPath]) bool {
 		for _, k := range set.ToSlice() {
-			entries = append(entries, string(realpath)+" <- "+k)
+			entries = append(entries, string(realpath)+" <- "+string(k))
 		}
 		return true
 	})

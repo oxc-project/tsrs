@@ -1461,7 +1461,20 @@ pub fn get_root_declaration(mut node: P<Node>) -> P<Node> {
     node
 }
 
+#[inline]
 pub fn get_combined_modifier_flags(node: P<Node>) -> ModifierFlags {
+    let kind = node.kind();
+    if !matches!(
+        kind,
+        Kind::BindingElement | Kind::VariableDeclaration | Kind::VariableDeclarationList
+    ) {
+        return node.modifier_flags();
+    }
+    get_combined_modifier_flags_variable(node)
+}
+
+#[inline(never)]
+fn get_combined_modifier_flags_variable(node: P<Node>) -> ModifierFlags {
     let node = get_root_declaration(node);
     let mut flags = node.modifier_flags();
     let mut node = Some(node);

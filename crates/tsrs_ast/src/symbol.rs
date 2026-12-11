@@ -1290,12 +1290,14 @@ pub const INTERNAL_SYMBOL_NAME_THIS: &str = "this";
 pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
 
 pub fn symbol_name(symbol: P<Symbol>) -> &'static str {
-    if let Some(value_declaration) = symbol.value_declaration()
+    let name = symbol.name();
+    if name.as_bytes().first() == Some(&INTERNAL_SYMBOL_NAME_PREFIX_BYTE)
+        && let Some(value_declaration) = symbol.value_declaration()
         && is_private_identifier_class_element_declaration(value_declaration)
     {
         return value_declaration.name().unwrap().text();
     }
-    symbol.name()
+    name
 }
 
 // EscapeAllInternalSymbolNames replaces internal symbol name markers with "__".

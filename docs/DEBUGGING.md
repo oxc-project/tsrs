@@ -292,6 +292,15 @@ heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/ts
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
 it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
+The thread arena line also gives the bytes on their free lists. A checker that runs in a region of its own (watch mode,
+`--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a line of its own: the region's capacity, used and resident bytes, its
+drop list (the values whose type needs drop, and the heap the list takes), its free lists, and the frees of such values
+it could not take back because their entry was too far back on the list.
+
+`TSRS_CHECKER_REGIONS=1` runs every checker of a one-shot run in a region of its own, as watch mode and the language
+server do, so that what regions cost can be measured against the thread arenas on the same run. The output does not
+change.
+
 `tools/perf/slackprobe.sh` runs it on the selected GitHub-hosted runner
 with interleaved timed reps when the disabled `.github/workflows/perf-probe.yml.bak` is restored to `perf-probe.yml`
 (`ubuntu-24.04` by default).

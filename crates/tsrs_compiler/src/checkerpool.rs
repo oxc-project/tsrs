@@ -307,6 +307,7 @@ impl SlotChecker {
             return SlotChecker { checker: new_checker(program), region: None, diagnostics: None };
         }
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        tsrs_core::memsplit::register_region("checker", &region);
         let diagnostics = program
             .checker_diagnostic_regions
             .then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
@@ -441,6 +442,13 @@ fn max_memory() -> usize {
             .or_else(|| parse_memory_size(&std::env::var("TSRS_MAX_MEMORY").ok()?))
             .unwrap_or(0)
     })
+}
+
+// `TSRS_CHECKER_REGIONS=1` (docs/DEBUGGING.md): every checker of the pool runs in a region of its own, as in watch mode
+// and the language server, also in a one-shot run, to measure what regions cost against the thread arenas.
+fn checker_regions_forced() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TSRS_CHECKER_REGIONS").is_some_and(|v| v == "1"))
 }
 
 // A checker whose region holds less than this is never retired (`TSRS_RETIRE_MIN=<size>` overrides it, for tests):
@@ -942,7 +950,10 @@ impl CheckerPoolImpl {
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
                 // them forks of the seed.
                 run_work_group(self.single_threaded, self.checker_count, |i| {
-                    let c = SlotChecker::new(program, recycle || program.checker_regions);
+                    let c = SlotChecker::new(
+                        program,
+                        recycle || program.checker_regions || checker_regions_forced(),
+                    );
                     if shared && i == 0 {
                         crate::sharedgraph::note_fresh_checker(&c.checker);
                     }

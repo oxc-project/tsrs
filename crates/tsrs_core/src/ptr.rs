@@ -1262,9 +1262,10 @@ pub fn alloc_slice_recycled<T: Copy>(items: &[T]) -> &'static [T] {
 /// `arena::MAX_FREE_SIZE`, alignment <= 8; other sizes are ignored).
 ///
 /// Use the `free!` / `free_slice!` macros, which pass the block as an address: a `P<T>` / `&T` argument would
-/// be a live, protected reference to the memory while it is overwritten. Destructors do not run. The caller
-/// has proved that nothing reachable or live points to the block: the next `new_recycled` /
-/// `alloc_slice_recycled` of that size reuses it. With `TSRS_ARENA_POISON=1` the block is filled with
+/// be a live, protected reference to the memory while it is overwritten. Destructors do not run in a thread arena.
+/// In a region, a value whose type needs drop is dropped now, instead of when the region is freed. The caller has
+/// proved that nothing reachable or live points to the block: the next `new_recycled` / `alloc_slice_recycled` of
+/// that size reuses it. With `TSRS_ARENA_POISON=1` the block is filled with
 /// `arena::POISON` instead and never reused.
 ///
 /// A function that frees a block must not have received it as a reference parameter (`&T`, `&[T]`): a

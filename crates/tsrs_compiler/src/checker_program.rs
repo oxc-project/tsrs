@@ -1,7 +1,7 @@
 // `impl checker.Program for *compiler.Program` (the Go assertion `var _ checker.Program = (*Program)(nil)`).
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{Node, SourceFile, SourceFileMetaData};
+use tsrs_ast::{Diagnostic, Node, SourceFile, SourceFileMetaData};
 use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode};
 use tsrs_module::symlinks::KnownSymlinks;
@@ -144,6 +144,19 @@ impl tsrs_checker::Program for Program {
             .get_or_init(|| crate::checkerpool::tsgo_default_check_slots(self))
             .get(&file)
             .copied()
+    }
+
+    fn diagnostics_slot(&self, file: P<SourceFile>) -> Option<(u32, bool)> {
+        if self.skip_type_checking(file, false) {
+            return None;
+        }
+        self.compiler_checker_pool()?
+            .diagnostics_slot(file)
+            .map(|(i, collected)| (i as u32, collected))
+    }
+
+    fn hidden_by_ts_ignore(&self, diagnostic: P<Diagnostic>) -> bool {
+        diagnostic.file().is_some_and(|file| self.ts_ignore_hides(file, diagnostic))
     }
 }
 

@@ -65,6 +65,7 @@ open flow frames. The prototype wraps the computation in a transparent flow fram
 | a `flowTypeCache` read | flow memo | `FLAG_TYPE_CACHE` from the frame | unclean |
 | a circular or in-progress type resolution | `pushTypeResolution` | `resolution_cycles` counter | unclean |
 | a diagnostic, or TS2590 | `add_diagnostic`, the too-complex report | counters | unclean (the importer would not report it) |
+| a type this checker cached from a computation that reported a diagnostic in another file | `add_diagnostic` (sharing on) | the diagnostic's file and the file being checked, by program position | in a later file: added to that file's diagnostics; in an earlier file not collected yet: the checker publishes nothing until it is (section 6.2) |
 | an emptiness answer for an object type whose members were not resolved yet | `isEmptyAnonymousObjectType` | event bit | accepted; shadow mode checks it |
 
 The flow memo itself is stricter: it treats any re-entry and any loop read as tainting, including those that began
@@ -190,6 +191,37 @@ The CLI turns sharing on before a one-shot `--fast` compilation, batch or increm
   (`Checker::note_shared_results_checker_count`): nothing could import what it publishes. Before that, the CI
   benchmark's single-threaded `--fast` runs retired 0.05% to 0.22% more instructions than main on the projects sharing
   does not help.
+
+### 6.2 Diagnostics an importer skips
+
+Only the checker that checks a file reports its diagnostics. The "diagnostics" test above looks only at the
+computation itself: a clean computation can still read a type its checker cached from an earlier computation that
+reported an error in another file. The checker that checks that file imports the result, never computes the type, and
+the error is lost. In testdata/regressions/shared-results-cached-error, publisher.ts calls an `async` function from
+lib.ts (TS2705 in lib.ts under `--lib es5`) and then declares `v = !f()`; lib.ts reads `v`. 7.1.0-rc.2 dropped lib.ts's
+TS2705 in 57 of 300 `--fast --checkers 2 --checkerAssignment random:<n>` runs, never with `--singleThreaded` or
+`TSRS_SHARED_RESULTS=0`, and main drops it in 299 of 300 runs of the schedule the test pins.
+
+A single-threaded check reports a file's diagnostics once it has checked the file, so it keeps an error found while
+checking an earlier file and drops one found while checking a later file. A checker that imports results therefore
+keeps each diagnostic it reports in a file later in the program than the one it is checking, and the program adds
+those to their files' diagnostics after the type-check pass (`add_cross_file_diagnostics`, batch and incremental),
+with comment directives applied to them and copies of the file's own diagnostics dropped. Adding the diagnostics in
+earlier files as well printed an error a single-threaded check drops (a two-file case with the files on two checkers),
+so those are not added. Instead, after one in an earlier file whose diagnostics the program has not collected yet, the
+checker publishes nothing until the program has collected that file: what other checkers import after that cannot
+change the file's diagnostics. A diagnostic that a `// @ts-ignore` hides never prints and does not pause publishing;
+one under `@ts-expect-error` does, since losing it would print TS2578. Diagnostics in files the program does not
+report (a declaration file under `skipLibCheck`) count for none of this. Global diagnostics such as TS2468 need
+nothing: the pool collects them from every checker.
+
+On the 22 catalog projects at `--fast --checkers 4` and `16` (3 runs each), the output is the same as main's and as
+`--fast --singleThreaded`'s. The pause costs some sharing where a project reports errors in earlier files: on one run
+at 16 checkers opencode-core imported 8,279 results (main 8,644), cal-diy 1,139 (1,314) and vscode 6,671 (6,948).
+Stopping for good instead of pausing imported 7,644 on opencode-core, and counting errors under `// @ts-ignore`
+imported 2,287 on lobehub (11,061), all of whose pauses came from such errors. Against main, over 8 alternating rounds
+on a 16-vCPU Graviton box, the geometric means were +0.3% wall and +0.2% CPU at 4 checkers and +0.7% wall and +0.5%
+CPU at 16, with peak memory unchanged; opencode-core took +1.8% wall at 16.
 
 ## 7. What blocks the rest
 

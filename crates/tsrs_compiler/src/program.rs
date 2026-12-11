@@ -1496,25 +1496,25 @@ impl Program {
 
     // program.go:728
     // collectCheckerDiagnosticsFromFiles collects checker diagnostics for a list of files.
-    fn collect_checker_diagnostics_from_files(
+    fn collect_checker_diagnostics_from_files<T: Default + Send>(
         &'static self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
-        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
-    ) -> Vec<Vec<P<Diagnostic>>> {
+        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> T + Sync),
+    ) -> Vec<T> {
         self.collect_checker_diagnostics_from_files_ex(ctx, source_files, false, collect)
     }
 
     // `allow_steal`: files may move between checkers while they are checked (checkerPool::for_each_checker_group_do_ex).
-    fn collect_checker_diagnostics_from_files_ex(
+    fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
         &'static self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         allow_steal: bool,
-        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
-    ) -> Vec<Vec<P<Diagnostic>>> {
-        let diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
-            source_files.iter().map(|_| Mutex::new(Vec::new())).collect();
+        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> T + Sync),
+    ) -> Vec<T> {
+        let diagnostics: Vec<Mutex<T>> =
+            source_files.iter().map(|_| Mutex::new(T::default())).collect();
         if let Some(pool) = self.compiler_checker_pool() {
             pool.for_each_checker_group_do_ex(
                 ctx,
@@ -1667,16 +1667,39 @@ impl Program {
                     "Checkers: leaf files",
                     || crate::fileregions::classify(self),
                 );
+                // With shared results each file's checker diagnostics are kept until the pass ends, for
+                // `add_cross_file_diagnostics`.
                 let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
-                    let diagnostics = collect(ctx, c, file);
-                    if free_leaves && file.is_check_leaf() {
+                    let freed = free_leaves && file.is_check_leaf();
+                    let keep = c.imports_shared_results() && !freed;
+                    let (bind_and_check, kept) = self.bind_and_check_diagnostics(
+                        ctx, c, file, false, /*includeDeferredGlobals*/
+                        keep,
+                    );
+                    let diagnostics = self.semantic_diagnostics_from(file, bind_and_check);
+                    if freed {
                         crate::fileregions::free(file);
                     }
-                    diagnostics
+                    (diagnostics, kept)
                 };
-                let diagnostics = self
+                let (mut per_file, kept): (Vec<_>, Vec<_>) = self
                     .collect_checker_diagnostics_from_files_ex(ctx, self.files, true, &collect)
-                    .concat();
+                    .into_iter()
+                    .unzip();
+                if !ctx.is_canceled() {
+                    self.add_cross_file_diagnostics(
+                        self.files,
+                        &mut per_file,
+                        &kept,
+                        |file, diags| {
+                            self.semantic_diagnostics_from(
+                                file,
+                                self.filter_bind_and_check_diagnostics(file, diags),
+                            )
+                        },
+                    );
+                }
+                let diagnostics = per_file.concat();
                 if free_leaves {
                     crate::fileregions::pass_done();
                 }
@@ -1694,16 +1717,21 @@ impl Program {
         ctx: &Context,
         source_files: &[P<SourceFile>],
     ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
-        let all_diags =
-            self.collect_checker_diagnostics_from_files(ctx, source_files, &|ctx: &Context,
-                                                                             c: &mut Checker,
-                                                                             file: P<
-                SourceFile,
-            >| {
-                self.get_bind_and_check_diagnostics_with_checker(
-                    ctx, c, file, true, /*includeDeferredGlobals*/
-                )
+        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
+            let keep = c.imports_shared_results();
+            self.bind_and_check_diagnostics(
+                ctx, c, file, true, /*includeDeferredGlobals*/ keep,
+            )
+        };
+        let (mut all_diags, kept): (Vec<_>, Vec<_>) = self
+            .collect_checker_diagnostics_from_files(ctx, source_files, &collect)
+            .into_iter()
+            .unzip();
+        if !ctx.is_canceled() {
+            self.add_cross_file_diagnostics(source_files, &mut all_diags, &kept, |file, diags| {
+                self.filter_bind_and_check_diagnostics(file, diags)
             });
+        }
         let mut result = FxHashMap::default();
         result.extend(
             all_diags
@@ -2942,15 +2970,24 @@ impl Program {
         c: &mut Checker,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
-        let mut result = filter_no_emit_semantic_diagnostics(
+        self.semantic_diagnostics_from(
+            source_file,
             self.get_bind_and_check_diagnostics_with_checker(
                 ctx,
                 c,
                 source_file,
                 false, /*includeDeferredGlobals*/
             ),
-            &self.options(),
-        );
+        )
+    }
+
+    // The rest of `get_semantic_diagnostics_with_checker`, from the file's bind and check diagnostics.
+    fn semantic_diagnostics_from(
+        &'static self,
+        source_file: P<SourceFile>,
+        bind_and_check: Vec<P<Diagnostic>>,
+    ) -> Vec<P<Diagnostic>> {
+        let mut result = filter_no_emit_semantic_diagnostics(bind_and_check, &self.options());
         result.extend(self.get_include_processor_diagnostics(source_file));
         result
     }
@@ -2966,9 +3003,29 @@ impl Program {
         source_file: P<SourceFile>,
         include_deferred_globals: bool,
     ) -> Vec<P<Diagnostic>> {
-        let compiler_options = self.options();
+        self.bind_and_check_diagnostics(
+            ctx,
+            file_checker,
+            source_file,
+            include_deferred_globals,
+            false,
+        )
+        .0
+    }
+
+    // `get_bind_and_check_diagnostics_with_checker`, and with `keep` the checker's id and the diagnostics it got from
+    // the checker (with any new global ones) before the bind diagnostics and directives applied, for
+    // `add_cross_file_diagnostics`. None when the file is not type checked or the checker was canceled.
+    fn bind_and_check_diagnostics(
+        &self,
+        ctx: &Context,
+        file_checker: &mut Checker,
+        source_file: P<SourceFile>,
+        include_deferred_globals: bool,
+        keep: bool,
+    ) -> (Vec<P<Diagnostic>>, Option<(u64, Vec<P<Diagnostic>>)>) {
         if self.skip_type_checking(source_file, false) {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let mut previous_globals = Vec::new();
         if include_deferred_globals {
@@ -2977,11 +3034,12 @@ impl Program {
 
         // Checker creation forces binding, so bind diagnostics will be populated.
         let mut diags: Vec<P<Diagnostic>> = source_file.bind_diagnostics().to_vec();
+        let bind_count = diags.len();
         diags.extend(file_checker.get_diagnostics_exported(ctx, source_file));
 
         if include_deferred_globals {
             if file_checker.was_canceled() {
-                return Vec::new();
+                return (Vec::new(), None);
             }
             let current_globals = file_checker.get_global_diagnostics();
             if current_globals.len() > previous_globals.len() {
@@ -2992,7 +3050,19 @@ impl Program {
                 }));
             }
         }
+        let kept = (keep && !file_checker.was_canceled())
+            .then(|| (file_checker.shared_results_checker_id(), diags[bind_count..].to_vec()));
+        (self.filter_bind_and_check_diagnostics(source_file, diags), kept)
+    }
 
+    // The rest of `get_bind_and_check_diagnostics_with_checker`: plain JavaScript, JSDoc and comment directives over a
+    // file's bind and checker diagnostics.
+    fn filter_bind_and_check_diagnostics(
+        &self,
+        source_file: P<SourceFile>,
+        mut diags: Vec<P<Diagnostic>>,
+    ) -> Vec<P<Diagnostic>> {
+        let compiler_options = self.options();
         let is_plain_js = ast::is_plain_js_file(Some(source_file), compiler_options.check_js);
         if is_plain_js {
             return diags.into_iter().filter(|d| plain_js_errors().contains(&d.code())).collect();
@@ -3029,6 +3099,68 @@ impl Program {
         apply_content_mapper_diagnostic_directives(source_file, filtered)
     }
 
+    // tsrs-only (crates/tsrs_checker/src/sharedresults.rs): in a program whose checkers share results, adds to each file
+    // of `files` what another checker reported in it while checking an earlier file. A checker that imports a finished
+    // result skips the computation and everything it reaches, and only the checker that checks a file reports the
+    // file's diagnostics: the exporting checker can compute a result cleanly from a type it had cached from a
+    // computation that reported an error in another file, and that file's checker, importing the result, never
+    // reports the error. Checkers keep only the diagnostics a single-threaded check reports too, those found while
+    // checking an earlier file (`Checker::add_diagnostic_while_sharing`), so forwarding prints no error a
+    // single-threaded check would not. `kept` is what each file's checker reported in it (`bind_and_check_diagnostics`
+    // with `keep`); a file without it (not type checked, freed, canceled) gets nothing. A forwarded diagnostic equal to
+    // one of the file's own apart from related information is dropped, and of several forwarded ones that differ only
+    // in it the first in diagnostic order is kept, so that the final sort never merges related information that no
+    // single checker reported. The file's diagnostics are then made again with `finish` from its bind diagnostics, its
+    // checker's and the forwarded ones, so that comment directives apply to all of them.
+    fn add_cross_file_diagnostics(
+        &'static self,
+        files: &[P<SourceFile>],
+        per_file: &mut [Vec<P<Diagnostic>>],
+        kept: &[Option<(u64, Vec<P<Diagnostic>>)>],
+        finish: impl Fn(P<SourceFile>, Vec<P<Diagnostic>>) -> Vec<P<Diagnostic>>,
+    ) {
+        let Some(pool) = self.compiler_checker_pool() else {
+            return;
+        };
+        let reported = pool.take_cross_file_diagnostics();
+        if reported.is_empty() {
+            return;
+        }
+        let index: FxHashMap<P<SourceFile>, usize> =
+            files.iter().enumerate().map(|(i, &f)| (f, i)).collect();
+        let mut forwarded: Vec<(usize, P<Diagnostic>)> = Vec::new();
+        for (checker, d) in reported {
+            let Some(file) = d.file() else {
+                continue;
+            };
+            let Some(&i) = index.get(&file) else {
+                continue;
+            };
+            let Some((collector, own)) = &kept[i] else {
+                continue;
+            };
+            // What the checker that collected the file reported in it after collecting it stays out, as without
+            // sharing. A checker retired under `--maxMemory` is another checker than its replacement.
+            if *collector == checker {
+                continue;
+            }
+            if own.iter().any(|&o| equal_diagnostics_no_related_info(o, d)) {
+                continue;
+            }
+            forwarded.push((i, d));
+        }
+        forwarded.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| compare_diagnostics(a.1, b.1)));
+        forwarded.dedup_by(|a, b| a.0 == b.0 && equal_diagnostics_no_related_info(a.1, b.1));
+        for group in forwarded.chunk_by(|a, b| a.0 == b.0) {
+            let i = group[0].0;
+            let file = files[i];
+            let mut diags: Vec<P<Diagnostic>> = file.bind_diagnostics().to_vec();
+            diags.extend_from_slice(kept[i].as_ref().map_or(&[][..], |(_, own)| own));
+            diags.extend(group.iter().map(|&(_, d)| d));
+            per_file[i] = finish(file, diags);
+        }
+    }
+
     // program.go:1642
     fn get_suggestion_diagnostics_with_checker(
         &self,
@@ -3040,6 +3172,39 @@ impl Program {
             return Vec::new();
         }
         file_checker.get_suggestion_diagnostics(ctx, source_file)
+    }
+
+    // tsrs-only (sharedresults.rs): whether the directive that get_diagnostics_with_preceding_directives would match
+    // to `diagnostic` in `file` is a `@ts-ignore`. Such a diagnostic never reaches the output, and no
+    // `@ts-expect-error` goes unused without it.
+    pub(crate) fn ts_ignore_hides(&self, file: P<SourceFile>, diagnostic: P<Diagnostic>) -> bool {
+        let directives = file.comment_directives.get();
+        if directives.is_empty() || ast::is_plain_js_file(Some(file), self.options().check_js) {
+            return false;
+        }
+        let Some(pos) = diagnostic.pos() else {
+            return false;
+        };
+        let line_starts = tsrs_scanner::get_ecma_line_starts(&*file);
+        let text = file.text();
+        let mut line = tsrs_scanner::compute_line_of_position(line_starts, pos).checked_sub(1);
+        while let Some(current_line) = line {
+            let start = line_starts[current_line];
+            let end = line_starts.get(current_line + 1).copied().unwrap_or(u32::MAX);
+            // The last directive on the line, as in the map get_diagnostics_with_preceding_directives builds.
+            if let Some(directive) = directives.iter().rev().find(|directive| {
+                let at =
+                    directive.loc.pos().expect_source("comment directives have source positions");
+                start <= at && at < end
+            }) {
+                return directive.kind == CommentDirectiveKind::Ignore;
+            }
+            if !is_comment_or_blank_line(text, start as usize) {
+                return false;
+            }
+            line = current_line.checked_sub(1);
+        }
+        false
     }
 
     fn get_diagnostics_with_preceding_directives(

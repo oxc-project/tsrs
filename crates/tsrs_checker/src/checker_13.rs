@@ -32,14 +32,21 @@ fn literal_value_to_string(value: Option<LiteralValue>) -> String {
 /// tsrs-only: `Checker::effect_mark`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EffectMark {
-    type_count: u32,
-    instantiation_count: u32,
-    total_instantiation_count: u32,
-    impure: u32,
-    diagnostic_adds: u32,
-    too_complex_reports: u32,
-    resolution_cycles: u32,
-    members_reset_epoch: u32,
+    pub(crate) type_count: u32,
+    pub(crate) instantiation_count: u32,
+    pub(crate) total_instantiation_count: u32,
+    pub(crate) impure: u32,
+    pub(crate) diagnostic_adds: u32,
+    pub(crate) too_complex_reports: u32,
+    pub(crate) resolution_cycles: u32,
+    pub(crate) members_reset_epoch: u32,
+}
+
+/// tsrs-only (`--fast`): 2-hit steady-state memo entry that preserves steady-state instantiation counts.
+#[derive(Clone, Copy)]
+pub(crate) enum SteadyMemoEntry<T> {
+    SeenOnce { result: T, instantiations: u32, epoch: u32 },
+    Steady { result: T, instantiations: u32, epoch: u32 },
 }
 
 impl Checker {
@@ -2203,9 +2210,7 @@ impl Checker {
         } else if self.should_defer_index_type(t, index_flags) {
             return self.get_index_type_for_generic_type(t, index_flags);
         } else if t.flags().intersects(TypeFlags::Union) {
-            let types: Vec<P<Type>> =
-                t.types().iter().map(|&t| self.get_index_type_ex(t, index_flags)).collect();
-            return self.get_intersection_type(&types);
+            return self.get_index_type_for_union_type(t, index_flags);
         } else if t.flags().intersects(TypeFlags::Intersection) {
             let types: Vec<P<Type>> =
                 t.types().iter().map(|&t| self.get_index_type_ex(t, index_flags)).collect();
@@ -2457,6 +2462,122 @@ impl Checker {
         index_type
     }
 
+    #[inline]
+    pub(crate) fn end_members_resolving(&mut self) {
+        self.members_resolving -= 1;
+        self.members_resolving_gen = self.members_resolving_gen.wrapping_add(1);
+        if !self.resolving_alias_memo.is_empty() || !self.resolving_generic_mapped_memo.is_empty() {
+            self.clear_resolving_memos_from(self.members_resolving as usize);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn clear_resolving_memos_from(&mut self, depth: usize) {
+        if self.resolving_alias_memo.len() > depth {
+            for level in &mut self.resolving_alias_memo[depth..] {
+                if !level.is_empty() {
+                    level.clear();
+                }
+            }
+        }
+        if self.resolving_generic_mapped_memo.len() > depth {
+            for level in &mut self.resolving_generic_mapped_memo[depth..] {
+                if !level.is_empty() {
+                    level.clear();
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn steady_memo_clean(&self, mark: EffectMark) -> bool {
+        self.member_tables_resolving == 0
+            && self.instantiation_count < 5_000_000
+            && self.union_front_cache.impure == mark.impure
+            && self.diagnostic_adds == mark.diagnostic_adds
+            && self.too_complex_reports == mark.too_complex_reports
+            && self.resolution_cycles == mark.resolution_cycles
+            && self.members_reset_epoch == mark.members_reset_epoch
+    }
+
+    #[inline]
+    fn index_type_memo_key(t: P<Type>, index_flags: IndexFlags) -> u64 {
+        (u64::from(t.id.0) << 4) | u64::from(index_flags.bits())
+    }
+
+    fn record_index_type_memo(
+        &mut self,
+        key: u64,
+        prev: Option<SteadyMemoEntry<P<Type>>>,
+        mark: EffectMark,
+        start_gen: u32,
+        result: P<Type>,
+    ) {
+        if self.members_resolving != 0 || !self.steady_memo_clean(mark) || result == self.error_type
+        {
+            return;
+        }
+        let instantiations =
+            self.total_instantiation_count.saturating_sub(mark.total_instantiation_count);
+        let epoch = self.members_reset_epoch;
+        let entry = if let Some(SteadyMemoEntry::SeenOnce {
+            result: prev_res,
+            instantiations: prev_insts,
+            epoch: prev_epoch,
+        }) = prev
+            && prev_res == result
+            && prev_epoch == epoch
+            && self.members_resolving_gen == start_gen
+            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count)
+            && instantiations == prev_insts
+        {
+            SteadyMemoEntry::Steady { result, instantiations, epoch }
+        } else {
+            SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
+        };
+        self.index_type_memo.insert(key, entry);
+    }
+
+    #[inline(never)]
+    fn get_index_type_for_union_type(&mut self, t: P<Type>, index_flags: IndexFlags) -> P<Type> {
+        let fast = !tsrs_core::compat::go_compatible_history();
+        if !fast || t.types().len() < 16 {
+            let types: Vec<P<Type>> =
+                t.types().iter().map(|&m| self.get_index_type_ex(m, index_flags)).collect();
+            return self.get_intersection_type(&types);
+        }
+        let can_read = self.member_tables_resolving == 0
+            && self.instantiation_stack.len() < 50
+            && self.instantiation_count < 5_000_000;
+        let key = Self::index_type_memo_key(t, index_flags);
+        let prev = if can_read { self.index_type_memo.get(&key).copied() } else { None };
+        if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
+            && epoch == self.members_reset_epoch
+            && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+        {
+            self.instantiation_count += instantiations;
+            self.total_instantiation_count += instantiations;
+            return result;
+        }
+        let can_write = can_read && self.members_resolving == 0;
+        let start_gen = self.members_resolving_gen;
+        let mark = self.effect_mark();
+        let mut types: Vec<P<Type>> = Vec::with_capacity(t.types().len());
+        for &m in t.types() {
+            let k = self.get_index_type_ex(m, index_flags);
+            types.push(k);
+            if k == self.error_type && self.instantiation_count >= 5_000_000 {
+                return self.get_intersection_type(&types);
+            }
+        }
+        let result = self.get_intersection_type(&types);
+        if can_write {
+            self.record_index_type_memo(key, prev, mark, start_gen, result);
+        }
+        result
+    }
+
     // This roughly mirrors `resolveMappedTypeMembers` in the nongeneric case, except only reports a union of the keys calculated,
     // rather than manufacturing the properties. We can't just fetch the `constraintType` since that would ignore mappings
     // and mapping the `constraintType` directly ignores how mapped types map _properties_ and not keys (thus ignoring subtype
@@ -2500,6 +2621,29 @@ impl Checker {
         if name_type.is_none() && !index_flags.intersects(IndexFlags::NoIndexSignatures) {
             // no mapping and no filtering required, just quickly bail to returning the constraint in the common case
             return constraint_type;
+        }
+        let mut memo_ctx = None;
+        if !tsrs_core::compat::go_compatible_history()
+            && self.member_tables_resolving == 0
+            && self.instantiation_stack.len() < 50
+            && self.instantiation_count < 5_000_000
+        {
+            let key = Self::index_type_memo_key(
+                t,
+                index_flags & (IndexFlags::StringsOnly | IndexFlags::NoIndexSignatures),
+            );
+            let prev = self.index_type_memo.get(&key).copied();
+            if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
+                && epoch == self.members_reset_epoch
+                && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+            {
+                self.instantiation_count += instantiations;
+                self.total_instantiation_count += instantiations;
+                return result;
+            }
+            if self.members_resolving == 0 {
+                memo_ctx = Some((key, prev, self.effect_mark(), self.members_resolving_gen));
+            }
         }
         let mut key_types: Vec<P<Type>> = Vec::new();
         // Calling getApparentType on the `T` of a `keyof T` in the constraint type of a generic mapped type can
@@ -2551,11 +2695,16 @@ impl Checker {
         } else {
             self.get_union_type(&key_types)
         };
-        if result.flags().intersects(TypeFlags::Union)
+        let result = if result.flags().intersects(TypeFlags::Union)
             && constraint_type.flags().intersects(TypeFlags::Union)
             && get_type_list_key(result.types()) == get_type_list_key(constraint_type.types())
         {
-            return constraint_type;
+            constraint_type
+        } else {
+            result
+        };
+        if let Some((key, prev, mark, start_gen)) = memo_ctx {
+            self.record_index_type_memo(key, prev, mark, start_gen, result);
         }
         result
     }
@@ -2736,6 +2885,14 @@ impl Checker {
     /// resolved again from the new members, as TypeScript resolves every such access.
     pub(crate) fn forget_indexed_access_memo(&mut self) {
         self.indexed_access_union_memo.clear();
+        self.index_type_memo.clear();
+        self.generic_mapped_memo.clear();
+        for level in &mut self.resolving_generic_mapped_memo {
+            level.clear();
+        }
+        for level in &mut self.resolving_alias_memo {
+            level.clear();
+        }
         self.indexed_access_memo_resets = self.indexed_access_memo_resets.wrapping_add(1);
     }
 

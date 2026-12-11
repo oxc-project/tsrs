@@ -3574,7 +3574,7 @@ impl Checker {
             } else {
                 panic!("Unhandled case in resolveStructuredTypeMembers");
             }
-            self.members_resolving -= 1;
+            self.end_members_resolving();
         }
         t.as_structured_type()
     }

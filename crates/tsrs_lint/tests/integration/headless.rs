@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_lint::protocol;
@@ -25,8 +26,11 @@ fn run_raw_with_env(input: &str, flags: &[&str], env: &[(&str, &str)]) -> (i32, 
         .unwrap();
     child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
+    (output.status.code().unwrap(), parse_frames(&output.stdout))
+}
+
+fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
     let mut frames = Vec::new();
-    let mut bytes = output.stdout.as_slice();
     while !bytes.is_empty() {
         assert!(bytes.len() >= 5, "truncated header");
         let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
@@ -37,7 +41,67 @@ fn run_raw_with_env(input: &str, flags: &[&str], env: &[(&str, &str)]) -> (i32, 
         ));
         bytes = &bytes[5 + len..];
     }
-    (output.status.code().unwrap(), frames)
+    frames
+}
+
+/// Lints `source` with no-base-to-string alone and returns the descriptions it reports, in order.
+/// Fails if the process is still running after `limit`. Only for output that fits in a pipe's
+/// buffer: nothing reads it until the process has exited.
+fn no_base_to_string_descriptions(name: &str, source: &str, limit: Duration) -> Vec<String> {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-base-string-cycles")
+        .join(name)
+        .to_string_lossy()
+        .into_owned();
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                (
+                    "rules",
+                    Value::Array(vec![protocol::object([(
+                        "name",
+                        Value::String("no-base-to-string".into()),
+                    )])]),
+                ),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(std::iter::once((file, Value::String(source.into()))).collect()),
+        ),
+    ]);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs-lint"))
+        .arg("headless")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(json::marshal(&payload).unwrap().as_bytes()).unwrap();
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{name}: tsrs-lint was still running after {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{name}");
+    parse_frames(&output.stdout)
+        .into_iter()
+        .map(|(_, frame)| {
+            let Value::Object(diagnostic) = frame else { panic!() };
+            let Value::Object(message) = &diagnostic["message"] else { panic!() };
+            let Value::String(description) = &message["description"] else { panic!() };
+            description.clone()
+        })
+        .collect()
 }
 
 #[test]
@@ -1851,6 +1915,70 @@ fn no_base_to_string_keeps_options_and_recursive_memos_per_file() {
     let Value::Object(message) = &diagnostic["message"] else { panic!() };
     assert_eq!(message["id"], Value::String("baseToString".into()));
     assert_eq!(message["description"], Value::String("'值' may use Object's default stringification format ('[object Object]') when stringified.".into()));
+}
+
+#[test]
+fn no_base_to_string_finishes_on_tuples_that_each_reach_their_union_through_another_union() {
+    // Every `"a0" | Useful` is a union of its own, so no tuple reaches `Useful` itself again. A
+    // certainty computed again on every path into the cycle takes more than 16! steps here.
+    let members = |alias: &str| {
+        (0..16)
+            .map(|index| format!(r#"["a{index}" | {alias}, "b{index}" | {alias}]"#))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let source = format!(
+        "export {{}};
+type Useful = {};
+type Mixed = [{{ id: number }}] | {};
+declare const useful: Useful;
+declare const mixed: Mixed;
+String(useful);
+`${{useful}}`;
+String(mixed);
+mixed.join();
+",
+        members("Useful"),
+        members("Mixed"),
+    );
+    assert_eq!(
+        no_base_to_string_descriptions("sixteen.ts", &source, Duration::from_secs(30)),
+        [
+            "'mixed' may use Object's default stringification format ('[object Object]') when stringified.",
+            "Using `join()` for mixed may use Object's default stringification format ('[object Object]') when stringified.",
+        ]
+    );
+}
+
+#[test]
+fn no_base_to_string_keeps_statement_order_answers_for_a_cycle_through_an_intersection() {
+    // tsgolint's answers here depend on which check comes first; sharing certainties inside the
+    // cycle would give the narrowed answer to both orders.
+    let declarations =
+        "export {}; type X = ([X] & { a: number }) | { b: number }; declare const x: X;";
+    let whole = "String(x);";
+    let narrowed = "if ('a' in x) { String(x); }";
+    let description = |certainty: &str| {
+        format!(
+            "'x' {certainty} use Object's default stringification format ('[object Object]') when stringified."
+        )
+    };
+    assert_eq!(
+        no_base_to_string_descriptions(
+            "whole-first.ts",
+            &format!("{declarations} {whole} {narrowed}"),
+            Duration::from_secs(30),
+        ),
+        [description("may"), description("will")]
+    );
+    assert_eq!(
+        no_base_to_string_descriptions(
+            "narrowed-first.ts",
+            &format!("{declarations} {narrowed} {whole}"),
+            Duration::from_secs(30),
+        ),
+        [description("will"), description("will")]
+    );
 }
 
 #[test]

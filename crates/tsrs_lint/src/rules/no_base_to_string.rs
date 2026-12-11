@@ -30,46 +30,133 @@ impl Usefulness {
     }
 }
 
+struct Frame {
+    /// The shallowest depth of a type being computed that this one's certainty relied on.
+    cycle_depth: usize,
+    /// The length of `CertaintyMemo::pending` when this type started.
+    pending_start: usize,
+}
+
+/// The certainty of each type, shared by every check in a file.
+///
+/// A type that is reached again while it is being computed is treated as always useful, so
+/// recursive types terminate. A certainty that relied on this for an enclosing type depends on how
+/// the type was reached, so it is not cached in `values`. tsgolint computes it again on every
+/// path, which takes time exponential in the size of the cycle. Here it stays in `pending` until
+/// the outermost type of its cycle finishes. That type is then computed again, with each reached
+/// type treated as the certainty it turned out to have, until none of them changes. Every type of
+/// the cycle then has the certainty that a check starting at that type computes, so the reports
+/// are tsgolint's.
+///
+/// That doesn't hold for a cycle through an intersection, where what a check computes also
+/// depends on which checks ran before it. When an intersection turns out to be in a cycle, the
+/// check starts over as `unshared` and computes on every path, as tsgolint does.
 #[derive(Default)]
 struct CertaintyMemo {
     values: FxHashMap<P<Type>, Usefulness>,
     depths: FxHashMap<P<Type>, usize>,
-    cycle_depths: Vec<usize>,
+    frames: Vec<Frame>,
+    /// Finished types whose certainty relied on a type that is still being computed.
+    pending: Vec<(P<Type>, Usefulness)>,
+    pending_indexes: FxHashMap<P<Type>, usize>,
+    /// What each type that was reached again while being computed is treated as.
+    assumed: FxHashMap<P<Type>, Usefulness>,
+    unshared: bool,
+    /// An intersection is in a cycle: every type being computed finishes without a certainty.
+    abandoned: bool,
 }
 
 impl CertaintyMemo {
-    /// Returns the cached certainty of `t`, or starts computing it. A type that is already being
-    /// computed is treated as always useful, so recursive types terminate. A result that relied on
-    /// this for an enclosing type depends on how `t` was reached, so `finish` doesn't cache it.
+    /// Returns the certainty of `t` if it is known, or starts computing it.
     fn start(&mut self, t: P<Type>) -> Option<Usefulness> {
         if let Some(&value) = self.values.get(&t) {
             return Some(value);
         }
-        if let Some(&depth) = self.depths.get(&t) {
-            self.reach_cycle(depth);
+        if self.abandoned {
             return Some(Usefulness::Always);
         }
-        let depth = self.cycle_depths.len();
+        if let Some(&depth) = self.depths.get(&t) {
+            self.reach_cycle(depth);
+            return Some(if self.unshared {
+                Usefulness::Always
+            } else {
+                *self.assumed.entry(t).or_insert(Usefulness::Always)
+            });
+        }
+        if let Some(&index) = self.pending_indexes.get(&t) {
+            // `t` relied on a type that was being computed when it finished and still is. The
+            // deepest such type is in a cycle with it, and has recorded what `t` relied on.
+            let depth = self.frames.partition_point(|frame| frame.pending_start <= index) - 1;
+            self.reach_cycle(depth);
+            return Some(self.pending[index].1);
+        }
+        let depth = self.frames.len();
         self.depths.insert(t, depth);
-        self.cycle_depths.push(depth);
+        self.frames.push(Frame { cycle_depth: depth, pending_start: self.pending.len() });
         None
     }
 
-    fn finish(&mut self, t: P<Type>, value: Usefulness) -> Usefulness {
+    /// Returns the certainty of `t`, or `None` when `t` has to be computed again.
+    fn finish(&mut self, t: P<Type>, value: Usefulness) -> Option<Usefulness> {
         let depth = self.depths.remove(&t).expect("type is being computed");
-        let cycle_depth = self.cycle_depths[depth];
-        self.cycle_depths.truncate(depth);
-        if cycle_depth < depth {
-            self.reach_cycle(cycle_depth);
-        } else {
-            self.values.insert(t, value);
+        let frame = self.frames.pop().expect("type is being computed");
+        let relied_on_enclosing = frame.cycle_depth < depth;
+        if self.unshared {
+            if relied_on_enclosing {
+                self.reach_cycle(frame.cycle_depth);
+            } else {
+                self.values.insert(t, value);
+            }
+            self.unshared = depth > 0;
+            return Some(value);
         }
-        value
+        let in_cycle = relied_on_enclosing
+            || frame.pending_start < self.pending.len()
+            || self.assumed.contains_key(&t);
+        if self.abandoned || (in_cycle && t.flags().intersects(TypeFlags::Intersection)) {
+            self.abandoned = depth > 0;
+            if self.abandoned {
+                return Some(Usefulness::Always);
+            }
+            self.pending.clear();
+            self.pending_indexes.clear();
+            self.assumed.clear();
+            self.unshared = true;
+            return None;
+        }
+        if relied_on_enclosing {
+            self.reach_cycle(frame.cycle_depth);
+            self.pending_indexes.insert(t, self.pending.len());
+            self.pending.push((t, value));
+            return Some(value);
+        }
+        if !in_cycle {
+            self.values.insert(t, value);
+            return Some(value);
+        }
+        self.pending.push((t, value));
+        let mut changed = false;
+        for &(member, value) in &self.pending[frame.pending_start..] {
+            if let Some(assumed) = self.assumed.get_mut(&member)
+                && *assumed != value
+            {
+                *assumed = value;
+                changed = true;
+            }
+        }
+        for (member, value) in self.pending.drain(frame.pending_start..) {
+            self.pending_indexes.remove(&member);
+            if !changed {
+                self.assumed.remove(&member);
+                self.values.insert(member, value);
+            }
+        }
+        (!changed).then_some(value)
     }
 
     fn reach_cycle(&mut self, depth: usize) {
-        if let Some(top) = self.cycle_depths.last_mut() {
-            *top = (*top).min(depth);
+        if let Some(top) = self.frames.last_mut() {
+            top.cycle_depth = top.cycle_depth.min(depth);
         }
     }
 }
@@ -247,21 +334,25 @@ impl NoBaseToString {
         checker: &mut Checker,
         t: P<Type>,
     ) -> Usefulness {
-        if let Some(value) = self.join_memo.start(t) {
-            return value;
+        loop {
+            if let Some(value) = self.join_memo.start(t) {
+                return value;
+            }
+            let value = if t.flags().intersects(TypeFlags::Union) {
+                self.collect_union_type_certainty(program, checker, t, true)
+            } else if t.flags().intersects(TypeFlags::Intersection) {
+                self.collect_intersection_type_certainty(program, checker, t, true)
+            } else if checker::is_tuple_type_exported(t) {
+                self.collect_tuple_certainty(program, checker, t)
+            } else if checker.is_array_type(t) {
+                self.collect_array_certainty(program, checker, t)
+            } else {
+                Usefulness::Always
+            };
+            if let Some(value) = self.join_memo.finish(t, value) {
+                return value;
+            }
         }
-        let value = if t.flags().intersects(TypeFlags::Union) {
-            self.collect_union_type_certainty(program, checker, t, true)
-        } else if t.flags().intersects(TypeFlags::Intersection) {
-            self.collect_intersection_type_certainty(program, checker, t, true)
-        } else if checker::is_tuple_type_exported(t) {
-            self.collect_tuple_certainty(program, checker, t)
-        } else if checker.is_array_type(t) {
-            self.collect_array_certainty(program, checker, t)
-        } else {
-            Usefulness::Always
-        };
-        self.join_memo.finish(t, value)
     }
 
     fn collect_to_string_certainty(
@@ -270,11 +361,15 @@ impl NoBaseToString {
         checker: &mut Checker,
         t: P<Type>,
     ) -> Usefulness {
-        if let Some(value) = self.to_string_memo.start(t) {
-            return value;
+        loop {
+            if let Some(value) = self.to_string_memo.start(t) {
+                return value;
+            }
+            let value = self.compute_to_string_certainty(program, checker, t);
+            if let Some(value) = self.to_string_memo.finish(t, value) {
+                return value;
+            }
         }
-        let value = self.compute_to_string_certainty(program, checker, t);
-        self.to_string_memo.finish(t, value)
     }
 
     fn compute_to_string_certainty(

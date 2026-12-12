@@ -709,10 +709,15 @@ impl Snapshot {
         );
 
         // Building programs can unwind (a panic while building, e.g. the module resolver's `Unexpected
-        // moduleResolution`, which the API turns into an error). The parse-cache references the clone's programs took
-        // would then never reach a snapshot to release them: roll them back before unwinding further. The clone's
-        // projects (and their program owners) are dropped with the builder as the unwind continues.
+        // moduleResolution`, which the API turns into an error). The parse-cache references the clone's programs took,
+        // and the extended configs its config parses made it an owner of, would then never reach a snapshot to
+        // release them: roll them back before unwinding further. The clone's projects (and their program owners) are
+        // dropped with the builder as the unwind continues.
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // tsrs-only: a server that allows it (`tsrs --api`) fails the request here when the compressed-pointer
+            // range runs out, rather than aborting. What this builds is dropped or rolled back below. Nothing here
+            // checks: the auto-import registry, whose extraction does, is updated after this scope.
+            let _unwinds = tsrs_core::ptr::range_exhaustion_unwinds();
             if !change.ata_changes.is_empty() {
                 project_collection_builder
                     .did_update_ata_state(&change.ata_changes, &logger.fork("DidUpdateATAState"));
@@ -804,6 +809,7 @@ impl Snapshot {
                 project_collection_builder
                     .parse_cache_journal
                     .roll_back(&store.parse_cache, &store.content_mapped_parse_cache);
+                store.extended_config_cache.release_owner(new_snapshot_id);
                 std::panic::resume_unwind(panic);
             }
         };

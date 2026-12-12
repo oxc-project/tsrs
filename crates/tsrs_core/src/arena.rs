@@ -220,6 +220,8 @@ impl Arena {
     }
 
     fn new_chunk(&self, size: usize) {
+        #[cfg(compressed_ptrs)]
+        crate::reserve::count_chunk_for_tests();
         if self.up {
             let size = size.next_multiple_of(CHUNK_ALIGN);
             let (base, slab) = slab_carve(size, self.large_slabs);
@@ -585,6 +587,9 @@ fn slab_carve(size: usize, large: bool) -> (*mut u8, *const Slab) {
     // SAFETY: the current slab is kept alive by the thread's reference.
     if cur.is_null() || bump + size > unsafe { (*cur).base.addr() + (*cur).size } {
         if !cur.is_null() {
+            // Forgotten before it is released: `new_slab` can unwind (`reserve::unwind_on_exhaustion`), and the thread
+            // must not keep carving from, or release again, a slab it no longer holds.
+            current.with(|s| s.set((std::ptr::null(), 0)));
             slab_release(cur);
         }
         cur = new_slab(slab_size, 1);

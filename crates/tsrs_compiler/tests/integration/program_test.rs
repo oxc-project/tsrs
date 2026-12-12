@@ -825,6 +825,24 @@ fn update_program_with_cancelled_context() {
     assert!(!reused);
 }
 
+// Not a Go test. A program build that unwinds after loading (`tsrs --api` running out of the compressed-pointer range
+// while it verifies the options of a snapshot's program) frees the program and what it made for it, as a cancelled
+// build does: its processed files, project reference mapper and resolution hosts. A checker pool factory that panics
+// unwinds at the last such point; nothing the build made holds the compiler host afterwards.
+#[test]
+fn a_program_build_that_unwinds_after_loading_frees_what_it_made() {
+    let (config, host) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let mut opts = ProgramOptions::new(config, Arc::clone(&host));
+    opts.create_checker_pool = Some(Arc::new(|_: &'static Program| -> Box<dyn CheckerPool> {
+        std::panic::resume_unwind(Box::new("the checker pool"))
+    }));
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        new_program(&Context::default(), opts)
+    }));
+    assert!(built.is_err());
+    assert_eq!(Arc::strong_count(&host), 1, "the unwound build still holds the compiler host");
+}
+
 // checkerpool_test.go TestCheckerGroupStopsOnCancellation: a checker group stops at the next file.
 #[test]
 fn checker_group_stops_on_cancellation() {

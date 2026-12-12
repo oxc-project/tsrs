@@ -1578,8 +1578,9 @@ pub mod retired {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    /// Bytes retired before a batch is given back.
-    const BATCH: usize = 16 << 20;
+    /// Bytes retired before a batch is given back. They are still resident, and a check pass reaches its peak with a
+    /// batch almost full, so 16 MiB batches cost about 10 MiB of peak memory. Below 4 MiB nothing more is gained.
+    const BATCH: usize = 4 << 20;
 
     pub struct State {
         /// Retired spans, start -> end, coalesced (touching or overlapping ranges merge).

@@ -4,8 +4,8 @@
 // The port of #64475 (lazy member tables of instantiated classes, interfaces and tuples) was retired when upstream's
 // member layouts (#64915) replaced it in every mode.
 //
-// Each remaining shortcut has its own switch below. A shortcut only takes effect when the master switch is on too, so
-// `TSRS_LAZY_MEMBERS=0` stays reference-identical whatever the other switches say.
+// Applying a conditional type's mappers directly preserves reference behavior in every checker history.
+// Only its statistics depend on the lazy-member switch.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -29,16 +29,10 @@ pub fn enabled() -> bool {
 }
 
 fn env_flag(cell: &'static OnceLock<bool>, name: &str, default: bool) -> bool {
-    enabled() && *cell.get_or_init(|| std::env::var(name).map_or(default, |v| v != "0"))
+    *cell.get_or_init(|| std::env::var(name).map_or(default, |v| v != "0"))
 }
 
-/// Defers creating a composite mapper for conditional-type instantiation.
-///
-/// Candidate L5 (notes/mem-lazy.md): instantiating a conditional type applies `t.mapper` and `m` to the outer
-/// type parameters the way the composite mapper would, instead of first allocating
-/// `combineTypeMappers(t.mapper, m)`, which is only needed for that.
-///
-/// `TSRS_LAZY_COND_MAPPER=0|1`.
+/// Set `TSRS_LAZY_COND_MAPPER=0` to materialize the temporary composite mapper for comparison.
 pub fn lazy_cond_mapper() -> bool {
     static F: OnceLock<bool> = OnceLock::new();
     env_flag(&F, "TSRS_LAZY_COND_MAPPER", true)
@@ -48,7 +42,7 @@ pub fn lazy_cond_mapper() -> bool {
 /// use instead of with the context. `TSRS_LAZY_INFERENCE_MAPPERS=0|1`.
 pub fn lazy_inference_mappers() -> bool {
     static F: OnceLock<bool> = OnceLock::new();
-    env_flag(&F, "TSRS_LAZY_INFERENCE_MAPPERS", true)
+    enabled() && env_flag(&F, "TSRS_LAZY_INFERENCE_MAPPERS", true)
 }
 
 macro_rules! lazy_member_stats {

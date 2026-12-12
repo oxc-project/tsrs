@@ -1253,6 +1253,24 @@ fn tripleslash_reference_lookup(
     (normalized_file_name, looked_up)
 }
 
+// Even after a CLI leaf's tree is retired, parse_source_file_keep_text retains its source.
+// Escaped and synthetic names can point into the tree's region instead.
+fn import_cache_key(
+    opts: &ProgramConfig,
+    file: P<SourceFile>,
+    name: &'static str,
+    mode: ResolutionMode,
+) -> ModeAwareCacheKey {
+    if opts.borrow_import_names {
+        let source = file.text().as_bytes().as_ptr_range();
+        let bytes = name.as_bytes().as_ptr_range();
+        if source.start <= bytes.start && bytes.end <= source.end {
+            return ModeAwareCacheKey::new(name, mode);
+        }
+    }
+    ModeAwareCacheKey::new(alloc_str(name), mode)
+}
+
 // None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
 // resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
 pub(crate) fn prefetch_resolutions(
@@ -1322,7 +1340,7 @@ pub(crate) fn prefetch_resolutions(
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(ResolvedModule::default());
                 resolutions_in_file
-                    .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
+                    .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1346,7 +1364,7 @@ pub(crate) fn prefetch_resolutions(
                 Err(_) => P::new(ResolvedModule::default()),
             };
             resolutions_in_file
-                .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
+                .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1696,7 +1714,7 @@ impl FileLoader {
                         };
                         let resolved_module = P::new(ResolvedModule::default());
                         resolutions_in_file.insert(
-                            ModeAwareCacheKey::new(alloc_str(module_name), mode),
+                            import_cache_key(&self.opts, file, module_name, mode),
                             resolved_module,
                         );
                         resolutions_trace.extend(trace);
@@ -1718,7 +1736,7 @@ impl FileLoader {
                     }
                 };
                 resolutions_in_file
-                    .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
+                    .insert(import_cache_key(&self.opts, file, module_name, mode), resolved_module);
                 resolutions_trace.extend(trace);
 
                 if !resolved_module.is_resolved() {

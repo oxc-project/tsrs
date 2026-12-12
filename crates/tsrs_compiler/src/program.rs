@@ -70,6 +70,9 @@ pub struct ProgramOptions {
     /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
     /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
     pub leaf_files: crate::fileregions::LeafMode,
+    /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
+    /// Hosts that can replace files while reusing those maps must leave this off.
+    pub borrow_import_names: bool,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -122,6 +125,7 @@ impl ProgramOptions {
             create_module_resolver: None,
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
+            borrow_import_names: false,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -153,6 +157,7 @@ impl ProgramOptions {
             create_module_resolver,
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
+            borrow_import_names: false,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -174,6 +179,7 @@ impl ProgramOptions {
             project_name: self.project_name.clone(),
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
+            borrow_import_names: self.borrow_import_names && self.regions.is_none(),
             size_load_pool: self.size_load_pool,
         }
     }
@@ -189,6 +195,7 @@ pub struct ProgramConfig {
     pub(crate) skip_module_resolution: bool,
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
+    pub(crate) borrow_import_names: bool,
 }
 
 impl ProgramConfig {

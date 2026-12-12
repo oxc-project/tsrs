@@ -486,6 +486,7 @@ fn perform_compilation(
     }
     let mut program_options = ProgramOptions::new(config, host);
     program_options.leaf_files = leaf_settings.mode;
+    program_options.borrow_import_names = testing.is_none();
     program_options.checker_recycling = leaf_freeing_allowed;
 
     start_tracing_if_needed(sys, &config);

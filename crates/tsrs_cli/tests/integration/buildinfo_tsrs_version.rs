@@ -205,3 +205,26 @@ fn build_rebuilds_a_project_from_another_build() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn incremental_diagnostics_use_go_json_replacements_only_after_cache_reuse() {
+    let dir = scratch("surrogate", r#""noEmit":true,"strict":true"#);
+    let marker = "\u{FDD0}\u{FDE0}\u{FDE0}";
+    std::fs::write(
+        dir.join("a.ts"),
+        format!("declare const o: {{}};\no[\"\\uD800\\uD801\"];\no[\"{marker}\"];\nexport {{ x }} from \"./\\uD800\";\n"),
+    ).unwrap();
+    let (status, fresh) = tsrs(&dir, &["-p", "."]);
+    assert_eq!(status, Some(2), "{fresh}");
+    assert!(fresh.contains("Property '�' does not exist"), "{fresh}");
+    assert!(fresh.contains(&format!("Property '{marker}' does not exist")), "{fresh}");
+    assert!(fresh.contains("Cannot find module './�'"), "{fresh}");
+    let info = std::fs::read_to_string(dir.join("tsconfig.tsbuildinfo")).unwrap();
+    assert!(info.contains(r#""messageArgs":["������","{}"]"#));
+    assert!(info.contains(r#""messageArgs":["./���"]"#));
+    if tsrs_incremental::reuses_own_build_info() {
+        let cached = fresh.replace("Property '�'", "Property '������'").replace("'./�'", "'./���'");
+        assert_eq!(tsrs(&dir, &["-p", "."]), (status, cached));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

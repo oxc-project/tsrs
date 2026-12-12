@@ -1,7 +1,5 @@
-// Literal type requests through the pinned sync client: getNumberLiteralType with values the client passes through
-// unencoded (Go rejects them in its handler, after the params decoded, so the message is not an unmarshal error),
-// a value exactly between two shortest decimals, and repeated getBigIntLiteralType requests. Values are
-// oracle-recorded.
+// The pinned sync client passes invalid number literals through unencoded. Go rejects them in its handler
+// after the params decoded, so the message is not an unmarshal error.
 
 import { API } from "@typescript/typescript/sync";
 import { describe, test } from "node:test";
@@ -11,6 +9,22 @@ import { cwd, golden } from "./utils.ts";
 const g = golden("literal-types");
 
 describe("parity: literal type requests", () => {
+    test("a lone surrogate and its literal escape markers are distinct property keys", () => {
+        const marker = "\uFDD0\uFDE0\uFDE0";
+        const source = `const table = { "\\uD800": 1, "${marker}": 2, "\\uFFFD": 3 } as const;
+declare const empty: {};
+empty["\\uD800"];`;
+        using api = new API({ cwd, fs: createVirtualFileSystem({ "/tsconfig.json": '{"compilerOptions":{"strict":true}}', "/a.ts": source }) });
+        const { checker, program } = api.createSnapshot({ openProjects: ["/tsconfig.json"] }).getConfiguredProject("/tsconfig.json")!;
+        const table = checker.getTypeAtPosition("/a.ts", source.indexOf("table"))!;
+        g.check("stringLiteral.surrogates", {
+            names: checker.getPropertiesOfType(table).map(property => property.name),
+            literal: checker.typeToString(checker.getStringLiteralType(marker)),
+            lookup: checker.typeToString(checker.getTypeOfPropertyOfType(table, marker)!),
+            diagnostic: program.getSemanticDiagnostics("/a.ts").find(d => d.code === 7053)?.messageChain?.[0]?.text,
+        });
+    });
+
     test("invalid number literal values, a tie value and repeated bigints", () => {
         using api = new API({ cwd, fs: createVirtualFileSystem({ "/tsconfig.json": "{}", "/a.ts": "export const a = 1;" }) });
         const { checker } = api.createSnapshot({ openProjects: ["/tsconfig.json"] }).getConfiguredProject("/tsconfig.json")!;

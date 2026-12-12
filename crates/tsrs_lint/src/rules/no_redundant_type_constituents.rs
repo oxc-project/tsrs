@@ -43,9 +43,11 @@ impl TypeFlagsWithNodeOrType {
                             Kind::TemplateLiteralType | Kind::NoSubstitutionTemplateLiteral => {
                                 "template literal type"
                             }
-                            Kind::StringLiteral | Kind::NumericLiteral | Kind::BigIntLiteral => {
-                                literal.text()
+                            Kind::StringLiteral => {
+                                return tsrs_core::stringutil::js_string_for_json(literal.text())
+                                    .into_owned();
                             }
+                            Kind::NumericLiteral | Kind::BigIntLiteral => literal.text(),
                             _ => "literal type",
                         }
                     }

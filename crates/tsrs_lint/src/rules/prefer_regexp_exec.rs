@@ -263,7 +263,14 @@ impl Rule for PreferRegexpExec {
             callee.as_element_access_expression().argument_expression
         };
         if is_string_literal(argument_node) {
-            let literal = reg_exp_literal_from_pattern(argument_node.text());
+            let pattern = tsrs_core::stringutil::js_string_as_wtf8(argument_node.text());
+            // The Go scanner sees invalid bytes as replacement characters, but a fix
+            // containing those bytes cannot be sent through the JSON protocol.
+            let pattern = String::from_utf8_lossy(&pattern);
+            if context.options.fix && matches!(pattern, std::borrow::Cow::Owned(_)) {
+                return;
+            }
+            let literal = reg_exp_literal_from_pattern(&pattern);
             if !is_valid_reg_exp_literal(&literal) {
                 return;
             }

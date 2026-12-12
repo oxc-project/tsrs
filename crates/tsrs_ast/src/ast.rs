@@ -1928,6 +1928,9 @@ pub struct SourceFile {
     // Fields set by NewSourceFile
     parse_options: SourceFileParseOptions,
     text: &'static str,
+    /// API source with unpaired surrogates uses the cooked JS representation.
+    /// Ordinary source text always retains its original UTF-8 bytes.
+    pub text_has_lone_surrogates: OwnedCell<bool>,
     // Written once by the file loader (SetContentMapperInfo) before the file is published.
     content_mapper_info: OwnedCell<Option<P<ContentMapperSourceFileInfo>>>,
     pub statements: P<NodeList>,    // NodeList[*Statement]
@@ -2032,6 +2035,7 @@ impl NodeFactory {
                 },
                 parse_options: opts,
                 text,
+                text_has_lone_surrogates: OwnedCell::new(false),
                 content_mapper_info: OwnedCell::new(None),
                 statements,
                 end_of_file_token,
@@ -2434,6 +2438,7 @@ impl SourceFile {
         if let Some(info) = other.content_mapper_info.get() {
             self.set_content_mapper_info(ContentMapperSourceFileInfo::clone(&info));
         }
+        self.text_has_lone_surrogates.set(other.text_has_lone_surrogates.get());
         self.language_variant.set(other.language_variant.get());
         self.script_kind.set(other.script_kind.get());
         self.is_declaration_file.set(other.is_declaration_file.get());
@@ -2504,7 +2509,13 @@ impl SourceFile {
             return m;
         }
         let _region = self.owner_region();
-        *self.position_map.get_or_init(|| P::new(compute_position_map(self.text)))
+        *self.position_map.get_or_init(|| {
+            P::new(if self.text_has_lone_surrogates.get() {
+                compute_js_string_position_map(self.text)
+            } else {
+                compute_position_map(self.text)
+            })
+        })
     }
 
     pub fn bind_once(&self, bind: impl FnOnce()) {

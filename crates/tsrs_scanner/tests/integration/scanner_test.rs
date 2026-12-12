@@ -26,6 +26,26 @@ fn test_scan_string_preserves_lone_surrogates() {
         + &stringutil::encode_js_string_rune(0xD801)
         + "🦀";
     assert_eq!(s.token_value().as_bytes(), expected.as_bytes());
+    for (source, expected) in [
+        (r#""\uD800""#, 0xD800),
+        (r#""\u{DFFF}""#, 0xDFFF),
+        (r#""\uFFFD""#, 0xFFFD),
+        (r#""\uD83D\uDE00""#, 0x1F600),
+        (r#""\uFDD0""#, 0xFDD0),
+        (r#""\uFDEF""#, 0xFDEF),
+    ] {
+        s.set_text(source);
+        assert_eq!(s.scan(), Kind::StringLiteral);
+        let value = s.token_value();
+        assert!(std::str::from_utf8(value.as_bytes()).is_ok(), "{source}");
+        assert_eq!(stringutil::decode_js_string_rune(value), (expected, value.len()), "{source}");
+    }
+    s.set_text("\u{22}\u{FDD0}\u{FDE0}\u{FDE0}\u{22} `\\uFDD0\\uFDE0\\uFDE0`");
+    assert_eq!(s.scan(), Kind::StringLiteral);
+    let literal = s.token_value();
+    assert_ne!(literal, stringutil::encode_js_string_rune(0xD800));
+    assert_eq!(s.scan(), Kind::NoSubstitutionTemplateLiteral);
+    assert_eq!(s.token_value(), literal);
 }
 
 #[test]

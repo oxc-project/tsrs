@@ -349,7 +349,7 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         if error_node.is_some() && module_reference.starts_with("@types/") {
             let without_at_type_prefix = &module_reference["@types/".len()..];
-            self.error(error_node, &diagnostics::CANNOT_IMPORT_TYPE_DECLARATION_FILES_CONSIDER_IMPORTING_0_INSTEAD_OF_1, &[&without_at_type_prefix, &module_reference]);
+            self.error(error_node, &diagnostics::CANNOT_IMPORT_TYPE_DECLARATION_FILES_CONSIDER_IMPORTING_0_INSTEAD_OF_1, &[&without_at_type_prefix, &module_reference]).set_js_message_args(&[0, 1]);
         }
         let import_attributes_type = import_attributes_type.unwrap_or(self.empty_object_type);
 
@@ -402,7 +402,8 @@ impl Checker {
                     error_node,
                     resolution_diagnostic,
                     &[&module_reference, &resolved_module.resolved_file_name],
-                );
+                )
+                .set_js_message_args(&[0]);
             }
 
             if error_node.is_some() && !resolved_module.is_custom_resolution {
@@ -660,7 +661,7 @@ impl Checker {
                                 .is_some()
                             {
                                 // ImportEquals in an ESM file resolving to another ESM file
-                                self.error(Some(error_node), &diagnostics::MODULE_0_CANNOT_BE_IMPORTED_USING_THIS_CONSTRUCT_THE_SPECIFIER_ONLY_RESOLVES_TO_AN_ES_MODULE_WHICH_CANNOT_BE_IMPORTED_WITH_REQUIRE_USE_AN_ECMA_SCRIPT_IMPORT_INSTEAD, &[&module_reference]);
+                                self.error(Some(error_node), &diagnostics::MODULE_0_CANNOT_BE_IMPORTED_USING_THIS_CONSTRUCT_THE_SPECIFIER_ONLY_RESOLVES_TO_AN_ES_MODULE_WHICH_CANNOT_BE_IMPORTED_WITH_REQUIRE_USE_AN_ECMA_SCRIPT_IMPORT_INSTEAD, &[&module_reference]).set_js_message_args(&[0]);
                             } else {
                                 // CJS file resolving to an ESM file
                                 let mut diagnostic_details: Option<P<Diagnostic>> = None;
@@ -692,12 +693,15 @@ impl Checker {
                                     &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_WHOSE_IMPORTS_WILL_PRODUCE_REQUIRE_CALLS_HOWEVER_THE_REFERENCED_FILE_IS_AN_ECMA_SCRIPT_MODULE_AND_CANNOT_BE_IMPORTED_WITH_REQUIRE_CONSIDER_WRITING_A_DYNAMIC_IMPORT_0_CALL_INSTEAD
                                 };
 
-                                self.add_diagnostic(new_diagnostic_chain_for_node(
-                                    diagnostic_details,
-                                    error_node,
-                                    Some(message),
-                                    &[&module_reference],
-                                ));
+                                self.add_diagnostic(
+                                    new_diagnostic_chain_for_node(
+                                        diagnostic_details,
+                                        error_node,
+                                        Some(message),
+                                        &[&module_reference],
+                                    )
+                                    .set_js_message_args(&[0]),
+                                );
                             }
                         }
                     }
@@ -748,7 +752,7 @@ impl Checker {
         {
             let resolved_module = resolved_module.unwrap();
             if is_for_augmentation {
-                self.error(Some(error_node), &diagnostics::INVALID_MODULE_NAME_IN_AUGMENTATION_MODULE_0_RESOLVES_TO_AN_UNTYPED_MODULE_AT_1_WHICH_CANNOT_BE_AUGMENTED, &[&module_reference, &resolved_module.resolved_file_name]);
+                self.error(Some(error_node), &diagnostics::INVALID_MODULE_NAME_IN_AUGMENTATION_MODULE_0_RESOLVES_TO_AN_UNTYPED_MODULE_AT_1_WHICH_CANNOT_BE_AUGMENTED, &[&module_reference, &resolved_module.resolved_file_name]).set_js_message_args(&[0]);
             } else {
                 let is_error = self.no_implicit_any && module_not_found_error.is_some();
                 self.error_on_implicit_any_module(is_error, error_node, mode, resolved_module, module_reference);
@@ -783,7 +787,8 @@ impl Checker {
                     Some(error_node),
                     resolution_diagnostic,
                     &[&module_reference, &resolved_module.unwrap().resolved_file_name],
-                );
+                )
+                .set_js_message_args(&[0]);
             } else if let Some(resolved_module) = resolved_module
                 && !resolved_module.unclaimed_content_mapper_file.is_empty()
             {
@@ -802,7 +807,7 @@ impl Checker {
                 if !self.compiler_options.get_resolve_json_module()
                     && tspath::file_extension_is(module_reference, tspath::EXTENSION_JSON)
                 {
-                    self.error(Some(error_node), &diagnostics::CANNOT_FIND_MODULE_0_CONSIDER_USING_RESOLVE_JSON_MODULE_TO_IMPORT_MODULE_WITH_JSON_EXTENSION, &[&module_reference]);
+                    self.error(Some(error_node), &diagnostics::CANNOT_FIND_MODULE_0_CONSIDER_USING_RESOLVE_JSON_MODULE_TO_IMPORT_MODULE_WITH_JSON_EXTENSION, &[&module_reference]).set_js_message_args(&[0]);
                 } else if mode == RESOLUTION_MODE_ESM
                     && resolution_is_node16_or_next
                     && is_extensionless_relative_path_import
@@ -821,7 +826,7 @@ impl Checker {
                         self.error(Some(error_node), &diagnostics::RELATIVE_IMPORT_PATHS_NEED_EXPLICIT_FILE_EXTENSIONS_IN_ECMA_SCRIPT_IMPORTS_WHEN_MODULE_RESOLUTION_IS_NODE16_OR_NODENEXT_CONSIDER_ADDING_AN_EXTENSION_TO_THE_IMPORT_PATH, &[]);
                     } else {
                         let suggestion = format!("{module_reference}{suggested_ext}");
-                        self.error(Some(error_node), &diagnostics::RELATIVE_IMPORT_PATHS_NEED_EXPLICIT_FILE_EXTENSIONS_IN_ECMA_SCRIPT_IMPORTS_WHEN_MODULE_RESOLUTION_IS_NODE16_OR_NODENEXT_DID_YOU_MEAN_0, &[&suggestion]);
+                        self.error(Some(error_node), &diagnostics::RELATIVE_IMPORT_PATHS_NEED_EXPLICIT_FILE_EXTENSIONS_IN_ECMA_SCRIPT_IMPORTS_WHEN_MODULE_RESOLUTION_IS_NODE16_OR_NODENEXT_DID_YOU_MEAN_0, &[&suggestion]).set_js_message_args(&[0]);
                     }
                 } else if resolved_module.is_some_and(|r| !r.alternate_result.is_empty()) {
                     let error_info = self.create_module_not_found_chain(
@@ -831,14 +836,18 @@ impl Checker {
                         mode,
                         module_reference,
                     );
-                    self.add_diagnostic(new_diagnostic_chain_for_node(
-                        Some(error_info),
-                        error_node,
-                        Some(module_not_found_error),
-                        &[&module_reference],
-                    ));
+                    self.add_diagnostic(
+                        new_diagnostic_chain_for_node(
+                            Some(error_info),
+                            error_node,
+                            Some(module_not_found_error),
+                            &[&module_reference],
+                        )
+                        .set_js_message_args(&[0]),
+                    );
                 } else {
-                    self.error(Some(error_node), module_not_found_error, &[&module_reference]);
+                    self.error(Some(error_node), module_not_found_error, &[&module_reference])
+                        .set_js_message_args(&[0]);
                 }
             }
         }
@@ -1042,7 +1051,7 @@ impl Checker {
                 error_node,
                 Some(&diagnostics::COULD_NOT_FIND_A_DECLARATION_FILE_FOR_MODULE_0_1_IMPLICITLY_HAS_AN_ANY_TYPE),
                 &[&module_reference, &resolved_module.resolved_file_name],
-            ),
+            ).set_js_message_args(&[0]),
         );
     }
 

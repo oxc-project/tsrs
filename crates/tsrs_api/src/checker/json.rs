@@ -4,6 +4,7 @@ use tsrs_checker::LiteralValue;
 use tsrs_core::gocompat::{QuoteStyle, format_float_g, quote};
 use tsrs_core::jsnum::Number;
 use tsrs_core::json::{JsonMap, Value};
+use tsrs_core::stringutil::js_string_for_json;
 
 use super::host::{CheckerError, CheckerResult};
 
@@ -79,7 +80,7 @@ pub fn obj() -> Obj {
 /// Go `literalValueToJSON`.
 pub(crate) fn literal_value_to_json(value: Option<LiteralValue>) -> Value {
     match value {
-        Some(LiteralValue::String(s)) => Value::String(s.to_string()),
+        Some(LiteralValue::String(s)) => Value::String(js_string_for_json(s).into_owned()),
         Some(LiteralValue::Number(n)) => {
             let f = n.0;
             if f.is_infinite() {

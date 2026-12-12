@@ -353,7 +353,10 @@ pub fn get_spelling_suggestion<T, S: AsRef<str>>(
     get_name: impl FnMut(&T) -> S,
     compare: impl FnMut(&T, &T) -> Ordering,
 ) -> Option<T> {
-    get_spelling_suggestion_worker(name, candidates, get_name, compare, 0 /*maxCandidates*/)
+    get_spelling_suggestion_worker(
+        name, candidates, get_name, compare, 0, /*maxCandidates*/
+        false,
+    )
 }
 
 pub fn get_spelling_suggestion_with_max_candidate_count<T, S: AsRef<str>>(
@@ -363,11 +366,26 @@ pub fn get_spelling_suggestion_with_max_candidate_count<T, S: AsRef<str>>(
     compare: impl FnMut(&T, &T) -> Ordering,
     max_candidates: usize,
 ) -> Option<T> {
-    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates)
+    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates, false)
 }
 
-fn to_runes(s: &str) -> Vec<stringutil::Rune> {
-    let b = s.as_bytes();
+/// Compare cooked JS symbol and literal names using Go byte lengths and rune iteration.
+/// Paths and compiler options use the raw spelling helpers instead.
+pub fn get_js_spelling_suggestion<T, S: AsRef<str>>(
+    name: &str,
+    candidates: impl IntoIterator<Item = T>,
+    get_name: impl FnMut(&T) -> S,
+    compare: impl FnMut(&T, &T) -> Ordering,
+    max_candidates: usize,
+) -> Option<T> {
+    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates, true)
+}
+
+fn spelling_bytes(s: &str, cooked: bool) -> Cow<'_, [u8]> {
+    if cooked { stringutil::js_string_as_wtf8(s) } else { Cow::Borrowed(s.as_bytes()) }
+}
+
+fn to_runes(b: &[u8]) -> Vec<stringutil::Rune> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
@@ -385,9 +403,10 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
     mut get_name: impl FnMut(&T) -> S,
     mut compare: impl FnMut(&T, &T) -> Ordering,
     max_candidates: usize,
+    cooked: bool,
 ) -> Option<T> {
     let target_is_ascii = name.is_ascii();
-    let mut target_runes = (!target_is_ascii).then(|| to_runes(name));
+    let mut target_runes = (!target_is_ascii).then(|| to_runes(&spelling_bytes(name, cooked)));
     let target_rune_len = target_runes.as_ref().map_or(name.len(), Vec::len);
     let maximum_length_difference = 2usize.max((target_rune_len as f64 * 0.34) as usize);
     let mut best_distance = (target_rune_len as f64 * 0.4).floor() + 0.9; // If the best result is worse than this, don't bother.
@@ -402,15 +421,16 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
         let candidate_name_s = get_name(&candidate);
         let candidate_name = candidate_name_s.as_ref();
         // Go compares the candidate's byte length with the name's rune count here.
-        let max_len = candidate_name.len().max(target_rune_len);
-        let min_len = candidate_name.len().min(target_rune_len);
+        let candidate_bytes = spelling_bytes(candidate_name, cooked);
+        let max_len = candidate_bytes.len().max(target_rune_len);
+        let min_len = candidate_bytes.len().min(target_rune_len);
         if !candidate_name.is_empty() && max_len - min_len <= maximum_length_difference {
             if candidate_name == name {
                 continue;
             }
             // Only consider candidates less than 3 characters long when they differ by case.
             // Otherwise, don't bother, since a user would usually notice differences of a 2-character name.
-            if candidate_name.len() < 3 && !stringutil::equal_fold(candidate_name, name) {
+            if candidate_bytes.len() < 3 && !stringutil::equal_fold(candidate_name, name) {
                 continue;
             }
             let distance = if target_is_ascii && candidate_name.is_ascii() {
@@ -422,11 +442,11 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
                     |c| c.to_ascii_lowercase(),
                 )
             } else {
-                let target_runes = target_runes.get_or_insert_with(|| to_runes(name));
+                let target_runes = target_runes.get_or_insert_with(|| to_runes(name.as_bytes()));
                 levenshtein_with_max(
                     &mut buffers,
                     target_runes,
-                    &to_runes(candidate_name),
+                    &to_runes(&candidate_bytes),
                     best_distance,
                     stringutil::unicode_to_lower,
                 )

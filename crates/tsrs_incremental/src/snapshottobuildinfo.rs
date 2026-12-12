@@ -263,7 +263,7 @@ impl ToBuildInfo<'_> {
                     source: d.source().to_string(),
                     message_text: d.message_text().to_string(),
                     message_key: d.message_key().0.to_string(),
-                    message_args: d.message_args().to_vec(),
+                    message_args: d.serialized_message_args(),
                     message_chain: self
                         .to_build_info_diagnostics_from_diagnostics(file_path, d.message_chain()),
                     related_information: self.to_build_info_diagnostics_from_diagnostics(

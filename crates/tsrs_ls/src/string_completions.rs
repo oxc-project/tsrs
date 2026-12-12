@@ -314,7 +314,7 @@ pub(crate) fn jsx_attribute_initializer_text(
     for q in [quote_char, other_quote_char] {
         if jsx_attribute_string_can_contain(value, q) {
             let q = char::from(q);
-            return format!("{q}{value}{q}");
+            return format!("{q}{}{q}", stringutil::js_string_for_display(value));
         }
     }
     jsx_expression_container_text(file, preferences, value)

@@ -116,9 +116,7 @@ fn cut_prefix<'a>(s: &'a str, prefix: &str) -> (&'a str, bool) {
     }
 }
 
-// Go: strings.TrimFunc(s, isStrWhiteSpace). It decodes bytes rather than `char`s: a JS string value keeps a lone
-// surrogate as WTF-8 bytes (stringutil::encode_js_string_rune), where `char` iteration is undefined behavior. Those
-// bytes decode as U+FFFD, which is not white space, so trimming stops there, as in Go.
+// Go: strings.TrimFunc(s, isStrWhiteSpace). Escaped JS code points are never white space.
 fn trim_str_white_space(s: &str) -> &str {
     let b = s.as_bytes();
     let mut start = 0;

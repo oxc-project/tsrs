@@ -7,6 +7,7 @@ use tsrs_compiler::{CheckerHandle, Program};
 use tsrs_core::P;
 use tsrs_core::context::{CheckerLifetime, with_checker_lifetime};
 use tsrs_core::json::Value;
+use tsrs_core::stringutil::js_string_for_json;
 use tsrs_core::tspath::Path;
 use tsrs_project::Handle;
 
@@ -336,7 +337,7 @@ fn build_symbol_response(
 ) -> CheckerResult<Value> {
     let mut o = Obj::new();
     o.set("reference", reference);
-    o.set("name", Value::String(tsrs_ast::escape_symbol_name(symbol.name())));
+    o.set("name", Value::String(tsrs_ast::escape_symbol_name(&js_string_for_json(symbol.name()))));
     o.num("flags", symbol.flags().bits() as f64);
     o.nonzero("checkFlags", symbol.check_flags().bits() as f64);
     let decls = symbol.declarations();
@@ -455,7 +456,12 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
         if !texts.is_empty() {
             late.set(
                 "texts",
-                Value::Array(texts.iter().map(|s| Value::String(s.to_string())).collect()),
+                Value::Array(
+                    texts
+                        .iter()
+                        .map(|s| Value::String(js_string_for_json(s).into_owned()))
+                        .collect(),
+                ),
             );
         }
     } else if flags.intersects(TypeFlags::StringMapping) {
@@ -475,7 +481,9 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
     if !matches!(value, Value::Null) {
         o.set("value", value);
     }
-    o.str_nonempty("escapedName", &escaped_name);
+    if !escaped_name.is_empty() {
+        o.set("escapedName", Value::String(js_string_for_json(&escaped_name).into_owned()));
+    }
     o.nonzero("origin", origin as f64);
     o.nonzero("target", target as f64);
     if let Some(alias) = t.alias() {

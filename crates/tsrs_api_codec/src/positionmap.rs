@@ -1,10 +1,7 @@
 //! Preserves Go's UTF-8 and UTF-16 position-mapping semantics.
 //!
-//! UTF-8 ⇄ UTF-16 offset mapping with the exact semantics of the pinned Go `ast.PositionMap` (`tsc/internal/ast/positionmap.go`), including WTF-8 lone surrogates (3 bytes, 1 UTF-16 unit) and invalid bytes (1 byte, 1 unit).
-//!
-//!
-//! `tsrs_ast::compute_position_map` is the same algorithm with `u32` offsets; this copy uses `i64`
-//! offsets. API clients can send text with lone surrogates.
+//! Like the pinned Go `ast.PositionMap`, a lone surrogate counts as one UTF-16 unit.
+//! Raw UTF-8 source and cooked API source have different byte offsets.
 
 use tsrs_core::stringutil::decode_js_string_rune_bytes;
 
@@ -23,6 +20,10 @@ pub struct PositionMap {
 impl PositionMap {
     /// Go `ComputePositionMap`.
     pub(crate) fn compute(text: &str) -> PositionMap {
+        Self::for_source(text, false)
+    }
+
+    pub(crate) fn for_source(text: &str, cooked: bool) -> PositionMap {
         let bytes = text.as_bytes();
         let mut entries = Vec::new();
         let mut delta = 0i64;
@@ -32,7 +33,11 @@ impl PositionMap {
                 i += 1;
                 continue;
             }
-            let (r, size) = decode_js_string_rune_bytes(&bytes[i..]);
+            let (r, size) = if cooked {
+                decode_js_string_rune_bytes(&bytes[i..])
+            } else {
+                tsrs_core::stringutil::decode_rune(&bytes[i..])
+            };
             let size = size.max(1);
             let utf16_size = if r >= 0x10000 { 2 } else { 1 };
             delta += size as i64 - utf16_size;

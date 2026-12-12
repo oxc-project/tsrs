@@ -486,13 +486,13 @@ pub fn map_lone_surrogates(s: &str, f: impl Fn(&str) -> String) -> String {
     while i < s.len() {
         let (ch, size) = stringutil::decode_js_string_rune_bytes(&s.as_bytes()[i..]);
         if stringutil::is_surrogate(ch) {
-            b.push_str(&f(&s[start..i]));
+            b.push_str(&f(&stringutil::js_string_for_display(&s[start..i])));
             let _ = write!(b, "\\u{ch:04x}");
             start = i + size;
         }
         i += size;
     }
-    b.push_str(&f(&s[start..]));
+    b.push_str(&f(&stringutil::js_string_for_display(&s[start..])));
     b
 }
 

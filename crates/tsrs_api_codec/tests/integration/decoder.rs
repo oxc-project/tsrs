@@ -117,6 +117,49 @@ fn decode_maps_source_file_positions_to_utf8() {
     );
 }
 
+#[test]
+fn a_literal_escape_lookalike_and_an_unpaired_surrogate_round_trip_separately() {
+    let text = "\"\u{FDD0}\u{FDE0}\u{FDE0}\"; \"\\uD800\";";
+    let (_region, file) = parse_like_server("unicode.ts", text);
+    let (bytes, _) = encode_source_file(file.get()).unwrap();
+    let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
+    let nodes = rd(&bytes, HEADER_OFFSET_NODES) as usize;
+    assert_eq!(&bytes[data..data + text.len()], text.as_bytes());
+    assert_eq!(rd(&bytes, nodes + NODE_SIZE + NODE_OFFSET_END), text.encode_utf16().count() as u32);
+    let decoded = decode_source_file(&bytes).unwrap();
+    let source = decoded.root().as_source_file();
+    let statements = source.statements.nodes();
+    let first = statements[0].as_expression_statement().expression.text();
+    let second = statements[1].as_expression_statement().expression.text();
+    assert_ne!(first, second);
+    assert_eq!(
+        tsrs_core::stringutil::js_string_as_wtf8(first).as_ref(),
+        "\u{FDD0}\u{FDE0}\u{FDE0}".as_bytes()
+    );
+    assert_eq!(tsrs_core::stringutil::js_string_as_wtf8(second).as_ref(), &[0xED, 0xA0, 0x80]);
+    assert_eq!(statements[1].loc(), file.statements.nodes()[1].loc());
+}
+
+#[test]
+fn client_source_with_a_raw_wtf8_surrogate_preserves_the_wire_text_and_positions() {
+    let text = "\"�\"; b;";
+    let (_region, file) = parse_like_server("client.ts", text);
+    let (mut bytes, _) = encode_source_file(file.get()).unwrap();
+    let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
+    bytes[data + 1..data + 4].copy_from_slice(&[0xED, 0xA0, 0x80]);
+    let decoded = decode_source_file(&bytes).unwrap();
+    let source = decoded.root().as_source_file();
+    assert_eq!(source.get_position_map().utf8_to_utf16(source.text().len() as u32), 7);
+    let (encoded, _) = encode_source_file(source).unwrap();
+    let start = rd(&encoded, HEADER_OFFSET_STRING_DATA) as usize;
+    assert_eq!(&encoded[start..start + text.len()], &bytes[data..data + text.len()]);
+    let roundtrip = decode_source_file(&encoded).unwrap();
+    assert_eq!(
+        source.statements.nodes()[1].loc(),
+        roundtrip.root().as_source_file().statements.nodes()[1].loc()
+    );
+}
+
 /// Go `TestDecodeSourceFile_SynthesizedRanges`: positions with the sign bit set decode as synthesized ranges.
 #[test]
 fn decode_synthesized_ranges() {

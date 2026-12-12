@@ -166,30 +166,6 @@ pub fn kind_from_u32(value: u32) -> Option<Kind> {
     if value < Kind::Count as u32 { Some(Kind::from_i16(value as i16)) } else { None }
 }
 
-/// Accepts UTF-8 plus WTF-8 encoded lone surrogates (`ED A0..BF xx`), the only non-UTF-8 byte strings the
-/// encoders produce (Go strings / JS strings with unpaired surrogates).
-fn is_wtf8(bytes: &[u8]) -> bool {
-    let mut rest = bytes;
-    loop {
-        match tsrs_core::utf8::compat::from_utf8(rest) {
-            Ok(_) => return true,
-            Err(e) => {
-                let i = e.valid_up_to();
-                let tail = &rest[i..];
-                if tail.len() >= 3
-                    && tail[0] == 0xED
-                    && (0xA0..=0xBF).contains(&tail[1])
-                    && (0x80..=0xBF).contains(&tail[2])
-                {
-                    rest = &tail[3..];
-                } else {
-                    return false;
-                }
-            }
-        }
-    }
-}
-
 impl<'a> Decoder<'a> {
     fn new(data: &'a [u8], factory: NodeFactory) -> Result<Decoder<'a>, DecodeError> {
         if data.len() < HEADER_SIZE {
@@ -249,11 +225,16 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn get_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
-        self.string_at(idx).map(alloc_str)
+        Ok(alloc_str(&self.string_at(idx, false)?))
     }
 
-    /// The string at `idx`, borrowed from the encoded data.
-    fn string_at(&self, idx: u32) -> Result<&'a str, DecodeError> {
+    fn cooked_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
+        Ok(alloc_str(&self.string_at(idx, true)?))
+    }
+
+    // String and template values may contain lone surrogates. Raw text, file
+    // names and identifiers keep their original bytes whenever they are UTF-8.
+    fn string_at(&self, idx: u32, cooked: bool) -> Result<std::borrow::Cow<'a, str>, DecodeError> {
         let off_base = u64::from(self.str_table) + u64::from(idx) * 4;
         if off_base + 8 > u64::from(self.str_data) {
             return Err(DecodeError::InvalidStringIndex(idx));
@@ -269,16 +250,11 @@ impl<'a> Decoder<'a> {
             });
         }
         let bytes = &self.all_string_data[start as usize..end as usize];
-        if !is_wtf8(bytes) {
-            return Err(DecodeError::InvalidString(format!("string {idx} is not UTF-8/WTF-8")));
+        if !cooked && let Ok(raw) = tsrs_core::utf8::basic::from_utf8(bytes) {
+            return Ok(std::borrow::Cow::Borrowed(raw));
         }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "WTF-8 lone surrogates are not UTF-8, so the checked from_utf8 would reject valid input; is_wtf8 checked the bytes above"
-        )]
-        // SAFETY: UTF-8 or WTF-8 (the tsrs convention for JS strings with lone surrogates, see
-        // tsrs_core::stringutil::encode_js_string_rune); `get_string` copies the bytes before they leave the decoder.
-        Ok(unsafe { std::str::from_utf8_unchecked(bytes) })
+        tsrs_core::stringutil::js_string_from_wtf8(bytes)
+            .ok_or_else(|| DecodeError::InvalidString(format!("string {idx} is not UTF-8/WTF-8")))
     }
 
     /// Go `rootPositionMap`: the position map of the root source file's text, or `None` if the root is not a
@@ -290,8 +266,9 @@ impl<'a> Decoder<'a> {
         // Go `readLE32` reads 0 out of range; the source file's own decoding reports a bad offset.
         let ext_off = self.ext_data as usize
             + (self.node_field(1, NODE_OFFSET_DATA) & NODE_DATA_STRING_INDEX_MASK) as usize;
-        let text = self.string_at(read_le32(self.raw, ext_off).unwrap_or(0))?;
-        let position_map = PositionMap::compute(text);
+        let text = self.string_at(read_le32(self.raw, ext_off).unwrap_or(0), false)?;
+        let position_map =
+            PositionMap::for_source(&text, matches!(text, std::borrow::Cow::Owned(_)));
         Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
 
@@ -459,7 +436,9 @@ impl<'a> Decoder<'a> {
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
-        let text = self.get_string(self.read_ext(off, 0)?)?;
+        let text = self.string_at(self.read_ext(off, 0)?, false)?;
+        let text_has_lone_surrogates = matches!(text, std::borrow::Cow::Owned(_));
+        let text = alloc_str(&text);
         let file_name = self.get_string(self.read_ext(off, 4)?)?;
         let path = self.get_string(self.read_ext(off, 8)?)?;
         let language_variant = match self.read_ext(off, 12)? {
@@ -506,6 +485,7 @@ impl<'a> Decoder<'a> {
         let end_of_file = end_of_file.unwrap_or_else(|| self.factory.new_token(Kind::EndOfFile));
         let node = self.factory.new_source_file(opts, text, stmts, end_of_file);
         let sf = node.as_source_file();
+        sf.text_has_lone_surrogates.set(text_has_lone_surrogates);
         sf.language_variant.set(language_variant);
         sf.script_kind.set(script_kind);
         Ok(node)
@@ -517,16 +497,20 @@ impl<'a> Decoder<'a> {
     ) -> Result<(&'static str, &'static str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            self.get_string(self.read_ext(off, 0)?)?,
+            self.cooked_string(self.read_ext(off, 0)?)?,
             self.get_string(self.read_ext(off, 4)?)?,
             TokenFlags::from_bits_retain(self.read_ext(off, 8)?),
         ))
     }
 
-    fn ext_text_flags(&self, data: u32) -> Result<(&'static str, TokenFlags), DecodeError> {
+    fn ext_text_flags(
+        &self,
+        data: u32,
+        cooked: bool,
+    ) -> Result<(&'static str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            self.get_string(self.read_ext(off, 0)?)?,
+            alloc_str(&self.string_at(self.read_ext(off, 0)?, cooked)?),
             TokenFlags::from_bits_retain(self.read_ext(off, 4)?),
         ))
     }
@@ -567,7 +551,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, true)?;
         Ok(self.factory.new_string_literal(t, f))
     }
 
@@ -577,7 +561,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_numeric_literal(t, f))
     }
 
@@ -587,7 +571,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_big_int_literal(t, f))
     }
 
@@ -597,7 +581,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_regular_expression_literal(t, f))
     }
 
@@ -607,7 +591,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, true)?;
         Ok(self.factory.new_no_substitution_template_literal(t, f))
     }
 }

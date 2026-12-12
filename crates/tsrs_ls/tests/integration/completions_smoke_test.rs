@@ -115,8 +115,7 @@ fn project_files() -> Vec<(String, String)> {
     files
 }
 
-fn setup(spec: &Value) -> (LanguageService, Context, Vec<(String, String)>) {
-    let files = project_files();
+fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context) {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
         files.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         true,
@@ -152,7 +151,7 @@ fn setup(spec: &Value) -> (LanguageService, Context, Vec<(String, String)>) {
         new_language_service(ProjectID("/tsconfig.json".to_string()), program, host, "/index.ts");
     let caps = lsproto::ClientCapabilities::from_json(field(spec, "capabilities")).unwrap();
     let ctx = lsproto::with_client_capabilities(&Context::background(), Arc::new(caps.resolve()));
-    (ls, ctx, files)
+    (ls, ctx)
 }
 
 fn field<'a>(v: &'a Value, name: &str) -> &'a Value {
@@ -224,7 +223,8 @@ fn run_profile(name: &str) {
     let spec =
         json::unmarshal(&std::fs::read_to_string(format!("{DIR}/{name}.json")).unwrap()).unwrap();
     let expected = read_expected(name);
-    let (ls, ctx, files) = setup(&spec);
+    let files = project_files();
+    let (ls, ctx) = setup(&spec, &files);
     let Value::Array(cases) = field(&spec, "cases") else { panic!("cases") };
     let mut failures = Vec::new();
     for case in cases {
@@ -301,6 +301,44 @@ fn run_profile(name: &str) {
         cases.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn property_completion_labels_preserve_noncharacters_and_follow_go_json_for_surrogates() {
+    let spec =
+        json::unmarshal(&std::fs::read_to_string(format!("{DIR}/rich.json")).unwrap()).unwrap();
+    let text = r#"declare const object: { "\uFDD0": 1; "\uD800": 2; "\uFDD0\uFDE0\uFDE0": 3 }; object[""]; object."#;
+    let files = [
+        (
+            "/tsconfig.json".into(),
+            r#"{"compilerOptions":{"strict":true,"types":[]},"files":["index.ts"]}"#.into(),
+        ),
+        ("/index.ts".into(), text.into()),
+    ];
+    let (ls, ctx) = setup(&spec, &files);
+    let uri = lsconv::file_name_to_document_uri("/index.ts");
+    let result =
+        ls.provide_completion(&ctx, &uri, position_of(text, "object.|"), None).unwrap().to_json();
+    let Value::Array(items) = field(&result, "items") else { panic!("expected completions") };
+    let mut labels: Vec<_> = items.iter().map(|item| str_field(item, "label")).collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["\u{FDD0}", "\u{FDD0}\u{FDE0}\u{FDE0}", "���"]);
+
+    let result = ls
+        .provide_completion(&ctx, &uri, position_of(text, r#"object["|"]"#), None)
+        .unwrap()
+        .to_json();
+    let Value::Array(items) = field(&result, "items") else {
+        panic!("expected string completions")
+    };
+    for label in ["\u{FDD0}", "\u{FDD0}\u{FDE0}\u{FDE0}"] {
+        let item = items.iter().find(|item| str_field(item, "label") == label).unwrap();
+        assert_eq!(str_field(field(item, "textEdit"), "newText"), label);
+        assert_eq!(field(item, "insertText"), &Value::Null);
+        assert_eq!(field(item, "filterText"), &Value::Null);
+    }
+    let surrogate = items.iter().find(|item| str_field(item, "label") == "���").unwrap();
+    assert_eq!(str_field(field(surrogate, "textEdit"), "newText"), r"\uD800");
 }
 
 #[test]

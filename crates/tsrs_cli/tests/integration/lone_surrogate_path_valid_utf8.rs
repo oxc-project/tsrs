@@ -1,9 +1,4 @@
-// Go reads files through `os.DirFS`. Its `join` calls `fs.ValidPath`, which rejects a name that is not valid UTF-8.
-// A module specifier with a lone surrogate escape (`"./n\uD800"`) becomes a path with the three WTF-8 bytes
-// `ED A0 80`, so tsgo never finds a file with those bytes in its name and reports TS2307. The tsrs port of
-// `valid_path` checks only the path elements, so tsrs resolves the import to that file, reads it, exits with code 0,
-// and emits a file with the odd name. Expected values were taken from tsgo built from the pinned ts-ref commit.
-// The test needs a file name with raw bytes, so it runs on Unix only.
+// Go's fs.ValidPath rejects WTF-8 surrogate bytes even when Unix allows them in a file name.
 
 #![cfg(unix)]
 
@@ -48,13 +43,29 @@ fn import_of_a_lone_surrogate_name_is_not_resolved() {
     let out = tsrs(&dir);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let _ = std::fs::remove_dir_all(&dir);
-    // The number of U+FFFD characters in the message is a separate question, so the test does not compare it.
-    assert!(
-        stdout.starts_with("a.ts(1,19): error TS2307: Cannot find module './n"),
-        "stdout: {stdout:?}"
+    assert_eq!(
+        stdout,
+        "a.ts(1,19): error TS2307: Cannot find module './n�' or its corresponding type declarations.\n"
     );
-    assert!(stdout.ends_with("' or its corresponding type declarations.\n"), "stdout: {stdout:?}");
     assert_eq!(out.status.code(), Some(2), "stdout: {stdout:?}");
+}
+
+#[test]
+fn only_the_literal_noncharacters_resolve_to_a_file_with_that_name() {
+    let dir =
+        scratch("noncharacters", r#"{ "compilerOptions": { "noEmit": true }, "files": ["a.ts"] }"#);
+    let literal = "\u{FDD0}\u{FDE0}\u{FDE0}";
+    std::fs::write(dir.join(format!("n{literal}.ts")), "export const x = 1;\n").unwrap();
+    std::fs::write(dir.join("a.ts"), format!(
+        "export {{ x }} from \"./n{literal}\";\nexport {{ x as y }} from \"./n\\uD800\";\nexport {{ x as z }} from \"./n\\uFDD0\\uFDE0\\uFDE0\";\n"
+    )).unwrap();
+    let out = tsrs(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "a.ts(2,24): error TS2307: Cannot find module './n�' or its corresponding type declarations.\n"
+    );
 }
 
 #[test]

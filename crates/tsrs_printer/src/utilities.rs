@@ -97,10 +97,7 @@ fn escape_string_worker(
         if (0xD800..=0xDFFF).contains(&ch) {
             escape = true;
         } else if ch == 0xFFFD && size == 1 {
-            // A stray byte that is not valid UTF-8 (for example, a fragment of a
-            // surrogate sentinel left behind by code that sliced the string by
-            // byte). Escape it as the Unicode replacement character so the output
-            // is always well-formed rather than containing raw invalid bytes.
+            // Go escapes stray bytes, including the internal symbol prefix, as U+FFFD.
             escape = true;
         }
 
@@ -179,6 +176,10 @@ fn escape_string_worker(
             } else {
                 encode_utf16_escape_sequence(b, ch);
             }
+            pos = i + size;
+        } else if (0xFDD0..=0xFDEF).contains(&ch) {
+            b.push_str(&s[pos..i]);
+            stringutil::push_rune(b, ch);
             pos = i + size;
         }
 

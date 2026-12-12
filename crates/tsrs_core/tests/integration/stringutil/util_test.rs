@@ -29,7 +29,28 @@ fn test_misc() {
     assert!(is_unicode_identifier_start(0x2F800u32));
     let s = encode_js_string_rune(0xD83D) + &encode_js_string_rune(0xDE00);
     assert_eq!(combine_surrogate_pairs(&s), "😀");
-    assert_eq!(decode_js_string_rune(&encode_js_string_rune(0xDC01)), (0xDC01, 3));
+    let low = encode_js_string_rune(0xDC01);
+    assert_eq!(decode_js_string_rune(&low), (0xDC01, low.len()));
+    assert_eq!(js_string_as_wtf8(&low).as_ref(), &[0xED, 0xB0, 0x81]);
     assert_eq!(code_point_to_surrogate_pair('😀' as Rune), (0xD83D, 0xDE00));
     assert_eq!(truncate_by_runes("héllo", 2), "hé");
+}
+
+#[test]
+fn js_string_escapes_are_reversible_and_distinct_from_literal_text() {
+    for r in (0xD800..=0xDFFF).chain(0xFDD0..=0xFDEF) {
+        let encoded = encode_js_string_rune(r);
+        let wire = js_string_as_wtf8(&encoded);
+        assert_eq!(decode_js_string_rune(&encoded), (r, encoded.len()));
+        assert_eq!(js_string_wire_len(&encoded), 3);
+        assert_eq!(wire.len(), 3);
+        assert_eq!(js_string_from_wtf8(&wire).as_deref(), Some(encoded.as_str()));
+
+        let literal = encode_js_string(&encoded);
+        assert_ne!(literal, encoded);
+        assert_eq!(js_string_as_wtf8(&literal).as_ref(), encoded.as_bytes());
+    }
+    for invalid in [&[0xED, 0xA0][..], &[0xED, 0xA0, 0xFF], &[0xFF]] {
+        assert!(js_string_from_wtf8(invalid).is_none());
+    }
 }

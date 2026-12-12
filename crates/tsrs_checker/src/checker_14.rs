@@ -2060,6 +2060,7 @@ impl Checker {
             new_texts: Vec::new(),
             sb: std::mem::take(sb),
             text_length: 0,
+            measured: 0,
             too_large: false,
         };
         state.sb.push_str(texts[0]);
@@ -2159,7 +2160,8 @@ struct TemplateSpansState {
     new_types: Vec<P<Type>>,
     new_texts: Vec<String>,
     sb: String,
-    text_length: usize, // combined length of the segments already moved into newTexts
+    text_length: usize, // Go bytes counted across completed segments and the measured prefix of sb
+    measured: usize,    // bytes of sb already accounted for, in the cooked representation
     too_large: bool,
 }
 
@@ -2188,13 +2190,21 @@ fn add_template_spans(
         } else if c.is_generic_index_type(t) || c.is_pattern_literal_placeholder_type(t) {
             state.new_types.push(t);
             state.new_texts.push(stringutil::combine_surrogate_pairs(&state.sb).into_owned());
-            state.text_length += state.sb.len();
+            state.text_length += stringutil::js_string_wire_len(&state.sb[state.measured..]);
+            state.measured = 0;
             state.sb.clear();
             state.sb.push_str(texts[i + 1]);
         } else {
             return false;
         }
-        if state.text_length + state.sb.len() > MAX_TEMPLATE_LITERAL_TYPE_LENGTH
+        // The internal encoding can be wider than Go's. Only measure near the
+        // limit, and never rescan the prefix when more spans are appended.
+        if state.text_length + (state.sb.len() - state.measured) > MAX_TEMPLATE_LITERAL_TYPE_LENGTH
+        {
+            state.text_length += stringutil::js_string_wire_len(&state.sb[state.measured..]);
+            state.measured = state.sb.len();
+        }
+        if state.text_length > MAX_TEMPLATE_LITERAL_TYPE_LENGTH
             || state.new_types.len() > MAX_TEMPLATE_LITERAL_TYPE_SPANS
         {
             state.too_large = true;

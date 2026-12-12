@@ -953,6 +953,15 @@ impl<V: 'static> NodeValueLinkStore<V> {
     }
 
     #[inline]
+    pub fn try_get_if_id_assigned(&self, node: P<Node>) -> Option<P<V>> {
+        let raw = ast::get_assigned_raw_node_id(node);
+        if raw == 0 {
+            return None;
+        }
+        self.try_get_id(raw)
+    }
+
+    #[inline]
     pub fn has(&self, node: P<Node>) -> bool {
         self.try_get(node).is_some()
     }

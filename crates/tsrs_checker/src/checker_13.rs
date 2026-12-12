@@ -3621,7 +3621,7 @@ impl Checker {
             .iter()
             .copied()
             .filter(|t| t.flags().intersects(TypeFlags::StringLiteral));
-        get_spelling_suggestion_with_max_candidate_count(
+        get_js_spelling_suggestion(
             get_string_literal_value(source),
             candidates,
             |t| get_string_literal_value(*t),

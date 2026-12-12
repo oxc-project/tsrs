@@ -1298,11 +1298,12 @@ impl Checker {
             }
             ""
         };
-        tsrs_core::get_spelling_suggestion(
+        tsrs_core::get_js_spelling_suggestion(
             name,
             symbols.iter().copied(),
             get_candidate_name,
             |a: &P<Symbol>, b: &P<Symbol>| c.borrow_mut().compare_symbols(Some(*a), Some(*b)),
+            0,
         )
     }
 

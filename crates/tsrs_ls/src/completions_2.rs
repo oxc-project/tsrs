@@ -873,7 +873,7 @@ impl LanguageService {
             is_recommended_completion_match(symbol, data.recommended_completion, type_checker);
         let kind_modifiers = lsutil::get_symbol_modifiers(Some(type_checker), Some(symbol));
 
-        Ok(Some(Self::create_lsp_completion_item(
+        let mut item = Self::create_lsp_completion_item(
             ctx,
             &name,
             &insert_text,
@@ -894,7 +894,16 @@ impl LanguageService {
             None, /*autoImportFix*/
             additional_text_edits,
             None, /*detail*/
-        )))
+        );
+        // Keep the cooked name for resolution and escaping. Only the label goes
+        // through Go JSON replacement, including non-identifier import aliases.
+        if (needs_convert_property_access || data.completion_kind == CompletionKind::String)
+            && let std::borrow::Cow::Owned(label) =
+                tsrs_core::stringutil::js_string_for_json(&item.label)
+        {
+            item.label = label;
+        }
+        Ok(Some(item))
     }
 }
 

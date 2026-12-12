@@ -93,6 +93,24 @@ fn spelling() {
 }
 
 #[test]
+fn spelling_uses_go_byte_lengths_for_cooked_names_only() {
+    for code_point in [0xD800, 0xFDD0] {
+        let prefix = tsrs_core::stringutil::encode_js_string_rune(code_point);
+        let name = format!("{prefix}abcdef");
+        let typo = format!("{prefix}abcdeg");
+        assert_eq!(
+            get_js_spelling_suggestion(&typo, [name.as_str()], |s| *s, |a, b| a.cmp(b), 0),
+            Some(name.as_str())
+        );
+    }
+
+    // The same three noncharacters in a raw file name count as three runes and nine bytes.
+    let path = "\u{FDD0}\u{FDE0}\u{FDE0}abcdef";
+    let typo = "\u{FDD0}\u{FDE0}\u{FDE0}abcdeg";
+    assert_eq!(get_spelling_suggestion_for_strings(typo, [path]), None);
+}
+
+#[test]
 fn levenshtein_reuses_banded_buffers() {
     fn unbounded_distance(s1: &[u8], s2: &[u8]) -> f64 {
         let mut previous = (0..=s2.len()).map(|i| i as f64).collect::<Vec<_>>();

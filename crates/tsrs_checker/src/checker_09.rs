@@ -2321,7 +2321,7 @@ impl Checker {
                 && let Some(getter) = getter
                 && getter.body().is_some()
             {
-                t = Some(self.get_return_type_from_body(getter, CheckMode::Normal));
+                t = Some(self.return_type_from_body_shared(getter));
             }
             if t.is_none()
                 && let Some(accessor) = accessor

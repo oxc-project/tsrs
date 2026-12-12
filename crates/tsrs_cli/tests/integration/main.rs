@@ -67,6 +67,7 @@ mod rewrite_import_cross_drive_reference;
 mod shared_interface_base_types;
 mod shared_results_cached_error;
 mod shared_results_default;
+mod shared_results_diagnostics;
 mod shared_results_reuse;
 mod show_config;
 mod sourcemap_mid_character_position;

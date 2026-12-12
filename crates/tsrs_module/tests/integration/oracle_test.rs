@@ -181,7 +181,7 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
             traces = t;
             actual.push(("resolvedFileName", m.resolved_file_name.to_string()));
             actual.push(("originalPath", m.original_path.to_string()));
-            actual.push(("extension", m.extension.to_string()));
+            actual.push(("extension", m.extension().to_string()));
             actual.push((
                 "packageId",
                 if m.package_id.name.is_empty() { String::new() } else { m.package_id.to_string() },

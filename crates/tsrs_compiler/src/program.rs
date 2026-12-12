@@ -1225,7 +1225,7 @@ impl Program {
                     let resolved = resolution.is_resolved();
                     if (!resolved
                         || !tspath::extension_is_one_of(
-                            resolution.extension,
+                            resolution.extension(),
                             tspath::SUPPORTED_TS_EXTENSIONS_WITH_JSON_FLAT,
                         ))
                         && !tspath::is_external_module_name_relative(cache_key.name)
@@ -1410,7 +1410,7 @@ impl Program {
                     if !module.package_id.name.is_empty() {
                         let entry =
                             packages_map.entry(module.package_id.name.to_string()).or_insert(false);
-                        *entry = *entry || module.extension == tspath::EXTENSION_DTS;
+                        *entry = *entry || module.extension() == tspath::EXTENSION_DTS;
                     }
                 }
             }

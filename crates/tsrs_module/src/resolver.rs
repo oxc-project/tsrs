@@ -24,7 +24,8 @@ use crate::packagejson::{
 use crate::scratch::{PathBuffer, with_path_buffer};
 use crate::types::{
     ContentMapperFileMatcher, Extensions, NodeResolutionFeatures, PackageId, ResolutionHost,
-    ResolvedModule, ResolvedProjectReference, ResolvedTypeReferenceDirective, Resolver,
+    ResolvedModule, ResolvedModuleBuilder, ResolvedProjectReference,
+    ResolvedTypeReferenceDirective, Resolver,
 };
 use crate::util::{
     INFERRED_TYPES_CONTAINING_FILE, compare_pattern_keys, is_applicable_versioned_types_key,
@@ -678,7 +679,7 @@ impl DefaultResolver<'_> {
             );
         }
 
-        let mut result: ResolvedModule;
+        let mut result: ResolvedModuleBuilder;
         let read_project_layout;
         match module_resolution {
             ModuleResolutionKind::NODE16
@@ -723,12 +724,15 @@ impl DefaultResolver<'_> {
             }
         }
 
-        let final_result = P::new(self.try_resolve_from_typings_location(
-            module_name,
-            containing_directory,
-            result,
-            &mut trace_builder,
-        ));
+        let final_result = P::new(
+            self.try_resolve_from_typings_location(
+                module_name,
+                containing_directory,
+                result,
+                &mut trace_builder,
+            )
+            .finish(),
+        );
         if !read_project_layout && let Some(shared) = &self.shared_module_resolution_cache {
             shared.store(cache_key.clone(), &final_result);
         }
@@ -765,9 +769,15 @@ impl DefaultResolver<'_> {
             if self.host.fs().directory_exists(&package_directory) {
                 let (original_path, resolved_path) =
                     state.get_original_and_resolved_file_name(&package_directory);
-                return Some(P::new(state.create_resolved_module_handling_symlink(Some(
-                    Resolved { path: resolved_path, original_path, ..Default::default() },
-                ))));
+                return Some(P::new(
+                    state
+                        .create_resolved_module_handling_symlink(Some(Resolved {
+                            path: resolved_path,
+                            original_path,
+                            ..Default::default()
+                        }))
+                        .finish(),
+                ));
             }
             return None;
         }
@@ -775,7 +785,7 @@ impl DefaultResolver<'_> {
         let result =
             state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
         if result.as_ref().is_some_and(|r| !r.path.is_empty()) {
-            return Some(P::new(state.create_resolved_module_handling_symlink(result)));
+            return Some(P::new(state.create_resolved_module_handling_symlink(result).finish()));
         }
         None
     }
@@ -784,9 +794,9 @@ impl DefaultResolver<'_> {
         &self,
         module_name: &str,
         containing_directory: &str,
-        original_result: ResolvedModule,
+        original_result: ResolvedModuleBuilder,
         trace_builder: &mut Option<Tracer>,
-    ) -> ResolvedModule {
+    ) -> ResolvedModuleBuilder {
         if self.typings_location.is_empty()
             || tspath::is_external_module_name_relative(module_name)
             || (!original_result.resolved_file_name.is_empty()
@@ -832,7 +842,7 @@ impl DefaultResolver<'_> {
         result
     }
 
-    fn resolve_config(&self, module_name: &str, containing_file: &str) -> ResolvedModule {
+    fn resolve_config(&self, module_name: &str, containing_file: &str) -> ResolvedModuleBuilder {
         let containing_directory = tspath::get_directory_path(containing_file);
         let mut state = new_resolution_state(
             module_name,
@@ -1133,7 +1143,7 @@ impl<'r> ResolutionState<'r> {
         )
     }
 
-    fn resolve_node_like(&mut self) -> ResolvedModule {
+    fn resolve_node_like(&mut self) -> ResolvedModuleBuilder {
         if let Some(t) = self.tracer.as_mut() {
             let conditions = self
                 .conditions
@@ -1182,7 +1192,7 @@ impl<'r> ResolutionState<'r> {
         result
     }
 
-    fn resolve_node_like_worker(&mut self) -> ResolvedModule {
+    fn resolve_node_like_worker(&mut self) -> ResolvedModuleBuilder {
         let resolved = self.try_load_module_using_optional_resolution_settings();
         if !resolved.should_continue_searching() {
             return self.create_resolved_module_handling_symlink(resolved);
@@ -2142,7 +2152,7 @@ impl<'r> ResolutionState<'r> {
     fn create_resolved_module_handling_symlink(
         &mut self,
         mut resolved: Option<Resolved>,
-    ) -> ResolvedModule {
+    ) -> ResolvedModuleBuilder {
         let is_external_library_import =
             resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
         if is_external_library_import
@@ -2164,8 +2174,8 @@ impl<'r> ResolutionState<'r> {
         &self,
         resolved: Option<Resolved>,
         is_external_library_import: bool,
-    ) -> ResolvedModule {
-        let mut resolved_module = ResolvedModule {
+    ) -> ResolvedModuleBuilder {
+        let mut resolved_module = ResolvedModuleBuilder {
             resolution_diagnostics: tsrs_core::alloc_slice(&self.diagnostics),
             ..Default::default()
         };
@@ -3639,7 +3649,7 @@ pub fn resolve_config(
             ..Default::default()
         }),
     ));
-    P::new(resolver.resolve_config(module_name, containing_file))
+    P::new(resolver.resolve_config(module_name, containing_file).finish())
 }
 
 pub fn get_automatic_type_directive_names(

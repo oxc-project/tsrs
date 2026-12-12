@@ -329,7 +329,7 @@ fn static_resolution_to_resolved_module(v: &Value, cwd: &str) -> ApiResult<P<Res
     };
     let resolved_file_name = abs("resolvedFileName")?;
     let original_path = if p.has("originalPath") { abs("originalPath")? } else { String::new() };
-    let mut r = ResolvedModule::default();
+    let mut r = tsrs_module::ResolvedModuleBuilder::default();
     if p.has("packageId") {
         let pkg = Params(p.get("packageId"));
         r.package_id = tsrs_module::PackageId {
@@ -346,7 +346,7 @@ fn static_resolution_to_resolved_module(v: &Value, cwd: &str) -> ApiResult<P<Res
     r.resolved_file_name = alloc_str(&resolved_file_name);
     r.original_path = alloc_str(&original_path);
     r.is_custom_resolution = true;
-    Ok(P::new(r))
+    Ok(P::new(r.finish()))
 }
 
 fn mode_from(v: &Value, what: &str) -> ApiResult<Option<ResolutionMode>> {
@@ -411,7 +411,7 @@ pub(crate) fn resolved_module_response(r: &ResolvedModule) -> Value {
     Obj::new()
         .set("resolvedFileName", s(r.resolved_file_name))
         .set_omitempty("originalPath", s(r.original_path))
-        .set("extension", s(r.extension))
+        .set("extension", s(r.extension()))
         // encoding/json/v2 `omitempty` keeps `false`.
         .set("resolvedUsingTsExtension", b(r.resolved_using_ts_extension))
         .set("resolvedUsingExtraExtensions", b(r.resolved_using_extra_extensions))

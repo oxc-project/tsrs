@@ -629,7 +629,7 @@ impl Checker {
             if let Some(source_file_symbol) = source_file.symbol() {
                 if let Some(error_node) = error_node {
                     if resolved_module.is_external_library_import
-                        && !resolution_extension_is_ts_or_json(resolved_module.extension)
+                        && !resolution_extension_is_ts_or_json(resolved_module.extension())
                     {
                         self.error_on_implicit_any_module(
                             false, /*isError*/
@@ -743,7 +743,7 @@ impl Checker {
 
         let error_node = error_node?;
 
-        if is_resolved && !resolution_extension_is_ts_or_json(resolved_module.unwrap().extension) && resolution_diagnostic.is_none()
+        if is_resolved && !resolution_extension_is_ts_or_json(resolved_module.unwrap().extension()) && resolution_diagnostic.is_none()
             || resolution_diagnostic.is_some_and(|d| std::ptr::eq(d, &raw const diagnostics::COULD_NOT_FIND_A_DECLARATION_FILE_FOR_MODULE_0_1_IMPLICITLY_HAS_AN_ANY_TYPE))
         {
             let resolved_module = resolved_module.unwrap();

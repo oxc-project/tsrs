@@ -40,7 +40,7 @@ byte-identical output. At 32 checkers it costs 2.5-5% wall time, so it is off th
   `OwnerLock` only matters while a scope is entered, and none is once binding is done.
 - **Retire** (crates/tsrs_core/src/arena.rs, reserve.rs). A plain region free could not give a file region's memory
   back: file regions share 1 MiB slabs, and a slab was only cached or decommitted once all its chunks were gone. A
-  retired region's chunks join a set of coalesced retired spans; every 16 MiB (and once after the pass) the pages that
+  retired region's chunks join a set of coalesced retired spans; every 4 MiB (16 MiB at first; and once after the pass) the pages that
   became wholly retired go back to the system (`reserve::discard`: Linux `MADV_DONTNEED`, macOS a no-access mapping
   over them). Coalescing frees the page two neighbouring leaves share (vscode, every-file placement: 4,691 leaf chunks
   formed 924 runs; with 16 KiB pages the shared pages were a tenth of the leaves' bytes) and cuts the system calls from

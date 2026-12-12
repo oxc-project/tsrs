@@ -1,0 +1,1 @@
+src/main.ts(2,14): error TS2883: The inferred type of 'options' cannot be named without a reference to 'Options' from 'dep/node_modules/inner/lib/shared/shim'. This is likely not portable. A type annotation is necessary.

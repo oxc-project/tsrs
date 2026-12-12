@@ -1326,12 +1326,26 @@ pub fn contains_path(parent: &str, child: &str, options: &ComparePathsOptions) -
         return false;
     }
 
-    let component_comparer = options.get_equality_comparer();
+    // Go's CaseSensitivity.ContainsPath compares lowercased paths instead of folding case: "ſ" folds to "s" but its
+    // lowercase is itself, so a directory "ſrc" does not contain "src/a.ts".
+    let component_comparer: fn(&str, &str) -> bool = if options.use_case_sensitive_file_names {
+        |a, b| a == b
+    } else {
+        equal_file_names_lower_case
+    };
     parent_components.iter().enumerate().all(|(i, parent_component)| {
         let comparer: fn(&str, &str) -> bool =
             if i == 0 { stringutil::equate_string_case_insensitive } else { component_comparer };
         comparer(parent_component, child_components[i])
     })
+}
+
+/// `to_file_name_lower_case(a) == to_file_name_lower_case(b)`, allocating only for non-ASCII names.
+fn equal_file_names_lower_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    a == b || to_file_name_lower_case(a) == to_file_name_lower_case(b)
 }
 
 impl Path {

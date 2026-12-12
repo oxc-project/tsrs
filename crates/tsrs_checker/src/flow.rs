@@ -717,6 +717,27 @@ fn new_flow_state() -> P<FlowState> {
     P::new(FlowState::default())
 }
 
+/// The shared nodes that one `isReachableFlowNode` walk found unreachable under reduce labels. Go caches reachability
+/// only without reduce labels, so under them it walks a shared node once per path, and each `if` of a `finally` block
+/// that control never reaches doubles the walk. A path that finds a reachable node ends the walk, so only unreachable
+/// nodes are worth keeping.
+#[derive(Default)]
+struct ReachabilityWalk {
+    shared_visits: u32,
+    /// By node and the reduce labels that still apply there.
+    unreachable: FxHashSet<(P<FlowNode>, Vec<P<FlowReduceLabelData>>)>,
+}
+
+impl ReachabilityWalk {
+    /// Counts a visit to a shared node under a reduce label. Nearly every walk ends within a few, which cost less to
+    /// repeat than to keep.
+    fn keeps_unreachable(&mut self) -> bool {
+        const FREE_VISITS: u32 = 64;
+        self.shared_visits = self.shared_visits.saturating_add(1);
+        self.shared_visits > FREE_VISITS
+    }
+}
+
 // flow.go:208
 fn get_branch_label_antecedents(
     flow: P<FlowNode>,
@@ -4332,20 +4353,23 @@ impl Checker {
 
     // flow.go:2513
     pub(crate) fn is_reachable_flow_node(&mut self, flow: P<FlowNode>) -> bool {
-        let f = self.get_flow_state();
-        let result = self.is_reachable_flow_node_worker(f, flow, false /*noCacheCheck*/);
-        self.put_flow_state(f);
+        let mut walk = ReachabilityWalk::default();
+        let result =
+            self.is_reachable_flow_node_worker(&mut walk, flow, false /*noCacheCheck*/, None);
         self.last_flow_node = Some(flow);
         self.last_flow_node_reachable = result;
         result
     }
 
+    /// `reduce_labels` is `None` until the walk passes a reduce label, then Go's stack of them without the ones whose
+    /// target the walk has passed: it never meets a label again (it leaves a loop through its entry).
     // flow.go:2522
     fn is_reachable_flow_node_worker(
         &mut self,
-        f: P<FlowState>,
+        walk: &mut ReachabilityWalk,
         flow: P<FlowNode>,
         no_cache_check: bool,
+        reduce_labels: Option<&[P<FlowReduceLabelData>]>,
     ) -> bool {
         let mut flow = flow;
         let mut no_cache_check = no_cache_check;
@@ -4355,14 +4379,35 @@ impl Checker {
             }
             let flags = flow.flags();
             if flags.intersects(FlowFlags::Shared) {
-                if !no_cache_check && f.reduce_labels.borrow().is_empty() {
-                    if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
+                if !no_cache_check {
+                    if let Some(labels) = reduce_labels {
+                        if walk.keeps_unreachable() {
+                            let key = (flow, labels.to_vec());
+                            if walk.unreachable.contains(&key) {
+                                return false;
+                            }
+                            let reachable = self.is_reachable_flow_node_worker(
+                                walk,
+                                flow,
+                                true, /*noCacheCheck*/
+                                reduce_labels,
+                            );
+                            if !reachable {
+                                walk.unreachable.insert(key);
+                            }
+                            return reachable;
+                        }
+                    } else {
+                        if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
+                            return reachable;
+                        }
+                        let reachable = self.is_reachable_flow_node_worker(
+                            walk, flow, true, /*noCacheCheck*/
+                            None,
+                        );
+                        self.flow_node_reachable.insert(flow, reachable);
                         return reachable;
                     }
-                    let reachable =
-                        self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    self.flow_node_reachable.insert(flow, reachable);
-                    return reachable;
                 }
                 no_cache_check = false;
             }
@@ -4397,10 +4442,23 @@ impl Checker {
                 flow = flow.antecedent().unwrap();
             } else if flags.intersects(FlowFlags::BranchLabel) {
                 // A branching point is reachable if any branch is reachable.
-                let mut next = get_branch_label_antecedents(flow, &f.reduce_labels.borrow());
+                let labels = reduce_labels.unwrap_or_default();
+                let mut next = get_branch_label_antecedents(flow, labels);
+                let remaining: Vec<_>;
+                let reduce_labels = if labels.iter().any(|data| data.target == flow) {
+                    remaining = labels.iter().copied().filter(|data| data.target != flow).collect();
+                    Some(&remaining[..])
+                } else {
+                    reduce_labels
+                };
                 while let Some(list) = next {
                     next = list.next.get();
-                    if self.is_reachable_flow_node_worker(f, list.flow, false /*noCacheCheck*/) {
+                    if self.is_reachable_flow_node_worker(
+                        walk,
+                        list.flow,
+                        false, /*noCacheCheck*/
+                        reduce_labels,
+                    ) {
                         return true;
                     }
                 }
@@ -4424,16 +4482,14 @@ impl Checker {
             } else if flags.intersects(FlowFlags::ReduceLabel) {
                 // Cache is unreliable once we start adjusting labels
                 self.last_flow_node = None;
-                f.reduce_labels
-                    .borrow_mut()
-                    .push(flow.node().unwrap().as_flow_reduce_label_data_p());
-                let result = self.is_reachable_flow_node_worker(
-                    f,
+                let mut labels = reduce_labels.unwrap_or_default().to_vec();
+                labels.push(flow.node().unwrap().as_flow_reduce_label_data_p());
+                return self.is_reachable_flow_node_worker(
+                    walk,
                     flow.antecedent().unwrap(),
                     false, /*noCacheCheck*/
+                    Some(&labels),
                 );
-                f.reduce_labels.borrow_mut().pop();
-                return result;
             } else {
                 return !flags.intersects(FlowFlags::Unreachable);
             }

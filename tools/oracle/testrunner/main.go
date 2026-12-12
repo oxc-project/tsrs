@@ -8,18 +8,22 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/collections"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
 	"github.com/microsoft/TypeScript/tsc/internal/diagnosticwriter"
 	"github.com/microsoft/TypeScript/tsc/internal/locale"
@@ -37,7 +41,7 @@ import (
 var optionRegex = regexp.MustCompile(`(?m)^\/{2}\s*@(\w+)\s*:\s*([^\r\n]*)`)
 var referencesRegex = regexp.MustCompile(`reference\spath`)
 
-const srcFolder = "/.src"
+var srcFolder = tspath.RootedDirectoryPathFromNormalized("/.src")
 
 func extractCompilerSettings(content string) map[string]string {
 	opts := make(map[string]string)
@@ -47,32 +51,28 @@ func extractCompilerSettings(content string) map[string]string {
 	return opts
 }
 
-var compilerVaryBy = func() map[string]struct{} {
-	varyByOptions := append(
-		core.Map(core.Filter(tsoptions.OptionsDeclarations, func(option *tsoptions.CommandLineOption) bool {
-			return !option.IsCommandLineOnly &&
-				(option.Kind == tsoptions.CommandLineOptionTypeBoolean || option.Kind == tsoptions.CommandLineOptionTypeEnum) &&
-				(option.AffectsProgramStructure ||
-					option.AffectsEmit ||
-					option.AffectsModuleResolution ||
-					option.AffectsBindDiagnostics ||
-					option.AffectsSemanticDiagnostics ||
-					option.AffectsSourceFile ||
-					option.AffectsDeclarationPath ||
-					option.AffectsBuildInfo)
-		}), func(option *tsoptions.CommandLineOption) string {
-			return option.Name
-		}),
-		"noEmit",
-		"isolatedModules",
-	)
-	varyByMap := make(map[string]struct{})
-	for _, option := range varyByOptions {
-		varyByMap[strings.ToLower(option)] = struct{}{}
+// compiler_runner.go compilerTestVaryBy: the options generated into internal/testrunner/options_generated.go
+// (unexported, so read from the source) plus the harness option checkOrder.
+var compilerVaryBy = func() *collections.Set[string] {
+	source, err := os.ReadFile(filepath.Join(repo.RootPath(), "internal", "testrunner", "options_generated.go"))
+	if err != nil {
+		panic(err)
 	}
-	// compiler_runner.go compilerTestVaryBy adds harness options that may vary to the compiler options that may vary.
-	varyByMap["checkorder"] = struct{}{}
-	return varyByMap
+	// Fail loudly if upstream changes the generated layout, since a missing or empty list would silently
+	// change which variants every test gets.
+	block := regexp.MustCompile(`(?s)var compilerVaryBy = collections\.NewSetFromItems\((.*?)\n\)`).FindSubmatch(source)
+	if block == nil {
+		panic("compilerVaryBy not found in options_generated.go")
+	}
+	varyBy := collections.NewSetFromItems[string]()
+	for _, match := range regexp.MustCompile(`"(\w+)"`).FindAllSubmatch(block[1], -1) {
+		varyBy.Add(string(match[1]))
+	}
+	if varyBy.Len() == 0 {
+		panic("compilerVaryBy in options_generated.go has no entries")
+	}
+	varyBy.Add("checkorder")
+	return varyBy
 }()
 
 type testUnit struct {
@@ -88,21 +88,22 @@ type testCaseContent struct {
 }
 
 func makeUnitsFromTest(code string, fileName string) testCaseContent {
-	testUnits, symlinks, currentDirectory, globalOptions, _ := testrunner.ParseTestFilesAndSymlinks(
+	testUnits, symlinks, rawCurrentDirectory, globalOptions, _ := testrunner.ParseTestFilesAndSymlinks(
 		code,
 		fileName,
 		func(filename string, content string, fileOptions map[string]string) (*testUnit, error) {
 			return &testUnit{content: content, name: filename}, nil
 		},
 	)
-	if currentDirectory == "" {
-		currentDirectory = srcFolder
+	currentDirectory := srcFolder
+	if rawCurrentDirectory != "" {
+		currentDirectory = tspath.ToRootedDirectoryPath(rawCurrentDirectory, srcFolder)
 	}
 	allFiles := make(map[string]string)
 	for _, data := range testUnits {
-		allFiles[tspath.GetNormalizedAbsolutePath(data.name, currentDirectory)] = data.content
+		allFiles[tspath.ToRootedFilePath(data.name, currentDirectory).AsString()] = data.content
 	}
-	parseConfigHost := tsoptionstest.NewVFSParseConfigHostWithSymlinks(allFiles, symlinks, currentDirectory, true)
+	configFS := tsoptionstest.NewVFSWithSymlinks(allFiles, symlinks, currentDirectory, tspath.CaseSensitive)
 	var existingOptions *core.CompilerOptions
 	if globalOptions["runexternalcode"] == "true" {
 		existingOptions = &core.CompilerOptions{RunExternalCode: core.TSTrue}
@@ -111,12 +112,11 @@ func makeUnitsFromTest(code string, fileName string) testCaseContent {
 	var tsConfigFileUnitData *testUnit
 	for i, data := range testUnits {
 		if harnessutil.GetConfigNameFromFileName(data.name) != "" {
-			configFileName := tspath.GetNormalizedAbsolutePath(data.name, currentDirectory)
-			path := tspath.ToPath(data.name, parseConfigHost.GetCurrentDirectory(), parseConfigHost.Vfs.UseCaseSensitiveFileNames())
-			configJson := parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: configFileName, Path: path}, data.content, core.ScriptKindJSON)
+			configFileName := tspath.ToRootedFilePath(data.name, currentDirectory)
+			path := configFS.CaseSensitivity().PathKey(tspath.RootedPath(configFileName))
+			configJson := parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: configFileName, PathKey: path}, data.content, core.ScriptKindJSON)
 			tsConfigSourceFile := &tsoptions.TsConfigSourceFile{SourceFile: configJson}
-			configDir := tspath.GetDirectoryPath(configFileName)
-			tsConfig = tsoptions.ParseJsonSourceFileConfigFileContent(tsConfigSourceFile, parseConfigHost, configDir, existingOptions, nil, configFileName, nil, nil)
+			tsConfig = tsoptions.ParseJsonSourceFileConfigFileContent(tsConfigSourceFile, tsoptions.NewDefaultParseConfigHost(configFS), configFileName.Directory(), existingOptions, nil, nil, nil)
 			tsConfigFileUnitData = data
 			testUnits = slices.Delete(testUnits, i, i+1)
 			break
@@ -183,6 +183,7 @@ func runT(f func(t *testing.T)) (failure string) {
 	done := make(chan string, 1)
 	go func() {
 		t := &testing.T{}
+		setContext(t, context.Background())
 		finished := false
 		defer func() {
 			if r := recover(); r != nil {
@@ -199,6 +200,13 @@ func runT(f func(t *testing.T)) (failure string) {
 		finished = true
 	}()
 	return <-done
+}
+
+// setContext gives a zero testing.T the context t.Context() returns, which the harness passes to the program. Only
+// go test sets it, and testing.RunTests runs nothing outside go test.
+func setContext(t *testing.T, ctx context.Context) {
+	field := reflect.ValueOf(t).Elem().FieldByName("ctx")
+	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.ValueOf(ctx))
 }
 
 type variant struct {
@@ -234,7 +242,7 @@ func toJSON(d diagnosticwriter.Diagnostic, texts map[string]string) *jsonDiag {
 		j.Args = ad.Diagnostic.MessageArgs()
 	}
 	if f := d.File(); f != nil {
-		j.File = f.FileName()
+		j.File = f.FileName().AsString()
 		if !strings.HasPrefix(j.File, "bundled:///") {
 			texts[j.File] = f.Text()
 		}
@@ -286,7 +294,7 @@ func enumerate() []testFile {
 
 func configuredNameOf(basename string, config *harnessutil.NamedTestConfiguration) string {
 	if config != nil && config.Name != "" {
-		extname := tspath.GetAnyExtensionFromPath(basename, nil, false)
+		extname := tspath.GetAnyExtensionFromPath(basename, nil, tspath.CaseSensitive)
 		return fmt.Sprintf("%s(%s)%s", basename[:len(basename)-len(extname)], config.Name, extname)
 	}
 	return basename
@@ -301,7 +309,7 @@ func configurations(content string) ([]*harnessutil.NamedTestConfiguration, stri
 }
 
 func namesOf(tf testFile) map[string]any {
-	content, _ := osvfs.FS().ReadFile(tf.path)
+	content, _ := osvfs.FS().ReadFile(tspath.RootedFilePath(tspath.RootedPathFromAbsolute(tf.path)))
 	basename := tspath.GetBaseFileName(tf.path)
 	out := map[string]any{"suite": tf.suite, "file": basename}
 	if slices.Contains(skippedTests, basename) {
@@ -354,7 +362,7 @@ func optionsSkip(content string, filename string, config *harnessutil.NamedTestC
 }
 
 func diagsOf(tf testFile, emit func(diagResult)) {
-	content, _ := osvfs.FS().ReadFile(tf.path)
+	content, _ := osvfs.FS().ReadFile(tspath.RootedFilePath(tspath.RootedPathFromAbsolute(tf.path)))
 	basename := tspath.GetBaseFileName(tf.path)
 	if slices.Contains(skippedTests, basename) {
 		return
@@ -380,16 +388,19 @@ func runVariant(t *testing.T, content string, filename string, namedConfiguratio
 	if namedConfiguration != nil {
 		harnessConfig = namedConfiguration.Config
 	}
-	currentDirectory := tspath.GetNormalizedAbsolutePath(harnessConfig["currentdirectory"], srcFolder)
+	currentDirectory := srcFolder
+	if rawCurrentDirectory := harnessConfig["currentdirectory"]; rawCurrentDirectory != "" {
+		currentDirectory = tspath.ToRootedDirectoryPath(rawCurrentDirectory, srcFolder)
+	}
 	units := testContent.testUnitData
 	create := func(unit *testUnit) *harnessutil.TestFile {
-		return &harnessutil.TestFile{UnitName: tspath.GetNormalizedAbsolutePath(unit.name, currentDirectory), Content: unit.content}
+		return &harnessutil.TestFile{UnitName: tspath.ToRootedFilePath(unit.name, currentDirectory).AsString(), Content: unit.content}
 	}
 	var toBeCompiled, otherFiles, tsConfigFiles []*harnessutil.TestFile
 	if testContent.tsConfig != nil {
 		tsConfigFiles = []*harnessutil.TestFile{create(testContent.tsConfigFileUnitData)}
 		for _, unit := range units {
-			if slices.Contains(testContent.tsConfig.ParsedConfig.FileNames, tspath.GetNormalizedAbsolutePath(unit.name, currentDirectory)) {
+			if slices.Contains(testContent.tsConfig.ParsedConfig.FileNames, tspath.ToRootedFilePath(unit.name, currentDirectory)) {
 				toBeCompiled = append(toBeCompiled, create(unit))
 			} else {
 				otherFiles = append(otherFiles, create(unit))
@@ -397,7 +408,7 @@ func runVariant(t *testing.T, content string, filename string, namedConfiguratio
 		}
 	} else {
 		if baseUrl, ok := harnessConfig["baseurl"]; ok && !tspath.IsRootedDiskPath(baseUrl) {
-			harnessConfig["baseurl"] = tspath.GetNormalizedAbsolutePath(baseUrl, currentDirectory)
+			harnessConfig["baseurl"] = tspath.ToRootedDirectoryPath(baseUrl, currentDirectory).AsString()
 		}
 		lastUnit := units[len(units)-1]
 		if harnessConfig["noimplicitreferences"] != "" || strings.Contains(lastUnit.content, "require(") || referencesRegex.MatchString(lastUnit.content) {
@@ -412,7 +423,7 @@ func runVariant(t *testing.T, content string, filename string, namedConfiguratio
 	result := harnessutil.CompileFiles(t, toBeCompiled, otherFiles, harnessConfig, testContent.tsConfig, currentDirectory, testContent.symlinks)
 	res.Skip = skipReason(result.Options)
 	for _, file := range core.Concatenate(toBeCompiled, otherFiles) {
-		if sf := result.Program.GetSourceFile(file.UnitName); sf != nil && sf.ContentMapper() != "" {
+		if sf := result.Program.GetSourceFile(tspath.ToRootedFilePath(file.UnitName, currentDirectory)); sf != nil && sf.ContentMapper() != "" {
 			file.Content = sf.Text()
 		}
 	}

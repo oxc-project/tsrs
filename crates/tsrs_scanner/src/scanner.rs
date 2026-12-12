@@ -608,7 +608,8 @@ impl Scanner {
         &self.text[self.state.token_start as usize..self.state.pos as usize]
     }
 
-    /// Cooked strings and template parts preserve unpaired UTF-16 surrogates.
+    /// Returns the token value as valid UTF-8. Cooked strings and template parts
+    /// escape both unpaired UTF-16 surrogates and literal U+FDD0..=U+FDEF characters.
     /// To recover their JS value, advance by the byte count returned by
     /// [`stringutil::decode_js_string_rune`]. A result above U+FFFF contributes
     /// [`stringutil::code_point_to_surrogate_pair`], every other result one code unit.

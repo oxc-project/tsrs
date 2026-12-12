@@ -1510,7 +1510,11 @@ impl NodeBuilderImpl {
                         SortedSymbolNamePair { sym: symbol, name: String::new() }
                     })
                     .collect();
-                parent_specifiers.sort_by(|a, b| Self::sort_by_best_name(c, a, b));
+                // The comparator is not a total order when some parents have no specifier, so the algorithm decides
+                // the winner (and `sort_by` may panic).
+                tsrs_core::goslices::sort_stable_func(&mut parent_specifiers, |a, b| {
+                    Self::sort_by_best_name(c, a, b)
+                });
                 for pair in &parent_specifiers {
                     let parent = pair.sym;
                     let parent_chain = self.get_symbol_chain(

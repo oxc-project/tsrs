@@ -4,67 +4,91 @@ use tsrs_ast::{
     self as ast, Diagnostic, FileReference, Kind, Node, SourceFile, new_compiler_diagnostic,
     new_diagnostic,
 };
-use tsrs_core::P;
 use tsrs_core::tspath::{self, Path};
+use tsrs_core::{P, PackedStr};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_module::PackageId;
 use tsrs_tsoptions as tsoptions;
 
 use crate::program::Program;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum FileIncludeKind {
-    // References from file
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReferenceKind {
     Import,
     ReferenceFile,
     TypeReferenceDirective,
     LibReferenceDirective,
+}
 
-    RootFile,
-    LibFile,
-    AutomaticTypeDirectiveFile,
-    ContentMapperSupplemental,
+#[derive(Clone, Copy, Debug)]
+pub enum FileIncludeKind {
+    Referenced {
+        kind: ReferenceKind,
+        file: PackedStr,
+        // Keep the presence bit beside the tags so the full index fits in one word.
+        index: usize,
+        has_index: bool,
+        synthetic: SyntheticImportKind,
+    },
+    RootFile(usize),
+    LibFile(Option<usize>),
+    AutomaticTypeDirectiveFile(P<AutomaticTypeDirectiveFileData>),
+    ContentMapperSupplemental(P<Path>),
 }
 
 // fileInclude.go:29
 pub struct FileIncludeReason {
     pub(crate) kind: FileIncludeKind,
-    pub(crate) index: usize,
-    pub(crate) is_default_lib: bool,
-    referenced_file: Option<ReferencedFileData>,
-    pub(crate) automatic_type_directive: Option<P<AutomaticTypeDirectiveFileData>>,
-    // Go `tspath.Path`, set only for a supplemental content-mapper output (an arena handle: one per supplemental file).
-    pub(crate) canonical_source_file: Option<P<Path>>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<FileIncludeReason>() == 24);
+
 impl FileIncludeReason {
-    pub(crate) fn new(kind: FileIncludeKind) -> FileIncludeReason {
-        FileIncludeReason {
-            kind,
-            index: 0,
-            is_default_lib: false,
-            referenced_file: None,
-            automatic_type_directive: None,
-            canonical_source_file: None,
-        }
+    pub(crate) fn new(kind: FileIncludeKind) -> Self {
+        Self { kind }
     }
 
-    // fileInclude.go:54 `newReferencedFileIncludeReason`: one allocation holds the reason and its referenced-file data.
     pub(crate) fn new_referenced(
-        kind: FileIncludeKind,
+        kind: ReferenceKind,
         file: &'static str,
         index: Option<usize>,
         synthetic: SyntheticImportKind,
     ) -> P<FileIncludeReason> {
-        let mut r = FileIncludeReason::new(kind);
-        r.referenced_file = Some(ReferencedFileData { file, index, synthetic });
-        P::new(r)
+        P::new(Self::new(FileIncludeKind::Referenced {
+            kind,
+            file: PackedStr::new(file),
+            index: index.unwrap_or_default(),
+            has_index: index.is_some(),
+            synthetic,
+        }))
+    }
+
+    pub(crate) fn is_referenced_file(&self) -> bool {
+        matches!(self.kind, FileIncludeKind::Referenced { .. })
+    }
+
+    pub(crate) fn is_root_file(&self) -> bool {
+        matches!(self.kind, FileIncludeKind::RootFile(_))
+    }
+
+    pub(crate) fn as_referenced_file_data(&self) -> ReferencedFileData {
+        let FileIncludeKind::Referenced { kind, file, index, has_index, synthetic } = self.kind
+        else {
+            panic!("expected a referenced file");
+        };
+        ReferencedFileData {
+            kind,
+            file: file.as_str(),
+            index: has_index.then_some(index),
+            synthetic,
+        }
     }
 }
 
 pub struct ReferencedFileData {
-    // Go `tspath.Path`; shared by every reference from the same file (fileLoader `reason_path`).
-    pub(crate) file: &'static str,
+    pub(crate) kind: ReferenceKind,
+    file: &'static str,
     index: Option<usize>,
     synthetic: SyntheticImportKind,
 }
@@ -132,33 +156,6 @@ pub struct AutomaticTypeDirectiveFileData {
     pub(crate) package_id: PackageId,
 }
 
-impl FileIncludeReason {
-    fn as_index(&self) -> usize {
-        self.index
-    }
-
-    fn as_lib_file_index(&self) -> Option<usize> {
-        if self.is_default_lib { None } else { Some(self.index) }
-    }
-
-    pub(crate) fn is_referenced_file(&self) -> bool {
-        self.kind <= FileIncludeKind::LibReferenceDirective
-    }
-
-    /// tsrs-only: a root file of the program (fileregions.rs: a file with only such reasons is referred to by none).
-    pub(crate) fn is_root_file(&self) -> bool {
-        self.kind == FileIncludeKind::RootFile
-    }
-
-    pub(crate) fn as_referenced_file_data(&self) -> &ReferencedFileData {
-        self.referenced_file.as_ref().unwrap()
-    }
-
-    fn as_automatic_type_directive_file_data(&self) -> &AutomaticTypeDirectiveFileData {
-        self.automatic_type_directive.as_deref().unwrap()
-    }
-}
-
 pub fn is_referenced_file(r: Option<P<FileIncludeReason>>) -> bool {
     r.is_some_and(|r| r.is_referenced_file())
 }
@@ -169,8 +166,8 @@ pub fn get_referenced_location(
 ) -> ReferenceFileLocation {
     let ref_ = r.as_referenced_file_data();
     let file = program.get_source_file_by_path_str(ref_.file).unwrap();
-    match r.kind {
-        FileIncludeKind::Import => {
+    match ref_.kind {
+        ReferenceKind::Import => {
             let mut specifier: Option<P<Node>> = None;
             let is_synthetic = ref_.synthetic != SyntheticImportKind::None;
             let imports = file.imports();
@@ -209,7 +206,7 @@ pub fn get_referenced_location(
                 is_synthetic,
             }
         }
-        FileIncludeKind::ReferenceFile => ReferenceFileLocation {
+        ReferenceKind::ReferenceFile => ReferenceFileLocation {
             file,
             node: None,
             ref_: Some(
@@ -219,7 +216,7 @@ pub fn get_referenced_location(
             package_id: PackageId::default(),
             is_synthetic: false,
         },
-        FileIncludeKind::TypeReferenceDirective => ReferenceFileLocation {
+        ReferenceKind::TypeReferenceDirective => ReferenceFileLocation {
             file,
             node: None,
             ref_: Some(
@@ -229,7 +226,7 @@ pub fn get_referenced_location(
             package_id: PackageId::default(),
             is_synthetic: false,
         },
-        FileIncludeKind::LibReferenceDirective => ReferenceFileLocation {
+        ReferenceKind::LibReferenceDirective => ReferenceFileLocation {
             file,
             node: None,
             ref_: Some(
@@ -239,7 +236,6 @@ pub fn get_referenced_location(
             package_id: PackageId::default(),
             is_synthetic: false,
         },
-        _ => panic!("unknown reason: {:?}", r.kind),
     }
 }
 
@@ -274,15 +270,15 @@ fn compute_diagnostic(
     program: &Program,
     to_file_name: &dyn Fn(&str) -> String,
 ) -> P<Diagnostic> {
-    if r.is_referenced_file() {
-        return compute_reference_file_diagnostic(r, program, to_file_name);
-    }
     match r.kind {
-        FileIncludeKind::RootFile => {
+        FileIncludeKind::Referenced { .. } => {
+            compute_reference_file_diagnostic(r, program, to_file_name)
+        }
+        FileIncludeKind::RootFile(index) => {
             if program.opts.config.config_file.is_some() {
                 let config = program.opts.config;
                 let file_name = tspath::get_normalized_absolute_path(
-                    &config.file_names()[r.as_index()],
+                    &config.file_names()[index],
                     program.get_current_directory(),
                 );
                 let matched_file_spec = config.get_matched_file_spec(&file_name);
@@ -308,8 +304,7 @@ fn compute_diagnostic(
                 new_compiler_diagnostic(&diagnostics::ROOT_FILE_SPECIFIED_FOR_COMPILATION, &[])
             }
         }
-        FileIncludeKind::AutomaticTypeDirectiveFile => {
-            let data = r.as_automatic_type_directive_file_data();
+        FileIncludeKind::AutomaticTypeDirectiveFile(data) => {
             if !program.options().uses_wildcard_types() {
                 if data.package_id.name.is_empty() {
                     new_compiler_diagnostic(
@@ -334,8 +329,8 @@ fn compute_diagnostic(
                 )
             }
         }
-        FileIncludeKind::LibFile => {
-            if let Some(index) = r.as_lib_file_index() {
+        FileIncludeKind::LibFile(index) => {
+            if let Some(index) = index {
                 return new_compiler_diagnostic(
                     &diagnostics::LIBRARY_0_SPECIFIED_IN_COMPILER_OPTIONS,
                     &[&program.options().lib.as_ref().unwrap()[index]],
@@ -349,16 +344,13 @@ fn compute_diagnostic(
             }
         }
         // fileInclude.go:209
-        FileIncludeKind::ContentMapperSupplemental => {
-            let canonical = program
-                .get_source_file_by_path(r.canonical_source_file.as_deref().unwrap())
-                .unwrap();
+        FileIncludeKind::ContentMapperSupplemental(source) => {
+            let canonical = program.get_source_file_by_path(&source).unwrap();
             new_compiler_diagnostic(
                 &diagnostics::SUPPLEMENTAL_VIRTUAL_FILE_PRODUCED_BY_THE_CONTENT_MAPPER_FOR_FILE_0,
                 &[&to_file_name(canonical.file_name())],
             )
         }
-        _ => panic!("unknown reason: {:?}", r.kind),
     }
 }
 
@@ -371,8 +363,8 @@ fn compute_reference_file_diagnostic(
     let reference_text = reference_location.text();
     let file_name = to_file_name(reference_location.file.file_name());
     let package_id = &reference_location.package_id;
-    match r.kind {
-        FileIncludeKind::Import => {
+    match r.as_referenced_file_data().kind {
+        ReferenceKind::Import => {
             if !reference_location.is_synthetic {
                 if package_id.name.is_empty() {
                     new_compiler_diagnostic(
@@ -409,11 +401,11 @@ fn compute_reference_file_diagnostic(
                 )
             }
         }
-        FileIncludeKind::ReferenceFile => new_compiler_diagnostic(
+        ReferenceKind::ReferenceFile => new_compiler_diagnostic(
             &diagnostics::REFERENCED_VIA_0_FROM_FILE_1,
             &[&reference_text, &file_name],
         ),
-        FileIncludeKind::TypeReferenceDirective => {
+        ReferenceKind::TypeReferenceDirective => {
             if package_id.name.is_empty() {
                 new_compiler_diagnostic(
                     &diagnostics::TYPE_LIBRARY_REFERENCED_VIA_0_FROM_FILE_1,
@@ -426,11 +418,10 @@ fn compute_reference_file_diagnostic(
                 )
             }
         }
-        FileIncludeKind::LibReferenceDirective => new_compiler_diagnostic(
+        ReferenceKind::LibReferenceDirective => new_compiler_diagnostic(
             &diagnostics::LIBRARY_REFERENCED_VIA_0_FROM_FILE_1,
             &[&reference_text, &file_name],
         ),
-        _ => panic!("unknown reason: {:?}", r.kind),
     }
 }
 
@@ -442,9 +433,9 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
     let config = program.opts.config;
     let config_source_file = config_file.source_file;
     match r.kind {
-        FileIncludeKind::RootFile => {
+        FileIncludeKind::RootFile(index) => {
             let file_name = tspath::get_normalized_absolute_path(
-                &config.file_names()[r.as_index()],
+                &config.file_names()[index],
                 program.get_current_directory(),
             );
             let matched_file_spec = config.get_matched_file_spec(&file_name);
@@ -479,25 +470,24 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
                 ));
             }
         }
-        FileIncludeKind::AutomaticTypeDirectiveFile => {
-            if !program.options().uses_wildcard_types() {
-                let data = r.as_automatic_type_directive_file_data();
-                if let Some(types_syntax) = tsoptions::get_options_syntax_by_array_element_value(
+        FileIncludeKind::AutomaticTypeDirectiveFile(data) => {
+            if !program.options().uses_wildcard_types()
+                && let Some(types_syntax) = tsoptions::get_options_syntax_by_array_element_value(
                     program.include_processor.get_compiler_options_object_literal_syntax(program),
                     "types",
                     &data.type_reference,
-                ) {
-                    return Some(tsoptions::create_diagnostic_for_node_in_source_file(
-                        config_source_file,
-                        types_syntax,
-                        &diagnostics::FILE_IS_ENTRY_POINT_OF_TYPE_LIBRARY_SPECIFIED_HERE,
-                        &[],
-                    ));
-                }
+                )
+            {
+                return Some(tsoptions::create_diagnostic_for_node_in_source_file(
+                    config_source_file,
+                    types_syntax,
+                    &diagnostics::FILE_IS_ENTRY_POINT_OF_TYPE_LIBRARY_SPECIFIED_HERE,
+                    &[],
+                ));
             }
         }
-        FileIncludeKind::LibFile => {
-            if let Some(index) = r.as_lib_file_index() {
+        FileIncludeKind::LibFile(index) => {
+            if let Some(index) = index {
                 if let Some(lib_syntax) = tsoptions::get_options_syntax_by_array_element_value(
                     program.include_processor.get_compiler_options_object_literal_syntax(program),
                     "lib",
@@ -532,8 +522,8 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
             }
         }
         // fileInclude.go:293
-        FileIncludeKind::ContentMapperSupplemental => return None,
-        _ => panic!("unknown reason: {:?}", r.kind),
+        FileIncludeKind::ContentMapperSupplemental(_) => return None,
+        FileIncludeKind::Referenced { .. } => unreachable!(),
     }
     None
 }
@@ -546,17 +536,16 @@ fn compute_reference_file_related_info(
     if reference_location.is_synthetic {
         return None;
     }
-    Some(match r.kind {
-        FileIncludeKind::Import => {
+    Some(match r.as_referenced_file_data().kind {
+        ReferenceKind::Import => {
             reference_location.diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_IMPORT_HERE, &[])
         }
-        FileIncludeKind::ReferenceFile => {
+        ReferenceKind::ReferenceFile => {
             reference_location.diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_REFERENCE_HERE, &[])
         }
-        FileIncludeKind::TypeReferenceDirective => reference_location
+        ReferenceKind::TypeReferenceDirective => reference_location
             .diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_TYPE_LIBRARY_REFERENCE_HERE, &[]),
-        FileIncludeKind::LibReferenceDirective => reference_location
+        ReferenceKind::LibReferenceDirective => reference_location
             .diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_LIBRARY_REFERENCE_HERE, &[]),
-        _ => panic!("unknown reason: {:?}", r.kind),
     })
 }

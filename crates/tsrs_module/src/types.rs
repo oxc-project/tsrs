@@ -3,7 +3,7 @@ use std::fmt;
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
 use tsrs_core::tspath;
-use tsrs_core::{CompilerOptions, P, ResolutionMode};
+use tsrs_core::{CompilerOptions, P, PackedStr, ResolutionMode};
 use tsrs_vfs::FS;
 
 use crate::cache::ResolutionData;
@@ -38,11 +38,41 @@ pub trait Resolver: Send + Sync {
     fn get_resolution_data(&self) -> P<ResolutionData>;
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+// Four-byte alignment lets a key and a compressed result handle share a 16-byte bucket.
+// Read the packed name by value. Equality and hashing use its text, just like a borrowed lookup.
+#[repr(C, packed(4))]
+#[derive(Clone, Copy, Debug)]
 pub struct ModeAwareCacheKey {
-    pub name: &'static str,
+    name: PackedStr,
     pub mode: ResolutionMode,
 }
+
+impl ModeAwareCacheKey {
+    pub fn new(name: &'static str, mode: ResolutionMode) -> Self {
+        Self { name: PackedStr::new(name), mode }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.name.as_str()
+    }
+}
+
+impl PartialEq for ModeAwareCacheKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name() && self.mode == other.mode
+    }
+}
+
+impl Eq for ModeAwareCacheKey {}
+
+impl std::hash::Hash for ModeAwareCacheKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+        self.mode.hash(state);
+    }
+}
+
+const _: () = assert!(size_of::<ModeAwareCacheKey>() == 12);
 
 pub trait ResolvedProjectReference: Send + Sync {
     fn config_name(&self) -> &str;
@@ -92,7 +122,7 @@ impl PackageId {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ResolvedModule {
+pub struct ResolvedModuleBuilder {
     pub resolution_diagnostics: &'static [P<Diagnostic>],
     pub resolved_file_name: &'static str,
     pub original_path: &'static str,
@@ -108,6 +138,95 @@ pub struct ResolvedModule {
     pub unclaimed_content_mapper_file: &'static str,
 }
 
+impl ResolvedModuleBuilder {
+    pub fn is_resolved(&self) -> bool {
+        !self.resolved_file_name.is_empty()
+    }
+
+    pub fn finish(self) -> ResolvedModule {
+        let extra = ResolvedModuleExtra {
+            package_id: self.package_id,
+            original_path: self.original_path,
+            resolution_diagnostics: self.resolution_diagnostics,
+            alternate_result: self.alternate_result,
+            unclaimed_content_mapper_file: self.unclaimed_content_mapper_file,
+        };
+        let result = ResolvedModule {
+            resolved_file_name: self.resolved_file_name,
+            extension: PackedStr::new(self.extension),
+            resolved_using_ts_extension: self.resolved_using_ts_extension,
+            resolved_using_extra_extensions: self.resolved_using_extra_extensions,
+            is_external_library_import: self.is_external_library_import,
+            is_custom_resolution: self.is_custom_resolution,
+            extra: (extra != EMPTY_MODULE_EXTRA).then(|| P::new(extra)),
+        };
+        debug_assert_eq!(result.package_id, self.package_id);
+        debug_assert_eq!(result.original_path, self.original_path);
+        debug_assert_eq!(result.extension(), self.extension);
+        result
+    }
+}
+
+// Most imports resolve to a local file with no package, symlink or diagnostics. Keep the
+// uncommon fields together and share their empty values across those resolutions.
+#[derive(Clone, Debug)]
+pub struct ResolvedModule {
+    pub resolved_file_name: &'static str,
+    extension: PackedStr,
+    pub resolved_using_ts_extension: bool,
+    pub resolved_using_extra_extensions: bool,
+    pub is_external_library_import: bool,
+    pub is_custom_resolution: bool,
+    extra: Option<P<ResolvedModuleExtra>>,
+}
+
+const _: () = {
+    if std::mem::size_of::<P<ResolvedModule>>() == 4 && cfg!(target_pointer_width = "64") {
+        assert!(std::mem::size_of::<ResolvedModule>() == 32);
+    }
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResolvedModuleExtra {
+    pub package_id: PackageId,
+    pub original_path: &'static str,
+    pub resolution_diagnostics: &'static [P<Diagnostic>],
+    pub alternate_result: &'static str,
+    pub unclaimed_content_mapper_file: &'static str,
+}
+
+static EMPTY_MODULE_EXTRA: ResolvedModuleExtra = ResolvedModuleExtra {
+    package_id: PackageId { name: "", sub_module_name: "", version: "", peer_dependencies: "" },
+    original_path: "",
+    resolution_diagnostics: &[],
+    alternate_result: "",
+    unclaimed_content_mapper_file: "",
+};
+
+impl Default for ResolvedModule {
+    fn default() -> Self {
+        ResolvedModuleBuilder::default().finish()
+    }
+}
+
+impl std::ops::Deref for ResolvedModule {
+    type Target = ResolvedModuleExtra;
+
+    fn deref(&self) -> &Self::Target {
+        self.extra.as_deref().unwrap_or(&EMPTY_MODULE_EXTRA)
+    }
+}
+
+impl ResolvedModule {
+    pub fn extension(&self) -> &'static str {
+        self.extension.as_str()
+    }
+
+    pub fn is_resolved(&self) -> bool {
+        !self.resolved_file_name.is_empty()
+    }
+}
+
 /// Go `*contentmapper.FileMatcher` as module resolution reads it. `tsrs_tsoptions` owns the matcher (and depends on
 /// this crate), so it implements this trait; a resolver without one is Go's nil matcher.
 pub trait ContentMapperFileMatcher: Send + Sync {
@@ -117,12 +236,6 @@ pub trait ContentMapperFileMatcher: Send + Sync {
     fn is_unclaimed(&self, file_name: &str) -> bool;
     /// What decides this matcher's answers (empty when it has no mappers), for `module_resolution_inputs_key`.
     fn resolution_inputs_key(&self) -> String;
-}
-
-impl ResolvedModule {
-    pub fn is_resolved(&self) -> bool {
-        !self.resolved_file_name.is_empty()
-    }
 }
 
 #[derive(Clone, Debug, Default)]

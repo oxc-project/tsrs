@@ -26,7 +26,8 @@ use tsrs_tsoptions as tsoptions;
 
 use crate::checkerpool::Context;
 use crate::file_include::{
-    AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, SyntheticImportKind,
+    AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, ReferenceKind,
+    SyntheticImportKind,
 };
 use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId, package_id_ref};
 use crate::host::CompilerHost;
@@ -249,7 +250,7 @@ pub(crate) fn process_all_program_files(
     };
     let resolver: Box<dyn Resolver> = match &opts.create_module_resolver {
         Some(create) => create(resolver_options),
-        None => Box::new(module::new_resolver(resolver_options)),
+        None => Box::new(module::new_resolver(resolver_options).with_shared_paths()),
     };
     let mut loader = FileLoader {
         opts: opts.program_config(),
@@ -331,8 +332,7 @@ pub(crate) fn process_all_program_files(
         if ctx.is_canceled() {
             break;
         }
-        let mut reason = FileIncludeReason::new(FileIncludeKind::RootFile);
-        reason.index = index;
+        let reason = FileIncludeReason::new(FileIncludeKind::RootFile(index));
         loader.add_root_file_task_with(
             abs_path,
             resolved_file,
@@ -347,15 +347,13 @@ pub(crate) fn process_all_program_files(
         if compiler_options.lib.is_none() {
             let name = tsoptions::get_default_lib_file_name(&compiler_options);
             let lib_file = loader.path_for_lib_file(name);
-            let mut reason = FileIncludeReason::new(FileIncludeKind::LibFile);
-            reason.is_default_lib = true;
+            let reason = FileIncludeReason::new(FileIncludeKind::LibFile(None));
             loader.add_root_task(&lib_file.path.clone(), Some(lib_file), P::new(reason));
         } else {
             for (index, lib) in compiler_options.lib.as_deref().unwrap_or(&[]).iter().enumerate() {
                 if let Some(name) = tsoptions::get_lib_file_name(lib) {
                     let lib_file = loader.path_for_lib_file(&name);
-                    let mut reason = FileIncludeReason::new(FileIncludeKind::LibFile);
-                    reason.index = index;
+                    let reason = FileIncludeReason::new(FileIncludeKind::LibFile(Some(index)));
                     loader.add_root_task(&lib_file.path.clone(), Some(lib_file), P::new(reason));
                 }
                 // !!! error on unknown name
@@ -508,18 +506,16 @@ impl FileLoader {
                 resolution_mode,
                 None,
             );
-            type_resolutions_in_file.insert(
-                ModeAwareCacheKey { name: alloc_str(&name), mode: resolution_mode },
-                resolved,
-            );
+            type_resolutions_in_file
+                .insert(ModeAwareCacheKey::new(alloc_str(&name), resolution_mode), resolved);
             type_resolutions_trace.extend(trace);
             if resolved.is_resolved() {
-                let mut reason =
-                    FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile);
-                reason.automatic_type_directive = Some(P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name,
-                    package_id: resolved.package_id,
-                }));
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name,
+                        package_id: resolved.package_id,
+                    }),
+                ));
                 to_parse.push(ResolvedRef {
                     file_name: std::borrow::Cow::Borrowed(resolved.resolved_file_name),
                     increase_depth: resolved.is_external_library_import,
@@ -528,12 +524,12 @@ impl FileLoader {
                     package_id: package_id_ref(&resolved.get().package_id),
                 });
             } else {
-                let mut reason =
-                    FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile);
-                reason.automatic_type_directive = Some(P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name.clone(),
-                    package_id: tsrs_module::PackageId::default(),
-                }));
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name.clone(),
+                        package_id: tsrs_module::PackageId::default(),
+                    }),
+                ));
                 p_diagnostics.push(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
                     file: None,
                     diagnostic_reason: Some(P::new(reason)),
@@ -1257,6 +1253,24 @@ fn tripleslash_reference_lookup(
     (normalized_file_name, looked_up)
 }
 
+// Even after a CLI leaf's tree is retired, parse_source_file_keep_text retains its source.
+// Escaped and synthetic names can point into the tree's region instead.
+fn import_cache_key(
+    opts: &ProgramConfig,
+    file: P<SourceFile>,
+    name: &'static str,
+    mode: ResolutionMode,
+) -> ModeAwareCacheKey {
+    if opts.borrow_import_names {
+        let source = file.text().as_bytes().as_ptr_range();
+        let bytes = name.as_bytes().as_ptr_range();
+        if source.start <= bytes.start && bytes.end <= source.end {
+            return ModeAwareCacheKey::new(name, mode);
+        }
+    }
+    ModeAwareCacheKey::new(alloc_str(name), mode)
+}
+
 // None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
 // resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
 pub(crate) fn prefetch_resolutions(
@@ -1325,10 +1339,8 @@ pub(crate) fn prefetch_resolutions(
             // A module declared in this file resolves locally, even if a package with the same name exists.
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(ResolvedModule::default());
-                resolutions_in_file.insert(
-                    ModeAwareCacheKey { name: alloc_str(module_name), mode },
-                    resolved_module,
-                );
+                resolutions_in_file
+                    .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1352,7 +1364,7 @@ pub(crate) fn prefetch_resolutions(
                 Err(_) => P::new(ResolvedModule::default()),
             };
             resolutions_in_file
-                .insert(ModeAwareCacheKey { name: alloc_str(module_name), mode }, resolved_module);
+                .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1370,7 +1382,7 @@ pub(crate) fn prefetch_resolutions(
                     let reason_path = *reason_path
                         .get_or_insert_with(|| tsrs_core::alloc_str(file.path().as_str()));
                     let include_reason = FileIncludeReason::new_referenced(
-                        FileIncludeKind::Import,
+                        ReferenceKind::Import,
                         reason_path,
                         Some(import_index),
                         SyntheticImportKind::None,
@@ -1449,7 +1461,7 @@ impl FileLoader {
     ) -> Result<ResolvedRef, ProcessingDiagnostic> {
         let containing_path = self.to_path(containing_file);
         let include_reason = FileIncludeReason::new_referenced(
-            FileIncludeKind::ReferenceFile,
+            ReferenceKind::ReferenceFile,
             tsrs_core::alloc_str(containing_path.as_str()),
             Some(index),
             SyntheticImportKind::None,
@@ -1535,11 +1547,11 @@ impl FileLoader {
                 ),
             };
             type_resolutions_in_file.insert(
-                ModeAwareCacheKey { name: alloc_str(&ref_.file_name), mode: resolution_mode },
+                ModeAwareCacheKey::new(alloc_str(&ref_.file_name), resolution_mode),
                 resolved,
             );
             let include_reason = FileIncludeReason::new_referenced(
-                FileIncludeKind::TypeReferenceDirective,
+                ReferenceKind::TypeReferenceDirective,
                 task_path,
                 Some(index),
                 SyntheticImportKind::None,
@@ -1702,7 +1714,7 @@ impl FileLoader {
                         };
                         let resolved_module = P::new(ResolvedModule::default());
                         resolutions_in_file.insert(
-                            ModeAwareCacheKey { name: alloc_str(module_name), mode },
+                            import_cache_key(&self.opts, file, module_name, mode),
                             resolved_module,
                         );
                         resolutions_trace.extend(trace);
@@ -1723,10 +1735,8 @@ impl FileLoader {
                         (P::new(ResolvedModule::default()), Vec::new())
                     }
                 };
-                resolutions_in_file.insert(
-                    ModeAwareCacheKey { name: alloc_str(module_name), mode },
-                    resolved_module,
-                );
+                resolutions_in_file
+                    .insert(import_cache_key(&self.opts, file, module_name, mode), resolved_module);
                 resolutions_trace.extend(trace);
 
                 if !resolved_module.is_resolved() {
@@ -1758,7 +1768,7 @@ impl FileLoader {
                             };
                         }
                         let include_reason = FileIncludeReason::new_referenced(
-                            FileIncludeKind::Import,
+                            ReferenceKind::Import,
                             self.tasks[t].reason_path(),
                             import_index,
                             synthetic,

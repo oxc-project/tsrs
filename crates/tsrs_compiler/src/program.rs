@@ -70,6 +70,9 @@ pub struct ProgramOptions {
     /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
     /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
     pub leaf_files: crate::fileregions::LeafMode,
+    /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
+    /// Hosts that can replace files while reusing those maps must leave this off.
+    pub borrow_import_names: bool,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -122,6 +125,7 @@ impl ProgramOptions {
             create_module_resolver: None,
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
+            borrow_import_names: false,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -153,6 +157,7 @@ impl ProgramOptions {
             create_module_resolver,
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
+            borrow_import_names: false,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -174,6 +179,7 @@ impl ProgramOptions {
             project_name: self.project_name.clone(),
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
+            borrow_import_names: self.borrow_import_names && self.regions.is_none(),
             size_load_pool: self.size_load_pool,
         }
     }
@@ -189,6 +195,7 @@ pub struct ProgramConfig {
     pub(crate) skip_module_resolution: bool,
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
+    pub(crate) borrow_import_names: bool,
 }
 
 impl ProgramConfig {
@@ -1225,12 +1232,12 @@ impl Program {
                     let resolved = resolution.is_resolved();
                     if (!resolved
                         || !tspath::extension_is_one_of(
-                            resolution.extension,
+                            resolution.extension(),
                             tspath::SUPPORTED_TS_EXTENSIONS_WITH_JSON_FLAT,
                         ))
-                        && !tspath::is_external_module_name_relative(cache_key.name)
+                        && !tspath::is_external_module_name_relative(cache_key.name())
                     {
-                        Some(cache_key.name.to_string())
+                        Some(cache_key.name().to_string())
                     } else {
                         None
                     }
@@ -1410,7 +1417,7 @@ impl Program {
                     if !module.package_id.name.is_empty() {
                         let entry =
                             packages_map.entry(module.package_id.name.to_string()).or_insert(false);
-                        *entry = *entry || module.extension == tspath::EXTENSION_DTS;
+                        *entry = *entry || module.extension() == tspath::EXTENSION_DTS;
                     }
                 }
             }
@@ -3539,7 +3546,7 @@ impl Program {
         let resolutions = self.type_resolutions_in_file.get(file.path())?;
         resolutions
             .iter()
-            .find(|(k, _)| k.name == type_directive_name && k.mode == mode)
+            .find(|(k, _)| k.name() == type_directive_name && k.mode == mode)
             .map(|(_, v)| *v)
     }
 
@@ -3834,13 +3841,13 @@ fn for_each_resolution<T>(
     if let Some(file) = file {
         if let Some(resolutions) = resolution_cache.get(file.path()) {
             for (key, resolution) in resolutions {
-                callback(resolution, key.name, key.mode, file.path());
+                callback(resolution, key.name(), key.mode, file.path());
             }
         }
     } else {
         for (file_path, resolutions) in resolution_cache {
             for (key, resolution) in resolutions {
-                callback(resolution, key.name, key.mode, file_path);
+                callback(resolution, key.name(), key.mode, file_path);
             }
         }
     }

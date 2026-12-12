@@ -11,7 +11,7 @@ use crate::packagejson::{self, InfoCache, InfoCacheEntry};
 use crate::resolver::{DefaultResolver, ParsedPatterns, ResolverOptions, try_parse_patterns};
 use crate::types::{
     ContentMapperFileMatcher, ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule,
-    ResolvedProjectReference, ResolvedTypeReferenceDirective,
+    ResolvedModuleBuilder, ResolvedProjectReference, ResolvedTypeReferenceDirective,
 };
 
 pub type ModeAwareCache<T> = HashMap<ModeAwareCacheKey, T, FxBuildHasher>;
@@ -24,7 +24,7 @@ struct ModeAwareCacheLookup<'a> {
 
 impl Equivalent<ModeAwareCacheKey> for ModeAwareCacheLookup<'_> {
     fn equivalent(&self, key: &ModeAwareCacheKey) -> bool {
-        self.name == key.name && self.mode == key.mode
+        self.name == key.name() && self.mode == key.mode
     }
 }
 
@@ -167,24 +167,27 @@ impl SharedModuleResolutionCache {
         // Entered only to copy the entry, never while resolving or reading files.
         let _scope = region.enter();
         let copy = |s: &'static str| if s.is_empty() { "" } else { tsrs_core::alloc_str(s) };
-        let entry = P::new(ResolvedModule {
-            resolution_diagnostics: &[],
-            resolved_file_name: copy(resolved.resolved_file_name),
-            original_path: copy(resolved.original_path),
-            extension: copy(resolved.extension),
-            resolved_using_ts_extension: resolved.resolved_using_ts_extension,
-            resolved_using_extra_extensions: resolved.resolved_using_extra_extensions,
-            package_id: PackageId {
-                name: copy(resolved.package_id.name),
-                sub_module_name: copy(resolved.package_id.sub_module_name),
-                version: copy(resolved.package_id.version),
-                peer_dependencies: copy(resolved.package_id.peer_dependencies),
-            },
-            is_external_library_import: resolved.is_external_library_import,
-            is_custom_resolution: resolved.is_custom_resolution,
-            alternate_result: copy(resolved.alternate_result),
-            unclaimed_content_mapper_file: copy(resolved.unclaimed_content_mapper_file),
-        });
+        let entry = P::new(
+            ResolvedModuleBuilder {
+                resolution_diagnostics: &[],
+                resolved_file_name: copy(resolved.resolved_file_name),
+                original_path: copy(resolved.original_path),
+                extension: copy(resolved.extension()),
+                resolved_using_ts_extension: resolved.resolved_using_ts_extension,
+                resolved_using_extra_extensions: resolved.resolved_using_extra_extensions,
+                package_id: PackageId {
+                    name: copy(resolved.package_id.name),
+                    sub_module_name: copy(resolved.package_id.sub_module_name),
+                    version: copy(resolved.package_id.version),
+                    peer_dependencies: copy(resolved.package_id.peer_dependencies),
+                },
+                is_external_library_import: resolved.is_external_library_import,
+                is_custom_resolution: resolved.is_custom_resolution,
+                alternate_result: copy(resolved.alternate_result),
+                unclaimed_content_mapper_file: copy(resolved.unclaimed_content_mapper_file),
+            }
+            .finish(),
+        );
         self.cache.set(key, entry);
     }
 }

@@ -723,18 +723,19 @@ impl FilesParser {
         loader.files_parser.datas.reserve(tasks.len());
         Self::start(ctx, loader, tasks, 0);
         // Go's single-threaded work group runs the queued closures last-queued first (core/workgroup.go), a depth-first
-        // order that the rounds below do not keep. The program's files do not depend on it, but two outputs do, and
-        // for them the load runs Go's order:
+        // order that the rounds below do not keep. The program's files do not depend on it, but other outputs do, so a
+        // single-threaded load runs Go's order:
+        // - which package id a file keeps when it is reached with several (`pkg/sub` with a package.json of its own, and
+        //   `./sub/index` inside `pkg`), which decides the copies it is deduplicated with;
         // - which files a failing content mapper reports before the failure budget disables it (fileloader.go:681,
-        //   the tsc contentMapperFailures scenarios), single-threaded;
-        // - `--traceResolution`, at any checker count: a lookup traces as served "according to earlier cached
-        //   lookups" when an earlier resolution made it. Go's parallel order is a race; its single-threaded order is
-        //   the one deterministic reference. Traced resolutions run sequentially anyway (`prefetch`).
+        //   the tsc contentMapperFailures scenarios).
+        // Go's parallel order is a race. It mostly keeps the package ids that the rounds keep, so a parallel load uses
+        // them. `--traceResolution` runs the single-threaded order at any checker count, as the one deterministic
+        // reference: a lookup traces as served "according to earlier cached lookups" when an earlier resolution made
+        // it. Traced resolutions run sequentially anyway (`prefetch`).
         let trace_resolution =
             loader.opts.config.compiler_options().unwrap().trace_resolution.is_true();
-        if trace_resolution
-            || (loader.files_parser.single_threaded && !loader.content_mapper_extensions.is_empty())
-        {
+        if trace_resolution || loader.files_parser.single_threaded {
             while let Some(item) = loader.files_parser.queue.pop() {
                 Self::run_queued(ctx, loader, item);
             }

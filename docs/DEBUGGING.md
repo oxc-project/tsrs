@@ -587,6 +587,20 @@ CARGO_PROFILE_RELEASE_DEBUG=true CARGO_PROFILE_RELEASE_STRIP=none \
 samply record ./target/profiling/release/tsrs -p <project> --noEmit --incremental false
 ```
 
+To read a profile as text instead of in the Firefox Profiler, save it with its symbols and summarize it:
+
+```sh
+samply record --save-only --unstable-presymbolicate -o prof.json.gz -- \
+  ./target/profiling/release/tsrs -p <project> --noEmit --incremental false
+vp run perf:summary prof.json.gz                 # one profile
+vp run perf:summary base.json.gz new.json.gz     # where the time moved between two builds
+```
+
+The report is a short Markdown page: CPU time by thread, library and function (self and total), and the callers and
+callees of the functions with the most self time. `--focus <regex>` keeps only the stacks through a function,
+`--thread <regex>` selects threads by name or id (`--thread '^checker$'`), and `--tsv <file>` writes every function
+with its full name. It also reads `perf script` output and folded stacks. Run it with `--help` for the options.
+
 On macOS, prefer `xcrun xctrace` to locate hotspots. Use Hyperfine 2 with hardware counters for before/after
 measurements: report single-threaded instructions retired and default-checker peak RSS, plus wall time when
 claiming a speedup. Keep build settings, hardware, workload and checker counts identical, with warmups and

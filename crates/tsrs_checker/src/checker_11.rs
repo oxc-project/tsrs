@@ -2017,14 +2017,12 @@ impl Checker {
             return self.get_string_mapping_type(t.symbol().unwrap(), target);
         } else if flags.intersects(TypeFlags::Conditional) {
             if self.lazy_cond_mapper {
-                if t.as_conditional_type().mapper.get().is_some() {
+                let first = t.as_conditional_type().mapper.get();
+                if self.lazy_members && first.is_some() {
                     self.lazy_member_stats.cond_mappers_avoided += 1;
                 }
                 return self.get_conditional_type_instantiation_ex(
-                    t,
-                    t.as_conditional_type().mapper.get(),
-                    m,
-                    false, /*forConstraint*/
+                    t, first, m, false, /*forConstraint*/
                     alias,
                 );
             }

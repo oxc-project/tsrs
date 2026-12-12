@@ -6,12 +6,42 @@
 // - the original text up to a line `//!supplemental`, mapped verbatim, except that each `$gen` becomes the synthesized
 //   call `__gen()`, which no mapping covers, as a framework replaces a name with generated code, and each `$return`
 //   becomes the synthesized `throw` (`throw undefined` before a `;`), which no mapping covers, as astro2tsx replaces a
-//   top-level `return` of the frontmatter,
+//   top-level `return` of the frontmatter, and each `$value` after a name becomes `.value`, with the `.` unmapped and
+//   `value` mapped as one atom to the name, as the Vue mapper adds `.value` to a ref in a template, and each
+//   `$camel(a-b)` becomes `aB`, mapped as one atom to `a-b`, as the Vue mapper camelizes a directive name, and each
+//   `$ctx.` before a name becomes `__ctx.`, mapped as one atom to the name, as the Vue mapper writes `__VLS_ctx.` in
+//   front of a name in a template and maps it to the name,
+// - in that text, each NAME of a line `//!unref NAME` becomes `NAME.value`, mapped as one atom to NAME, as
+//   `@vue/content-mapper` 4.0.0-alpha.5 writes `NAME.value` for some bindings in a template,
+// - in that text, the text from an `&amp;` to the next `)` on its line becomes one atom, with each `&amp;` decoded to
+//   `&` and an original range as long as the decoded text, as the Vue mapper maps a `v-if` condition with `&amp;`,
 // - for each line `//!on NAME`, the synthesized statement `__on(() => NAME());`, mapped as one atom to NAME, as a
 //   framework maps an event handler wrapper to its attribute,
 // - for each line `//!handler EXPRESSION`, the synthesized statement `__on(() => { return (EXPRESSION); });`, with
 //   EXPRESSION mapped verbatim and the code before and after it mapped as two atoms to `handler`, as the Vue mapper
 //   wraps an inline event handler and maps the wrapper to the tag name,
+// - for each line `//!twice EXPRESSION`, the synthesized statements `EXPRESSION;` and `EXPRESSION;`, both mapped
+//   verbatim to EXPRESSION, as the Vue mapper copies the value of a component `v-model` to a read and a write,
+// - for each line `//!slot`, the synthesized statement `__slots['default'];`, with `__slots[`, `'default'` and `]`
+//   mapped as three atoms to `slot`, as the Vue mapper writes the default slot of `<slot />` and maps it to the tag,
+// - for each line `//!tags OPERATOR NAME`, with OPERATOR `||` or `&&`, the synthesized statement
+//   `void (NAME OPERATOR NAME);`, with both NAMEs mapped verbatim to NAME and OPERATOR in no mapping, as the Vue mapper
+//   writes a component that has a closing tag as one reference for each tag, joined by a `||` that the user did not
+//   write,
+// - for each line `//!outlet OBJECT.NAME`, the synthesized statement `__on(OBJECT.NAME);`, with `OBJECT.` mapped as one
+//   atom to `OBJECT.NAME`, NAME mapped verbatim, and `__on(` and `);` in no mapping, as the Vue mapper writes
+//   `<slot name="NAME" />` as `__VLS_asFunctionalSlot(__VLS_slots.NAME)` and maps `__VLS_slots.` to the attribute,
+// - for each line `//!pass EXPRESSION`, the synthesized statement `__on(EXPRESSION);`, with EXPRESSION mapped verbatim
+//   and `__on(` and `);` in no mapping, as svelte2tsx writes `<Child on:close={EXPRESSION} />` as
+//   `$$_Child0.$on("close", EXPRESSION);`,
+// - for each line `//!take NAME`, the synthesized statement `const { NAME: __takeN } = __slots;`, with NAME mapped
+//   verbatim and the rest in no mapping, as the Vue mapper writes `<template #NAME>` in a parent component as
+//   `const { NAME: __VLS_7 } = __VLS_nonNull(__VLS_3.slots);`,
+// - for each line `//!params PATTERN`, the synthesized statement `const [PATTERN] = __params;`, with PATTERN mapped
+//   verbatim and the rest in no mapping, as the Vue mapper copies the slot props pattern of
+//   `<template #NAME="PATTERN">` into `const [PATTERN] = __VLS_vSlot(...);`,
+// - for each line `//!let NAME`, the synthesized statement `const {NAME,} = __slots;`, with NAME mapped verbatim and
+//   the rest in no mapping, as svelte2tsx writes `<Child let:NAME>` as `const {NAME,} = $$_Child0.$$slot_def.default;`,
 // - for each line `//!call NAME`, the synthesized statement `NAME();`, with `NAME()` mapped as one atom to NAME,
 // - for each line `//!ignored-call NAME`, the same statement and an Ignore directive over it, as a framework marks
 //   generated code without a verified mapping (the Vue mapper does this for the slots of a component).
@@ -46,14 +76,56 @@ function transform(params) {
   let text = PREFIX
   // [virtualStart, virtualLength, originalStart, originalLength, kind] with kind 0 = verbatim, 1 = atom
   const mappings = []
+  const unref = [...main.matchAll(/^\/\/!unref (\w+)$/gm)].map((match) => match[1])
+  const pattern = new RegExp(
+    String.raw`\$gen|\$return|(?<=\w)\$value|\$camel\(([\w-]+)\)|\$ctx\.(?=\w)|&amp;[^)\n]*\)` +
+      unref.map((name) => String.raw`|(?<![\w.$])${name}(?!\w)`).join(''),
+  )
   for (let at = 0; ; ) {
-    const match = /\$gen|\$return/.exec(main.slice(at))
+    const match = pattern.exec(main.slice(at))
     const piece = main.slice(at, match ? at + match.index : main.length)
     if (piece.length) mappings.push([bytes(text), bytes(piece), bytes(main.slice(0, at)), bytes(piece), 0])
     text += piece
     if (!match) break
+    if (match[0].startsWith('&amp;')) {
+      const decoded = match[0].replaceAll('&amp;', '&')
+      mappings.push([bytes(text), bytes(decoded), bytes(main.slice(0, at + match.index)), bytes(decoded), 1])
+      text += decoded
+      at += match.index + match[0].length
+      continue
+    }
+    if (unref.includes(match[0])) {
+      const name = match[0]
+      mappings.push([bytes(text), bytes(`${name}.value`), bytes(main.slice(0, at + match.index)), bytes(name), 1])
+      text += `${name}.value`
+      at += match.index + name.length
+      continue
+    }
+    if (match[1] !== undefined) {
+      const name = match[1]
+      const camel = name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase())
+      const nameStart = bytes(main.slice(0, at + match.index + '$camel('.length))
+      mappings.push([bytes(text), bytes(camel), nameStart, bytes(name), 1])
+      text += camel
+      at += match.index + match[0].length
+      continue
+    }
+    if (match[0] === '$value') {
+      const name = /\w+$/.exec(piece)[0]
+      const nameStart = bytes(main.slice(0, at + match.index - name.length))
+      text += '.'
+      mappings.push([bytes(text), bytes('value'), nameStart, bytes(name), 1])
+      text += 'value'
+      at += match.index + match[0].length
+      continue
+    }
     at += match.index + match[0].length
-    text += match[0] === '$gen' ? '__gen()' : main[at] === ';' ? 'throw undefined' : 'throw'
+    if (match[0] === '$ctx.') {
+      const name = /^\w+/.exec(main.slice(at))[0]
+      mappings.push([bytes(text), bytes('__ctx.'), bytes(main.slice(0, at)), bytes(name), 1])
+      text += '__ctx.'
+    } else if (match[0] === '$gen') text += '__gen()'
+    else text += main[at] === ';' ? 'throw undefined' : 'throw'
   }
   for (const match of main.matchAll(/^\/\/!on (\w+)$/gm)) {
     const name = match[1]
@@ -74,6 +146,68 @@ function transform(params) {
     text += expression
     mappings.push([bytes(text), bytes(after), markerStart, bytes('handler'), 1])
     text += after + '\n'
+  }
+  for (const match of main.matchAll(/^\/\/!twice (.+)$/gm)) {
+    const expression = match[1]
+    const expressionStart = bytes(main.slice(0, match.index + '//!twice '.length))
+    for (let copy = 0; copy < 2; copy++) {
+      mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
+      text += expression + ';\n'
+    }
+  }
+  for (const match of main.matchAll(/^\/\/!slot$/gm)) {
+    const tagStart = bytes(main.slice(0, match.index + '//!'.length))
+    for (const part of ['__slots[', "'default'", ']']) {
+      mappings.push([bytes(text), bytes(part), tagStart, bytes('slot'), 1])
+      text += part
+    }
+    text += ';\n'
+  }
+  for (const match of main.matchAll(/^\/\/!tags (\|\||&&) (\w+)$/gm)) {
+    const [, operator, name] = match
+    const nameStart = bytes(main.slice(0, match.index + `//!tags ${operator} `.length))
+    text += 'void ('
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += `${name} ${operator} `
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += name + ');\n'
+  }
+  for (const match of main.matchAll(/^\/\/!outlet (\w+)\.(\w+)$/gm)) {
+    const [, object, name] = match
+    const accessStart = bytes(main.slice(0, match.index + '//!outlet '.length))
+    text += '__on('
+    mappings.push([bytes(text), bytes(`${object}.`), accessStart, bytes(`${object}.${name}`), 1])
+    text += `${object}.`
+    mappings.push([bytes(text), bytes(name), accessStart + bytes(`${object}.`), bytes(name), 0])
+    text += name + ');\n'
+  }
+  for (const match of main.matchAll(/^\/\/!pass (.+)$/gm)) {
+    const expression = match[1]
+    const expressionStart = bytes(main.slice(0, match.index + '//!pass '.length))
+    text += '__on('
+    mappings.push([bytes(text), bytes(expression), expressionStart, bytes(expression), 0])
+    text += expression + ');\n'
+  }
+  for (const [index, match] of [...main.matchAll(/^\/\/!take (\w+)$/gm)].entries()) {
+    const name = match[1]
+    const nameStart = bytes(main.slice(0, match.index + '//!take '.length))
+    text += 'const { '
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += `${name}: __take${index} } = __slots;\n`
+  }
+  for (const match of main.matchAll(/^\/\/!params (.+)$/gm)) {
+    const pattern = match[1]
+    const patternStart = bytes(main.slice(0, match.index + '//!params '.length))
+    text += 'const ['
+    mappings.push([bytes(text), bytes(pattern), patternStart, bytes(pattern), 0])
+    text += pattern + '] = __params;\n'
+  }
+  for (const match of main.matchAll(/^\/\/!let (\w+)$/gm)) {
+    const name = match[1]
+    const nameStart = bytes(main.slice(0, match.index + '//!let '.length))
+    text += 'const {'
+    mappings.push([bytes(text), bytes(name), nameStart, bytes(name), 0])
+    text += `${name},} = __slots;\n`
   }
   // [originalStart, originalLength, virtualStart, virtualEnd, policy] with policy 0 = ignore
   const directives = []
@@ -108,9 +242,15 @@ function transform(params) {
     const rest = content.slice(split + SUPPLEMENTAL_MARKER.length)
     const header = 'export {};\n'
     const originalStart = bytes(content.slice(0, split + SUPPLEMENTAL_MARKER.length))
-    result.supplemental = [
-      { text: header + rest, extension: '.ts', mappings: [[bytes(header), bytes(rest), originalStart, bytes(rest), 0]] },
-    ]
+    let supplementalText = header + rest
+    const supplementalMappings = [[bytes(header), bytes(rest), originalStart, bytes(rest), 0]]
+    for (const match of main.matchAll(/^\/\/!twice (.+)$/gm)) {
+      const expression = match[1]
+      const expressionStart = bytes(main.slice(0, match.index + '//!twice '.length))
+      supplementalMappings.push([bytes(supplementalText), bytes(expression), expressionStart, bytes(expression), 0])
+      supplementalText += expression + ';\n'
+    }
+    result.supplemental = [{ text: supplementalText, extension: '.ts', mappings: supplementalMappings }]
   }
   return result
 }

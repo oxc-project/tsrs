@@ -49,6 +49,39 @@ impl RuleContext<'_> {
         self.segments.is_some_and(|segments| engine::is_mapper_written(segments, range))
     }
 
+    /// Whether `range` of the linted text is the user's text as written: each range of a file without a content
+    /// mapper, and a non-empty range of a content-mapped file that is a verbatim copy of one piece of the original
+    /// file (`engine::is_original_text`). A mapper can write a token in place of the user's text and map it there, such
+    /// as the `['default']` that the Vue mapper writes for `<slot />`, or the `.value` that it adds to a ref in a
+    /// template. A rule that judges the user's choice of syntax, such as `dot-notation` for a bracket, asks this before
+    /// it reports the syntax.
+    pub fn is_original_text(&self, range: Range) -> bool {
+        self.segments.is_none_or(|segments| engine::is_original_text(segments, range))
+    }
+
+    /// The range of the original file that a report on `range` of the linted text moves to
+    /// (`engine::original_lint_range`). `None` in a file without a content mapper, and for a range that covers only
+    /// generated code.
+    pub fn original_range(&self, range: Range) -> Option<Range> {
+        engine::original_lint_range(self.segments?, range)
+    }
+
+    /// The text of `range` of the linted text as the user wrote it, for a message. In a content-mapped file, this is
+    /// the original text from `engine::verbatim_original_range`, such as `k` for the `__VLS_ctx.k` that the Vue mapper
+    /// writes in a template, or `note.visibility` for `note.value.visibility`. If that function gives `None`, this is
+    /// the linted text, as in a file without a content mapper. Do not use it for a fix: a fix edits the linted text.
+    pub fn message_text(&self, range: Range) -> &'static str {
+        let text = self.source_file.text();
+        let original = self.segments.and_then(|segments| {
+            let original_text = self.source_file.original_text();
+            let original = engine::verbatim_original_range(segments, range, |segment| {
+                engine::starts_with_original_text(segment, text, original_text)
+            })?;
+            original_text.get(original.pos as usize..original.end as usize)
+        });
+        original.or_else(|| text.get(range.pos as usize..range.end as usize)).unwrap_or_default()
+    }
+
     /// Whether a content mapper wrote the first token of `node`: the keyword of a statement such as `throw` or
     /// `return`, or a token node such as the `=>` of an arrow function. Leading trivia is skipped, because a mapper
     /// can keep the user's indentation and comments in front of a keyword that it wrote.

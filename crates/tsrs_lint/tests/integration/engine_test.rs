@@ -3,7 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 use tsrs_core::P;
-use tsrs_lint::engine::{ConfigHost, find_tsconfig, is_mapper_written, original_lint_range};
+use tsrs_lint::engine::{
+    ConfigHost, find_tsconfig, is_mapper_written, is_original_text, original_lint_range,
+    starts_with_original_text, verbatim_original_range,
+};
 use tsrs_lint::protocol::Range;
 use tsrs_spanmap::{Kind, Segment};
 use tsrs_vfs::{FS, vfstest, wrapvfs};
@@ -325,4 +328,281 @@ fn text_inside_atoms_and_empty_segments_is_mapper_written() {
     assert!(is_mapper_written(&anchors, Range { pos: 4, end: 9 }));
     assert!(!is_mapper_written(&anchors, Range { pos: 4, end: 10 }));
     assert!(!is_mapper_written(&anchors, Range { pos: 3, end: 9 }));
+}
+
+#[test]
+fn original_text_is_text_that_verbatim_segments_cover() {
+    // The Vue mapper: `member.foo` in a template becomes `member.value.foo`. `member` at [0, 6) and `.foo` at [12, 16)
+    // are verbatim, the `.` at [6, 7) is in a gap, and `value` at [7, 12) is an atom that maps to `member`.
+    let segments = [
+        segment(0, 6, 20, 26, Kind::VERBATIM),
+        segment(7, 12, 20, 26, Kind::ATOM),
+        segment(12, 16, 26, 30, Kind::VERBATIM),
+    ];
+    assert!(is_original_text(&segments, Range { pos: 0, end: 6 }));
+    assert!(is_original_text(&segments, Range { pos: 13, end: 16 }));
+    assert!(!is_original_text(&segments, Range { pos: 7, end: 12 }));
+    // A gap or an atom anywhere in the range.
+    assert!(!is_original_text(&segments, Range { pos: 0, end: 7 }));
+    assert!(!is_original_text(&segments, Range { pos: 6, end: 7 }));
+    assert!(!is_original_text(&segments, Range { pos: 11, end: 13 }));
+    // Text after the last segment is generated, and an empty range has no text.
+    assert!(!is_original_text(&segments, Range { pos: 14, end: 18 }));
+    assert!(!is_original_text(&segments, Range { pos: 3, end: 3 }));
+    assert!(!is_original_text(&[], Range { pos: 0, end: 1 }));
+    // Two verbatim segments that meet, with an empty segment (a navigation anchor) between them.
+    let adjacent = [
+        segment(0, 4, 0, 4, Kind::VERBATIM),
+        segment(4, 4, 9, 9, Kind::ATOM),
+        segment(4, 8, 4, 8, Kind::VERBATIM),
+    ];
+    assert!(is_original_text(&adjacent, Range { pos: 2, end: 6 }));
+    // Two verbatim segments that meet in the virtual text but copy two pieces of the original text: `fooBar` from
+    // `foo-Bar` is not a spelling that the user wrote.
+    let spliced = [segment(0, 3, 0, 3, Kind::VERBATIM), segment(3, 6, 4, 7, Kind::VERBATIM)];
+    assert!(is_original_text(&spliced, Range { pos: 3, end: 6 }));
+    assert!(!is_original_text(&spliced, Range { pos: 0, end: 6 }));
+    // An alias is the user's token in another spelling, not a copy: `onClick` for `@click`.
+    assert!(!is_original_text(&[segment(0, 7, 1, 6, Kind::ALIAS)], Range { pos: 0, end: 7 }));
+}
+
+/// `verbatim_original_range` on offsets only, as `(pos, end)`: every atom passes the spelling check.
+/// `an_atom_joins_only_if_its_text_starts_with_its_original_text` checks the texts.
+fn offsets(segments: &[Segment], pos: u32, end: u32) -> Option<(u32, u32)> {
+    verbatim_original_range(segments, Range { pos, end }, |_| true)
+        .map(|range| (range.pos, range.end))
+}
+
+#[test]
+fn the_name_value_atoms_of_alpha_5_join_the_users_text() {
+    // Real segments of `@vue/content-mapper` 4.0.0-alpha.5, with smaller offsets. The mapper writes `name.value` for
+    // a binding `name` in some places, as one atom that maps to the name.
+    // `:title="labels[note.visibility]"` gives `note.value.visibility`: the atom joins the piece after it.
+    let value_atom_before = [
+        segment(0, 10, 30, 34, Kind::ATOM),
+        segment(10, 11, 34, 35, Kind::VERBATIM),
+        segment(11, 22, 35, 46, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&value_atom_before, 0, 21), Some((30, 45)));
+    // `kind as keyof typeof list` gives `kind as keyof typeof list.value`: the atom joins the piece before it.
+    let value_atom_after =
+        [segment(0, 21, 29, 50, Kind::VERBATIM), segment(21, 31, 50, 54, Kind::ATOM)];
+    assert_eq!(offsets(&value_atom_after, 0, 31), Some((29, 54)));
+    // `:title="labels[offset + note.visibility]"` gives `__VLS_unwrap(offset, {} as import('vue').Ref<unknown>) +
+    // note.value.visibility`. The `note.value` atom fills the gap between the verbatim `+ ` and `.`. The wrapper atoms
+    // map to `offset`, which is in the piece, so they do not count.
+    let value_atom_inside = [
+        segment(0, 13, 30, 36, Kind::ATOM),
+        segment(13, 19, 30, 36, Kind::VERBATIM),
+        segment(19, 54, 30, 36, Kind::ATOM),
+        segment(54, 55, 36, 37, Kind::VERBATIM),
+        segment(55, 57, 37, 39, Kind::VERBATIM),
+        segment(57, 67, 39, 43, Kind::ATOM),
+        segment(67, 68, 43, 44, Kind::VERBATIM),
+        segment(68, 79, 44, 55, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&value_atom_inside, 0, 78), Some((30, 54)));
+}
+
+#[test]
+fn the_verbatim_parts_of_a_range_give_its_original_text() {
+    // The Vue mapper: `a + b` at [40, 45) in a template becomes `__VLS_ctx.a + __VLS_ctx.b`. Each `__VLS_ctx.`, at
+    // [0, 10) and [14, 24), is an atom that maps to the name after it. `a + ` at [10, 14) and `b` at [24, 25) are
+    // verbatim.
+    let segments = [
+        segment(0, 10, 40, 41, Kind::ATOM),
+        segment(10, 14, 40, 44, Kind::VERBATIM),
+        segment(14, 24, 44, 45, Kind::ATOM),
+        segment(24, 25, 44, 45, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&segments, 0, 25), Some((40, 45)));
+    assert_eq!(offsets(&segments, 0, 11), Some((40, 41)));
+    assert_eq!(offsets(&segments, 14, 25), Some((44, 45)));
+    // Part of a verbatim segment.
+    assert_eq!(offsets(&segments, 12, 13), Some((42, 43)));
+    // No verbatim text, or an empty range.
+    assert_eq!(offsets(&segments, 14, 24), None);
+    assert_eq!(offsets(&segments, 10, 10), None);
+    // Part of an atom does not join: for `a + __VLS`, the user's text goes on after `a + `, in text that the mapper
+    // rewrote.
+    assert_eq!(offsets(&segments, 10, 19), None);
+    // The `.value` that the Vue mapper adds to `member` maps to `member`, so `member.value` gives `member`.
+    let added_value = [segment(0, 6, 20, 26, Kind::VERBATIM), segment(7, 12, 20, 26, Kind::ATOM)];
+    assert_eq!(offsets(&added_value, 0, 12), Some((20, 26)));
+    // Real segments of `@vue/content-mapper` 4.0.0-alpha.0 in misskey, with smaller offsets; 4.0.0-alpha.3 gives the same
+    // messages. The mapper writes wrappers as atoms that map to the attribute name in front of the expression, and the
+    // piece is the user's text.
+    // `:emojiUrl="reactionEmojis[emojiName]"` gives `__VLS_unwrap(emojiName, {} as import('vue').Ref<unknown>)`, with
+    // `emojiUrl` at [10, 18) and `emojiName` at [35, 44).
+    let unwrapped = [
+        segment(0, 13, 10, 18, Kind::ATOM),
+        segment(13, 22, 35, 44, Kind::VERBATIM),
+        segment(22, 57, 10, 18, Kind::ATOM),
+    ];
+    assert_eq!(offsets(&unwrapped, 0, 57), Some((35, 44)));
+    // `:title="i18n.ts._visibility[note.visibility]"` gives `note.value.visibility`, with `title` at [3, 8) and
+    // `note.visibility` at [30, 45). The `.` of `.value` maps to `title`, and `value` maps to `note`.
+    let added_value_in_attribute = [
+        segment(0, 4, 30, 34, Kind::VERBATIM),
+        segment(4, 5, 3, 8, Kind::ATOM),
+        segment(5, 10, 30, 34, Kind::ATOM),
+        segment(10, 21, 34, 45, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&added_value_in_attribute, 0, 21), Some((30, 45)));
+    // `v-model="list[kind as keyof typeof list]"` gives `kind as keyof typeof list.value`. The `.` of `.value` maps to
+    // the whole directive, which contains the piece, so it does not count.
+    let value_in_directive = [
+        segment(0, 25, 15, 40, Kind::VERBATIM),
+        segment(25, 26, 1, 42, Kind::ATOM),
+        segment(26, 31, 36, 40, Kind::ATOM),
+    ];
+    assert_eq!(offsets(&value_in_directive, 0, 31), Some((15, 40)));
+    // `v-if="ready &amp;&amp; values[+val]"` gives `+__VLS_ctx.val` for `+val`, with `+` and `__VLS_ctx.` as atoms and
+    // `val` verbatim. After the entities, the mapper's original offsets are too small, so `+` maps to the text in front
+    // of the piece. The `+` is next to the piece only in the original text, so it does not join, and the text is `val`.
+    // alpha.5 gives the same segments.
+    let unary = [
+        segment(0, 1, 23, 24, Kind::ATOM),
+        segment(1, 11, 24, 27, Kind::ATOM),
+        segment(11, 14, 24, 27, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&unary, 0, 14), Some((24, 27)));
+    // The Vue mapper writes a navigation anchor as an empty verbatim segment. It is not a verbatim part of the piece,
+    // even if it maps to other original text.
+    let verbatim_anchor = [
+        segment(0, 4, 0, 4, Kind::VERBATIM),
+        segment(4, 4, 9, 9, Kind::VERBATIM),
+        segment(4, 8, 4, 8, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&verbatim_anchor, 0, 8), Some((0, 8)));
+    // A name that the mapper wrote for other original text: `user.$camel(nick-name)` becomes `user.nickName`.
+    let camelized = [segment(0, 5, 0, 5, Kind::VERBATIM), segment(5, 13, 12, 21, Kind::ALIAS)];
+    assert_eq!(offsets(&camelized, 0, 13), None);
+    // Verbatim parts that are not one piece of the original text: the original text has a token between them that the
+    // mapper replaced, or the mapper wrote them in another order.
+    let replaced = [segment(0, 3, 0, 3, Kind::VERBATIM), segment(3, 6, 5, 8, Kind::VERBATIM)];
+    assert_eq!(offsets(&replaced, 0, 6), None);
+    let reordered = [segment(0, 3, 5, 8, Kind::VERBATIM), segment(3, 6, 0, 3, Kind::VERBATIM)];
+    assert_eq!(offsets(&reordered, 0, 6), None);
+}
+
+#[test]
+fn synthetic_segments_check_each_rule() {
+    // Two atoms in a row next to the piece both join it, the nearest one first.
+    let two_atoms = [
+        segment(0, 3, 10, 12, Kind::ATOM),
+        segment(3, 8, 12, 14, Kind::ALIAS),
+        segment(8, 12, 14, 18, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&two_atoms, 0, 12), Some((10, 18)));
+    // An atom that starts after the piece in the original text, or ends before the next verbatim part, does not fill
+    // the gap.
+    let late_atom = [
+        segment(0, 2, 37, 39, Kind::VERBATIM),
+        segment(2, 12, 40, 43, Kind::ATOM),
+        segment(12, 13, 43, 44, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&late_atom, 0, 13), None);
+    let short_atom = [
+        segment(0, 2, 37, 39, Kind::VERBATIM),
+        segment(2, 12, 39, 42, Kind::ATOM),
+        segment(12, 13, 43, 44, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&short_atom, 0, 13), None);
+    // An atom without original text cannot fill a gap.
+    let no_original_text_in_gap = [
+        segment(0, 2, 37, 39, Kind::VERBATIM),
+        segment(2, 4, 39, 39, Kind::ATOM),
+        segment(4, 12, 39, 43, Kind::ATOM),
+        segment(12, 13, 43, 44, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&no_original_text_in_gap, 0, 13), None);
+    // An empty segment, such as a navigation anchor, in the gap does not count.
+    let anchor_inside = [
+        segment(0, 2, 37, 39, Kind::VERBATIM),
+        segment(2, 2, 39, 39, Kind::ATOM),
+        segment(2, 12, 39, 43, Kind::ATOM),
+        segment(12, 13, 43, 44, Kind::VERBATIM),
+    ];
+    assert_eq!(offsets(&anchor_inside, 0, 13), Some((37, 44)));
+    // An atom without virtual text does not join the piece, even if it has original text.
+    let no_virtual_text = [segment(0, 7, 0, 7, Kind::VERBATIM), segment(7, 7, 7, 11, Kind::ATOM)];
+    assert_eq!(offsets(&no_virtual_text, 0, 10), Some((0, 7)));
+    // `ok && note.id`: `ok && ` is verbatim, `note.value` is an atom for `note`, and `.id` is an atom for all of
+    // `note.id`. The `.id` atom ends after the piece `ok && note`, so the piece is not all of the user's text.
+    let atom_past_piece = [
+        segment(0, 6, 0, 6, Kind::VERBATIM),
+        segment(6, 16, 6, 10, Kind::ATOM),
+        segment(16, 19, 6, 13, Kind::ATOM),
+    ];
+    assert_eq!(offsets(&atom_past_piece, 0, 19), None);
+    // An atom that maps to the whole expression `note.visibility`, from the start of the piece `note`, contains the
+    // piece, so it does not count.
+    let wrapper_from_piece_start = [
+        segment(0, 4, 30, 34, Kind::VERBATIM),
+        segment(4, 5, 30, 45, Kind::ATOM),
+        segment(5, 10, 30, 34, Kind::ATOM),
+    ];
+    assert_eq!(offsets(&wrapper_from_piece_start, 0, 10), Some((30, 34)));
+}
+
+#[test]
+fn an_atom_joins_only_if_its_text_starts_with_its_original_text() {
+    let in_range = |segments: &[Segment], range, text: &str, original_text: &str| {
+        verbatim_original_range(segments, range, |segment| {
+            starts_with_original_text(segment, text, original_text)
+        })
+    };
+    let original = |segments: &[Segment], text: &str, original_text: &str| {
+        in_range(segments, Range { pos: 0, end: text.len() as u32 }, text, original_text)
+    };
+    // `@vue/content-mapper` 4.0.0-alpha.5 writes `note.value` for `note`, as one atom. It starts with `note`, so it
+    // joins the piece.
+    let value_atom = [segment(0, 10, 0, 4, Kind::ATOM), segment(10, 21, 4, 15, Kind::VERBATIM)];
+    assert_eq!(
+        original(&value_atom, "note.value.visibility", "note.visibility"),
+        Some(Range { pos: 0, end: 15 })
+    );
+    // Real segments of the Vue mapper (4.0.0-alpha.3 and 4.0.0-alpha.5), with smaller offsets: in a `v-if` condition,
+    // it writes `load('R&D')` for `load('R&amp;D')`, with `load` and `(` verbatim, and `'R&D')` as one atom for the six
+    // bytes `'R&amp`. The atom is next to the piece, but it does not start with `'R&amp`: the message keeps the
+    // linted text.
+    let entity = [
+        segment(0, 4, 0, 4, Kind::VERBATIM),
+        segment(4, 5, 4, 5, Kind::VERBATIM),
+        segment(5, 11, 5, 11, Kind::ATOM),
+    ];
+    assert_eq!(original(&entity, "load('R&D')", "load('R&amp;D')"), None);
+    // Real segments of 4.0.0-alpha.5 for the key of `box['R&amp;D' + x + x]` in a `v-if` condition, where `x` is a
+    // ref that it writes as `x.value`, with smaller offsets. After the entity, the original offsets are too small: the
+    // first `x.value` maps to the closing quote, and the last one maps to the first `x`. The piece is ` + `. The first
+    // `x.value` is next to it, but it does not start with `'`, so the message keeps the linted text instead of
+    // `[ + x]`.
+    let after_entity = [
+        segment(0, 1, 0, 1, Kind::VERBATIM),
+        segment(1, 9, 1, 9, Kind::ATOM),
+        segment(9, 16, 9, 10, Kind::ATOM),
+        segment(16, 17, 10, 11, Kind::VERBATIM),
+        segment(17, 19, 11, 13, Kind::VERBATIM),
+        segment(19, 26, 13, 14, Kind::ATOM),
+        segment(26, 27, 14, 15, Kind::ATOM),
+    ];
+    assert_eq!(
+        in_range(
+            &after_entity,
+            Range { pos: 1, end: 26 },
+            "['R&D' + x.value + x.value]",
+            "['R&amp;D' + x + x]"
+        ),
+        None
+    );
+    // An atom that fills a gap, but does not start with its original text, gives `None` too.
+    let gap = [
+        segment(0, 4, 0, 4, Kind::VERBATIM),
+        segment(4, 6, 4, 6, Kind::ATOM),
+        segment(6, 10, 6, 10, Kind::VERBATIM),
+    ];
+    assert_eq!(original(&gap, "x + XY + y", "x + ab + y"), None);
+    // A range that ends inside a character is not a range of the text, so the check is false and does not panic.
+    assert!(!starts_with_original_text(&segment(0, 1, 0, 1, Kind::ATOM), "é", "é"));
 }

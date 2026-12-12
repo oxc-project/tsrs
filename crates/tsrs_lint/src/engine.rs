@@ -1008,22 +1008,28 @@ fn run_program(
     if let Some(error) = errors.into_inner().unwrap().into_iter().next() {
         return Err(error);
     }
-    let mut emitted_whole_file = FxHashSet::default();
+    let debug_mapping =
+        std::env::var("TSRS_LINT_DEBUG_MAPPING").is_ok_and(|v| !v.is_empty() && v != "0");
+    // A mapper can copy one piece of the user's text to two places, such as the read and the write of a Vue `v-model`
+    // value, or across outputs of one file. A rule then reports each copy, and both reports move to the same original
+    // range. A moved report has no fixes or suggestions, so equal reports look the same to the user, and only the
+    // first is kept across the outputs of one original file, as the compiler keeps one of two equal type errors
+    // (`sort_and_deduplicate_diagnostics`).
+    let mut emitted = FxHashSet::default();
     for (index, (output, mapped)) in outputs.into_iter().zip(mapped_reports).enumerate() {
         writer.write_all(&output.into_inner().unwrap()).map_err(|error| error.to_string())?;
         if !work[index].0.is_content_mapper_supplemental() {
-            emitted_whole_file.clear();
+            emitted.clear();
         }
         for diagnostic in mapped.into_inner().unwrap() {
-            if diagnostic.range == Some(WHOLE_FILE) && diagnostic.labeled_ranges.is_empty() {
-                if emitted_whole_file.contains(&diagnostic) {
-                    continue;
+            if emitted.contains(&diagnostic) {
+                if debug_mapping {
+                    eprintln!("tsrs-lint mapping: dropped a duplicate of an earlier report");
                 }
-                emit(&diagnostic, writer)?;
-                emitted_whole_file.insert(diagnostic);
-            } else {
-                emit(&diagnostic, writer)?;
+                continue;
             }
+            emit(&diagnostic, writer)?;
+            emitted.insert(diagnostic);
         }
     }
     writer.write_all(&global_output).map_err(|error| error.to_string())?;
@@ -1254,8 +1260,8 @@ fn to_original_file(
     Some(diagnostic)
 }
 
-/// The original range that a rule report on the virtual `range` moves to (`to_original_file`). Public for the
-/// integration tests.
+/// The original range that a rule report on the virtual `range` moves to (`to_original_file`). Rules ask this through
+/// `RuleContext::original_range`. Public for the integration tests.
 pub fn original_lint_range(segments: &[Segment], range: Range) -> Option<Range> {
     // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
     if range.end > range.pos
@@ -1314,6 +1320,167 @@ pub fn is_mapper_written(segments: &[Segment], range: Range) -> bool {
                     && (s.kind == SegmentKind::VERBATIM
                         || (s.original_end > s.original_start && contains(range, s)))
             })
+}
+
+/// Whether all of the text in the virtual `range` is a verbatim copy of one piece of the original text.
+///
+/// This is true if the range is not empty, and verbatim segments cover each byte of it without a gap, in the virtual
+/// text and in the original text. An atom or an alias is not a copy, even when it maps to original text: it is a token
+/// that the mapper wrote in place of the user's text, such as the `['default']` that the Vue mapper writes for
+/// `<slot />` and maps to the tag, or the `value` of the `.value` that it adds to a ref and maps to the name of the ref.
+///
+/// Rules ask this through `RuleContext::is_original_text` for a token whose spelling their verdict depends on. Public
+/// for the integration tests.
+pub fn is_original_text(segments: &[Segment], range: Range) -> bool {
+    let mut covered = range.pos;
+    let mut original_end = None;
+    // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
+    for segment in &segments[segments.partition_point(|s| s.virtual_end <= range.pos)..] {
+        if segment.virtual_start > covered {
+            break;
+        }
+        if segment.virtual_end == segment.virtual_start {
+            continue;
+        }
+        let original_pos = segment.original_start + (covered - segment.virtual_start);
+        if segment.kind != SegmentKind::VERBATIM
+            || original_end.is_some_and(|end| end != original_pos)
+        {
+            break;
+        }
+        original_end = Some(segment.original_end);
+        covered = segment.virtual_end;
+        if covered >= range.end {
+            return range.end > range.pos;
+        }
+    }
+    false
+}
+
+/// The original range of the user's text in the virtual `range`, if that text is one piece of the original text.
+///
+/// For `note.value.visibility`, which `@vue/content-mapper` 4.0.0-alpha.5 writes for `note.visibility` with
+/// `note.value` as one atom for `note`, the result is the range of `note.visibility`. For `__VLS_ctx.k`, it is `k`.
+///
+/// The piece starts as the original text that the verbatim parts of the range copy. Empty segments do not count. An
+/// atom or alias with virtual text and original text joins the piece if `starts_with_original` is true for it, and if,
+/// in both texts:
+///
+/// - it fills a gap between two verbatim parts, alone or with the atoms next to it, or
+/// - all of its virtual text is in the range, and it is next to the piece.
+///
+/// `None` if the range has no verbatim text, or if:
+///
+/// - the verbatim parts and the atoms that fill the gaps between them are not one piece of the original text,
+/// - an atom or alias that would join fails `starts_with_original`, so the user's text there is not known, or
+/// - another atom or alias maps to original text that starts after the start of the piece and ends after its end, so
+///   the user's text goes on in text that the mapper rewrote.
+///
+/// Rules ask this through `RuleContext::message_text`. Public for the integration tests.
+pub fn verbatim_original_range(
+    segments: &[Segment],
+    range: Range,
+    starts_with_original: impl Fn(&Segment) -> bool,
+) -> Option<Range> {
+    if range.end <= range.pos {
+        return None;
+    }
+    // The compiler accepts only sorted segments that do not overlap, so they are also sorted by their ends.
+    let overlapping = &segments[segments.partition_point(|s| s.virtual_end <= range.pos)
+        ..segments.partition_point(|s| s.virtual_start < range.end)];
+    // An empty atom or alias, such as a navigation anchor, does not count.
+    let is_atom = |s: &Segment| {
+        s.kind != SegmentKind::VERBATIM
+            && s.virtual_end > s.virtual_start
+            && s.original_end > s.original_start
+    };
+    // The piece in the virtual text and in the original text.
+    let mut piece: Option<(Range, Range)> = None;
+    // The index in `overlapping` after the last verbatim part of the piece.
+    let mut after_piece = 0;
+    for (index, segment) in overlapping.iter().enumerate() {
+        if segment.kind != SegmentKind::VERBATIM || segment.virtual_end == segment.virtual_start {
+            continue;
+        }
+        let virtual_pos = segment.virtual_start.max(range.pos);
+        let virtual_end = segment.virtual_end.min(range.end);
+        let pos = segment.original_start + (virtual_pos - segment.virtual_start);
+        let end = segment.original_start + (virtual_end - segment.virtual_start);
+        match &mut piece {
+            None => {
+                piece = Some((Range { pos: virtual_pos, end: virtual_end }, Range { pos, end }));
+            }
+            Some((in_virtual, original)) => {
+                if original.end != pos {
+                    // The atoms between the piece and this part must fill the gap in both texts.
+                    let mut at = (in_virtual.end, original.end);
+                    for atom in overlapping[after_piece..index]
+                        .iter()
+                        .filter(|s| s.virtual_end > s.virtual_start)
+                    {
+                        if !is_atom(atom)
+                            || (atom.virtual_start, atom.original_start) != at
+                            || !starts_with_original(atom)
+                        {
+                            return None;
+                        }
+                        at = (atom.virtual_end, atom.original_end);
+                    }
+                    if at != (virtual_pos, pos) {
+                        return None;
+                    }
+                }
+                in_virtual.end = virtual_end;
+                original.end = end;
+            }
+        }
+        after_piece = index + 1;
+    }
+    let (mut in_virtual, mut original) = piece?;
+    let atoms = || overlapping.iter().filter(|s| is_atom(s));
+    // The nearest atom first, so that two atoms in a row can both join.
+    for segment in atoms().rev() {
+        if segment.virtual_end == in_virtual.pos
+            && segment.original_end == original.pos
+            && contains(range, segment)
+        {
+            if !starts_with_original(segment) {
+                return None;
+            }
+            in_virtual.pos = segment.virtual_start;
+            original.pos = segment.original_start;
+        }
+    }
+    for segment in atoms() {
+        if segment.virtual_start == in_virtual.end
+            && segment.original_start == original.end
+            && contains(range, segment)
+        {
+            if !starts_with_original(segment) {
+                return None;
+            }
+            in_virtual.end = segment.virtual_end;
+            original.end = segment.original_end;
+        }
+    }
+    // If another atom maps to original text that starts after the start of the piece and ends after its end, the
+    // user's text goes on in text that the mapper rewrote. Wrappers, such as `__VLS_unwrap(`, map to text in front of
+    // the piece, around it, or in it, so they pass.
+    atoms()
+        .all(|s| s.original_start <= original.pos || s.original_end <= original.end)
+        .then_some(original)
+}
+
+/// Whether the virtual text of `segment` in `text` starts with its original text in `original_text`.
+///
+/// It is true for the `note.value` that `@vue/content-mapper` 4.0.0-alpha.5 writes for `note`. It is false if a range
+/// of the segment is out of bounds or splits a character. `RuleContext::message_text` gives this to
+/// `verbatim_original_range`. Public for the integration tests.
+pub fn starts_with_original_text(segment: &Segment, text: &str, original_text: &str) -> bool {
+    let in_virtual = text.get(segment.virtual_start as usize..segment.virtual_end as usize);
+    let original =
+        original_text.get(segment.original_start as usize..segment.original_end as usize);
+    in_virtual.zip(original).is_some_and(|(in_virtual, original)| in_virtual.starts_with(original))
 }
 
 /// Whether all of the virtual range of `segment` is in `range`.

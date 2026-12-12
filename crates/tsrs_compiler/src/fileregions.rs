@@ -204,7 +204,7 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
 
 /// The declaration files of the global libraries (`force_shared_lists`), in program order.
 fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>> {
-    use crate::file_include::FileIncludeKind as K;
+    use crate::file_include::{FileIncludeKind as K, ReferenceKind};
     let reasons = &program.file_include_data.file_include_reasons;
     let mut global: FxHashSet<&str> = FxHashSet::default();
     let mut by_reference: Vec<(&str, &str)> = Vec::new(); // (referencing file's path, referenced file's path)
@@ -215,13 +215,18 @@ fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>>
     for (path, rs) in reasons {
         for r in rs {
             match r.kind {
-                K::LibFile
-                | K::LibReferenceDirective
-                | K::AutomaticTypeDirectiveFile
-                | K::TypeReferenceDirective => {
+                K::LibFile(_)
+                | K::AutomaticTypeDirectiveFile(_)
+                | K::Referenced {
+                    kind:
+                        ReferenceKind::LibReferenceDirective | ReferenceKind::TypeReferenceDirective,
+                    ..
+                } => {
                     global.insert(path);
                 }
-                K::ReferenceFile => by_reference.push((r.as_referenced_file_data().file, path)),
+                K::Referenced { kind: ReferenceKind::ReferenceFile, file, .. } => {
+                    by_reference.push((file.as_str(), path));
+                }
                 _ => {}
             }
         }

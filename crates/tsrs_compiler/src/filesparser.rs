@@ -13,7 +13,7 @@ use tsrs_module::{
 use tsrs_tsoptions as tsoptions;
 
 use crate::checkerpool::Context;
-use crate::file_include::{FileIncludeKind, FileIncludeReason, SyntheticImportKind};
+use crate::file_include::{FileIncludeKind, FileIncludeReason, ReferenceKind, SyntheticImportKind};
 use crate::fileloader::{
     DuplicateSourceFile, FileLoader, JsxRuntimeImportSpecifier, LibFile, PrefetchedResolutions,
     ProcessedFiles, RedirectsFile, parse_options_for, prefetch_resolutions, source_file_meta_data,
@@ -325,7 +325,7 @@ fn load(ctx: &Context, t: TaskId, loader: &mut FileLoader) {
                 return;
             }
             let include_reason = FileIncludeReason::new_referenced(
-                FileIncludeKind::LibReferenceDirective,
+                ReferenceKind::LibReferenceDirective,
                 loader.tasks[t].reason_path(),
                 Some(index),
                 SyntheticImportKind::None,
@@ -358,8 +358,9 @@ fn load(ctx: &Context, t: TaskId, loader: &mut FileLoader) {
         let mut sub_task = ParseTask::new(supplemental.file_name());
         sub_task.file = Some(supplemental);
         sub_task.is_content_mapper_supplemental = true;
-        let mut include_reason = FileIncludeReason::new(FileIncludeKind::ContentMapperSupplemental);
-        include_reason.canonical_source_file = Some(P::new(loader.tasks[t].path.clone()));
+        let include_reason = FileIncludeReason::new(FileIncludeKind::ContentMapperSupplemental(
+            P::new(loader.tasks[t].path.clone()),
+        ));
         sub_task.include_reason = Some(P::new(include_reason));
         loader.tasks.push(sub_task);
         let id = loader.tasks.len() - 1;

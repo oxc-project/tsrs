@@ -26,7 +26,8 @@ use tsrs_tsoptions as tsoptions;
 
 use crate::checkerpool::Context;
 use crate::file_include::{
-    AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, SyntheticImportKind,
+    AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, ReferenceKind,
+    SyntheticImportKind,
 };
 use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId, package_id_ref};
 use crate::host::CompilerHost;
@@ -331,8 +332,7 @@ pub(crate) fn process_all_program_files(
         if ctx.is_canceled() {
             break;
         }
-        let mut reason = FileIncludeReason::new(FileIncludeKind::RootFile);
-        reason.index = index;
+        let reason = FileIncludeReason::new(FileIncludeKind::RootFile(index));
         loader.add_root_file_task_with(
             abs_path,
             resolved_file,
@@ -347,15 +347,13 @@ pub(crate) fn process_all_program_files(
         if compiler_options.lib.is_none() {
             let name = tsoptions::get_default_lib_file_name(&compiler_options);
             let lib_file = loader.path_for_lib_file(name);
-            let mut reason = FileIncludeReason::new(FileIncludeKind::LibFile);
-            reason.is_default_lib = true;
+            let reason = FileIncludeReason::new(FileIncludeKind::LibFile(None));
             loader.add_root_task(&lib_file.path.clone(), Some(lib_file), P::new(reason));
         } else {
             for (index, lib) in compiler_options.lib.as_deref().unwrap_or(&[]).iter().enumerate() {
                 if let Some(name) = tsoptions::get_lib_file_name(lib) {
                     let lib_file = loader.path_for_lib_file(&name);
-                    let mut reason = FileIncludeReason::new(FileIncludeKind::LibFile);
-                    reason.index = index;
+                    let reason = FileIncludeReason::new(FileIncludeKind::LibFile(Some(index)));
                     loader.add_root_task(&lib_file.path.clone(), Some(lib_file), P::new(reason));
                 }
                 // !!! error on unknown name
@@ -514,12 +512,12 @@ impl FileLoader {
             );
             type_resolutions_trace.extend(trace);
             if resolved.is_resolved() {
-                let mut reason =
-                    FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile);
-                reason.automatic_type_directive = Some(P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name,
-                    package_id: resolved.package_id,
-                }));
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name,
+                        package_id: resolved.package_id,
+                    }),
+                ));
                 to_parse.push(ResolvedRef {
                     file_name: std::borrow::Cow::Borrowed(resolved.resolved_file_name),
                     increase_depth: resolved.is_external_library_import,
@@ -528,12 +526,12 @@ impl FileLoader {
                     package_id: package_id_ref(&resolved.get().package_id),
                 });
             } else {
-                let mut reason =
-                    FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile);
-                reason.automatic_type_directive = Some(P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name.clone(),
-                    package_id: tsrs_module::PackageId::default(),
-                }));
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name.clone(),
+                        package_id: tsrs_module::PackageId::default(),
+                    }),
+                ));
                 p_diagnostics.push(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
                     file: None,
                     diagnostic_reason: Some(P::new(reason)),
@@ -1370,7 +1368,7 @@ pub(crate) fn prefetch_resolutions(
                     let reason_path = *reason_path
                         .get_or_insert_with(|| tsrs_core::alloc_str(file.path().as_str()));
                     let include_reason = FileIncludeReason::new_referenced(
-                        FileIncludeKind::Import,
+                        ReferenceKind::Import,
                         reason_path,
                         Some(import_index),
                         SyntheticImportKind::None,
@@ -1449,7 +1447,7 @@ impl FileLoader {
     ) -> Result<ResolvedRef, ProcessingDiagnostic> {
         let containing_path = self.to_path(containing_file);
         let include_reason = FileIncludeReason::new_referenced(
-            FileIncludeKind::ReferenceFile,
+            ReferenceKind::ReferenceFile,
             tsrs_core::alloc_str(containing_path.as_str()),
             Some(index),
             SyntheticImportKind::None,
@@ -1539,7 +1537,7 @@ impl FileLoader {
                 resolved,
             );
             let include_reason = FileIncludeReason::new_referenced(
-                FileIncludeKind::TypeReferenceDirective,
+                ReferenceKind::TypeReferenceDirective,
                 task_path,
                 Some(index),
                 SyntheticImportKind::None,
@@ -1758,7 +1756,7 @@ impl FileLoader {
                             };
                         }
                         let include_reason = FileIncludeReason::new_referenced(
-                            FileIncludeKind::Import,
+                            ReferenceKind::Import,
                             self.tasks[t].reason_path(),
                             import_index,
                             synthetic,

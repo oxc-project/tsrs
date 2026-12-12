@@ -5,7 +5,8 @@ use tsrs_testrunner::options::*;
 
 // For every variant: option parsing must succeed, the unsupported-option skip decision must agree with
 // the Go harness (tools/oracle/testrunner `names`), and with a tsconfig.json the compiled/other split
-// must reproduce the Go file order (`diags`). Skipped when the oracle files are absent.
+// must reproduce the Go file order (`diags`). Skipped when the oracle files are absent. Generate them with
+// `node tools/oracle/testrunner/run.mjs names --out target/scratch/testrunner/names.jsonl` and the same for `diags`.
 #[test]
 fn options_and_tsconfig_match_go_harness() {
     let scratch = repo_root().join("target/scratch/testrunner");
@@ -16,12 +17,26 @@ fn options_and_tsconfig_match_go_harness() {
         eprintln!("oracle files missing; skipping");
         return;
     };
-    let mut go_skip = rustc_hash::FxHashMap::default();
+    // A Go harness error is kept apart from a skip so that it is reported instead of counting as one.
+    let mut go_skip: rustc_hash::FxHashMap<String, Result<bool, String>> =
+        rustc_hash::FxHashMap::default();
+    let mut problems = Vec::new();
     for line in names.lines() {
         let v: serde_json::Value = serde_json::from_str(line).unwrap();
+        if let Some(error) = v.get("error") {
+            problems.push(format!(
+                "{}/{}: Go harness error: {error}",
+                v["suite"].as_str().unwrap_or_default(),
+                v["file"].as_str().unwrap_or_default()
+            ));
+        }
         go_skip.extend(v["variants"].as_array().into_iter().flatten().map(|variant| {
             let stem = compiler_runner::baseline_stem(variant["name"].as_str().unwrap());
-            (format!("{}/{stem}", v["suite"].as_str().unwrap()), variant.get("skip").is_some())
+            let outcome = match variant.get("error") {
+                Some(error) => Err(error.to_string()),
+                None => Ok(variant.get("skip").is_some()),
+            };
+            (format!("{}/{stem}", v["suite"].as_str().unwrap()), outcome)
         }));
     }
     let mut go_files = rustc_hash::FxHashMap::default();
@@ -37,7 +52,6 @@ fn options_and_tsconfig_match_go_harness() {
         (format!("{}/{stem}", v["suite"].as_str().unwrap()), files)
     }));
     let table = tsoptions_option_table();
-    let mut problems = Vec::new();
     let mut checked = 0;
     for suite in compiler_runner::SUITES {
         for path in compiler_runner::enumerate_test_files(suite) {
@@ -62,7 +76,9 @@ fn options_and_tsconfig_match_go_harness() {
                     Err(e) => problems.push(format!("{}: {e}", item.id())),
                     Ok((options, _)) => {
                         let skip = unsupported_reason(&options).is_some();
-                        if go_skip.get(&item.id()).copied() != Some(skip) {
+                        if let Some(Err(error)) = go_skip.get(&item.id()) {
+                            problems.push(format!("{}: Go harness error: {error}", item.id()));
+                        } else if go_skip.get(&item.id()) != Some(&Ok(skip)) {
                             problems.push(format!(
                                 "{}: skip={skip} ({:?})",
                                 item.id(),

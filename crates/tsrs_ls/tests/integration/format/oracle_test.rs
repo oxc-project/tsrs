@@ -193,6 +193,18 @@ fn run_oracle() {
             serialize(&format_document(&ctx, file))
         }))
         .unwrap_or_else(|_| "PANIC".to_string());
+        // Both oracles print PANIC when formatting panics, so equal output would hide a panic on both sides.
+        if want == "PANIC" || got == "PANIC" {
+            let side = if want == got {
+                "Go and tsrs"
+            } else if want == "PANIC" {
+                "Go"
+            } else {
+                "tsrs"
+            };
+            failures.push(format!("{path} ({side} panicked)"));
+            continue;
+        }
         let known_difference = KNOWN_DIFFERENCES
             .iter()
             .find(|d| d.presets.contains(&preset.as_str()) && is_corpus_file(path, d.file));

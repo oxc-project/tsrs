@@ -99,7 +99,7 @@ fn spelling_uses_go_byte_lengths_for_cooked_names_only() {
         let name = format!("{prefix}abcdef");
         let typo = format!("{prefix}abcdeg");
         assert_eq!(
-            get_js_spelling_suggestion(&typo, [name.as_str()], |s| *s, |a, b| a.cmp(b), 0),
+            get_js_spelling_suggestion(&typo, [name.as_str()], |s| *s, Ord::cmp, 0),
             Some(name.as_str())
         );
     }

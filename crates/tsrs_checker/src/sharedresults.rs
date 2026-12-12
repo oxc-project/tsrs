@@ -14,6 +14,14 @@
 //!   resolving signature, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic, met no
 //!   circularity and reported no TS2590, the result is a function of the program, not of this checker's history. It
 //!   is described in post order (`Desc`) and put in a process-wide store keyed by the program and the declaration.
+//! - **Diagnostics the importer skips.** A clean computation can still read a type this checker cached from one that
+//!   reported an error in another file, and only the checker that checks a file reports the file's diagnostics: an
+//!   importer that checks that file skips the computation and would never report the error. A checker that imports
+//!   keeps each diagnostic it reports in a later file than the one it is checking, and the program adds those to their
+//!   files' diagnostics (`add_diagnostic_while_sharing`, the compiler's `add_cross_file_diagnostics`); a single-threaded
+//!   check reports those too. After one in an earlier file that no checker has collected yet, which a single-threaded
+//!   check may not report, the checker publishes nothing until the program has collected that file's diagnostics,
+//!   unless a `// @ts-ignore` hides it.
 //! - **Import.** A checker about to compute the type of a declaration that is in the store, and not in progress on its
 //!   own resolution stack, builds the type from the description with its own constructors instead: declared types of
 //!   the anchoring declarations, `createTypeReference`, literal types and `getUnionType`, all of which intern. It
@@ -35,6 +43,9 @@
 use crate::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// The next `Track::id`.
+static NEXT_CHECKER_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SharedResultsMode {
@@ -97,6 +108,16 @@ pub struct Track {
     pub(crate) reentry_min: usize,
     /// The oldest flow loop stack serial whose in-process types were read (`u32::MAX`: none).
     pub(crate) loop_serial: u32,
+    /// Tells this checker from every other one of the process, including the checker that replaces it in its pool's
+    /// slot (`Checker::shared_results_checker_id`).
+    pub(crate) id: u64,
+    /// The diagnostics this checker added to a later file than the one it was checking (sharing on;
+    /// `Checker::add_diagnostic_while_sharing`).
+    pub(crate) cross_file: Vec<P<Diagnostic>>,
+    /// Earlier files than the one it was checking (or files whose position it could not tell) that this checker added
+    /// a diagnostic to before the program collected their diagnostics, less those collected since: it publishes
+    /// nothing while one is left.
+    pub(crate) earlier_files: Vec<P<SourceFile>>,
     /// Keeps this checker's program the store's while the checker lives; held for its drop.
     _guard: Option<Guard>,
 }
@@ -104,10 +125,14 @@ pub struct Track {
 impl Track {
     fn boxed(guard: Option<Guard>) -> Box<Self> {
         Box::new(Self {
+            // Relaxed: only uniqueness matters.
+            id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed),
             events: 0,
             resolving_calls: Vec::new(),
             reentry_min: usize::MAX,
             loop_serial: u32::MAX,
+            cross_file: Vec::new(),
+            earlier_files: Vec::new(),
             _guard: guard,
         })
     }
@@ -414,6 +439,8 @@ impl Checker {
             Some("not clean: flow type cache")
         } else if after.diagnostics != before.diagnostics {
             Some("not clean: diagnostics")
+        } else if self.earlier_files_pending() {
+            Some("not clean: a diagnostic in an earlier file not collected yet")
         } else if after.cycles != before.cycles {
             Some("not clean: circularity")
         } else if after.too_complex != before.too_complex {
@@ -476,6 +503,82 @@ impl Checker {
                 );
             }
         }
+    }
+
+    /// `add_diagnostic` while this checker imports shared results, for diagnostics in a file other than the one being
+    /// checked. Only the checker that checks a file reports its diagnostics, and a checker that imports a result
+    /// skips everything the computation would have reached in it: the exporting checker can compute a result cleanly
+    /// from a type it had cached from a computation that reported an error in another file, and that file's checker,
+    /// importing the result, never reports the error. A single-threaded check reports a file's diagnostics once it has
+    /// checked the file: it keeps an error found while checking an earlier file and drops one found while checking a
+    /// later file. So a diagnostic in a later file is kept for the program to add to that file's diagnostics
+    /// (`take_cross_file_diagnostics`). After one in an earlier file that no checker has collected yet, which a
+    /// single-threaded check may or may not have reported, this checker publishes nothing (`shared_results_exit`) until
+    /// the program has collected that file, unless a `// @ts-ignore` hides it; one in a file already collected changes
+    /// nothing, since no checker collects that file again. A file whose diagnostics the program does not report counts
+    /// for none of these.
+    #[inline(never)]
+    pub(crate) fn add_diagnostic_while_sharing(
+        &mut self,
+        diagnostic: P<Diagnostic>,
+    ) -> P<Diagnostic> {
+        let count = self.diagnostics.count();
+        let added = self.diagnostics.add(diagnostic);
+        if self.diagnostics.count() != count
+            && let Some(file) = added.file()
+            && self.checking_file != Some(file)
+            && let Some((target, collected)) = self.program.diagnostics_slot(file)
+        {
+            let checking =
+                self.checking_file.and_then(|f| Some((f, self.program.diagnostics_slot(f)?.0)));
+            if checking.is_some_and(|(_, position)| position < target) {
+                self.shared_track.cross_file.push(added);
+            } else if !collected
+                && !self.shared_track.earlier_files.contains(&file)
+                && !self.program.hidden_by_ts_ignore(added)
+            {
+                self.shared_track.earlier_files.push(file);
+                if log_on() {
+                    eprintln!(
+                        "tsrs: shared results: publishing pauses after TS{} in {} while checking {}",
+                        added.code(),
+                        file.get().file_name(),
+                        checking.map_or("-", |(f, _)| f.get().file_name())
+                    );
+                }
+            }
+        }
+        added
+    }
+
+    /// Whether one of `earlier_files` is still to be collected, after dropping those collected since. Once the program
+    /// has collected a file's diagnostics, what other checkers import can no longer change them.
+    fn earlier_files_pending(&mut self) -> bool {
+        if self.shared_track.earlier_files.is_empty() {
+            return false;
+        }
+        let program = self.program;
+        self.shared_track.earlier_files.retain(|&file| {
+            program.diagnostics_slot(file).is_some_and(|(_, collected)| !collected)
+        });
+        !self.shared_track.earlier_files.is_empty()
+    }
+
+    /// A number no other checker of the process has (`add_cross_file_diagnostics` tells the checker that reported a
+    /// diagnostic from the one that collected its file by it).
+    pub fn shared_results_checker_id(&self) -> u64 {
+        self.shared_track.id
+    }
+
+    /// Whether this checker imports results other checkers finished (sharing on for its program).
+    pub fn imports_shared_results(&self) -> bool {
+        self.shared_results == SharedResultsMode::On
+    }
+
+    /// The diagnostics this checker added to files after the one it was checking since the last call, while it imported
+    /// shared results (`add_diagnostic_while_sharing`); empty otherwise.
+    pub fn take_cross_file_diagnostics(&mut self) -> Vec<P<Diagnostic>> {
+        std::mem::take(&mut self.shared_track.cross_file)
     }
 
     /// `getResolvedSignature` starts resolving `node` (sharing on or in shadow mode).

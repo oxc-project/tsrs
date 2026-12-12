@@ -2025,6 +2025,9 @@ impl Checker {
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+            if self.shared_results == crate::sharedresults::SharedResultsMode::On {
+                return self.add_diagnostic_while_sharing(diagnostic);
+            }
             return self.diagnostics.add(diagnostic);
         }
         diagnostic

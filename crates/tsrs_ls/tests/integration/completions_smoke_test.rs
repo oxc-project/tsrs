@@ -307,8 +307,7 @@ fn run_profile(name: &str) {
 fn property_completion_labels_preserve_noncharacters_and_follow_go_json_for_surrogates() {
     let spec =
         json::unmarshal(&std::fs::read_to_string(format!("{DIR}/rich.json")).unwrap()).unwrap();
-    let text =
-        r#"declare const object: { "\uFDD0": 1; "\uD800": 2; "\uFDD0\uFDE0\uFDE0": 3 }; object."#;
+    let text = r#"declare const object: { "\uFDD0": 1; "\uD800": 2; "\uFDD0\uFDE0\uFDE0": 3 }; object[""]; object."#;
     let files = [
         (
             "/tsconfig.json".into(),
@@ -324,6 +323,22 @@ fn property_completion_labels_preserve_noncharacters_and_follow_go_json_for_surr
     let mut labels: Vec<_> = items.iter().map(|item| str_field(item, "label")).collect();
     labels.sort_unstable();
     assert_eq!(labels, ["\u{FDD0}", "\u{FDD0}\u{FDE0}\u{FDE0}", "���"]);
+
+    let result = ls
+        .provide_completion(&ctx, &uri, position_of(text, r#"object["|"]"#), None)
+        .unwrap()
+        .to_json();
+    let Value::Array(items) = field(&result, "items") else {
+        panic!("expected string completions")
+    };
+    for label in ["\u{FDD0}", "\u{FDD0}\u{FDE0}\u{FDE0}"] {
+        let item = items.iter().find(|item| str_field(item, "label") == label).unwrap();
+        assert_eq!(str_field(field(item, "textEdit"), "newText"), label);
+        assert_eq!(field(item, "insertText"), &Value::Null);
+        assert_eq!(field(item, "filterText"), &Value::Null);
+    }
+    let surrogate = items.iter().find(|item| str_field(item, "label") == "���").unwrap();
+    assert_eq!(str_field(field(surrogate, "textEdit"), "newText"), r"\uD800");
 }
 
 #[test]

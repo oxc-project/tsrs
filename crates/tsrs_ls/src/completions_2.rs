@@ -553,7 +553,7 @@ impl LanguageService {
         if data.completion_kind == CompletionKind::String {
             let escaped =
                 printer::escape_string(&name, string_completion_quote_char(context_token.unwrap()));
-            if escaped != name {
+            if escaped != tsrs_core::stringutil::js_string_for_json(&name) {
                 insert_text = escaped;
             }
         }
@@ -895,12 +895,18 @@ impl LanguageService {
             additional_text_edits,
             None, /*detail*/
         );
-        // Keep the cooked name for resolution and escaping. Only the label goes
-        // through Go JSON replacement, including non-identifier import aliases.
+        // Keep the cooked name for resolution and escaping. A string edit with
+        // no explicit insert text defaults to the displayed label.
         if (needs_convert_property_access || data.completion_kind == CompletionKind::String)
             && let std::borrow::Cow::Owned(label) =
                 tsrs_core::stringutil::js_string_for_json(&item.label)
         {
+            if data.completion_kind == CompletionKind::String
+                && insert_text.is_empty()
+                && let Some(edit) = item.text_edit.as_mut().and_then(|edit| edit.text_edit.as_mut())
+            {
+                edit.new_text.clone_from(&label);
+            }
             item.label = label;
         }
         Ok(Some(item))

@@ -127,6 +127,8 @@ impl Diagnostic {
         self.skipped_on_no_emit.set(true);
     }
     pub fn set_repopulate_info(&self, info: RepopulateDiagnosticInfo) {
+        // A later incremental build can read this record after the checker's scratch region is gone.
+        let _outer = tsrs_core::arena::escape_for_diagnostic();
         self.repopulate_info.set(Some(tsrs_core::alloc(info)));
     }
 }

@@ -72,7 +72,7 @@ impl std::ops::Deref for CheckerHandle {
     type Target = Checker;
     fn deref(&self) -> &Checker {
         match &self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => guard,
             // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
             CheckerHandleKind::External { checker, .. } => unsafe { checker.as_ref() },
         }
@@ -82,7 +82,7 @@ impl std::ops::Deref for CheckerHandle {
 impl std::ops::DerefMut for CheckerHandle {
     fn deref_mut(&mut self) -> &mut Checker {
         match &mut self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &mut guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => guard,
             // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
             CheckerHandleKind::External { checker, .. } => unsafe { checker.as_mut() },
         }
@@ -285,11 +285,11 @@ struct CheckerSlot(Mutex<SlotChecker>);
 // checkers (`max_memory`), the region that holds everything it allocates. The region is the allocation target
 // whenever the checker runs (`enter`), so dropping the checker and then the region gives back all of its memory.
 //
-// With `ProgramOptions::checker_diagnostic_regions` (watch mode), the diagnostics the checker makes go to a second region of the slot
-// (`arena::Region::route_diagnostics`), freed with the program like the checker's: the snapshot that keeps some of
-// them copies those (tsrs_incremental `Program::copy_diagnostics`).
+// In watch mode the slot keeps a second region for diagnostics until the next snapshot has copied those
+// it needs (tsrs_incremental `Program::copy_diagnostics`), even if the checker is dropped earlier.
 pub struct SlotChecker {
-    checker: Box<Checker>,
+    // None once the watch session has finished this program's last checker pass.
+    checker: Option<Box<Checker>>,
     region: Option<tsrs_core::arena::Region>,
     diagnostics: Option<tsrs_core::arena::Region>,
 }
@@ -304,7 +304,11 @@ pub struct CheckerScope {
 impl SlotChecker {
     fn new(program: &'static Program, in_region: bool) -> SlotChecker {
         if !in_region {
-            return SlotChecker { checker: new_checker(program), region: None, diagnostics: None };
+            return SlotChecker {
+                checker: Some(new_checker(program)),
+                region: None,
+                diagnostics: None,
+            };
         }
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
         let diagnostics = program
@@ -316,7 +320,7 @@ impl SlotChecker {
             let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
             new_checker(program)
         };
-        SlotChecker { checker, region: Some(region), diagnostics }
+        SlotChecker { checker: Some(checker), region: Some(region), diagnostics }
     }
 
     // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
@@ -333,7 +337,7 @@ impl SlotChecker {
             let fork = crate::sharedgraph::fresh_fork();
             fork.unwrap_or_else(|| new_checker(program))
         };
-        SlotChecker { checker, region: Some(region), diagnostics }
+        SlotChecker { checker: Some(checker), region: Some(region), diagnostics }
     }
 
     // Makes the checker's region the allocation target (and the thread's scratch region, so that lazily filled
@@ -356,13 +360,13 @@ impl SlotChecker {
 impl std::ops::Deref for SlotChecker {
     type Target = Checker;
     fn deref(&self) -> &Checker {
-        &self.checker
+        self.checker.as_deref().expect("watch checker already released")
     }
 }
 
 impl std::ops::DerefMut for SlotChecker {
     fn deref_mut(&mut self) -> &mut Checker {
-        &mut self.checker
+        self.checker.as_deref_mut().expect("watch checker already released")
     }
 }
 
@@ -944,7 +948,7 @@ impl CheckerPoolImpl {
                 run_work_group(self.single_threaded, self.checker_count, |i| {
                     let c = SlotChecker::new(program, recycle || program.checker_regions);
                     if shared && i == 0 {
-                        crate::sharedgraph::note_fresh_checker(&c.checker);
+                        crate::sharedgraph::note_fresh_checker(&c);
                     }
                     *slots[i].lock().unwrap() = Some(CheckerSlot(Mutex::new(c)));
                 });
@@ -1015,6 +1019,30 @@ impl CheckerPoolImpl {
 
     pub fn state(&self) -> &PoolState {
         self.create_checkers()
+    }
+
+    /// Detach the finished watch checkers without losing the assignment a later program can inherit.
+    /// The snapshot still reads diagnostics in the slots' separate regions until the next install.
+    ///
+    /// # Safety
+    /// All checker users must have finished. Nothing may read checker-owned data again, and the caller
+    /// must drop the returned checkers before freeing the program or any of its files.
+    pub unsafe fn take_watch_checkers(&self) -> impl Send + use<> {
+        assert!(self.program.checker_regions && self.program.checker_diagnostic_regions);
+        let mut finished = Vec::new();
+        if let Some(state) = self.state.get()
+            && !state.shared_graph
+            // Keep the shared results store occupied until replacement, as before.
+            && !state.checkers.iter().any(|slot| slot.0.lock().unwrap().uses_shared_results())
+        {
+            for slot in state.checkers {
+                let mut slot = slot.0.lock().unwrap();
+                // Tuple fields drop in order. The checker's destructors can still read its region.
+                let checker = PooledChecker::new(slot.checker.take().unwrap());
+                finished.push((checker, slot.region.take().unwrap()));
+            }
+        }
+        finished
     }
 
     // checkerpool.go:451
@@ -1257,7 +1285,7 @@ impl CheckerPoolImpl {
             // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
             if allow_steal && state.shared_graph && !state.recycle {
                 let _region = guard.enter();
-                crate::sharedgraph::fork_into(&mut guard.checker);
+                crate::sharedgraph::fork_into(guard.checker.as_mut().unwrap());
             }
             let mut scope = guard.enter();
             crate::sharedgraph::enter_checker(&guard);
@@ -1337,7 +1365,7 @@ impl CheckerPoolImpl {
                 }
                 let switch_to_fork = recycle
                     && state.shared_graph
-                    && !guard.checker.is_fork
+                    && !guard.is_fork
                     && crate::sharedgraph::try_base().is_some();
                 if switch_to_fork
                     || recycle
@@ -1399,15 +1427,15 @@ impl CheckerPoolImpl {
         {
             let _scope = old.enter();
             // Making the replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
-            crate::sharedgraph::enter_checker(&old.checker);
-            let globals = old.checker.get_global_diagnostics();
+            crate::sharedgraph::enter_checker(&old);
+            let globals = old.get_global_diagnostics();
             let mut retired = state.retired.lock().unwrap();
             retired.count += 1;
             retired.global_diagnostics.extend(globals);
-            retired.symbol_count += u64::from(old.checker.symbol_count);
-            retired.type_count += u64::from(old.checker.type_count);
-            retired.instantiation_count += u64::from(old.checker.total_instantiation_count);
-            retired.lazy_member_stats.add(&old.checker.lazy_member_stats);
+            retired.symbol_count += u64::from(old.symbol_count);
+            retired.type_count += u64::from(old.type_count);
+            retired.instantiation_count += u64::from(old.total_instantiation_count);
+            retired.lazy_member_stats.add(&old.lazy_member_stats);
             drop(retired);
             if crate::sharedgraph::debug_regions()
                 && let Some(region) = &old.region
@@ -1418,8 +1446,8 @@ impl CheckerPoolImpl {
                 eprintln!(
                     "dbg-retire thread={} fork={} types={} chunks={}",
                     std::thread::current().name().unwrap_or("?"),
-                    old.checker.is_fork,
-                    old.checker.type_count,
+                    old.is_fork,
+                    old.type_count,
                     chunks.join(",")
                 );
             }

@@ -371,6 +371,13 @@ impl Checker {
                         return shared.flow_type;
                     }
                 }
+                if f.reduce_depth.get() != 0 && f.memo_used.get() {
+                    // Go may have visited this node before the reduce label, inside a sub-graph that this walk took
+                    // from the memo. Go then reuses the type it got without the reduced antecedents, so walk again
+                    // without the memo, as at the depth limit.
+                    f.memo_aborted.set(true);
+                    break flow_type_of(self.error_type);
+                }
                 shared_flow = Some(flow);
             }
             if let Some(memo) = memo
@@ -419,8 +426,12 @@ impl Checker {
             self.flow_memo.raise_height(hit.height);
             self.flow_memo.add_flags(hit.flags());
         }
-        let (taint, height) = self.flow_frame_end(frame);
+        let (mut taint, height) = self.flow_frame_end(frame);
         if let Some(shared_flow) = shared_flow {
+            if f.reduce_depth.get() != 0 {
+                // The type holds only under the reduce labels above, but the rest of the walk reuses it without them.
+                taint.transient = 0;
+            }
             // Record visited node and the associated type in the cache.
             if taint.transient != UNTAINTED {
                 f.impure_shared.set(f.impure_shared.get() + 1);

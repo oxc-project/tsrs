@@ -4706,11 +4706,7 @@ impl Checker {
                 let source_text = get_source_text(seg);
                 // Consume one code point at a time, matching the string iterator
                 // (`[x, ..._] = s`) rather than UTF-16 code-unit indexing (`s[0]`).
-                // DecodeJSStringRune is required rather than utf8.DecodeRuneInString
-                // because a lone surrogate is stored as an invalid-UTF-8 sentinel;
-                // utf8 would treat that as an error and advance a single byte,
-                // breaking the sentinel into stray bytes, whereas DecodeJSStringRune
-                // pulls the whole sentinel off as one code point.
+                // Each escaped JS code point, including an unpaired surrogate, must stay together.
                 //
                 // This intentionally diverges from Strada, which advances one UTF-16
                 // code unit at a time (`s[0]` semantics) and therefore splits a

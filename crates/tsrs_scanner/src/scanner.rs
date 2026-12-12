@@ -608,6 +608,10 @@ impl Scanner {
         &self.text[self.state.token_start as usize..self.state.pos as usize]
     }
 
+    /// Cooked strings and template parts preserve unpaired UTF-16 surrogates.
+    /// To recover their JS value, advance by the byte count returned by
+    /// [`stringutil::decode_js_string_rune`]. A result above U+FFFF contributes
+    /// [`stringutil::code_point_to_surrogate_pair`], every other result one code unit.
     pub fn token_value(&self) -> &'static str {
         self.state.token_value
     }
@@ -2371,6 +2375,14 @@ impl Scanner {
         None
     }
 
+    fn cooked_text(&self, start: u32, end: u32) -> &'static str {
+        // Keep unescaped literals as source slices. Only literal noncharacters need quoting.
+        match stringutil::encode_js_string(self.slice(start, end)) {
+            Cow::Borrowed(text) => text,
+            Cow::Owned(value) => alloc_str(&value),
+        }
+    }
+
     fn scan_string(&mut self, jsx_attribute_string: bool) -> &'static str {
         let quote = self.char().expect("scan_string starts at a quote");
         if quote == b'\'' {
@@ -2392,7 +2404,7 @@ impl Scanner {
         if self.char() == Some(quote) {
             let end = self.state.pos;
             self.state.pos += 1;
-            return if start == end { "" } else { self.slice(start, end) };
+            return if start == end { "" } else { self.cooked_text(start, end) };
         }
         self.scan_string_slow(quote, start, table)
     }
@@ -2429,7 +2441,7 @@ impl Scanner {
             .map_or(16, |offset| (self.state.pos - start) as usize + offset);
         let mut sb = ArenaStringBuilder::with_capacity(capacity);
         loop {
-            sb.push_str(self.slice(start, self.state.pos));
+            sb.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
             let Some(ch) = self.char() else {
                 self.state.token_flags |= TokenFlags::Unterminated;
                 self.error(&diagnostics::UNTERMINATED_STRING_LITERAL);
@@ -2497,7 +2509,7 @@ impl Scanner {
                 let so_far = (self.state.pos - start) as usize;
                 let buf = parts
                     .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
-                buf.push_str(self.slice(start, self.state.pos));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 let flags = EscapeSequenceScanningFlags::String
                     | if should_emit_invalid_escape_error {
                         EscapeSequenceScanningFlags::ReportErrors
@@ -2515,7 +2527,7 @@ impl Scanner {
                 let so_far = (self.state.pos - start) as usize;
                 let buf = parts
                     .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
-                buf.push_str(self.slice(start, self.state.pos));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 self.state.pos += 1;
                 if self.char() == Some(b'\n') {
                     self.state.pos += 1;
@@ -2536,9 +2548,9 @@ impl Scanner {
         end: u32,
     ) {
         self.state.token_value = match parts.take() {
-            None => self.slice(start, end),
+            None => self.cooked_text(start, end),
             Some(mut buf) => {
-                buf.push_str(self.slice(start, end));
+                buf.push_str(&stringutil::encode_js_string(self.slice(start, end)));
                 buf.into_str()
             }
         };
@@ -2681,7 +2693,7 @@ impl Scanner {
                         self.state.pos = saved_pos;
                     }
                 }
-                // Lone surrogate: encode as CESU-8 so it survives losslessly. In a
+                // Preserve lone surrogates in the cooked value. In a
                 // non-unicode regex this also lets scanClassRanges compare it numerically.
                 Cow::Owned(stringutil::encode_js_string_rune(code_point))
             }
@@ -2735,7 +2747,7 @@ impl Scanner {
                     // Single ASCII characters are always slices of the text.
                     return Cow::Borrowed(self.slice(self.state.pos - 1, self.state.pos));
                 }
-                Cow::Owned(rune_string(ch))
+                Cow::Owned(stringutil::encode_js_string_rune(ch))
             }
         }
     }
@@ -3600,6 +3612,10 @@ pub fn get_string_literal_source_offset(
                     EscapeSequenceScanningFlags::String | EscapeSequenceScanningFlags::ReportErrors,
                 )
                 .len();
+        } else if contents.as_bytes()[s.state.pos as usize] == 0xEF {
+            let (r, size) = decode_rune(&contents.as_bytes()[s.state.pos as usize..]);
+            s.state.pos += size as u32;
+            value += stringutil::encode_js_string_rune(r).len();
         } else if is_template && contents.as_bytes()[s.state.pos as usize] == b'\r' {
             // Template values normalize CR and CRLF to LF.
             s.state.pos += 1;

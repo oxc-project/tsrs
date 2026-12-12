@@ -192,8 +192,6 @@ fn test_from_string() {
 
 #[test]
 fn from_string_does_not_decode_lone_surrogates() {
-    // A JS string value keeps a lone surrogate as WTF-8 bytes. Trimming around it must not decode it as a `char`
-    // (undefined behavior; builds with debug assertions abort). As in Go, such a string is not a number.
     for surrogate in [0xD800, 0xDC00] {
         let lone = tsrs_core::stringutil::encode_js_string_rune(surrogate);
         for text in [

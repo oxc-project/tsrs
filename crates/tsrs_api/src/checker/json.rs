@@ -76,10 +76,20 @@ pub fn obj() -> Obj {
     Obj::new()
 }
 
+// Go's encoding/json replaces each invalid byte individually, unlike diagnostics.
+pub(crate) fn js_string_for_json(value: &str) -> std::borrow::Cow<'_, str> {
+    match tsrs_core::stringutil::js_string_as_wtf8(value) {
+        std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Borrowed(value),
+        std::borrow::Cow::Owned(bytes) => {
+            std::borrow::Cow::Owned(String::from_utf8_lossy(&bytes).into_owned())
+        }
+    }
+}
+
 /// Go `literalValueToJSON`.
 pub(crate) fn literal_value_to_json(value: Option<LiteralValue>) -> Value {
     match value {
-        Some(LiteralValue::String(s)) => Value::String(s.to_string()),
+        Some(LiteralValue::String(s)) => Value::String(js_string_for_json(s).into_owned()),
         Some(LiteralValue::Number(n)) => {
             let f = n.0;
             if f.is_infinite() {

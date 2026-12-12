@@ -29,5 +29,15 @@
       "ok": true,
       "type": "1000000000000000.2"
     }
-  ]
+  ],
+  "stringLiteral.surrogates": {
+    "names": [
+      "���",
+      "﷐﷠﷠",
+      "�"
+    ],
+    "literal": "\"﷐﷠﷠\"",
+    "lookup": "2",
+    "diagnostic": "Property '�' does not exist on type '{}'."
+  }
 }

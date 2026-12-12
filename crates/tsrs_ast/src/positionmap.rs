@@ -26,10 +26,17 @@ struct PositionMapEntry {
     delta: u32,    // cumulative (utf8 - utf16) offset difference after this character
 }
 
-// ComputePositionMap builds a PositionMap for the given text. The text can hold a lone-surrogate sentinel
-// (`stringutil::encode_js_string_rune`, 3 bytes and 1 UTF-16 unit), which is not a valid `char`, so it is decoded by
-// bytes as Go does rather than with `char_indices`.
+/// Source text is raw UTF-8, even if it contains characters used in cooked JS escapes.
 pub fn compute_position_map(text: &str) -> PositionMap {
+    position_map(text, false)
+}
+
+/// API source text with lone UTF-16 surrogates is stored as a cooked JS string.
+pub fn compute_js_string_position_map(text: &str) -> PositionMap {
+    position_map(text, true)
+}
+
+fn position_map(text: &str, cooked: bool) -> PositionMap {
     let text = text.as_bytes();
     let mut pm = PositionMap::default();
     let mut delta = 0u32;
@@ -39,7 +46,11 @@ pub fn compute_position_map(text: &str) -> PositionMap {
             i += 1;
             continue;
         }
-        let (r, size) = tsrs_core::stringutil::decode_js_string_rune_bytes(&text[i..]);
+        let (r, size) = if cooked {
+            tsrs_core::stringutil::decode_js_string_rune_bytes(&text[i..])
+        } else {
+            tsrs_core::stringutil::decode_rune(&text[i..])
+        };
         let utf16_size = if r >= 0x10000 { 2 } else { 1 };
         delta += u32::try_from(size).expect("UTF-8 character length exceeds u32") - utf16_size;
         pm.entries.push(PositionMapEntry {

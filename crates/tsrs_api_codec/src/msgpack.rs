@@ -24,7 +24,7 @@ pub fn write_uint(buf: &mut Vec<u8>, value: u32) {
     }
 }
 
-/// Writes the raw bytes of `s` (WTF-8 preserved), like Go's byte-string msgpack writer.
+/// File references and supplemental file names are raw paths, not cooked string literals.
 pub fn write_string(buf: &mut Vec<u8>, s: &str) {
     let n = s.len();
     if n <= 0x1f {

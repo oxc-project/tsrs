@@ -358,7 +358,9 @@ pub fn get_nullable_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Va
 /// Go `handleGetStringLiteralType`.
 pub fn get_string_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
-    let t = s.c().get_string_literal_type_exported(p.string("value")?);
+    let t = s.c().get_string_literal_type_exported(&tsrs_core::stringutil::encode_js_string(
+        p.string("value")?,
+    ));
     s.type_response(t)
 }
 
@@ -472,14 +474,20 @@ pub fn get_apparent_properties_of_type(host: &dyn CheckerHost, p: &Params) -> Ch
 pub fn get_property_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
-    let prop = s.c().get_property_of_type_exported(t, p.string("name")?);
+    let prop = s.c().get_property_of_type_exported(
+        t,
+        &tsrs_core::stringutil::encode_js_string(p.string("name")?),
+    );
     s.opt_symbol_response(prop)
 }
 
 pub fn get_type_of_property_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
-    let prop_type = s.c().get_type_of_property_of_type_exported(t, p.string("name")?);
+    let prop_type = s.c().get_type_of_property_of_type_exported(
+        t,
+        &tsrs_core::stringutil::encode_js_string(p.string("name")?),
+    );
     s.opt_type_response(prop_type)
 }
 

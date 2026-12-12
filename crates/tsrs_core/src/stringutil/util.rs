@@ -1,5 +1,7 @@
 // Package stringutil Exports common rune utilities for parsing and emitting javascript
 
+use std::borrow::Cow;
+
 use super::rangetable::{Rune, decode_last_rune, decode_rune, push_rune};
 
 pub fn is_white_space_like(ch: Rune) -> bool {
@@ -285,97 +287,170 @@ pub fn code_point_to_surrogate_pair(r: Rune) -> (Rune, Rune) {
     (0xD800 + ((r >> 10) & 0x3FF), 0xDC00 + (r & 0x3FF))
 }
 
-// A lone surrogate (U+D800–U+DFFF) cannot be represented in valid UTF-8, so
-// EncodeJSStringRune stores it as the 3-byte CESU-8/WTF-8 sentinel that UTF-8
-// would use for that code point if surrogates were encodable.
-//
-// Byte layout for a code point cp in U+D000–U+DFFF (lead nibble 0xD):
-//   byte0 = 0xE0 | (cp >> 12)          == 0xED
-//   byte1 = 0x80 | ((cp >> 6) & 0x3F)
-//   byte2 = 0x80 | (cp & 0x3F)
-const SURROGATE_UTF8_LEAD: u8 = 0xED; // byte0, shared by the whole U+D000–U+DFFF block
-const SURROGATE_UTF8_LEAD_BITS: Rune = 0xD000; // (surrogateUTF8Lead & 0x0F) << 12, byte0's decoded contribution
-const UTF8_CONT_MARKER: u8 = 0x80; // continuation byte marker / min value (10xxxxxx)
-const UTF8_CONT_MAX: u8 = 0xBF; // continuation byte max value
-const UTF8_CONT_MASK: u8 = 0x3F; // data bits carried by a continuation byte
+// Cooked JavaScript strings must distinguish all UTF-16 code units, including
+// lone surrogates. Go uses WTF-8 for those, but its bytes cannot inhabit Rust
+// str. Reserve the 32 BMP noncharacters U+FDD0..FDEF in cooked text only.
+// Encode a surrogate or a literal reserved character as three noncharacters:
+// one lead and two hex digits from disjoint ranges. A substring search cannot
+// start inside an escape, even when template types concatenate arbitrary values.
+const LEAD: Rune = 0xFDD0;
+const DIGIT: Rune = 0xFDE0;
+const LAST: Rune = 0xFDEF;
+const LITERAL: Rune = 0x800;
+const ESCAPE_BYTES: usize = 9;
 
-// byte1 bounds that pin the block down to the surrogate range U+D800–U+DFFF:
-// 0xD800 -> 0xA0, 0xDFFF -> 0xBF.
-const SURROGATE_UTF8_BYTE1_MIN: u8 = 0xA0;
-const SURROGATE_UTF8_BYTE1_MAX: u8 = 0xBF;
+fn push_js_string_rune(s: &mut String, ch: Rune) {
+    let code = match ch {
+        0xD800..=0xDFFF => ch - 0xD800,
+        LEAD..=LAST => LITERAL + ch - LEAD,
+        _ => return push_rune(s, ch),
+    };
+    push_rune(s, LEAD + (code >> 8));
+    push_rune(s, DIGIT + ((code >> 4) & 15));
+    push_rune(s, DIGIT + (code & 15));
+}
 
-/// Encodes a rune while preserving lone surrogates.
-///
-/// Returns the Go `string(ch)` encoding, except that a lone surrogate becomes the WTF-8 sentinel bytes. Such
-/// a `String` is not valid UTF-8 (Go strings are byte strings): only compare, hash, concatenate, slice at
-/// ASCII boundaries, or decode it with `decode_js_string_rune`; never call `chars()` on it.
+/// Encode one JavaScript code point, preserving unpaired UTF-16 surrogates.
 pub fn encode_js_string_rune(ch: Rune) -> String {
-    if is_surrogate(ch) {
-        let bytes = vec![
-            SURROGATE_UTF8_LEAD,
-            UTF8_CONT_MARKER | (((ch >> 6) as u8) & UTF8_CONT_MASK),
-            UTF8_CONT_MARKER | ((ch as u8) & UTF8_CONT_MASK),
-        ];
-        // SAFETY: deliberate WTF-8 byte string, mirroring Go's byte-string semantics; see doc comment.
-        return unsafe { String::from_utf8_unchecked(bytes) };
-    }
     let mut s = String::new();
-    push_rune(&mut s, ch);
+    push_js_string_rune(&mut s, ch);
     s
 }
 
+// U+FDD0..U+FDEF all start with EF B7 in UTF-8.
+fn has_reserved_char(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    memchr::memchr_iter(0xEF, bytes)
+        .any(|i| matches!(bytes.get(i + 1..i + 3), Some([0xB7, 0x90..=0xAF])))
+}
+
+/// Convert literal source characters to cooked JS text. Ordinary slices stay borrowed.
+pub fn encode_js_string(text: &str) -> Cow<'_, str> {
+    if !has_reserved_char(text) {
+        return Cow::Borrowed(text);
+    }
+    let mut result = String::with_capacity(text.len());
+    for c in text.chars() {
+        push_js_string_rune(&mut result, c as Rune);
+    }
+    Cow::Owned(result)
+}
+
+/// Return the next JS code point and the byte count to advance in the cooked string.
+/// Values in U+D800..DFFF represent a single unpaired UTF-16 code unit.
 pub fn decode_js_string_rune(s: &str) -> (Rune, usize) {
     decode_js_string_rune_bytes(s.as_bytes())
 }
 
 pub fn decode_js_string_rune_bytes(s: &[u8]) -> (Rune, usize) {
-    if s.len() >= 3
-        && s[0] == SURROGATE_UTF8_LEAD
-        && s[1] >= SURROGATE_UTF8_BYTE1_MIN
-        && s[1] <= SURROGATE_UTF8_BYTE1_MAX
-        && s[2] >= UTF8_CONT_MARKER
-        && s[2] <= UTF8_CONT_MAX
-    {
-        return (
-            SURROGATE_UTF8_LEAD_BITS
-                | (((s[1] & UTF8_CONT_MASK) as Rune) << 6)
-                | (s[2] & UTF8_CONT_MASK) as Rune,
-            3,
-        );
+    let (lead, size) = decode_rune(s);
+    if (LEAD..=LEAD + 8).contains(&lead) && s.len() >= ESCAPE_BYTES {
+        let (hi, _) = decode_rune(&s[3..]);
+        let (lo, _) = decode_rune(&s[6..]);
+        if (DIGIT..=LAST).contains(&hi) && (DIGIT..=LAST).contains(&lo) {
+            let code = ((lead - LEAD) << 8) | ((hi - DIGIT) << 4) | (lo - DIGIT);
+            if code < LITERAL {
+                return (0xD800 + code, ESCAPE_BYTES);
+            }
+            if code <= LITERAL + LAST - LEAD {
+                return (LEAD + code - LITERAL, ESCAPE_BYTES);
+            }
+        }
     }
-    decode_rune(s)
+    (lead, size)
 }
 
-// CombineSurrogatePairs canonicalizes a JS-string value produced by
-// concatenation, merging any adjacent high+low surrogate sentinel pair (as
-// written by EncodeJSStringRune) into the single supplementary code point they
-// represent. This mirrors how concatenating two UTF-16 code units forms a
-// surrogate pair in a JavaScript string. It must be applied wherever separately
-// scanned string values are joined, since each half is only a lone surrogate
-// until it meets its partner. Strings without a lone-surrogate sentinel (the
-// common case) are returned unchanged.
-pub fn combine_surrogate_pairs(s: &str) -> std::borrow::Cow<'_, str> {
-    let bytes = s.as_bytes();
-    if memchr::memchr(SURROGATE_UTF8_LEAD, bytes).is_none() {
-        return std::borrow::Cow::Borrowed(s);
+/// Count bytes as Go does when enforcing a size limit on a JS value.
+pub fn js_string_wire_len(s: &str) -> usize {
+    if s.len() < ESCAPE_BYTES || !has_reserved_char(s) {
+        return s.len();
     }
-    let mut b: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let (r, size) = decode_js_string_rune_bytes(&bytes[i..]);
+    let mut len = 0;
+    let mut rest = s;
+    while !rest.is_empty() {
+        let (_, size) = decode_js_string_rune(rest);
+        len += if size == ESCAPE_BYTES { 3 } else { size };
+        rest = &rest[size..];
+    }
+    len
+}
+
+/// Go string bytes for a cooked JS value. The result can be WTF-8 and must remain bytes.
+pub fn js_string_as_wtf8(s: &str) -> Cow<'_, [u8]> {
+    if s.len() < ESCAPE_BYTES || !has_reserved_char(s) {
+        return Cow::Borrowed(s.as_bytes());
+    }
+    let mut out = Vec::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        let (r, size) = decode_js_string_rune(rest);
+        if is_surrogate(r) {
+            out.extend_from_slice(&[0xED, 0x80 | ((r >> 6) & 63) as u8, 0x80 | (r & 63) as u8]);
+        } else if size == ESCAPE_BYTES {
+            out.extend_from_slice(char::from_u32(r).unwrap().encode_utf8(&mut [0; 4]).as_bytes());
+        } else {
+            out.extend_from_slice(&rest.as_bytes()[..size]);
+        }
+        rest = &rest[size..];
+    }
+    Cow::Owned(out)
+}
+
+/// Decode a Go string. Reject malformed bytes other than complete WTF-8 surrogate encodings.
+pub fn js_string_from_wtf8(mut bytes: &[u8]) -> Option<Cow<'_, str>> {
+    let mut out = String::new();
+    loop {
+        match crate::utf8::compat::from_utf8(bytes) {
+            Ok(tail) => {
+                if out.is_empty() {
+                    return Some(encode_js_string(tail));
+                }
+                out.push_str(&encode_js_string(tail));
+                return Some(Cow::Owned(out));
+            }
+            Err(e) => {
+                let (valid, rest) = bytes.split_at(e.valid_up_to());
+                let &[0xED, hi @ 0xA0..=0xBF, lo @ 0x80..=0xBF, ref tail @ ..] = rest else {
+                    return None;
+                };
+                out.push_str(&encode_js_string(std::str::from_utf8(valid).ok()?));
+                let r = 0xD000 | (Rune::from(hi & 63) << 6) | Rune::from(lo & 63);
+                push_js_string_rune(&mut out, r);
+                bytes = tail;
+            }
+        }
+    }
+}
+
+/// Go diagnostics.Format calls strings.ToValidUTF8 once per argument. A run
+/// of adjacent unpaired surrogates produces just one replacement character.
+pub fn js_string_for_display(s: &str) -> Cow<'_, str> {
+    match js_string_as_wtf8(s) {
+        Cow::Borrowed(_) => Cow::Borrowed(s),
+        Cow::Owned(bytes) => Cow::Owned(crate::gocompat::to_valid_utf8(&bytes)),
+    }
+}
+
+// CombineSurrogatePairs canonicalizes a JS-string value produced by concatenation.
+// Separately scanned values can contribute one half of a pair each.
+pub fn combine_surrogate_pairs(s: &str) -> Cow<'_, str> {
+    if !has_reserved_char(s) {
+        return Cow::Borrowed(s);
+    }
+    let mut b = String::with_capacity(s.len());
+    let mut rest = s;
+    while !rest.is_empty() {
+        let (r, size) = decode_js_string_rune(rest);
         if is_high_surrogate(r) {
-            let (low, low_size) = decode_js_string_rune_bytes(&bytes[i + size..]);
+            let (low, low_size) = decode_js_string_rune(&rest[size..]);
             if is_low_surrogate(low) {
-                let mut tmp = String::new();
-                push_rune(&mut tmp, surrogate_pair_to_code_point(r, low));
-                b.extend_from_slice(tmp.as_bytes());
-                i += size + low_size;
+                push_rune(&mut b, surrogate_pair_to_code_point(r, low));
+                rest = &rest[size + low_size..];
                 continue;
             }
         }
-        b.extend_from_slice(&bytes[i..i + size]);
-        i += size;
+        b.push_str(&rest[..size]);
+        rest = &rest[size..];
     }
-    // SAFETY: the output is assembled from slices of the (possibly WTF-8) input and valid UTF-8 encodings.
-    std::borrow::Cow::Owned(unsafe { String::from_utf8_unchecked(b) })
+    Cow::Owned(b)
 }

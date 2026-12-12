@@ -402,8 +402,19 @@ fn encode_tree(
     source_file: Option<&'static SourceFile>,
 ) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
     let is_source_file = root.kind() == Kind::SourceFile;
-    let file_text: &'static str = if is_source_file { root.as_source_file().text() } else { "" };
-    let position_map = PositionMap::compute(source_file.map_or("", |f| f.text()));
+    let file_text = if is_source_file && root.as_source_file().text_has_lone_surrogates.get() {
+        tsrs_core::stringutil::js_string_as_wtf8(root.as_source_file().text())
+    } else {
+        std::borrow::Cow::Borrowed(if is_source_file {
+            root.as_source_file().text().as_bytes()
+        } else {
+            &[]
+        })
+    };
+    let position_map = PositionMap::for_source(
+        source_file.map_or("", |f| f.text()),
+        source_file.is_some_and(|f| f.text_has_lone_surrogates.get()),
+    );
     let initial = source_file.map_or(0, |f| f.node_count.get());
     let mut node_index_map = None;
     if is_source_file {
@@ -654,7 +665,7 @@ fn record_template_like(
     flags: TokenFlags,
     cx: &mut EncodeContext,
 ) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index = cx.strs.add_js_string(text, node.kind(), node.pos(), node.end());
     let raw_index = cx.strs.add(raw_text, node.kind(), node.pos(), node.end());
     append_u32s(&mut cx.extended_data, &[text_index, raw_index, flags.bits()]);
 }
@@ -699,7 +710,12 @@ pub(crate) fn record_extended_data_template_tail(
 }
 
 fn record_literal(node: P<Node>, text: &str, flags: TokenFlags, cx: &mut EncodeContext) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index =
+        if matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral) {
+            cx.strs.add_js_string(text, node.kind(), node.pos(), node.end())
+        } else {
+            cx.strs.add(text, node.kind(), node.pos(), node.end())
+        };
     append_u32s(&mut cx.extended_data, &[text_index, flags.bits()]);
 }
 

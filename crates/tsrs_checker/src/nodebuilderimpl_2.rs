@@ -1254,7 +1254,10 @@ impl NodeBuilderImpl {
         let property_name =
             self.get_property_name_node_for_symbol(c, property_symbol, save_enclosing_declaration);
         self.ctx().enclosing_declaration.set(save_enclosing_declaration);
-        add_approximate_length(self, ast::symbol_name(property_symbol).len() + 1);
+        add_approximate_length(
+            self,
+            stringutil::js_string_wire_len(ast::symbol_name(property_symbol)) + 1,
+        );
 
         if property_symbol.flags().intersects(SymbolFlags::Accessor) {
             let write_type = c.get_write_type_of_symbol(property_symbol).unwrap();
@@ -2613,7 +2616,7 @@ impl NodeBuilderImpl {
             let Some(LiteralValue::String(value)) = t.as_literal_type().value.get() else {
                 panic!("string literal type without a string value");
             };
-            add_approximate_length(self, value.len() + 2);
+            add_approximate_length(self, stringutil::js_string_wire_len(value) + 2);
             let lit = self.new_string_literal(c, value);
             self.e.add_emit_flags(lit, EmitFlags::NoAsciiEscaping);
             return Some(self.f.new_literal_type_node(lit));

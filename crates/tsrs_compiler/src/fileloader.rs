@@ -1271,6 +1271,28 @@ fn import_cache_key(
     ModeAwareCacheKey::new(alloc_str(name), mode)
 }
 
+// The program caches cooked module specifiers, while the resolver receives
+// actual file names. Go's fs.ValidPath rejects unpaired WTF-8 surrogates.
+fn resolve_import(
+    resolver: &dyn Resolver,
+    module_name: &str,
+    file_name: &str,
+    mode: ResolutionMode,
+    redirect: Option<&dyn module::ResolvedProjectReference>,
+) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    let bytes = tsrs_core::stringutil::js_string_as_wtf8(module_name);
+    let name = match &bytes {
+        std::borrow::Cow::Borrowed(_) => module_name,
+        std::borrow::Cow::Owned(value) => {
+            let Ok(name) = std::str::from_utf8(value) else {
+                return Ok((P::new(ResolvedModule::default()), Vec::new()));
+            };
+            name
+        }
+    };
+    resolver.resolve_module_name(name, file_name, mode, redirect)
+}
+
 // None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
 // resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
 pub(crate) fn prefetch_resolutions(
@@ -1356,7 +1378,7 @@ pub(crate) fn prefetch_resolutions(
                 }));
                 continue;
             }
-            let resolution = resolver.resolve_module_name(module_name, &file_name, mode, redirect);
+            let resolution = resolve_import(resolver, module_name, &file_name, mode, redirect);
             // As resolve_imports_and_module_augmentations inserts them, in the same order (a failed resolution gets a
             // default module).
             let resolved_module = match &resolution {
@@ -1721,7 +1743,7 @@ impl FileLoader {
                         continue;
                     }
                     (
-                        self.resolver.resolve_module_name(module_name, &file_name, mode, redirect),
+                        resolve_import(&*self.resolver, module_name, &file_name, mode, redirect),
                         mode,
                         None,
                     )

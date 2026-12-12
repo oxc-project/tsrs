@@ -63,6 +63,17 @@ unsafe impl Send for ArenaRef {}
 
 static ARENAS: Mutex<Vec<ArenaRef>> = Mutex::new(Vec::new());
 
+/// Checker regions (`register_region`), reported while they live.
+static REGIONS: Mutex<Vec<(&'static str, std::sync::Weak<crate::arena::RegionInner>)>> =
+    Mutex::new(Vec::new());
+
+/// Adds `region` to the reports while it lives, labelled `what`, when the stat is on.
+pub fn register_region(what: &'static str, region: &crate::arena::Region) {
+    if enabled() {
+        REGIONS.lock().unwrap().push((what, region.downgrade()));
+    }
+}
+
 /// Records a new thread arena when the stat is on.
 pub(crate) fn register_arena(arena: &'static Arena) {
     if enabled() {
@@ -198,14 +209,34 @@ pub fn report(what: &str) {
     }
     let _ = writeln!(
         out,
-        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks",
+        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks, {} MiB on free lists",
         arenas.count,
         mib(arenas.capacity),
         mib(arenas.used),
         mib(arenas.tail_resident),
         mib(arenas.retired_resident),
-        arenas.huge_current
+        arenas.huge_current,
+        mib(ARENAS.lock().unwrap().iter().map(|a| a.0.free_listed_bytes()).sum()),
     );
+    for (what, region) in REGIONS.lock().unwrap().iter() {
+        let Some(region) = crate::arena::Region::upgrade(region) else {
+            continue;
+        };
+        let r = region.split_stats();
+        let _ = writeln!(
+            out,
+            "  {what} region: {} chunks, {} MiB capacity, {} MiB used ({} MiB resident), drop list {} entries in {} MiB, {} MiB on free lists, {} frees of {} MiB not taken back",
+            r.chunks,
+            mib(r.capacity),
+            mib(r.used),
+            mib(r.used_resident),
+            r.drops,
+            mib(r.drops_capacity),
+            mib(r.free_listed),
+            r.skipped_frees.0,
+            mib(r.skipped_frees.1),
+        );
+    }
     #[cfg(compressed_ptrs)]
     let _ =
         writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));

@@ -130,20 +130,33 @@ fn region_free_lists_and_rewinds_stay_in_the_region() {
         unsafe { free!(a) };
         let b = P::new_recycled([3u64, 4]);
         assert_eq!(b.addr(), a_addr);
-        // A value that needs drop is not recycled in a region: its drop entry stays.
+        // A value that needs drop is dropped when it is freed in a region (its drop entry is taken off), and its
+        // block is recycled.
         let c = P::new(Rc::clone(&counter));
         let c_addr = c.addr();
-        // SAFETY: c is no longer accessed; its region retains the drop entry for the Rc payload.
+        assert_eq!(Rc::strong_count(&counter), 2);
+        // SAFETY: c is no longer accessed after this call.
         unsafe { free!(c) };
+        assert_eq!(Rc::strong_count(&counter), 1);
         let d = P::new_recycled(Rc::clone(&counter));
-        assert_ne!(d.addr(), c_addr);
+        assert_eq!(d.addr(), c_addr);
         let cp = arena_checkpoint();
         let _spec = P::new(Rc::clone(&counter));
+        arena_rewind(cp);
+        assert_eq!(Rc::strong_count(&counter), 3);
+        // A free since a checkpoint keeps it from rewinding: the drop list may have changed.
+        let e = P::new(Rc::clone(&counter));
+        let cp = arena_checkpoint();
+        let _kept = P::new(Rc::clone(&counter));
+        // SAFETY: e is no longer accessed after this call.
+        unsafe { free!(e) };
+        assert!(!tsrs_core::arena_rewindable(&cp));
         arena_rewind(cp);
         assert_eq!(Rc::strong_count(&counter), 4);
     }
     drop(region);
-    // The rewound value lost its entry (not dropped, like a thread arena); `c` and `d` were dropped.
+    // The rewound value lost its entry (not dropped, like a thread arena); `d` and `_kept` were dropped with the
+    // region, `c` and `e` when they were freed.
     assert_eq!(Rc::strong_count(&counter), 2);
 }
 

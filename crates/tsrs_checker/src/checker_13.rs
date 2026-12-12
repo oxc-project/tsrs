@@ -22,7 +22,7 @@ const NON_NULLABLE_KINDS: TypeFlags =
 fn literal_value_to_string(value: Option<LiteralValue>) -> String {
     match value {
         None => "<nil>".to_string(),
-        Some(LiteralValue::String(s)) => stringutil::js_string_for_display(s).into_owned(),
+        Some(LiteralValue::String(s)) => s.to_string(),
         Some(LiteralValue::Number(n)) => n.to_string(),
         Some(LiteralValue::Boolean(b)) => b.to_string(),
         Some(LiteralValue::BigInt(b)) => b.to_string(),
@@ -3351,11 +3351,14 @@ impl Checker {
                     {
                         let value = literal_value_to_string(index_type.as_literal_type().value());
                         let type_string = self.type_to_string_exported(object_type);
-                        self.add_diagnostic(create_diagnostic_for_node(
-                            Some(access_expression),
-                            &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1,
-                            &[&value, &type_string],
-                        ));
+                        self.add_diagnostic(
+                            create_diagnostic_for_node(
+                                Some(access_expression),
+                                &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1,
+                                &[&value, &type_string],
+                            )
+                            .set_js_message_args(&[0]),
+                        );
                         return Some(self.undefined_type);
                     } else if index_type.flags().intersects(TypeFlags::Number | TypeFlags::String) {
                         let mut types: Vec<P<Type>> = self
@@ -3377,13 +3380,13 @@ impl Checker {
                     && global_this_export.is_some()
                     && global_this_export.unwrap().flags().intersects(SymbolFlags::BlockScoped)
                 {
-                    let prop_name = stringutil::js_string_for_display(&prop_name);
                     let type_string = self.type_to_string_exported(object_type);
                     self.error(
                         Some(access_expression),
                         &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1,
                         &[&prop_name, &type_string],
-                    );
+                    )
+                    .set_js_message_args(&[0]);
                 } else if self.no_implicit_any
                     && !access_flags.intersects(AccessFlags::SuppressNoImplicitAnyError)
                 {
@@ -3398,7 +3401,7 @@ impl Checker {
                                     .argument_expression,
                             )
                             + "]";
-                        self.error(Some(access_expression), &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DID_YOU_MEAN_TO_ACCESS_THE_STATIC_MEMBER_2_INSTEAD, &[&stringutil::js_string_for_display(&prop_name), &type_name, &suggestion]);
+                        self.error(Some(access_expression), &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DID_YOU_MEAN_TO_ACCESS_THE_STATIC_MEMBER_2_INSTEAD, &[&prop_name, &type_name, &suggestion]).set_js_message_args(&[0]);
                     } else if self.get_index_type_of_type(object_type, number_type).is_some() {
                         self.error(Some(access_expression.as_element_access_expression().argument_expression), &diagnostics::ELEMENT_IMPLICITLY_HAS_AN_ANY_TYPE_BECAUSE_INDEX_EXPRESSION_IS_NOT_OF_TYPE_NUMBER, &[]);
                     } else {
@@ -3444,11 +3447,14 @@ impl Checker {
                                         index_type.as_literal_type().value(),
                                     );
                                     let type_string = self.type_to_string_exported(object_type);
-                                    diagnostic = Some(new_diagnostic_for_node(
-                                        Some(access_expression),
-                                        Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1),
-                                        &[&value, &type_string],
-                                    ));
+                                    diagnostic = Some(
+                                        new_diagnostic_for_node(
+                                            Some(access_expression),
+                                            Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1),
+                                            &[&value, &type_string],
+                                        )
+                                        .set_js_message_args(&[0]),
+                                    );
                                 } else if index_type
                                     .flags()
                                     .intersects(TypeFlags::Number | TypeFlags::String)
@@ -3479,12 +3485,9 @@ impl Checker {
                                         .argument_expression,
                                 ),
                                 &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DID_YOU_MEAN_2,
-                                &[
-                                    &stringutil::js_string_for_display(&prop_name),
-                                    &type_string,
-                                    &stringutil::js_string_for_display(&suggestion),
-                                ],
-                            );
+                                &[&prop_name, &type_string, &suggestion],
+                            )
+                            .set_js_message_args(&[0, 2]);
                         }
                     }
                 }
@@ -3511,7 +3514,8 @@ impl Checker {
                     Some(index_node),
                     &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1,
                     &[&value, &type_string],
-                );
+                )
+                .set_js_message_args(&[0]);
             } else if index_type.flags().intersects(TypeFlags::String | TypeFlags::Number) {
                 let type_string = self.type_to_string_exported(object_type);
                 let index_string = self.type_to_string_exported(index_type);

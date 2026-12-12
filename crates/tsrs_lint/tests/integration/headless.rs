@@ -2762,6 +2762,7 @@ fn no_redundant_type_constituents_uses_pinned_surrogate_semantics() {
         .into_owned();
     for (literal, alias, inline) in [
         (r"\uD800", r"\\uD800", "���"),
+        (r"\uFDD0\uFDE0\uFDE0", r"\ufdd0\ufde0\ufde0", "\u{FDD0}\u{FDE0}\u{FDE0}"),
         (r"\uDC00", r"\\uDC00", "���"),
         (r"\uD800\uDC00", "𐀀", "𐀀"),
         (r"\u{D800}", r"\\uD800", "���"),
@@ -5623,6 +5624,60 @@ fn prefer_regexp_exec_preserves_utf8_options_flags_aliases_and_precedence() {
         expected.sort_by_key(key);
         assert_eq!(actual, expected, "flags: {flags:?}");
     }
+}
+
+#[test]
+fn regex_fixes_keep_literal_noncharacters_in_raw_regex_and_cooked_patterns() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-regexp-unicode/a.ts")
+        .to_string_lossy()
+        .into_owned();
+    let marker = "\u{FDD0}\u{FDE0}\u{FDE0}";
+    let source = format!(
+        r#"export {{}}; declare const s: string;
+        s.match("\uD800");
+        s.match("[\uD800");
+        s.match("\uFDD0\uFDE0\uFDE0");
+        const pattern = new RegExp("{marker}");
+        pattern.test(s);
+        /{marker}/.test(s);
+    "#
+    );
+    let rules = ["prefer-includes", "prefer-regexp-exec"]
+        .map(|name| protocol::object([("name", Value::String(name.into()))]));
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("rules", Value::Array(rules.into())),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(std::iter::once((file, Value::String(source))).collect()),
+        ),
+    ]);
+    let (status, checked) = run(&payload, &[]);
+    assert_eq!(status, 0);
+    assert_eq!(checked.len(), 4, "{checked:?}");
+    let (status, frames) = run(&payload, &["-fix"]);
+    assert_eq!(status, 0);
+    assert_eq!(frames.len(), 3, "{frames:?}");
+    let mut replacements = Vec::new();
+    for (_, frame) in frames {
+        let Value::Object(frame) = frame else { panic!() };
+        if let Some(Value::Array(fixes)) = frame.get("fixes") {
+            let Value::Object(last) = fixes.last().unwrap() else { panic!() };
+            let Value::String(text) = &last["text"] else { panic!() };
+            replacements.push(text.clone());
+        }
+    }
+    replacements.sort();
+    let includes = format!(".includes('{marker}')");
+    assert_eq!(replacements, [includes.clone(), includes, format!("/{marker}/.exec(s)")]);
 }
 
 #[test]

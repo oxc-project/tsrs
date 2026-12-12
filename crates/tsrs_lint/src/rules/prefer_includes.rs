@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use tsrs_ast::{self as ast, Kind, Node, Symbol};
 use tsrs_checker::Checker;
 use tsrs_core::P;
@@ -91,8 +93,7 @@ fn is_simple_literal_pattern(pattern: &str) -> bool {
 }
 
 fn is_valid_simple_literal_pattern(pattern: &str) -> bool {
-    let pattern = String::from_utf8_lossy(pattern.as_bytes());
-    if !is_simple_literal_pattern(&pattern) {
+    if !is_simple_literal_pattern(pattern) {
         return false;
     }
     let mut chars = pattern.chars();
@@ -163,23 +164,20 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
     pattern
 }
 
-fn resolve_variable_pattern(checker: &mut Checker, node: P<Node>) -> &'static str {
+fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> Cow<'static, [u8]> {
+    let pattern = extract_regex_literal_pattern(node);
+    if !pattern.is_empty() {
+        return Cow::Borrowed(pattern.as_bytes());
+    }
     let Some(initializer) = get_constant_variable_initializer(checker, node) else {
-        return "";
+        return Cow::Borrowed(&[]);
     };
     let pattern = extract_regex_literal_pattern(initializer);
     if !pattern.is_empty() {
-        return pattern;
+        return Cow::Borrowed(pattern.as_bytes());
     }
-    extract_reg_exp_constructor_pattern(initializer)
-}
-
-fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> &'static str {
-    let pattern = extract_regex_literal_pattern(node);
-    if !pattern.is_empty() {
-        return pattern;
-    }
-    resolve_variable_pattern(checker, node)
+    // A regex literal is raw source. Only the constructor takes a cooked string.
+    tsrs_core::stringutil::js_string_as_wtf8(extract_reg_exp_constructor_pattern(initializer))
 }
 
 fn has_same_parameters(decl_a: P<Node>, decl_b: P<Node>) -> bool {
@@ -292,10 +290,10 @@ impl PreferIncludes {
         {
             return;
         }
-        if std::str::from_utf8(pattern.as_bytes()).is_err() {
+        let Ok(pattern) = std::str::from_utf8(&pattern) else {
             context.report_node(node, build_prefer_string_includes_message());
             return;
-        }
+        };
         let file = context.source_file;
         context.report_node_with_fixes(node, build_prefer_string_includes_message(), || {
             let needs_parens = !matches!(

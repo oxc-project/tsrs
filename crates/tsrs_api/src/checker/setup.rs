@@ -7,11 +7,12 @@ use tsrs_compiler::{CheckerHandle, Program};
 use tsrs_core::P;
 use tsrs_core::context::{CheckerLifetime, with_checker_lifetime};
 use tsrs_core::json::Value;
+use tsrs_core::stringutil::js_string_for_json;
 use tsrs_core::tspath::Path;
 use tsrs_project::Handle;
 
 use super::host::{CheckerError, CheckerHost, CheckerResult, SnapshotScope};
-use super::json::{Obj, js_string_for_json};
+use super::json::Obj;
 use super::params::{
     DocumentIdentifier, SYMBOL_OWNER_KIND_FILE, SYMBOL_OWNER_KIND_SNAPSHOT, SymbolReference,
 };

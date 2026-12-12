@@ -422,6 +422,14 @@ pub fn js_string_from_wtf8(mut bytes: &[u8]) -> Option<Cow<'_, str>> {
     }
 }
 
+/// Go's encoding/json replaces each invalid byte individually, unlike diagnostics.
+pub fn js_string_for_json(value: &str) -> Cow<'_, str> {
+    match js_string_as_wtf8(value) {
+        Cow::Borrowed(_) => Cow::Borrowed(value),
+        Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
+    }
+}
+
 /// Go diagnostics.Format calls strings.ToValidUTF8 once per argument. A run
 /// of adjacent unpaired surrogates produces just one replacement character.
 pub fn js_string_for_display(s: &str) -> Cow<'_, str> {

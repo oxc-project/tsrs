@@ -38,11 +38,41 @@ pub trait Resolver: Send + Sync {
     fn get_resolution_data(&self) -> P<ResolutionData>;
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+// Four-byte alignment lets a key and a compressed result handle share a 16-byte bucket.
+// Read the packed name by value. Equality and hashing use its text, just like a borrowed lookup.
+#[repr(C, packed(4))]
+#[derive(Clone, Copy, Debug)]
 pub struct ModeAwareCacheKey {
-    pub name: &'static str,
+    name: PackedStr,
     pub mode: ResolutionMode,
 }
+
+impl ModeAwareCacheKey {
+    pub fn new(name: &'static str, mode: ResolutionMode) -> Self {
+        Self { name: PackedStr::new(name), mode }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.name.as_str()
+    }
+}
+
+impl PartialEq for ModeAwareCacheKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name() && self.mode == other.mode
+    }
+}
+
+impl Eq for ModeAwareCacheKey {}
+
+impl std::hash::Hash for ModeAwareCacheKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+        self.mode.hash(state);
+    }
+}
+
+const _: () = assert!(size_of::<ModeAwareCacheKey>() == 12);
 
 pub trait ResolvedProjectReference: Send + Sync {
     fn config_name(&self) -> &str;

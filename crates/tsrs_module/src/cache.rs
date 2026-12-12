@@ -24,7 +24,7 @@ struct ModeAwareCacheLookup<'a> {
 
 impl Equivalent<ModeAwareCacheKey> for ModeAwareCacheLookup<'_> {
     fn equivalent(&self, key: &ModeAwareCacheKey) -> bool {
-        self.name == key.name && self.mode == key.mode
+        self.name == key.name() && self.mode == key.mode
     }
 }
 

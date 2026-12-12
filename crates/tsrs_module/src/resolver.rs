@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tsrs_ast::Diagnostic;
 use tsrs_core::PathSubstitutions;
-use tsrs_core::collections::{OrderedMap, Set, SyncMap, new_set_with_size_hint};
+use tsrs_core::collections::{OrderedMap, Set, SyncMap, SyncSet, new_set_with_size_hint};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{
     CompilerOptions, ModuleKind, ModuleResolutionKind, P, Pattern, PatternKind, ResolutionMode,
@@ -391,6 +391,7 @@ pub struct DefaultResolver<'h> {
     host: &'h dyn ResolutionHost,
     // reportDiagnostic: DiagnosticReporter
     pub module_resolution_cache: ModuleResolutionCache,
+    resolved_paths: Option<Box<SyncSet<&'static str>>>,
     // Consulted after `module_resolution_cache` misses, and given a copy of each new resolution.
     shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
     pub type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache,
@@ -444,6 +445,14 @@ pub fn new_resolver(opts: ResolverOptions<'_>) -> DefaultResolver<'_> {
 }
 
 impl<'h> DefaultResolver<'h> {
+    /// The file loader drops this index with the resolver. Only the path bytes live
+    /// on in the loader arenas alongside the independent resolution records.
+    #[must_use]
+    pub fn with_shared_paths(mut self) -> Self {
+        self.resolved_paths = Some(Box::default());
+        self
+    }
+
     // Go's `(*ResolutionData).NewResolver`.
     pub(crate) fn new_from_resolution_data(
         d: P<ResolutionData>,
@@ -453,6 +462,7 @@ impl<'h> DefaultResolver<'h> {
             resolution_data: d,
             host,
             module_resolution_cache: ModuleResolutionCache::default(),
+            resolved_paths: None,
             shared_module_resolution_cache: None,
             type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache::default(),
             parsed_patterns_for_paths: ParsedPatternsCache::default(),
@@ -2181,7 +2191,10 @@ impl<'r> ResolutionState<'r> {
         };
 
         if let Some(resolved) = resolved {
-            resolved_module.resolved_file_name = alloc_string(&resolved.path);
+            resolved_module.resolved_file_name = match &self.resolver.resolved_paths {
+                Some(paths) => paths.intern(&resolved.path),
+                None => alloc_string(&resolved.path),
+            };
             resolved_module.original_path = alloc_string(&resolved.original_path);
             resolved_module.is_external_library_import = is_external_library_import;
             resolved_module.resolved_using_ts_extension = resolved.resolved_using_ts_extension;

@@ -1228,9 +1228,9 @@ impl Program {
                             resolution.extension(),
                             tspath::SUPPORTED_TS_EXTENSIONS_WITH_JSON_FLAT,
                         ))
-                        && !tspath::is_external_module_name_relative(cache_key.name)
+                        && !tspath::is_external_module_name_relative(cache_key.name())
                     {
-                        Some(cache_key.name.to_string())
+                        Some(cache_key.name().to_string())
                     } else {
                         None
                     }
@@ -3539,7 +3539,7 @@ impl Program {
         let resolutions = self.type_resolutions_in_file.get(file.path())?;
         resolutions
             .iter()
-            .find(|(k, _)| k.name == type_directive_name && k.mode == mode)
+            .find(|(k, _)| k.name() == type_directive_name && k.mode == mode)
             .map(|(_, v)| *v)
     }
 
@@ -3834,13 +3834,13 @@ fn for_each_resolution<T>(
     if let Some(file) = file {
         if let Some(resolutions) = resolution_cache.get(file.path()) {
             for (key, resolution) in resolutions {
-                callback(resolution, key.name, key.mode, file.path());
+                callback(resolution, key.name(), key.mode, file.path());
             }
         }
     } else {
         for (file_path, resolutions) in resolution_cache {
             for (key, resolution) in resolutions {
-                callback(resolution, key.name, key.mode, file_path);
+                callback(resolution, key.name(), key.mode, file_path);
             }
         }
     }

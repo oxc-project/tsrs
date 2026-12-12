@@ -1494,10 +1494,10 @@ impl FilesParser {
             let mut cache = ModeAwareCache::default();
             if let Some(resolution) = value.resolution {
                 cache.insert(
-                    tsrs_module::ModeAwareCacheKey {
-                        name: tsrs_core::alloc_str(&value.library_name),
-                        mode: ModuleKind::COMMON_JS,
-                    },
+                    tsrs_module::ModeAwareCacheKey::new(
+                        tsrs_core::alloc_str(&value.library_name),
+                        ModuleKind::COMMON_JS,
+                    ),
                     resolution,
                 );
             }

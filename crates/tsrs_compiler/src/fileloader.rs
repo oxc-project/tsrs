@@ -250,7 +250,7 @@ pub(crate) fn process_all_program_files(
     };
     let resolver: Box<dyn Resolver> = match &opts.create_module_resolver {
         Some(create) => create(resolver_options),
-        None => Box::new(module::new_resolver(resolver_options)),
+        None => Box::new(module::new_resolver(resolver_options).with_shared_paths()),
     };
     let mut loader = FileLoader {
         opts: opts.program_config(),
@@ -506,10 +506,8 @@ impl FileLoader {
                 resolution_mode,
                 None,
             );
-            type_resolutions_in_file.insert(
-                ModeAwareCacheKey { name: alloc_str(&name), mode: resolution_mode },
-                resolved,
-            );
+            type_resolutions_in_file
+                .insert(ModeAwareCacheKey::new(alloc_str(&name), resolution_mode), resolved);
             type_resolutions_trace.extend(trace);
             if resolved.is_resolved() {
                 let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
@@ -1323,10 +1321,8 @@ pub(crate) fn prefetch_resolutions(
             // A module declared in this file resolves locally, even if a package with the same name exists.
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(ResolvedModule::default());
-                resolutions_in_file.insert(
-                    ModeAwareCacheKey { name: alloc_str(module_name), mode },
-                    resolved_module,
-                );
+                resolutions_in_file
+                    .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1350,7 +1346,7 @@ pub(crate) fn prefetch_resolutions(
                 Err(_) => P::new(ResolvedModule::default()),
             };
             resolutions_in_file
-                .insert(ModeAwareCacheKey { name: alloc_str(module_name), mode }, resolved_module);
+                .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1533,7 +1529,7 @@ impl FileLoader {
                 ),
             };
             type_resolutions_in_file.insert(
-                ModeAwareCacheKey { name: alloc_str(&ref_.file_name), mode: resolution_mode },
+                ModeAwareCacheKey::new(alloc_str(&ref_.file_name), resolution_mode),
                 resolved,
             );
             let include_reason = FileIncludeReason::new_referenced(
@@ -1700,7 +1696,7 @@ impl FileLoader {
                         };
                         let resolved_module = P::new(ResolvedModule::default());
                         resolutions_in_file.insert(
-                            ModeAwareCacheKey { name: alloc_str(module_name), mode },
+                            ModeAwareCacheKey::new(alloc_str(module_name), mode),
                             resolved_module,
                         );
                         resolutions_trace.extend(trace);
@@ -1721,10 +1717,8 @@ impl FileLoader {
                         (P::new(ResolvedModule::default()), Vec::new())
                     }
                 };
-                resolutions_in_file.insert(
-                    ModeAwareCacheKey { name: alloc_str(module_name), mode },
-                    resolved_module,
-                );
+                resolutions_in_file
+                    .insert(ModeAwareCacheKey::new(alloc_str(module_name), mode), resolved_module);
                 resolutions_trace.extend(trace);
 
                 if !resolved_module.is_resolved() {

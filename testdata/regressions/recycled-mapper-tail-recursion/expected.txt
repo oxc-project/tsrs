@@ -1,0 +1,4 @@
+a.ts(14,7): error TS2322: Type '"B"' is not assignable to type '"A"'.
+a.ts(15,7): error TS2322: Type '"Z"' is not assignable to type '"A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J"'.
+a.ts(16,17): error TS2322: Type '"not done"' is not assignable to type '"done"'.
+a.ts(17,7): error TS2322: Type '"srappam delcycer"' is not assignable to type '"sreppam delcycer"'.

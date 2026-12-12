@@ -2492,6 +2492,7 @@ fn locality_associations_with(
                 result[g] = c;
                 loads[c] += group_weights[g];
             }
+            spread_big_groups(&mut result, &group_weights, checker_count);
             refine_group_associations(&mut result, &group_weights, &group_adjacency, checker_count);
             result
         }
@@ -2544,6 +2545,44 @@ fn measured_file_costs(
     let checkers = (*cached_checker_count == checker_count)
         .then(|| cached.iter().map(|e| e.map(|e| e.checker)).collect());
     Some(MeasuredCosts { costs, checkers })
+}
+
+// A group is big when its measured cost is at least 1/BIG_GROUP_DIVISOR of an average checker's load.
+const BIG_GROUP_DIVISOR: i64 = 4;
+
+// Spreads the big groups so that no checker holds two while another holds none, before `refine_group_associations`.
+// Stealing balances small files, but a checker holding two big groups runs both one after the other, and the refine
+// cannot separate them: moving one would put the destination above the current maximum. It moves the small groups
+// off instead, which the big ones had shared declarations with, so both get costlier and the next run's cache
+// records that. On opencode-core at 16 checkers, protocol/src/api.ts and core/src/session/diff.ts ended up alone on
+// one checker for 1.24 s of a 1.26 s check (0.86 s of 1.09 s without the cache). Largest first, a big group stays
+// unless its checker already holds a big group; then it goes to the checker with the least big load, then the least
+// load of small groups. Small groups stay where they were.
+fn spread_big_groups(placed: &mut [usize], group_weights: &[i64], checker_count: usize) {
+    let total: i64 = group_weights.iter().sum();
+    let big = total / (checker_count as i64 * BIG_GROUP_DIVISOR);
+    let mut bigs: Vec<usize> =
+        (0..group_weights.len()).filter(|&g| group_weights[g] >= big).collect();
+    bigs.sort_by(|&a, &b| group_weights[b].cmp(&group_weights[a]).then(a.cmp(&b)));
+    let mut loads = vec![0i64; checker_count];
+    for (g, &c) in placed.iter().enumerate() {
+        if group_weights[g] < big {
+            loads[c] += group_weights[g];
+        }
+    }
+    let mut big_loads = vec![0i64; checker_count];
+    for &g in &bigs {
+        let mut c = placed[g];
+        if big_loads[c] > 0 {
+            let best = (0..checker_count).min_by_key(|&d| (big_loads[d], loads[d], d)).unwrap();
+            if big_loads[best] < big_loads[c] {
+                c = best;
+            }
+        }
+        placed[g] = c;
+        big_loads[c] += group_weights[g];
+        loads[c] += group_weights[g];
+    }
 }
 
 // A group moved to another checker shares less with its new neighbors than with its old ones: measured on the

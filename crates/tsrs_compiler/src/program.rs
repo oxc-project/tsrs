@@ -1701,16 +1701,37 @@ impl Program {
         ctx: &Context,
         source_files: &[P<SourceFile>],
     ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
-        let all_diags =
-            self.collect_checker_diagnostics_from_files(ctx, source_files, &|ctx: &Context,
-                                                                             c: &mut Checker,
-                                                                             file: P<
-                SourceFile,
-            >| {
-                self.get_bind_and_check_diagnostics_with_checker(
-                    ctx, c, file, true, /*includeDeferredGlobals*/
-                )
-            });
+        // Only the cold noEmit CLI opts in. The builder has already captured versions,
+        // references and signatures and finished the affected-file walk before this full pass.
+        let free_leaves = self.leaf_files != crate::fileregions::LeafMode::Off
+            && self.options().is_incremental()
+            && source_files == self.files
+            && crate::fileregions::classify(self);
+        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
+            let diagnostics = self.get_bind_and_check_diagnostics_with_checker(
+                ctx, c, file, true, /*includeDeferredGlobals*/
+            );
+            // Build info asks for syntactic and include diagnostics again. Keep the region
+            // whenever those queries need a diagnostic slice or a comment directive.
+            if free_leaves
+                && file.is_check_leaf()
+                && diagnostics.is_empty()
+                && file.comment_directives.get().is_empty()
+                && file.diagnostics().is_empty()
+                && file.js_diagnostics().is_empty()
+                && !ctx.is_canceled()
+                && self.get_include_processor_diagnostics(file).is_empty()
+            {
+                debug_assert_eq!(self.get_syntactic_diagnostics(ctx, Some(file)), []);
+                crate::fileregions::free(file);
+                debug_assert_eq!(self.get_include_processor_diagnostics(file), []);
+            }
+            diagnostics
+        };
+        let all_diags = self.collect_checker_diagnostics_from_files(ctx, source_files, &collect);
+        if free_leaves {
+            crate::fileregions::pass_done();
+        }
         let mut result = FxHashMap::default();
         result.extend(
             all_diags

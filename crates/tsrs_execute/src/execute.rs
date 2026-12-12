@@ -426,6 +426,18 @@ fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine) {
     sys.write("Warning: Failed to start tracing: --generateTrace is not supported by tsrs\n");
 }
 
+// The CLI can retire leaves only when nothing needs their trees after checking. Declaration
+// diagnostics, explainFiles and the test harness can all revisit them even with noEmit.
+fn leaf_freeing_allowed(
+    options: &tsrs_core::CompilerOptions,
+    testing: Option<&dyn tsc::CommandLineTesting>,
+) -> bool {
+    testing.is_none()
+        && options.no_emit.is_true()
+        && !options.get_emit_declarations()
+        && !options.explain_files.is_true()
+}
+
 fn perform_compilation(
     ctx: &Context,
     sys: &'static dyn System,
@@ -453,15 +465,8 @@ fn perform_compilation(
         content_mapper_project,
     );
 
-    // tsrs-only (notes/mem-free-leaf-files.md): a `--noEmit` check frees the tree of each file that nothing else
-    // refers to once it is checked, in both check histories. Not when anything reads the trees after the check pass:
-    // declaration diagnostics (`declaration`, `composite`), `--explainFiles` (the import nodes of each file), or the
-    // tsctests harness.
     let options = config.compiler_options().unwrap();
-    let leaf_freeing_allowed = testing.is_none()
-        && options.no_emit.is_true()
-        && !options.get_emit_declarations()
-        && !options.explain_files.is_true();
+    let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
             &options, false,
@@ -562,14 +567,9 @@ fn perform_incremental_compilation(
     if testing.is_none() && tsrs_core::fast::enabled() {
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
-    // Go reads the old program and then builds the new one. The two are independent (the read only uses the
-    // config and the host's file system, both thread-safe), so the read runs on its own thread while the program
-    // is built; "BuildInfo read time" is the read's own duration. `--singleThreaded` keeps Go's order.
+    let options = config.compiler_options().unwrap();
     let read_build_info = || {
-        let start = tsc::DiagnosticTimer::new(
-            sys,
-            config.compiler_options().unwrap().diagnostics_enabled(),
-        );
+        let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let old_program = tsrs_incremental::read_build_info_program(
             config,
             &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
@@ -577,28 +577,51 @@ fn perform_incremental_compilation(
         );
         (old_program, start.elapsed())
     };
-    let build_program = || {
-        let start = tsc::DiagnosticTimer::new(
-            sys,
-            config.compiler_options().unwrap().diagnostics_enabled(),
-        );
-        let program = new_program(ctx, ProgramOptions::new(config, Arc::clone(&host)));
+    let leaf_settings = if leaf_freeing_allowed(&options, testing)
+        && !options.no_check.is_true()
+        && !options.list_files_only.is_true()
+        && !options.diagnostics_enabled()
+        && !options.trace_resolution.is_true()
+        && options.generate_trace.is_empty()
+        && content_mapper_host.is_none()
+        && config.content_mappers().is_empty()
+        && !tsrs_core::fast::enabled()
+        && tsrs_core::compat::go_compatible_history()
+        && !sys.fs().file_exists(&config.get_build_info_file_name())
+    {
+        tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
+            &options, false,
+        ))
+    } else {
+        tsrs_compiler::LeafSettings::default()
+    };
+    let build_program = |cold: bool| {
+        let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
+        let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
+        if cold && leaf_settings.mode != tsrs_compiler::LeafMode::Off {
+            tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
+            program_options.leaf_files = leaf_settings.mode;
+        }
+        let program = new_program(ctx, program_options);
         (program, start.elapsed())
     };
     // Go starts tracing between the build info read and the program; nothing in between writes output.
     start_tracing_if_needed(sys, &config);
     let ((old_program, build_info_read_time), (program, parse_time)) =
-        if config.compiler_options().unwrap().single_threaded.is_true() {
+        // A missing file predicts a cheap read. Only the read itself can rule out a previous
+        // snapshot, so finish it before enabling leaf regions. Warm reads still overlap parsing.
+        if options.single_threaded.is_true() || leaf_settings.mode != tsrs_compiler::LeafMode::Off {
             let read = read_build_info();
-            (read, build_program())
+            let program = build_program(read.0.is_none());
+            (read, program)
         } else {
             // Rows print in first-recorded order; keep the read's rows ahead of the program's.
-            if config.compiler_options().unwrap().diagnostics_enabled() {
+            if options.diagnostics_enabled() {
                 tsrs_incremental::register_build_info_read_phases();
             }
             std::thread::scope(|scope| {
                 let read = scope.spawn(read_build_info);
-                let program = build_program();
+                let program = build_program(false);
                 (read.join().unwrap(), program)
             })
         };
@@ -607,8 +630,7 @@ fn perform_incremental_compilation(
     };
     compile_times.build_info_read_time = build_info_read_time;
     compile_times.parse_time = parse_time;
-    let changes_compute_start =
-        tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
+    let changes_compute_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
     let incremental_program = tsrs_incremental::new_program(
         program,
         old_program,
@@ -640,6 +662,9 @@ fn perform_incremental_compilation(
 
     if let Some(testing) = testing {
         testing.on_program(incremental_program);
+    }
+    if let Some(line) = tsrs_compiler::leaf_stats_report() {
+        eprint!("{line}");
     }
     CommandLineResult { watcher: None, status: result.status }
 }

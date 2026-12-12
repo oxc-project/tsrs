@@ -477,13 +477,19 @@ among them as soon as its diagnostics are collected (`crates/tsrs_compiler/src/f
 notes/mem-free-leaf-files.md). A leaf is a checked TypeScript module that no other file refers to and that exports
 only its own declarations; on vscode 2,289 of the 2,337 leaves are predicted (99.2% of the leaves' nodes). Other files
 are parsed into the thread arenas as before. The text, the `SourceFile` and the diagnostics are kept, so the report is
-the same. It is off with declaration emit (`declaration`, `composite`), `--explainFiles`, `--incremental`, `--build`,
+the same. It is off with declaration emit (`declaration`, `composite`), `--explainFiles`, `--build`,
 watch, in the language server, the API and the
 test harnesses, under the debug modes that walk files or checker tables after the check (`TSRS_FILE_TIMES` and the work census),
 and in builds without compressed pointers (`plain-ptrs`, non-unix): there a freed region's memory stays mapped and the heap its values owned is reused, so a stale read would see a live object, and nothing would be
 saved. The upper bound is computed before loading files: one for `--singleThreaded`, the explicit `--checkers`
 value, or the default count (4, or the machine-based fast count). A later reduction for a small program does not enable freeing.
 Asking a program for one freed leaf's diagnostics after the pass panics (the tree is gone); the CLI never does.
+
+With `--incremental`, only a full check in Go's check history without `--fast`, content mapping, tracing or
+diagnostic statistics qualifies. The CLI must find no build info file and read no previous snapshot.
+The builder records references, versions and signatures before checking. Writing build info can still query
+syntactic and include diagnostics, so the checker keeps leaves with comment directives or diagnostics.
+Subsequent runs that find the build info file keep all trees, even if they reject the old snapshot.
 
 | variable | values | effect |
 | --- | --- | --- |

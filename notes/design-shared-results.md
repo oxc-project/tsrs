@@ -59,7 +59,7 @@ open flow frames. The prototype wraps the computation in a transparent flow fram
 
 | source of history dependence | where | detection | treatment |
 | --- | --- | --- | --- |
-| an outer call's signature is being resolved and is asked for again (re-entry returns `resolvingSignature` or a non-final contextual type) | `getResolvedSignature`, `getContextualTypeForArgumentAtIndex` | a stack of calls being resolved; re-entry records the stack index | unclean only if the index is below the stack height at entry (the outer call began before the computation) |
+| an outer call's signature is being resolved and is asked for again (re-entry returns `resolvingSignature` or a non-final contextual type) | `getResolvedSignature`, `getContextualTypeForArgumentAtIndex` | a stack of calls being resolved; re-entry records the stack index | unclean only if the index is below the stack height at entry (the outer call began before the computation); a marked call that is not on the stack is not a re-entry (below) |
 | a flow loop's in-process (incomplete) types | `getTypeAtFlowLoopLabel` | the loop's stack serial, compared with the flow memo serial at entry | unclean only if the loop began before the computation |
 | the flow depth limit (2000) or the inlining level limit | flow.rs | event bits | unclean if the depth limit fired, or the inline limit fired with inlining already in progress at entry |
 | a `flowTypeCache` read | flow memo | `FLAG_TYPE_CACHE` from the frame | unclean |
@@ -71,6 +71,16 @@ The flow memo itself is stricter: it treats any re-entry and any loop read as ta
 inside the computation. For a whole declaration that is too strict: most re-entries are inner calls of the
 initializer itself, which the importer's computation would re-enter the same way, so the prototype counts only
 calls and loops that began before the computation.
+
+A call can carry the `resolvingSignature` marker without being resolved. Inferring a generic call's type arguments,
+the first pass (`SkipGenericFunctions`) defers an argument that calls a generic function returning a function, and
+`getResolvedSignature` leaves the marker on that argument's call; the second pass asks for it again and resolves it
+from scratch. Effect schema constants do this on every declaration (`NonNegativeInt.pipe(Schema.brand("Id"))`), so
+before 2026-12-08 the clean test counted it as a re-entry at stack index 0 and rejected the result whenever any call
+was being resolved when the computation began. Now a re-entry counts only when the call is on this checker's stack.
+Not exact: a marker that an earlier computation of the same checker left behind is ignored too (and
+`getResolvedSignature` then keeps the resolution stack, since the link is set); shadow mode found no difference on
+the catalog, the top-400 configs or the regression fixtures (`testdata/regressions/shared-results-deferred-call`).
 
 Results outside the prototype's category but history-independent under the same test: inferred return types of
 functions, types of parameters and properties, declared types of aliases, resolved signatures. Their results are
@@ -209,10 +219,12 @@ another run: 6,471 imported, 4,003 published, 1,982 not clean, 7,044 not describ
 
 On opencode-core: 8,818 imported, 1,558 published, 5,306 not clean, 4,676 not describable.
 
-The two large groups are results that are anonymous object types (object literals, `Layer.effect(...)` results
+The two large groups were results that are anonymous object types (object literals, `Layer.effect(...)` results
 whose type is an instantiated anonymous type, `as const` objects) and declarations computed while an outer call is
 being resolved (a module-level `const x = f(...)` whose initializer is checked as part of resolving another call
-first).
+first). Most of the second group were deferred calls, not re-entries (section 2): once those were no longer counted
+(2026-12-08), "not clean" fell from about 2,000 to about 270 on t3code-server and from about 5,300 to about 1,900 on
+opencode-core (16 checkers).
 
 ## 8. What a full version takes
 
@@ -225,6 +237,8 @@ first).
 3. **Outer-call re-entry.** Results computed under an outer call's resolution depend on it; they could be published
    when computed at the top level by some checker (the prototype already lets a later clean computation publish),
    or computed eagerly in a clean context before the outer call. The second changes the importer's order again.
+   Calls deferred by the first inference pass are no longer counted (section 2), which leaves the real re-entries;
+   recording which computation set each marker would also make the deferred-call test exact.
 4. **Other kinds.** Inferred return types and parameter types (the trace's `R` spans) have the same clean test; their
    results are mostly signatures and anonymous types, so they depend on 1 and 2.
 5. **Claiming.** Two checkers that need the same declaration at the same time both compute it. A claim with waiting

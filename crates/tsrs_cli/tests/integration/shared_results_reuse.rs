@@ -4,20 +4,29 @@
 // the store (crates/tsrs_checker/src/sharedresults.rs). Each file prints five of the types in errors, so a type rebuilt
 // wrongly changes the diagnostics. Which checker finishes a type first depends on timing, so each test retries until a
 // run has imported (or, in shadow mode, compared) at least one result.
+//
+// testdata/regressions/shared-results-deferred-call: the same shape with Effect-like consts,
+// `base.pipe(brand("Id0"))`, each first computed while another call is being resolved. Inferring `pipe`'s type
+// argument skips the generic call `brand(...)` on its first pass and leaves it marked as being resolved; the second
+// pass asks for it again. That call was never on the resolving stack, so it is not an outer call the result could
+// depend on, and the results are published.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const ATTEMPTS: usize = 5;
 
-fn case() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/regressions/shared-results-reuse")
+const REUSE: &str = "shared-results-reuse";
+const DEFERRED_CALL: &str = "shared-results-deferred-call";
+
+fn case(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/regressions").join(name)
 }
 
 /// The diagnostics and the shared-results total named `counter` ("imported", "shadow checks equal", ...).
-fn tsrs(shared_results: Option<&str>, counter: &str) -> (String, u64) {
+fn tsrs(name: &str, shared_results: Option<&str>, counter: &str) -> (String, u64) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
-    cmd.current_dir(case()).args(["-p", ".", "--pretty", "false", "--fast", "--checkers", "4"]);
+    cmd.current_dir(case(name)).args(["-p", ".", "--pretty", "false", "--fast", "--checkers", "4"]);
     for var in ["TSRS_FAST", "TSRS_CHECKER_ASSIGNMENT", "TSRS_HISTORY", "TSRS_SHARED_RESULTS"] {
         cmd.env_remove(var);
     }
@@ -27,7 +36,11 @@ fn tsrs(shared_results: Option<&str>, counter: &str) -> (String, u64) {
     let out = cmd.env("TSRS_SHARED_RESULTS_STATS", "1").output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     // Shadow mode panics when a rebuilt type differs from the one the checker computed.
-    assert_eq!(out.status.code(), Some(2), "TSRS_SHARED_RESULTS={shared_results:?}: {stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{name} TSRS_SHARED_RESULTS={shared_results:?}: {stderr}"
+    );
     let total = stderr
         .lines()
         .find_map(|line| line.strip_prefix("tsrs: shared results: "))
@@ -40,20 +53,20 @@ fn tsrs(shared_results: Option<&str>, counter: &str) -> (String, u64) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), total)
 }
 
-fn expected() -> String {
-    std::fs::read_to_string(case().join("expected.txt")).unwrap()
+fn expected(name: &str) -> String {
+    std::fs::read_to_string(case(name).join("expected.txt")).unwrap()
 }
 
 /// Runs until `counter` is at least 1, checking the diagnostics of every run.
-fn assert_reused(shared_results: Option<&str>, counter: &str) {
-    let expected = expected();
+fn assert_reused(name: &str, shared_results: Option<&str>, counter: &str) {
+    let expected = expected(name);
     let mut seen = 0;
     for _ in 0..ATTEMPTS {
-        let (output, total) = tsrs(shared_results, counter);
+        let (output, total) = tsrs(name, shared_results, counter);
         assert_eq!(
             output.trim_end(),
             expected.trim_end(),
-            "TSRS_SHARED_RESULTS={shared_results:?}"
+            "{name} TSRS_SHARED_RESULTS={shared_results:?}"
         );
         seen = total;
         if seen > 0 {
@@ -61,16 +74,26 @@ fn assert_reused(shared_results: Option<&str>, counter: &str) {
         }
     }
     panic!(
-        "TSRS_SHARED_RESULTS={shared_results:?}: {counter} was {seen} in each of {ATTEMPTS} runs"
+        "{name} TSRS_SHARED_RESULTS={shared_results:?}: {counter} was {seen} in each of {ATTEMPTS} runs"
     );
 }
 
 #[test]
 fn imported_results_print_the_same_diagnostics() {
-    assert_reused(None, "imported");
+    assert_reused(REUSE, None, "imported");
 }
 
 #[test]
 fn shadow_mode_rebuilds_the_computed_types() {
-    assert_reused(Some("shadow"), "shadow checks equal");
+    assert_reused(REUSE, Some("shadow"), "shadow checks equal");
+}
+
+#[test]
+fn results_computed_under_a_deferred_call_are_imported() {
+    assert_reused(DEFERRED_CALL, None, "imported");
+}
+
+#[test]
+fn shadow_mode_rebuilds_results_computed_under_a_deferred_call() {
+    assert_reused(DEFERRED_CALL, Some("shadow"), "shadow checks equal");
 }

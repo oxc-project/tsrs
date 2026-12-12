@@ -4,10 +4,9 @@ use tsrs_ls::format::*;
 // Exact comparison of format_document against the Go formatter: tools/oracle/format prints the Go edits for each file
 // of a list; this test recomputes them and compares. It needs the Go oracle's output, so it is ignored by default.
 // From the repository root, with ts-ref at the pinned commit, for each preset (default, api, alt, insert, indent):
-//   mkdir -p ts-ref/tsc/cmd/tsrs-oracle-format && cp tools/oracle/format/main.go ts-ref/tsc/cmd/tsrs-oracle-format/
-//   (cd ts-ref/tsc && go build -o /tmp/oracle-format ./cmd/tsrs-oracle-format)
+//   oracle=$(node tools/oracle/build.mjs format)
 //   find "$PWD"/ts-ref/tsc/testdata/tests/cases/{compiler,conformance} -type f \( -name '*.ts' -o -name '*.tsx' \) \
-//     | sort | /tmp/oracle-format <preset, nothing for default> > /tmp/go-<preset>.txt
+//     | sort | "$oracle" <preset, nothing for default> > /tmp/go-<preset>.txt
 //   TSRS_FORMAT_ORACLE=/tmp/go-<preset>.txt TSRS_FORMAT_ORACLE_PRESET=<preset> \
 //     cargo test -p tsrs_ls --test integration format::oracle_test -- --ignored
 use tsrs_core::{ScriptKind, Tristate};

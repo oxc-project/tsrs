@@ -14,9 +14,7 @@
 // <out>/<kind>/<relative path>.<kind> for every file (`--text all`, default), none, or the files listed (relative
 // paths, one per line; with a single --mode the walk stops after the last listed file). Relative paths are relative to the tsconfig directory, with `..` segments written as `_up_`.
 //
-// Build (from ts-ref/tsc, source copied to cmd/tsrs-oracle-project-types/main.go):
-//
-//	GOTOOLCHAIN=auto go build -o ../../bin/tsrs-oracle-project-types ./cmd/tsrs-oracle-project-types
+// Build with `node tools/oracle/build.mjs project-types`.
 package main
 
 import (

@@ -266,8 +266,12 @@ unreachable part.
   `node tools/port/build-published.mjs` so version-sensitive behavior matches the package.
 - Go toolchain: run Go with `GOTOOLCHAIN=auto GOWORK=off` from `ts-ref/tsc` to select the module's pinned Go version.
   To compare against the Go implementation you may write small oracle programs. Go `internal` packages can only be
-  imported from inside that module, so put them in `ts-ref/tsc/cmd/tsrs-oracle-<name>/main.go` and keep a copy of the
-  source in this repo under `tools/oracle/<name>/main.go`. Build outputs go to `$TSRS_WORK/bin/`.
+  imported from inside that module, so keep the source in this repo under `tools/oracle/<name>/`, add it to the
+  table in `tools/oracle/build.mjs`, and build it with `node tools/oracle/build.mjs <name>` (or `all`). The script
+  checks that ts-ref is at the pin, regenerates generated inputs, compiles the sources as
+  `ts-ref/tsc/cmd/tsrs-oracle-<name>` through a `go build -overlay` file map, so nothing is written into ts-ref, and
+  prints the binary path under `target/oracle/<ts-ref commit>/`. Helpers several oracles share live in
+  `tools/oracle/shared/`.
   An oracle that needs a package's unexported code runs as a test inside that package instead:
   `tools/oracle/testrunner/run.mjs` adds its test file to `internal/testrunner` with `go test -overlay`, and
   `tools/oracle/tsctests/dump.sh` patches `internal/execute/tsctests` and restores it afterwards.

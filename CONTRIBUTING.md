@@ -97,6 +97,9 @@ reference_bin="$PWD/target/reference/tsgo"
 (cd ts-ref/tsc && GOTOOLCHAIN=auto GOWORK=off go build -o "$reference_bin" ./cmd/tsc)
 ```
 
+The Go oracle programs in `tools/oracle/` build with `node tools/oracle/build.mjs <name>|all`, which compiles them
+against the pinned checkout through `go build -overlay` and writes the binaries under `target/oracle/`.
+
 Keep tracked reference sources unchanged;
 [Go overlays](docs/DEBUGGING.md#where-go-reports-an-error-an-instrumented-reference-with-go-build--overlay) support
 instrumentation. Rebuild the reference after the pin changes; its version string alone does not identify the commit.

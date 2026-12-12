@@ -1,7 +1,7 @@
 // Differential test of tsrs_modulespecifiers + `Program`'s ModuleSpecifierGenerationHost (incl. GetSymlinkCache)
 // against the Go implementation (tools/oracle/modulespecifiers). Regenerate the data with
 //   node tools/oracle/modulespecifiers/gen.mjs > crates/tsrs_compiler/testdata/modulespecifiers_oracle/scenarios.jsonl
-//   bin/tsrs-oracle-modulespecifiers < .../scenarios.jsonl > .../expected.jsonl
+//   "$(node tools/oracle/build.mjs modulespecifiers)" < .../scenarios.jsonl > .../expected.jsonl
 
 use std::sync::Arc;
 

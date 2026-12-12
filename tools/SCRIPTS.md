@@ -159,11 +159,12 @@ Seeded fuzz and mutation generators use a deterministic JavaScript PRNG, so a se
 
 | Root command | Entry point |
 | --- | --- |
+| `vp run oracle:build` | `node tools/oracle/build.mjs` |
 | `vp run oracle:ast` | `node tools/oracle/ast/run.mjs` |
-| `vp run oracle:ast-build` | `bash tools/oracle/ast/build.sh` |
+| `vp run oracle:ast-build` | `node tools/oracle/build.mjs --rust ast` |
 | `vp run oracle:ast-fields` | `node tools/oracle/ast/gen-fields.ts` |
 | `vp run oracle:printer` | `node tools/oracle/printer/run.mjs` |
-| `vp run oracle:printer-build` | `bash tools/oracle/printer/build.sh` |
+| `vp run oracle:printer-build` | `node tools/oracle/build.mjs --rust printer` |
 | `vp run oracle:emit` | `node tools/oracle/emit/run.mjs` |
 | `vp run oracle:emit-cases` | `node tools/oracle/emit/cases.mjs` |
 | `vp run oracle:emit-monorepo` | `bash tools/oracle/emit/monorepo.sh` |

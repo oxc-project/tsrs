@@ -72,7 +72,7 @@ impl std::ops::Deref for CheckerHandle {
     type Target = Checker;
     fn deref(&self) -> &Checker {
         match &self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => guard,
             // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
             CheckerHandleKind::External { checker, .. } => unsafe { checker.as_ref() },
         }
@@ -82,7 +82,7 @@ impl std::ops::Deref for CheckerHandle {
 impl std::ops::DerefMut for CheckerHandle {
     fn deref_mut(&mut self) -> &mut Checker {
         match &mut self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &mut guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => guard,
             // SAFETY: `from_raw`'s contract: the checker is alive and exclusively ours until release.
             CheckerHandleKind::External { checker, .. } => unsafe { checker.as_mut() },
         }
@@ -289,7 +289,7 @@ struct CheckerSlot(Mutex<SlotChecker>);
 // (`arena::Region::route_diagnostics`), freed with the program like the checker's: the snapshot that keeps some of
 // them copies those (tsrs_incremental `Program::copy_diagnostics`).
 pub struct SlotChecker {
-    checker: Box<Checker>,
+    checker: Option<Box<Checker>>,
     region: Option<tsrs_core::arena::Region>,
     diagnostics: Option<tsrs_core::arena::Region>,
 }
@@ -302,11 +302,19 @@ pub struct CheckerScope {
 }
 
 impl SlotChecker {
-    fn new(program: &'static Program, in_region: bool) -> SlotChecker {
+    fn new(program: &'static Program, in_region: bool, huge_region: bool) -> SlotChecker {
         if !in_region {
-            return SlotChecker { checker: new_checker(program), region: None, diagnostics: None };
+            return SlotChecker {
+                checker: Some(new_checker(program)),
+                region: None,
+                diagnostics: None,
+            };
         }
-        let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        let region = if huge_region {
+            tsrs_core::arena::Region::new_scratch_huge(1 << 20)
+        } else {
+            tsrs_core::arena::Region::new_scratch(1 << 20)
+        };
         let diagnostics = program
             .checker_diagnostic_regions
             .then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
@@ -316,7 +324,7 @@ impl SlotChecker {
             let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
             new_checker(program)
         };
-        SlotChecker { checker, region: Some(region), diagnostics }
+        SlotChecker { checker: Some(checker), region: Some(region), diagnostics }
     }
 
     // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
@@ -333,7 +341,7 @@ impl SlotChecker {
             let fork = crate::sharedgraph::fresh_fork();
             fork.unwrap_or_else(|| new_checker(program))
         };
-        SlotChecker { checker, region: Some(region), diagnostics }
+        SlotChecker { checker: Some(checker), region: Some(region), diagnostics }
     }
 
     // Makes the checker's region the allocation target (and the thread's scratch region, so that lazily filled
@@ -356,13 +364,13 @@ impl SlotChecker {
 impl std::ops::Deref for SlotChecker {
     type Target = Checker;
     fn deref(&self) -> &Checker {
-        &self.checker
+        self.checker.as_deref().expect("checker was dropped after type-check pass")
     }
 }
 
 impl std::ops::DerefMut for SlotChecker {
     fn deref_mut(&mut self) -> &mut Checker {
-        &mut self.checker
+        self.checker.as_deref_mut().expect("checker was dropped after type-check pass")
     }
 }
 
@@ -477,6 +485,158 @@ impl Drop for PoolState {
     }
 }
 
+// tsrs-only: above `default_checkers_for_parallelism`'s count a one-shot `--fast` check adds helpers, checkers that
+// only steal (`fast_checkers_for_parallelism`). Every checker builds its own copy of the types its files reach, so a
+// helper pays only where that copy is cheap next to the files it takes over: on a 32-core box 16 helpers took vscode's
+// wall time down 18% for 6% more CPU, but cost lobehub 18% more CPU and formbricks-web 13% for 2-6% less wall time.
+// One trial helper starts first and the others wait for its verdict, and a helper stops once its files cost it more
+// than FAST_HELPER_COST_RATIO times what they cost the kept checkers (`ShedGate::too_costly`). Helpers also stop
+// while their memory would take the pass more than FAST_HELPER_BUDGET_PCT above the kept checkers'
+// (`ShedGate::check_budget`), and a helper's checker and region are dropped when it stops.
+const FAST_HELPER_BUDGET_PCT: usize = 10;
+// The per-checker memory the first budget assumes, before any file is checked, and the least any later one assumes.
+const FAST_HELPER_INIT_MIN_BYTES: usize = 10 << 20;
+const FAST_HELPER_MIN_BYTES: usize = 8 << 20;
+// How often the budget reads the process's memory.
+const FAST_HELPER_BUDGET_INTERVAL_MS: u64 = 8;
+// The CPU time a helper spends on its files before its cost is compared with the kept checkers'.
+const FAST_HELPER_TRIAL_CPU_NS: u64 = 50_000_000;
+// The trial helper's verdict: it pays unless its files cost it more than this many times what they cost the kept
+// checkers. Lenient, since its verdict decides for every helper (lobehub's trial helper failed at 53 times).
+const FAST_HELPER_TRIAL_COST_RATIO: f64 = 3.0;
+// A helper stops when its files cost it more than this many times what they cost the kept checkers.
+const FAST_HELPER_COST_RATIO: f64 = 2.0;
+// With `declaration: true` checkers cannot be dropped (no recycling), so a few static checkers stand in for helpers.
+const FAST_DECL_EXTRA_CHECKERS: usize = 2;
+
+const TRIAL_PENDING: u8 = 0;
+const TRIAL_PAID: u8 = 1;
+const TRIAL_FAILED: u8 = 2;
+
+// The helpers of one type-check pass (`PoolState::shed_helpers`): helper `k` (slot `base_count + k`) runs while
+// `k < allowed_helpers`, and helper 0 is the trial.
+struct ShedGate {
+    parse_rss: usize,
+    base_count: usize,
+    start: std::time::Instant,
+    files_done: std::sync::atomic::AtomicUsize,
+    live_helpers: std::sync::atomic::AtomicUsize,
+    allowed_helpers: std::sync::atomic::AtomicUsize,
+    last_budget_ms: std::sync::atomic::AtomicU64,
+    // The kept checkers' CPU time and the weight of the files it went to (`file_weight`), so far.
+    kept_cpu_ns: std::sync::atomic::AtomicU64,
+    kept_weight: std::sync::atomic::AtomicU64,
+    // TRIAL_PENDING until the trial helper's verdict.
+    trial: std::sync::atomic::AtomicU8,
+}
+
+impl ShedGate {
+    // After any checker's file: lowers `allowed_helpers` to what FAST_HELPER_BUDGET_PCT allows, every
+    // FAST_HELPER_BUDGET_INTERVAL_MS, from the memory the checkers use so far.
+    fn check_budget(&self) {
+        use std::sync::atomic::Ordering::{AcqRel, Relaxed};
+        // Relaxed (all but the exchange): a count and samples that pace a heuristic; a stale value moves one reading.
+        let done_files = self.files_done.fetch_add(1, Relaxed) + 1;
+        if done_files < self.base_count {
+            return;
+        }
+        let elapsed_ms = self.start.elapsed().as_millis() as u64;
+        // Relaxed: the last reading's time; a stale one only lets two threads read the memory.
+        let prev = self.last_budget_ms.load(Relaxed);
+        if elapsed_ms < FAST_HELPER_BUDGET_INTERVAL_MS
+            || elapsed_ms.saturating_sub(prev) < FAST_HELPER_BUDGET_INTERVAL_MS
+            // AcqRel, Relaxed on failure: one thread takes the reading; nothing else is published through it.
+            || self.last_budget_ms.compare_exchange(prev, elapsed_ms, AcqRel, Relaxed).is_err()
+        {
+            return;
+        }
+        let rss_now = tsrs_core::memsplit::process_memory();
+        // Relaxed: a count for an estimate; one helper more or less moves it by a checker's share.
+        let live = self.base_count + self.live_helpers.load(Relaxed);
+        let per_checker =
+            (rss_now.saturating_sub(self.parse_rss) / live.max(1)).max(FAST_HELPER_MIN_BYTES);
+        let allowed = helper_budget(self.parse_rss, self.base_count, per_checker);
+        // Relaxed: helpers read it between files; a late read lets one more file through.
+        self.allowed_helpers.fetch_min(allowed, Relaxed);
+    }
+
+    // A kept checker spent `cpu_ns` on a file of `weight`.
+    fn note_kept_file(&self, cpu_ns: u64, weight: u64) {
+        // Relaxed (both): running totals for a ratio; a reader that sees one without the other is off by one file.
+        self.kept_cpu_ns.fetch_add(cpu_ns, std::sync::atomic::Ordering::Relaxed);
+        self.kept_weight.fetch_add(weight, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // Whether files of `weight` that cost a helper `cpu_ns` in all cost it more than `ratio` times what the kept
+    // checkers' files cost them, per unit of weight; `None` before FAST_HELPER_TRIAL_CPU_NS or any kept file.
+    fn too_costly(&self, cpu_ns: u64, weight: u64, ratio: f64) -> Option<bool> {
+        // Relaxed (both): see `note_kept_file`.
+        let kept_cpu = self.kept_cpu_ns.load(std::sync::atomic::Ordering::Relaxed);
+        let kept_weight = self.kept_weight.load(std::sync::atomic::Ordering::Relaxed);
+        if cpu_ns < FAST_HELPER_TRIAL_CPU_NS || kept_cpu == 0 || kept_weight == 0 {
+            return None;
+        }
+        let kept_rate = kept_cpu as f64 / kept_weight as f64;
+        Some(cpu_ns as f64 / weight.max(1) as f64 > ratio * kept_rate)
+    }
+
+    // Helper `k`, after a file: whether it stops. The trial helper (0) gives the verdict the others wait for.
+    fn helper_stops(&self, k: usize, cpu_ns: u64, weight: u64) -> bool {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+        let ratio = if k == 0 { FAST_HELPER_TRIAL_COST_RATIO } else { FAST_HELPER_COST_RATIO };
+        if let Some(costly) = self.too_costly(cpu_ns, weight, ratio) {
+            if k == 0 {
+                let verdict = if costly { TRIAL_FAILED } else { TRIAL_PAID };
+                // AcqRel: the waiting helpers' Acquire loads read the verdict.
+                let _ = self.trial.compare_exchange(TRIAL_PENDING, verdict, AcqRel, Acquire);
+            }
+            if costly {
+                // Relaxed: this helper and every later one stop; they read it between files.
+                self.allowed_helpers.fetch_min(k, Relaxed);
+            }
+        }
+        // Relaxed: see above.
+        k >= self.allowed_helpers.load(Relaxed)
+    }
+
+    // A helper other than the trial, before its first file: waits for the trial's verdict, or for the queues to run
+    // out. Whether it may check files: the trial paid, and the work left would keep each kept checker busy for at least
+    // FAST_HELPER_TRIAL_CPU_NS more, so that a new helper has time to win back what its first files cost it (webpack's
+    // and playwright's checks are nearly done by the verdict).
+    fn wait_for_trial(&self, queues: &[FileQueue]) -> bool {
+        use std::sync::atomic::Ordering::{Acquire, Relaxed};
+        // Acquire: pairs with the verdict's release in `helper_stops` and `trial_done`.
+        while self.trial.load(Acquire) == TRIAL_PENDING && queues.iter().any(|q| q.stealable() > 0)
+        {
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+        // Acquire: as above.
+        if self.trial.load(Acquire) != TRIAL_PAID {
+            return false;
+        }
+        // Relaxed (both): see `note_kept_file`.
+        let kept_cpu = self.kept_cpu_ns.load(Relaxed) as f64;
+        let kept_weight = self.kept_weight.load(Relaxed).max(1) as f64;
+        let left: u64 = queues.iter().map(|q| q.left(0)).sum();
+        left as f64 * kept_cpu / kept_weight / self.base_count.max(1) as f64
+            >= FAST_HELPER_TRIAL_CPU_NS as f64
+    }
+
+    // The trial helper stopped (out of work or over the budget) before its verdict: the others do not start.
+    fn trial_done(&self) {
+        use std::sync::atomic::Ordering::{AcqRel, Acquire};
+        // AcqRel: as in `helper_stops`.
+        let _ = self.trial.compare_exchange(TRIAL_PENDING, TRIAL_FAILED, AcqRel, Acquire);
+    }
+}
+
+// How many helpers FAST_HELPER_BUDGET_PCT allows when each checker uses `per_checker` bytes: the extra memory is a
+// share of what the parsed program and the kept checkers use.
+fn helper_budget(parse_rss: usize, base_count: usize, per_checker: usize) -> usize {
+    let kept = parse_rss as u128 + base_count as u128 * per_checker as u128;
+    (kept * FAST_HELPER_BUDGET_PCT as u128 / (100 * per_checker.max(1) as u128)) as usize
+}
+
 pub struct PoolState {
     /// The shared graph is on (sharedgraph.rs): the type-check pass starts the seed and turns its checkers into forks.
     shared_graph: bool,
@@ -502,6 +662,12 @@ pub struct PoolState {
     file_cpu: Mutex<Vec<(P<SourceFile>, f64)>>,
     // Whether checkers live in regions and the type-check pass may retire them (`max_memory`).
     recycle: bool,
+    // The checkers that own the locality-assigned queues and reuse the parse threads' arenas. With `shed_helpers`, slots
+    // `base_count..` are helpers (FAST_HELPER_BUDGET_PCT): they only steal, live in 2 MiB huge-page scratch regions,
+    // and are dropped as soon as they stop. `parse_rss` is the process's memory when the program was parsed.
+    base_count: usize,
+    shed_helpers: bool,
+    parse_rss: usize,
     pub(crate) retired: Mutex<RetiredCheckers>,
 }
 
@@ -928,23 +1094,55 @@ impl CheckerPoolImpl {
                 crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
             }
             let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
+            let parse_rss = tsrs_core::memsplit::process_memory();
+            // A one-shot `--fast` check at the default count keeps `default_checkers_for_parallelism`'s checkers and
+            // makes the rest helpers (FAST_HELPER_BUDGET_PCT). `-b --fast` projects, `--checkers` and fixed assignments
+            // keep every checker.
+            let base_limit = default_checkers_for_parallelism(available_parallelism()) as usize;
+            let gate_enabled = tsrs_core::fast::enabled()
+                && !self.single_threaded
+                && program.options().checkers.is_none()
+                && !program.build_checkers
+                && self.associations.is_none()
+                && self.inherited_associations.is_none()
+                && program.work_stealing
+                && self.checker_count > base_limit
+                && !tsrs_core::memsplit::program_reports();
+            let (base_count, total_checkers, shed_helpers) = if gate_enabled {
+                let max_extra = self.checker_count - base_limit;
+                if program.checker_recycling {
+                    let init_helpers =
+                        helper_budget(parse_rss, base_limit, FAST_HELPER_INIT_MIN_BYTES)
+                            .min(max_extra);
+                    (base_limit, base_limit + init_helpers, init_helpers > 0)
+                } else {
+                    // Checkers cannot be dropped when declaration diagnostics follow (`declaration: true`).
+                    let extra = max_extra.min(FAST_DECL_EXTRA_CHECKERS);
+                    (base_limit + extra, base_limit + extra, false)
+                }
+            } else {
+                (self.checker_count, self.checker_count, false)
+            };
             let shared = crate::sharedgraph::enabled() && !program.single_threaded();
             let create_and_assign = || {
                 let create_start =
                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
-                tsrs_checker::links::set_multiple_checkers(self.checker_count > 1);
-                tsrs_checker::Checker::note_shared_results_checker_count(
-                    program,
-                    self.checker_count,
-                );
+                tsrs_checker::links::set_multiple_checkers(total_checkers > 1);
+                tsrs_checker::Checker::note_shared_results_checker_count(program, total_checkers);
                 let slots: Vec<Mutex<Option<CheckerSlot>>> =
-                    std::iter::repeat_with(|| Mutex::new(None)).take(self.checker_count).collect();
+                    std::iter::repeat_with(|| Mutex::new(None)).take(total_checkers).collect();
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
-                // them forks of the seed.
-                run_work_group(self.single_threaded, self.checker_count, |i| {
-                    let c = SlotChecker::new(program, recycle || program.checker_regions);
+                // them forks of the seed. Helpers (slots from `base_count`) live in huge-page scratch regions, whose
+                // pages go back as soon as a helper stops (`drop_finished_checker`).
+                run_work_group(self.single_threaded, total_checkers, |i| {
+                    let is_helper = shed_helpers && i >= base_count;
+                    let c = SlotChecker::new(
+                        program,
+                        recycle || program.checker_regions || is_helper,
+                        is_helper && !program.checker_regions,
+                    );
                     if shared && i == 0 {
-                        crate::sharedgraph::note_fresh_checker(&c.checker);
+                        crate::sharedgraph::note_fresh_checker(&c);
                     }
                     *slots[i].lock().unwrap() = Some(CheckerSlot(Mutex::new(c)));
                 });
@@ -956,6 +1154,7 @@ impl CheckerPoolImpl {
                         .into_boxed_slice(),
                 );
                 create_start.record("Checkers: create");
+                let assign_count = if shed_helpers { base_count } else { total_checkers };
                 let (associations, deep) = match (&self.associations, &self.inherited_associations)
                 {
                     (Some(associations), _) => (associations.clone(), Vec::new()),
@@ -965,7 +1164,7 @@ impl CheckerPoolImpl {
                     (None, None) => tsrs_core::phases::time(
                         program.options().diagnostics_enabled(),
                         "Checkers: assign files",
-                        || compute_associations(program, self.checker_count),
+                        || compute_associations(program, assign_count),
                     ),
                 };
                 (checkers, associations, deep)
@@ -1008,6 +1207,9 @@ impl CheckerPoolImpl {
                 file_times: Mutex::new(Vec::new()),
                 file_cpu: Mutex::new(Vec::new()),
                 recycle,
+                base_count,
+                shed_helpers,
+                parse_rss,
                 retired: Mutex::new(RetiredCheckers::default()),
             }
         })
@@ -1024,6 +1226,9 @@ impl CheckerPoolImpl {
         let state = self.create_checkers();
         let run = |idx: usize| {
             let mut guard = state.checkers[idx].0.lock().unwrap();
+            if guard.checker.is_none() {
+                return;
+            }
             let _scope = guard.enter();
             crate::sharedgraph::enter_checker(&guard);
             cb(idx, &mut guard);
@@ -1247,30 +1452,69 @@ impl CheckerPoolImpl {
         // `--maxMemory`: each checker's region size after its last file, to retire the largest.
         let region_sizes: Vec<std::sync::atomic::AtomicUsize> =
             std::iter::repeat_with(|| std::sync::atomic::AtomicUsize::new(0)).take(n).collect();
+        let shed_gate = (allow_steal
+            && steal
+            && !single
+            && state.shed_helpers
+            && n > state.base_count
+            && active.len() == state.base_count)
+            .then(|| {
+                let helpers = n - state.base_count;
+                ShedGate {
+                    parse_rss: state.parse_rss,
+                    base_count: state.base_count,
+                    start: std::time::Instant::now(),
+                    files_done: std::sync::atomic::AtomicUsize::new(0),
+                    live_helpers: std::sync::atomic::AtomicUsize::new(helpers),
+                    allowed_helpers: std::sync::atomic::AtomicUsize::new(helpers),
+                    last_budget_ms: std::sync::atomic::AtomicU64::new(0),
+                    kept_cpu_ns: std::sync::atomic::AtomicU64::new(0),
+                    kept_weight: std::sync::atomic::AtomicU64::new(0),
+                    trial: std::sync::atomic::AtomicU8::new(TRIAL_PENDING),
+                }
+            });
+        let spawned_helpers = if shed_gate.is_some() { n - state.base_count } else { 0 };
         // TSRS_MEM_SPLIT: the type-check pass reports once every checker is done and before any thread exits.
-        let mem_split = (allow_steal && tsrs_core::memsplit::program_reports())
-            .then(|| std::sync::Barrier::new(if single { 1 } else { active.len() }));
+        let mem_split = (allow_steal && tsrs_core::memsplit::program_reports()).then(|| {
+            std::sync::Barrier::new(if single { 1 } else { active.len() + spawned_helpers })
+        });
         let run = |checker_idx: usize| {
+            let is_helper = shed_gate.is_some() && checker_idx >= state.base_count;
+            // The helper's number (0 is the trial), its CPU time and the weight of its files so far.
+            let helper = checker_idx.wrapping_sub(state.base_count);
+            let (mut helper_cpu_ns, mut helper_weight) = (0u64, 0u64);
+            let helper_waits = is_helper
+                && helper > 0
+                && shed_gate.as_ref().is_some_and(|g| !g.wait_for_trial(&queues));
             let mut file_cpu: Vec<(P<SourceFile>, f64)> = Vec::new();
             let mut guard = state.checkers[checker_idx].0.lock().unwrap();
             // Without `--maxMemory` the checker becomes a fork of the seed now, waiting for it; with it, at its first
             // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
             if allow_steal && state.shared_graph && !state.recycle {
                 let _region = guard.enter();
-                crate::sharedgraph::fork_into(&mut guard.checker);
+                crate::sharedgraph::fork_into(guard.checker.as_mut().unwrap());
             }
             let mut scope = guard.enter();
             crate::sharedgraph::enter_checker(&guard);
             let recycle = allow_steal && state.recycle;
-            let (mut slot, mut last_victim) = (usize::MAX, usize::MAX);
-            while let Some((i, from_other)) = queues_next(
-                &queues,
-                checker_idx,
-                steal,
-                max_thieves,
-                &mut slot,
-                sticky.then_some(&mut last_victim),
-            ) {
+            let (mut slot, mut last_victim) = (
+                usize::MAX,
+                if is_helper {
+                    (checker_idx - state.base_count) % state.base_count
+                } else {
+                    usize::MAX
+                },
+            );
+            while !helper_waits
+                && let Some((i, from_other)) = queues_next(
+                    &queues,
+                    checker_idx,
+                    steal,
+                    max_thieves,
+                    &mut slot,
+                    sticky.then_some(&mut last_victim),
+                )
+            {
                 if ctx.is_canceled() {
                     break;
                 }
@@ -1300,7 +1544,11 @@ impl CheckerPoolImpl {
                     }
                 }
                 let file_start = file_times.then(std::time::Instant::now);
-                let cpu_start = if cost_cache || file_times { thread_cpu_seconds() } else { 0.0 };
+                let cpu_start = if cost_cache || file_times || shed_gate.is_some() {
+                    thread_cpu_seconds()
+                } else {
+                    0.0
+                };
                 let split_file = split.split_of.get(&(i as u32)).map(|&s| &split.files[s]);
                 if let Some(split_file) = split_file {
                     split_file.run_owner(&mut guard, split_ctx.unwrap());
@@ -1313,6 +1561,18 @@ impl CheckerPoolImpl {
                 cb(&mut guard, i, file);
                 if let Some(fi) = index_of[i] {
                     state.touch(fi);
+                }
+                let mut helper_stops = false;
+                if let Some(g) = &shed_gate {
+                    g.check_budget();
+                    let cpu_ns = ((thread_cpu_seconds() - cpu_start).max(0.0) * 1e9) as u64;
+                    if is_helper {
+                        helper_cpu_ns += cpu_ns;
+                        helper_weight += weight(i as u32);
+                        helper_stops = g.helper_stops(helper, helper_cpu_ns, helper_weight);
+                    } else {
+                        g.note_kept_file(cpu_ns, weight(i as u32));
+                    }
                 }
                 if ctx.is_canceled() {
                     break;
@@ -1337,7 +1597,7 @@ impl CheckerPoolImpl {
                 }
                 let switch_to_fork = recycle
                     && state.shared_graph
-                    && !guard.checker.is_fork
+                    && !guard.is_fork
                     && crate::sharedgraph::try_base().is_some();
                 if switch_to_fork
                     || recycle
@@ -1352,15 +1612,35 @@ impl CheckerPoolImpl {
                     scope = guard.enter();
                     crate::sharedgraph::enter_checker(&guard);
                 }
+                if helper_stops {
+                    if slot != usize::MAX {
+                        queues[slot].release(checker_idx);
+                    }
+                    break;
+                }
+            }
+            if is_helper
+                && helper == 0
+                && let Some(g) = &shed_gate
+            {
+                g.trial_done();
             }
             drop(scope);
             if cost_cache {
                 state.file_cpu.lock().unwrap().extend(file_cpu);
             }
-            // Memory peaks at the end of the type-check pass, while the last checkers still run: one that is done gives
-            // back the resident, never used end of its arena chunk.
+            // Memory peaks at the end of the type-check pass, while the last checkers still run: drop a finished
+            // or shed helper checker and its huge-page region immediately; base checkers trim their arena tail.
             if allow_steal && !single {
-                tsrs_core::arena::trim_own_arena_tail();
+                if is_helper && guard.region.is_some() && !ctx.is_canceled() {
+                    Self::drop_finished_checker(state, &mut guard);
+                    if let Some(g) = &shed_gate {
+                        // Relaxed: read only by the memory budget's estimate.
+                        g.live_helpers.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else {
+                    tsrs_core::arena::trim_own_arena_tail();
+                }
             }
             if let Some(barrier) = &mem_split {
                 drop(guard);
@@ -1375,7 +1655,13 @@ impl CheckerPoolImpl {
                 barrier.wait();
             }
         };
-        run_work_group(single, active.len(), |k| run(active[k]));
+        if spawned_helpers > 0 {
+            let mut work_indices = active;
+            work_indices.extend(state.base_count..n);
+            run_work_group(single, work_indices.len(), |k| run(work_indices[k]));
+        } else {
+            run_work_group(single, active.len(), |k| run(active[k]));
+        }
         if allow_steal && state.recycle && self.program.options().diagnostics_enabled() {
             tsrs_core::phases::count(
                 true,
@@ -1394,20 +1680,38 @@ impl CheckerPoolImpl {
     // them (the CLI's `--noEmit` check, as for leaf freeing).
     fn retire_checker(&self, state: &PoolState, slot: &mut SlotChecker) {
         let diagnostics = slot.diagnostics.take();
-        let mut old =
-            std::mem::replace(slot, SlotChecker::new_replacement(self.program, diagnostics));
-        {
+        let old = std::mem::replace(slot, SlotChecker::new_replacement(self.program, diagnostics));
+        Self::finish_and_drop_slot(state, old, true);
+    }
+
+    // A helper that stopped: its checker, region and diagnostics region go now (the slot stays empty; later passes skip
+    // it), and the allocator returns what they freed.
+    fn drop_finished_checker(state: &PoolState, slot: &mut SlotChecker) {
+        let old = SlotChecker {
+            checker: slot.checker.take(),
+            region: slot.region.take(),
+            diagnostics: slot.diagnostics.take(),
+        };
+        Self::finish_and_drop_slot(state, old, false);
+        tsrs_core::memsplit::heap_collect(true);
+    }
+
+    // Keeps a dropped checker's global diagnostics and counters for the pool's totals, then drops it and its regions.
+    fn finish_and_drop_slot(state: &PoolState, mut old: SlotChecker, count_retired: bool) {
+        if let Some(mut checker) = old.checker.take() {
             let _scope = old.enter();
-            // Making the replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
-            crate::sharedgraph::enter_checker(&old.checker);
-            let globals = old.checker.get_global_diagnostics();
+            // Making a replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
+            crate::sharedgraph::enter_checker(&checker);
+            let globals = checker.get_global_diagnostics();
             let mut retired = state.retired.lock().unwrap();
-            retired.count += 1;
+            if count_retired {
+                retired.count += 1;
+            }
             retired.global_diagnostics.extend(globals);
-            retired.symbol_count += u64::from(old.checker.symbol_count);
-            retired.type_count += u64::from(old.checker.type_count);
-            retired.instantiation_count += u64::from(old.checker.total_instantiation_count);
-            retired.lazy_member_stats.add(&old.checker.lazy_member_stats);
+            retired.symbol_count += u64::from(checker.symbol_count);
+            retired.type_count += u64::from(checker.type_count);
+            retired.instantiation_count += u64::from(checker.total_instantiation_count);
+            retired.lazy_member_stats.add(&checker.lazy_member_stats);
             drop(retired);
             if crate::sharedgraph::debug_regions()
                 && let Some(region) = &old.region
@@ -1418,12 +1722,12 @@ impl CheckerPoolImpl {
                 eprintln!(
                     "dbg-retire thread={} fork={} types={} chunks={}",
                     std::thread::current().name().unwrap_or("?"),
-                    old.checker.is_fork,
-                    old.checker.type_count,
+                    checker.is_fork,
+                    checker.type_count,
                     chunks.join(",")
                 );
             }
-            drop(old.checker);
+            drop(checker);
         }
         drop(old.region);
     }
@@ -2224,10 +2528,11 @@ pub fn use_go_default_checker_count() {
     GO_DEFAULT_CHECKER_COUNT.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-// tsrs-only: --fast's checker count when neither --checkers nor --singleThreaded is given. The default is Go's 4. Fast mode uses half the
-// available parallelism but every core up to SMALL_MACHINE_CHECKERS, at least Go's 4 and at most MAX_DEFAULT_CHECKERS,
-// and no more than one checker per MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files, so small programs keep
-// Go's 4: 4 checkers on 4 cores, 8 on 8, 16 on 16 to 33, 32 on 64 or more. TypeScript's own history-dependent cases can
+// tsrs-only: --fast's checker count when neither --checkers nor --singleThreaded is given. The default is Go's 4. Fast mode uses every
+// core (`fast_checkers_for_parallelism`), at least Go's 4 and at most MAX_DEFAULT_CHECKERS, and no more than one checker per
+// MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files, so small programs keep Go's 4. Above 16 cores, the checkers
+// beyond `default_checkers_for_parallelism` (16 up to 33 cores, half the cores above) are stealing helpers that the
+// memory budget may drop (`CheckerPoolImpl::create_checkers`). TypeScript's own history-dependent cases can
 // change diagnostics with the count (notes/open-history-dependence.md). The --extendedDiagnostics Types / Symbols /
 // Instantiations counters also depend on the count (each checker counts what it creates), and therefore on the
 // machine unless --checkers is given.
@@ -2302,6 +2607,17 @@ fn default_checker_count_by_machine() -> i64 {
     {
         return GO_DEFAULT_CHECKERS;
     }
+    fast_checkers_for_parallelism(available_parallelism())
+}
+
+// `default_checker_count_by_machine` without the helpers a one-shot `--fast` check adds above
+// `default_checkers_for_parallelism`.
+fn kept_checker_count_by_machine() -> i64 {
+    if !tsrs_core::fast::enabled()
+        || GO_DEFAULT_CHECKER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return GO_DEFAULT_CHECKERS;
+    }
     default_checkers_for_parallelism(available_parallelism())
 }
 
@@ -2313,11 +2629,22 @@ pub fn default_checkers_for_parallelism(parallelism: i64) -> i64 {
         .clamp(GO_DEFAULT_CHECKERS, MAX_DEFAULT_CHECKERS)
 }
 
+/// tsrs-only: a one-shot `--fast` check's checker count for a core count, before the program's size lowers it: every
+/// core, at least Go's 4 and at most `MAX_DEFAULT_CHECKERS`.
+///
+/// The checkers above `default_checkers_for_parallelism`'s count are stealing helpers that the type-check pass adds
+/// only while the memory budget allows (`CheckerPoolImpl::create_checkers`). `-b --fast` keeps
+/// `default_checkers_for_parallelism` (`fast_build_checkers`).
+pub fn fast_checkers_for_parallelism(parallelism: i64) -> i64 {
+    parallelism.clamp(GO_DEFAULT_CHECKERS, MAX_DEFAULT_CHECKERS)
+}
+
 /// Determines the checker limit before program files are loaded.
 ///
 /// tsrs-only: the most checkers a program created with these options can get (`checkerPool::new`), known
 /// before its files are: `--checkers`, one when single-threaded, else the machine's default (fileregions.rs
-/// decides its default with it).
+/// decides its default with it). The default leaves out the stealing helpers a one-shot `--fast` check adds above 16
+/// checkers (`fast_checkers_for_parallelism`), so leaf freeing stays on for the 16 it keeps, as without them.
 pub fn checker_count_upper_bound(
     options: &tsrs_core::CompilerOptions,
     single_threaded: bool,
@@ -2327,7 +2654,7 @@ pub fn checker_count_upper_bound(
     } else if let Some(c) = options.checkers {
         c
     } else {
-        default_checker_count_by_machine()
+        kept_checker_count_by_machine()
     };
     count.clamp(1, 256) as usize
 }

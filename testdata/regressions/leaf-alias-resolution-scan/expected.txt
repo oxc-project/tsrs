@@ -1,0 +1,6 @@
+a.ts(6,14): error TS2322: Type '{ a: Q; }' is not assignable to type 'string'.
+c.ts(8,1): error TS2303: Circular definition of import alias 'export='.
+c.ts(9,5): error TS2416: Property 'a' in type '(Anonymous class)' is not assignable to the same property in base type 'P'.
+  Type '{ inner: Q; }' is not assignable to type '{ inner: string; }'.
+    Types of property 'inner' are incompatible.
+      Type 'Q' is not assignable to type 'string'.

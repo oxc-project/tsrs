@@ -5,7 +5,7 @@
 // not imported there, so the node builder searches every module of the program for one that re-exports it
 // (getAlternativeContainingModules), which must pass over the freed leaf.test.ts (`Checker::is_unreadable_check_leaf`).
 // Without that guard the poison run (TSRS_ARENA_POISON=1: freed memory is filled with 0xA5 and kept) crashes, failing
-// this test.
+// this test. Each case runs in the default mode (Go's check history) and in fast mode: both free leaves.
 
 use std::path::Path;
 use std::process::Command;
@@ -14,12 +14,13 @@ fn case_dir(case: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/regressions").join(case)
 }
 
-fn run(case: &str, free_leaves: &str, poison: bool) -> (String, String) {
+fn run(case: &str, fast: bool, free_leaves: &str, poison: bool) -> (String, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
     cmd.current_dir(case_dir(case))
-        .args(["-p", ".", "--pretty", "false", "--singleThreaded", "--fast"])
+        .args(["-p", ".", "--pretty", "false", "--singleThreaded"])
+        .args(["--fast", if fast { "true" } else { "false" }])
         .env("TSRS_FREE_LEAVES", free_leaves);
-    for var in ["TSRS_CHECKER_ASSIGNMENT", "TSRS_FILE_TIMES"] {
+    for var in ["TSRS_CHECKER_ASSIGNMENT", "TSRS_FILE_TIMES", "TSRS_FAST"] {
         cmd.env_remove(var);
     }
     if poison {
@@ -31,7 +32,7 @@ fn run(case: &str, free_leaves: &str, poison: bool) -> (String, String) {
     assert_eq!(
         out.status.code(),
         Some(2),
-        "TSRS_FREE_LEAVES={free_leaves} poison={poison}: {}",
+        "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     (
@@ -53,9 +54,11 @@ fn freed_leaf_is_skipped_by_the_alternative_container_search() {
         ("all,stats", false),
         ("all,stats", true),
     ];
-    for (free_leaves, poison) in cases {
-        let (stdout, stderr) = run(case, free_leaves, poison);
-        assert_eq!(stdout, expected, "TSRS_FREE_LEAVES={free_leaves} poison={poison}");
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
+        let (stdout, stderr) = run(case, fast, free_leaves, poison);
+        assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
         // leaf.test.ts and a.ts are leaves (nothing imports them); q.ts and m.ts are imported. Only leaf.test.ts is
         // predicted, unless every file gets a region (`all`).
         if free_leaves == "stats" {
@@ -83,9 +86,12 @@ fn freed_leaf_is_skipped_by_the_alternative_container_search() {
 fn structurally_identical_instantiation_after_a_freed_leaf() {
     let case = "leaf-structural-instantiation";
     let expected = std::fs::read_to_string(case_dir(case).join("expected.txt")).unwrap();
-    for (free_leaves, poison) in [("stats", false), ("stats", true), ("0", false)] {
-        let (stdout, stderr) = run(case, free_leaves, poison);
-        assert_eq!(stdout, expected, "TSRS_FREE_LEAVES={free_leaves} poison={poison}");
+    let cases = [("stats", false), ("stats", true), ("0", false)];
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
+        let (stdout, stderr) = run(case, fast, free_leaves, poison);
+        assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
         if free_leaves == "stats" {
             // leaf.test.ts is freed; index.ts is a leaf too, but not predicted.
             assert!(
@@ -93,6 +99,26 @@ fn structurally_identical_instantiation_after_a_freed_leaf() {
                     && stderr.contains("freed 1 "),
                 "{stderr}"
             );
+        }
+    }
+}
+
+// testdata/regressions/leaf-alias-resolution-scan: a.ts's error asks every module whether it re-exports `Q`; asking
+// c.ts resolves its `export =` alias, which checks the class expression, whose error asks again while that resolution
+// is in progress. The inner scan is the loop that does not use the module export index, so it passes over the freed
+// leaf.test.ts, whose export table has an entry. The poison run must print tsgo-ref's output, TS2303 included.
+#[test]
+fn freed_leaf_is_skipped_by_a_scan_inside_alias_resolution() {
+    let case = "leaf-alias-resolution-scan";
+    let expected = std::fs::read_to_string(case_dir(case).join("expected.txt")).unwrap();
+    let cases = [("stats", false), ("stats", true), ("0", false)];
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
+        let (stdout, stderr) = run(case, fast, free_leaves, poison);
+        assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
+        if free_leaves == "stats" {
+            assert!(stderr.contains("freed 1 "), "{stderr}");
         }
     }
 }

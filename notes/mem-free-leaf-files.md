@@ -1,7 +1,8 @@
 # mem-free-leaf-files: free a checked leaf file's tree and binder output (CLI `--noEmit`)
 
 This records the original implementation and defaults. Since 0.20.0, eligible leaf-file freeing is part of the
-opt-in fast preset; see [current options and overrides](../docs/USAGE.md#performance-options).
+opt-in fast preset, and it is now on in the default mode (Go's check history) too; see
+[current options and overrides](../docs/USAGE.md#performance-options).
 
 The one exact, double-digit lever from the Bun study (notes/bun-check-memory.md): Bun's `bun check` marks a module
 `is_leaf` when no file refers to it and it adds nothing globally visible, and frees its tree and binder output at the
@@ -97,7 +98,7 @@ that another file imports has an import reason.
 | deferred diagnostics | produced at the end of the file's own check |
 | getAlternativeContainingModules' loops over every module (printer.rs) | skip other checkers' leaves, see below |
 | checker caches keyed by types and symbols | keyed by ids, not structure: another file's structurally identical type is a different type and never reaches the leaf's (testdata/regressions/leaf-structural-instantiation) |
-| `--checkerAssignment go` | Go's per-name `x?: undefined` cache keeps another file's declarations: leaf freeing is off |
+| Go's check history (the default, `--checkerAssignment go`) | its switches (`go_compatible_history()`) only turn tsrs-only caches and shortcuts off or report at Go's sites; none reads a file the checker cannot name. The `x?: undefined` cache that once kept another file's declarations by name is keyed by the property symbol at the pin (checker.go `getUndefinedProperty`), so leaf freeing is on there too. `--maxMemory` checker recycling stays off: it changes what each checker has seen |
 | one file's diagnostics after the pass (`get_semantic_diagnostics(Some(file))` and the other single-file entry points) | would read the freed tree, bind diagnostics and comment directives: they panic for a freed leaf (`fileregions::assert_not_freed`). The CLI never calls them after the pass, and the pass returns all files' diagnostics together rather than keeping each file's, so keeping them for a caller that does not exist was not worth the memory |
 | a second type-check pass | asserted not to happen (the CLI runs one) |
 
@@ -112,9 +113,15 @@ tsrs index that answers it) pass over a check leaf other than the file this chec
 in `check_source_file`). Asking it would give nil: nothing outside a leaf refers to it and it declares nothing global,
 so a symbol this checker names while checking another file is declared outside the leaf and the leaf is not its
 parent; the leaf's export table holds only its own declarations (no alias, `export *` or `export =`), so no entry
-resolves to that symbol and `getAliasForSymbolInContainer(leaf, symbol)` is nil; and asking has no effect that reaches
-output (no `export *` to merge, the only part of `getExportsOfModule` that reports; the index entries it would add are
-keyed by the leaf's own symbols). The checker that checks the leaf asks it as before. The loop runs whenever a printed
+resolves to that symbol and `getAliasForSymbolInContainer(leaf, symbol)` is nil; and asking has no other effect that
+reaches output (no `export *` to merge, the only part of `getExportsOfModule` that reports; the index entries it would
+add are keyed by the leaf's own symbols) except one: when the leaf's export table has an entry, comparing it with the
+queried symbol resolves that symbol's target. For an alias whose target is not set yet (unresolved, or its resolution
+in progress, where a re-entrant resolution reports TS2303 at the outer one), that is the first resolution, and moving
+it to the next module would change what is resolved first. `modules_exporting` only runs when the target is already
+set, so there it is a no-op; the fallback loop runs for exactly those aliases, so it resolves the symbol where it skips
+a leaf whose table had an entry (`SourceFile::check_leaf_has_exports`, recorded when the leaves are classified, because
+the table may be freed by then). The checker that checks the leaf asks it as before. The loop runs whenever a printed
 type reuses a type node written in another file and asks whether its name is accessible, also for errors a
 `@ts-expect-error` then suppresses (formbricks-web reports none and runs it): without the guard the poison run crashes
 on formbricks-web, and testdata/regressions/leaf-alternative-containers (tsgo-ref's output) has a freed leaf in that
@@ -290,3 +297,30 @@ gone (reusing a freed region's range instead of returning it, or batching the re
 Status (2026-10-10): that opt-in period is over. notes/mem-leaf-regions-cost.md re-measured with one binary and
 put the default back: freeing is on up to 16 checkers (`MAX_DEFAULT_CHECKERS = 16` in
 crates/tsrs_compiler/src/fileregions.rs), as the Mechanism section says.
+
+## Default mode (Go's check history)
+
+Freeing was first limited to fast mode because Go's `getUndefinedProperty` cache was keyed by name and kept another
+file's declarations. At the pin it is keyed by the property symbol (checker.go `getUndefinedProperty`, and
+`Checker::get_undefined_property` in tsrs), so that reason is gone, and the CLI now frees leaves in both histories.
+`--maxMemory` checker recycling stays fast-mode only.
+
+The one new path the default mode can reach is the fallback loop of `get_alternative_containing_modules` while an
+alias resolution is in progress (The one checker change, above): testdata/regressions/leaf-alias-resolution-scan
+reaches it with a freed leaf whose export table has an entry, and prints tsgo-ref's output (TS2303 included) in both
+modes, also in poison mode.
+
+Peak memory footprint (`/usr/bin/time -l`), median of 5 interleaved runs each against the parent commit, release
+builds, default mode (`--noEmit --incremental false`). Every run's output was byte-identical to the parent's.
+
+| project | 1 checker | 4 checkers (default) | 8 checkers |
+| --- | --- | --- | --- |
+| vscode | 1,831 -> 1,563 MiB (-14.6%) | 2,043 -> 1,756 MiB (-14.0%) | 2,172 -> 1,884 MiB (-13.3%) |
+| t3code-server | 794 -> 736 MiB (-7.2%) | 1,185 -> 1,133 MiB (-4.3%) | 1,594 -> 1,536 MiB (-3.6%) |
+| Compiler, Compiler-Unions (no leaves) | within ±0.8% | within ±0.5% | within ±1.2% |
+
+Instructions retired rose 0.1-0.3% on vscode and t3code-server (Compiler and Compiler-Unions within ±0.2%), and
+user+sys time stayed within run-to-run variation (-1.3% to +2.6%). The machine was shared with other heavy jobs, so
+wall time varied by up to 5x between runs and is not reported here. For the same reason the table gives peak memory
+footprint rather than maximum RSS: under that memory pressure the kernel compressed pages, which lowered a run's maximum
+RSS by as much as 40% at random, while its footprint varied by under 1%.

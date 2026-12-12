@@ -469,7 +469,7 @@ walk to reach an entry computes it as `hasMatchingRecursionIdentity` would.
 
 ## Freeing checked leaf files: `TSRS_FREE_LEAVES`
 
-In fast mode, a CLI `--noEmit` check with a checker upper bound of at most 16 (`MAX_DEFAULT_CHECKERS`: above that
+In both modes, a CLI `--noEmit` check with a checker upper bound of at most 16 (`MAX_DEFAULT_CHECKERS`: above that
 it costs vscode 2.4-3.9% wall time, so it is off unless `TSRS_FREE_LEAVES=1`; notes/mem-leaf-regions-cost.md) parses each TypeScript
 root file whose path predicts a leaf (tests, specs, stories, mocks: `PREDICTED_LEAF_PATTERNS`) into a region of its
 own and frees the tree and binder output of each leaf
@@ -478,26 +478,27 @@ notes/mem-free-leaf-files.md). A leaf is a checked TypeScript module that no oth
 only its own declarations; on vscode 2,289 of the 2,337 leaves are predicted (99.2% of the leaves' nodes). Other files
 are parsed into the thread arenas as before. The text, the `SourceFile` and the diagnostics are kept, so the report is
 the same. It is off with declaration emit (`declaration`, `composite`), `--explainFiles`, `--incremental`, `--build`,
-watch, Go-compatible history (the default or `--checkerAssignment go`), in the language server, the API and the
+watch, in the language server, the API and the
 test harnesses, under the debug modes that walk files or checker tables after the check (`TSRS_FILE_TIMES` and the work census),
 and in builds without compressed pointers (`plain-ptrs`, non-unix): there a freed region's memory stays mapped and the heap its values owned is reused, so a stale read would see a live object, and nothing would be
 saved. The upper bound is computed before loading files: one for `--singleThreaded`, the explicit `--checkers`
-value, or the machine-based fast count. A later reduction for a small program does not enable freeing.
+value, or the default count (4, or the machine-based fast count). A later reduction for a small program does not enable freeing.
 Asking a program for one freed leaf's diagnostics after the pass panics (the tree is gone); the CLI never does.
 
 | variable | values | effect |
 | --- | --- | --- |
 | `TSRS_FREE_LEAVES` | a comma list of: unset (free with a checker upper bound of at most 16), `1` (free at any count), `0`, `keep`, `stats`, `all` | `0`: no file regions (the layout before). `keep` (any count): file regions and the leaf marks, nothing freed (what the regions alone cost). `all` (any count): every TypeScript root file gets a region, not only the predicted ones (frees every leaf, but moves every tree out of the huge-page thread arenas: +6-9% wall time on vscode at 32 checkers on Linux against +2.5-5% predicted). `stats`: one line on stderr: the leaves freed and the ones the prediction missed (with their share of the leaves' nodes), the bytes their regions used, all file regions' bytes, and the arena address space the run used. Example: `TSRS_FREE_LEAVES=all,stats` |
 
-The variables above only apply when leaf freeing is eligible; `TSRS_FREE_LEAVES=1` does not bypass Go history or
-the other exclusions.
+The variables above only apply when leaf freeing is eligible; `TSRS_FREE_LEAVES=1` does not bypass the other
+exclusions.
 
 After a change that reads a file after the check pass (a new report, a new whole-program loop in the checker, such as
-`getAlternativeContainingModules`'s), run a corpus in fast mode with `TSRS_ARENA_POISON=1`: a freed region is then
+`getAlternativeContainingModules`'s), run a corpus in both modes with `TSRS_ARENA_POISON=1`: a freed region is then
 filled with `0xA5` and kept, so a read of a freed leaf crashes. The output must equal a `TSRS_FREE_LEAVES=0` run. `cargo test
 -p tsrs_cli --test integration free_leaf_files` covers the checker's loop over every module
-(testdata/regressions/leaf-alternative-containers) and a structurally identical instantiation after a freed leaf
-(leaf-structural-instantiation).
+(testdata/regressions/leaf-alternative-containers), the same loop inside an alias resolution
+(leaf-alias-resolution-scan) and a structurally identical instantiation after a freed leaf
+(leaf-structural-instantiation), in both modes.
 
 ## Declaration-file member lists parsed on first use: `TSRS_LAZY_DTS`
 

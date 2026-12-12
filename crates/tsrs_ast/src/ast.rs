@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Once, OnceLock, RwLock};
 
 use rustc_hash::FxHashMap;
@@ -1920,6 +1920,10 @@ pub trait HasFileName {
     fn path(&self) -> &Path;
 }
 
+// `SourceFile::check_leaf` states.
+const CHECK_LEAF: u8 = 1;
+const CHECK_LEAF_EXPORTS: u8 = 2;
+
 pub struct SourceFile {
     node: OwnedCell<Option<P<Node>>>, // back pointer to the SourceFile node, set by the factory
     pub(crate) declaration_base: DeclarationBase,
@@ -1985,8 +1989,9 @@ pub struct SourceFile {
     pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
 
     // tsrs-only: set before the type-check pass when the CLI frees this file's tree once it is checked
-    // (`tsrs_compiler` fileregions.rs); see `is_check_leaf`.
-    check_leaf: AtomicBool,
+    // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
+    // entry, else 0. See `is_check_leaf`.
+    check_leaf: AtomicU8,
 
     // Fields set by ECMALineMap
     ecma_line_map: OnceLock<&'static [u32]>,
@@ -2075,7 +2080,7 @@ impl NodeFactory {
                 symbol_count: OwnedCell::new(0),
                 pattern_ambient_modules: OwnedCell::new(&[]),
                 global_exports: OwnedCell::new(None),
-                check_leaf: AtomicBool::new(false),
+                check_leaf: AtomicU8::new(0),
                 ecma_line_map: OnceLock::new(),
                 position_map: OnceLock::new(),
                 token_cache: std::sync::Mutex::new(FxHashMap::default()),
@@ -2495,12 +2500,24 @@ impl SourceFile {
     /// fileregions.rs). Only that checker, while checking it, may read its tree; whole-program scans skip it otherwise.
     pub fn is_check_leaf(&self) -> bool {
         // Relaxed: written before the checker threads of the pass are spawned, which orders it before their reads.
-        self.check_leaf.load(Ordering::Relaxed)
+        self.check_leaf.load(Ordering::Relaxed) != 0
     }
 
-    pub fn set_check_leaf(&self, leaf: bool) {
+    /// tsrs-only: whether this check leaf's export table had an entry when it was classified (it cannot change after
+    /// binding). Scans that skip the leaf read this instead of the table, which may be freed by then.
+    pub fn check_leaf_has_exports(&self) -> bool {
         // Relaxed: see `is_check_leaf`.
-        self.check_leaf.store(leaf, Ordering::Relaxed);
+        self.check_leaf.load(Ordering::Relaxed) == CHECK_LEAF | CHECK_LEAF_EXPORTS
+    }
+
+    pub fn set_check_leaf(&self, leaf: bool, has_exports: bool) {
+        let state = match (leaf, has_exports) {
+            (false, _) => 0,
+            (true, false) => CHECK_LEAF,
+            (true, true) => CHECK_LEAF | CHECK_LEAF_EXPORTS,
+        };
+        // Relaxed: see `is_check_leaf`.
+        self.check_leaf.store(state, Ordering::Relaxed);
     }
 
     // GetPositionMap returns the PositionMap for this source file, computing it lazily.

@@ -1,0 +1,2 @@
+a.ts(20,9): error TS2322: Type 'string | number | true' is not assignable to type 'string | number'.
+  Type 'boolean' is not assignable to type 'string | number'.

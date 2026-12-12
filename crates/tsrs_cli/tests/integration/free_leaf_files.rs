@@ -54,7 +54,9 @@ fn freed_leaf_is_skipped_by_the_alternative_container_search() {
         ("all,stats", false),
         ("all,stats", true),
     ];
-    for (fast, (free_leaves, poison)) in [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c))) {
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
         let (stdout, stderr) = run(case, fast, free_leaves, poison);
         assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
         // leaf.test.ts and a.ts are leaves (nothing imports them); q.ts and m.ts are imported. Only leaf.test.ts is
@@ -85,7 +87,9 @@ fn structurally_identical_instantiation_after_a_freed_leaf() {
     let case = "leaf-structural-instantiation";
     let expected = std::fs::read_to_string(case_dir(case).join("expected.txt")).unwrap();
     let cases = [("stats", false), ("stats", true), ("0", false)];
-    for (fast, (free_leaves, poison)) in [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c))) {
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
         let (stdout, stderr) = run(case, fast, free_leaves, poison);
         assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
         if free_leaves == "stats" {
@@ -108,7 +112,9 @@ fn freed_leaf_is_skipped_by_a_scan_inside_alias_resolution() {
     let case = "leaf-alias-resolution-scan";
     let expected = std::fs::read_to_string(case_dir(case).join("expected.txt")).unwrap();
     let cases = [("stats", false), ("stats", true), ("0", false)];
-    for (fast, (free_leaves, poison)) in [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c))) {
+    for (fast, (free_leaves, poison)) in
+        [false, true].into_iter().flat_map(|f| cases.map(|c| (f, c)))
+    {
         let (stdout, stderr) = run(case, fast, free_leaves, poison);
         assert_eq!(stdout, expected, "fast={fast} TSRS_FREE_LEAVES={free_leaves} poison={poison}");
         if free_leaves == "stats" {

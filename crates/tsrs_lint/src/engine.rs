@@ -837,8 +837,7 @@ fn create_program(
                 .is_true();
         format!("{sources_for_references} {project_references:?}")
     });
-    // Discovery has already resolved the type directives on this filesystem unless a
-    // project redirect or content mapper changes what the program's resolver sees.
+    // Project references and content mappers can change which files the resolver sees.
     let reuse_types = config.project_references().is_empty()
         && config.content_mappers().is_empty()
         && config.compiler_options().unwrap().types.is_some();
@@ -1256,8 +1255,9 @@ fn resolve_type_directives(host: &ConfigHost, options: P<CompilerOptions>) -> Ty
     TypeDirectives { files, resolutions: resolver.type_ref_directive_resolution_cache }
 }
 
-/// A root wins over any non-root candidate. For a candidate (the second field is true),
-/// `lint_program` checks the built program before falling back to inferred options.
+/// Prefer a root, then an extension-shadowed file, then a declaration resolved through
+/// `compilerOptions.types`. A true second field means `lint_program` must confirm that
+/// the program actually contains the file before using its options.
 fn find_tsconfig_match(
     file: &str,
     host: &ConfigHost,

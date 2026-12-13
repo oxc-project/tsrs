@@ -694,6 +694,11 @@ impl Checker {
         built.last().copied()
     }
 
+    /// Dropping the last participating checker lets the next program claim the store (`join`).
+    pub fn uses_shared_results(&self) -> bool {
+        self.shared_results != SharedResultsMode::Off
+    }
+
     /// Turns sharing on for checkers created from here on, unless `TSRS_SHARED_RESULTS` says otherwise. The CLI calls
     /// it before a one-shot `--fast` compilation creates its program; watch mode, `--build`, the language server, the
     /// API, the linter and the test harnesses don't.

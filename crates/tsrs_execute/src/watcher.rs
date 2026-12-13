@@ -148,7 +148,7 @@ pub struct Watcher {
     full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     // The diagnostics the current snapshot keeps from the cycles before (`install_program`).
     snapshot_diagnostics: Option<Region>,
-    freer: Freer,
+    freer: Arc<Freer>,
 
     wm: Arc<WatchManager>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
@@ -230,7 +230,7 @@ pub(crate) fn run_watcher(
         full_build_files: Vec::new(),
         full_build_regions: None,
         snapshot_diagnostics: None,
-        freer: Freer::new(testing.is_some()),
+        freer: Arc::new(Freer::new(testing.is_some())),
         wm,
         seen_files: FxHashSet::default(),
         seen_directories: FxHashSet::default(),
@@ -769,8 +769,7 @@ impl Watcher {
         }
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
-        // Each cycle replaces the program; its checkers' regions are freed with it (`install_program`), and what the
-        // file loader allocates with the data the programs updated from it share.
+        // The checkers can go after the signature job. The file loader's data lives until the next full build.
         program_options.checker_regions = true;
         // The harness reads diagnostics of programs that are freed (`install_program`).
         program_options.checker_diagnostic_regions = self.testing.is_none();
@@ -1027,11 +1026,19 @@ impl Watcher {
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let wm = Arc::clone(&self.wm);
+        let freer = Arc::clone(&self.freer);
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);
+                if !ctx.is_canceled() {
+                    // SAFETY: reporting and emit finished before this job, and its last signature chunk
+                    // has joined. Every rebuild uses a new pool. It joins this job before queuing the
+                    // old program and files on the same FIFO, so they outlive the detached checkers.
+                    let checkers = unsafe { program.get_program().pool().take_watch_checkers() };
+                    freer.run(move || drop(checkers));
+                }
                 if let Some(log) = wm.debug_log() {
                     let state = if ctx.err().is_some() { "canceled" } else { "done" };
                     log(&format!(
@@ -1051,9 +1058,7 @@ impl Watcher {
         }
     }
 
-    // Freeing a large program's checker regions takes a while (~150 ms on a 9k-file project) and nothing waits for it,
-    // so it runs on the free thread (watchmem.rs `Freer`), queued once the cycle has reported instead of beside the
-    // rest of the cycle.
+    // A cancelled signature job leaves the checkers for this free, off the edit's critical path.
     fn free_replaced_program(&mut self) {
         if let Some(free) = self.free_replaced.take() {
             self.freer.run(free);

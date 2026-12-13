@@ -2262,8 +2262,8 @@ impl Checker {
         if symbol.flags().intersects(SymbolFlags::Function | SymbolFlags::Method) {
             let signatures = self.get_signatures_of_symbol(Some(symbol));
             if !signatures.is_empty() {
-                d.set_signatures(alloc_vec(signatures));
-                d.set_call_signature_count(d.signatures().len());
+                let signatures = alloc_vec(signatures);
+                d.set_signatures(signatures, signatures.len());
             }
         }
         // And likewise for construct signatures for classes
@@ -2275,9 +2275,10 @@ impl Checker {
             if construct_signatures.is_empty() {
                 construct_signatures = self.get_default_construct_signatures(class_type);
             }
-            let mut signatures = d.signatures().to_vec();
+            let (signatures, call_count) = d.signature_list();
+            let mut signatures = signatures.to_vec();
             signatures.extend(construct_signatures);
-            d.set_signatures(alloc_vec(signatures));
+            d.set_signatures(alloc_vec(signatures), call_count);
         }
         // The members were resolved above with no signatures or index infos yet: drop what isWeakType memoized meanwhile.
         t.object_flags.set(t.object_flags_lazy() & !ObjectFlags::WeakTypeMemo);

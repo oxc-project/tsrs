@@ -485,8 +485,8 @@ saved. The upper bound is computed before loading files: one for `--singleThread
 value, or the default count (4, or the machine-based fast count). A later reduction for a small program does not enable freeing.
 Asking a program for one freed leaf's diagnostics after the pass panics (the tree is gone); the CLI never does.
 
-With `--incremental`, only a full check in Go's check history without `--fast`, content mapping, tracing or
-diagnostic statistics qualifies. The CLI must find no build info file and read no previous snapshot.
+With `--incremental`, only a full check without content mapping, tracing or diagnostic statistics qualifies.
+This works with `--fast` or Go's check history. The CLI must find no build info file and read no previous snapshot.
 The builder records references, versions and signatures before checking. Writing build info can still query
 syntactic and include diagnostics, so the checker keeps leaves with comment directives or diagnostics.
 Subsequent runs that find the build info file keep all trees, even if they reject the old snapshot.

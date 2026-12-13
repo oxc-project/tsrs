@@ -1065,7 +1065,7 @@ impl CheckerPoolImpl {
         sort_and_deduplicate_diagnostics(&all)
     }
 
-    /// Drain after all workers have joined. A retired checker's diagnostics live in its slot.
+    /// Drain diagnostics from retired and live checkers after all workers have joined.
     pub(crate) fn take_cross_file_diagnostics(&self) -> Vec<P<Diagnostic>> {
         let Some(state) = self.state.get() else {
             return Vec::new();

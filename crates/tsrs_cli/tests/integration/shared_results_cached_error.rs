@@ -10,7 +10,14 @@ fn case(suffix: &str) -> PathBuf {
         .join(format!("shared-results-cached-error{suffix}"))
 }
 
-fn check(dir: &Path, assignment: &str, incremental: bool) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Check,
+    Incremental,
+    NoEmitOnError,
+}
+
+fn check(dir: &Path, assignment: &str, mode: Mode) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
     cmd.current_dir(dir).args([
         "-p",
@@ -30,20 +37,27 @@ fn check(dir: &Path, assignment: &str, incremental: bool) -> String {
     }
     let info =
         std::env::temp_dir().join(format!("tsrs-cross-file-{}.tsbuildinfo", std::process::id()));
-    if incremental {
+    let out_dir = info.with_extension("out");
+    if mode == Mode::Incremental {
         let _ = std::fs::remove_file(&info);
         cmd.args(["--incremental", "--tsBuildInfoFile"]).arg(&info);
+    } else if mode == Mode::NoEmitOnError {
+        cmd.args(["--noEmit", "false", "--noEmitOnError", "--outDir"]).arg(&out_dir);
+        assert!(!out_dir.exists());
     }
     let output = cmd
         .env("TSRS_SHARED_RESULTS_STATS", "1")
         .env("TSRS_SHARED_RESULTS_LOG", "1")
         .output()
         .unwrap();
-    if incremental {
+    if mode == Mode::Incremental {
         let _ = std::fs::remove_file(info);
+    } else if mode == Mode::NoEmitOnError {
+        assert!(!out_dir.exists(), "emitted files despite errors");
     }
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(2), "{} {assignment}: {stderr}", dir.display());
+    let status = if mode == Mode::NoEmitOnError { 1 } else { 2 };
+    assert_eq!(output.status.code(), Some(status), "{} {assignment}: {stderr}", dir.display());
     let expected = std::fs::read_to_string(dir.join("expected.txt")).unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -56,16 +70,20 @@ fn check(dir: &Path, assignment: &str, incremental: bool) -> String {
 
 #[test]
 fn importing_a_cached_type_keeps_the_error_and_uses_its_directive() {
-    for (suffix, incremental) in
-        [("", false), ("", true), ("-expected", false), ("-ignored", false)]
-    {
+    for (suffix, mode) in [
+        ("", Mode::Check),
+        ("", Mode::Incremental),
+        ("-expected", Mode::Check),
+        ("-expected", Mode::NoEmitOnError),
+        ("-ignored", Mode::Check),
+    ] {
         let dir = case(suffix);
         let mut imported = false;
         for _ in 0..5 {
-            let log = check(&dir, "file:checkers.txt", incremental);
+            let log = check(&dir, "file:checkers.txt", mode);
             imported |= log.contains("tsrs: shared results: 1 imported,");
         }
-        assert!(imported, "{} incremental={incremental}: no run imported v", dir.display());
+        assert!(imported, "{} {mode:?}: no run imported v", dir.display());
     }
 }
 
@@ -76,12 +94,12 @@ fn a_later_caller_does_not_hide_an_earlier_error() {
     let dir = case("-later");
     let mut paused = false;
     for _ in 0..5 {
-        let log = check(&dir, "file:checkers.txt", false);
+        let log = check(&dir, "file:checkers.txt", Mode::Check);
         paused |= log.contains("a diagnostic in an earlier file not collected yet");
     }
     assert!(paused, "no run prevented q.ts from publishing v");
     for seed in [13, 35, 56] {
-        check(&dir, &format!("random:{seed}"), false);
+        check(&dir, &format!("random:{seed}"), Mode::Check);
     }
 }
 
@@ -96,6 +114,6 @@ fn a_call_after_the_declaration_file_is_collected_does_not_add_an_error() {
         std::fs::copy(source.join(name), dir.join(name)).unwrap();
     }
     std::fs::write(dir.join("lib.ts"), "export async function f() {}\n").unwrap();
-    check(&dir, "file:checkers.txt", false);
+    check(&dir, "file:checkers.txt", Mode::Check);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -7662,6 +7662,79 @@ fn a_content_mapper_that_cannot_be_initialized_is_reported_with_the_reason() {
 }
 
 #[test]
+fn type_directive_declarations_use_the_configured_program_without_capturing_loose_files() {
+    let fixture = "lint-type-directive-declarations";
+    let root = std::env::current_dir().unwrap().join("target").join(fixture);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{
+            "compilerOptions": {
+                "lib": ["ES2023"],
+                "types": ["./worker-configuration.d.ts", "./ambient"],
+                "skipLibCheck": true,
+                "noEmit": true
+            },
+            "include": ["src"]
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export {};").unwrap();
+    std::fs::write(root.join("worker-configuration.d.ts"), "declare var onmessage: never;")
+        .unwrap();
+    std::fs::write(root.join("ambient.d.ts"), "declare var onerror: never;").unwrap();
+    std::fs::write(root.join("loose.d.ts"), "declare var onload: never;").unwrap();
+    let file = |name: &str| Value::String(root.join(name).to_string_lossy().into_owned());
+    let worker = file("worker-configuration.d.ts");
+    let alone = type_check_payload(vec![worker.clone()]);
+    let together = type_check_payload(vec![
+        worker,
+        file("src/index.ts"),
+        file("ambient.d.ts"),
+        file("loose.d.ts"),
+    ]);
+    for fast in ["0", "1"] {
+        let env = &[("TSRS_FAST", fast)];
+        assert_eq!(reported_ids(&alone, env, fixture), Vec::<String>::new());
+        assert_eq!(reported_ids(&together, env, fixture), vec!["loose.d.ts TS2403"]);
+    }
+}
+
+#[test]
+fn type_directives_follow_project_references_but_explicit_roots_take_precedence() {
+    let fixture = "lint-type-directive-references";
+    let root = std::env::current_dir().unwrap().join("target").join(fixture);
+    std::fs::create_dir_all(root.join("types")).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"files":[],"references":[{"path":"./worker.json"},{"path":"./browser.json"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("worker.json"),
+        r#"{
+            "compilerOptions": {
+                "lib": ["ES2023"],
+                "typeRoots": ["./types"],
+                "types": ["worker", "browser"],
+                "noEmit": true
+            },
+            "files": ["index.ts"]
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("index.ts"), "export {};").unwrap();
+    std::fs::write(root.join("browser.json"), r#"{"files":["types/browser.d.ts"]}"#).unwrap();
+    for name in ["worker", "browser"] {
+        std::fs::write(root.join(format!("types/{name}.d.ts")), "export type Host = Window;")
+            .unwrap();
+    }
+    let file = |name: &str| Value::String(root.join(name).to_string_lossy().into_owned());
+    let input = type_check_payload(vec![file("types/worker.d.ts"), file("types/browser.d.ts")]);
+    assert_eq!(reported_ids(&input, &[], fixture), vec!["types/worker.d.ts TS2304"]);
+}
+
+#[test]
 fn extension_shadowed_imported_file_uses_configured_program_and_unimported_falls_back() {
     let root = std::env::current_dir().unwrap().join("target/lint-extension-shadowed-tsx");
     let _ = std::fs::remove_dir_all(&root);

@@ -2353,9 +2353,8 @@ impl Checker {
             self.inst_symbol_sites.insert(result, std::panic::Location::caller());
             crate::sitecount::hit("inst-symbol-created", "");
         }
-        let result_links = self.value_symbol_links.get(result);
-        result_links.set_target(Some(symbol));
-        result_links.set_mapper(Some(m));
+        let result_links = self.value_symbol_links.for_new_symbol(result);
+        result_links.set_instantiation(symbol, m);
         result_links.set_name_type(links.name_type());
         result
     }
@@ -2683,9 +2682,8 @@ impl Checker {
                 | if is_readonly { CheckFlags::Readonly } else { CheckFlags::None }
                 | if strip_optional { CheckFlags::StripOptional } else { CheckFlags::None },
         );
-        let value_links = self.value_symbol_links.get(prop);
-        value_links.set_containing_type(Some(t));
-        value_links.set_name_type(Some(prop_name_type));
+        let value_links = self.value_symbol_links.for_new_symbol(prop);
+        value_links.set_synthetic(t, Some(prop_name_type));
         let mapped_links = self.mapped_symbol_links.get(prop);
         mapped_links.key_type.set(Some(key_type));
         if let Some(modifiers_prop) = modifiers_prop {

@@ -661,7 +661,7 @@ impl Checker {
                         check_flags,
                     )
                 };
-                let links = self.value_symbol_links.get(prop);
+                let links = self.value_symbol_links.for_new_symbol(prop);
                 if name_type.is_some() {
                     links.set_name_type(name_type);
                 }

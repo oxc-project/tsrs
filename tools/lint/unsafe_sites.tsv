@@ -59,10 +59,9 @@ crates/tsrs_ast/src/symbol.rs	ExtraSlot::drop	from_raw	ownership	an even word is
 crates/tsrs_ast/src/symbol.rs	ExtraSlot::get	block	logic	an even word is the pointer `boxed` created, owned by this slot.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	ExtraSlot::get_mut	block	logic	as in `get`, and `&mut self` is unique.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	Symbol::alloc	block	logic	SymbolWithData is repr(C) with the 8-aligned Symbol header first.	keep	repr(C) allocation prefix; private constructors and offset assertions enforce the layout
-crates/tsrs_ast/src/symbol.rs	Symbol::data_owner	block	logic	`new_shared_data` stores the key of the live data owner, flattening	keep	private shared-data marker stores a live arena owner key and all data access resolves it
-crates/tsrs_ast/src/symbol.rs	Symbol::new_shared_data	block	logic	a shared symbol stores its live data owner's key here.	keep	private shared-data marker stores a live arena owner key and all data access resolves it
 crates/tsrs_ast/src/symbol.rs	Symbol::own_data	block	logic	only alloc (behind new and new_name_proxy) and new_shared_data construct Symbol. An ordinary	keep	ordinary owner only; private immutable tag and constructors guarantee the appended payload
 crates/tsrs_ast/src/symbol.rs	Symbol::parent	block	logic	without the tag, the field is 0 or the key of the parent (a live symbol).	keep	tagged word decode; the tag is written only by this type's constructors
+crates/tsrs_ast/src/symbol.rs	Symbol::shared_data_owner	block	logic	new_shared_data stores the live owner's key for the lifetime of the instance.	keep	the immutable shared-data marker identifies a live ordinary symbol owner
 crates/tsrs_ast/src/symbol.rs	Symbol::tables	block	logic	with the tag, the field holds the key of the tail made by `tables_for_write` (never freed).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_ast/src/symbol.rs	Symbol::value_declaration	block	logic	the bit is set only while the declarations are non-empty (`set_value_declaration`,	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_ast/src/symbol.rs	SymbolMapEntry::proxy_target	block	logic	`new_name_proxy` stores the key of the symbol it stands for (a live symbol) here, and a proxy never	keep	tagged word decode; the proxy bit is set only by set_symbol, together with a name proxy whose parent is the target
@@ -140,16 +139,15 @@ crates/tsrs_checker/src/types.rs	UnionOrIntersectionType::rare	block	logic	a non
 crates/tsrs_checker/src/types.rs	UnionOrIntersectionType::rare_for_write	block	logic	just allocated; `repr(C)` with the shared part first.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	UnionType::union_rare	block	logic	a union's tail is a `UnionRare` (`rare_for_write` with the kind bit clear).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	UnionType::union_rare_for_write	block	logic	as in `union_rare`.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ValueSymbolLinks::containing_type	block	logic	in synthetic mode `first` is an erased `P<Type>` or nil.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ValueSymbolLinks::mapper	block	logic	in plain mode `second` is an erased `P<TypeMapper>` or nil (no mode bits).	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ValueSymbolLinks::name_type	block	logic	in synthetic mode `second` is an erased `P<Type>` or nil plus the mode bits.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ValueSymbolLinks::tail	block	logic	in tail mode `first` is an erased `P<ValueSymbolLinksTail>`.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ValueSymbolLinks::target	block	logic	in plain mode `first` is an erased `P<Symbol>` or nil.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	erase	block	logic	a `()` is zero-sized; the word only keeps the object's position.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	restore	block	logic	this function's contract: `w` was a `P<T>`.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	restore	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	restore_bits	block	logic	this function's contract: `bits` is 0 or the bits of a `P<T>`.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
+crates/tsrs_checker/src/types.rs	ValueSymbolLink::mapper	block	logic	set_instantiation stored the complete key after escaping the mapper.	keep	the instantiation tag requires a complete key and an escaped mapper
+crates/tsrs_checker/src/types.rs	ValueSymbolLink::set_side	block	logic	no pointer to the unrepresentable object was stored or returned.	keep	the new block has not been published or borrowed by any caller
+crates/tsrs_checker/src/types.rs	ValueSymbolLink::target	block	logic	set_target stored the complete symbol key or zero.	keep	the target tag stores a checked symbol key or zero
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::instance	block	logic	only instance_for_write stores a PAIR below SYNTHETIC.	keep	the pair tag identifies the two instantiation fields
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::side	block	logic	set_side exposed this address and checked that the offset round-trips.	keep	the tag selects the side object type and the checked offset is relative to an immovable slot
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::side	fn	logic	The tag must match the type of the side object.	keep	the tag selects the side object type and the checked offset is relative to an immovable slot
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::synthetic	block	logic	only synthetic_for_write stores a SYNTHETIC pair.	keep	the synthetic tag identifies the two property types
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::tail	block	logic	promote stored a full record at this offset.	keep	the local tail tag identifies a complete record at the checked offset
+crates/tsrs_checker/src/types.rs	ValueSymbolLinks::tail	block	logic	set_far stored the live tail's key with its two zero bits removed.	keep	32-byte alignment and the checked zero bits make the key shift lossless
 crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)

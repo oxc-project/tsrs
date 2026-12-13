@@ -1513,15 +1513,15 @@ impl Program {
     }
 
     // `allow_steal`: files may move between checkers while they are checked (checkerPool::for_each_checker_group_do_ex).
-    fn collect_checker_diagnostics_from_files_ex(
+    fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
         &'static self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         allow_steal: bool,
-        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
-    ) -> Vec<Vec<P<Diagnostic>>> {
-        let diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
-            source_files.iter().map(|_| Mutex::new(Vec::new())).collect();
+        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> T + Sync),
+    ) -> Vec<T> {
+        let diagnostics: Vec<Mutex<T>> =
+            source_files.iter().map(|_| Mutex::new(T::default())).collect();
         if let Some(pool) = self.compiler_checker_pool() {
             pool.for_each_checker_group_do_ex(
                 ctx,
@@ -1674,16 +1674,8 @@ impl Program {
                     "Checkers: leaf files",
                     || crate::fileregions::classify(self),
                 );
-                let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
-                    let diagnostics = collect(ctx, c, file);
-                    if free_leaves && file.is_check_leaf() {
-                        crate::fileregions::free(file);
-                    }
-                    diagnostics
-                };
-                let diagnostics = self
-                    .collect_checker_diagnostics_from_files_ex(ctx, self.files, true, &collect)
-                    .concat();
+                let diagnostics =
+                    self.collect_semantic_diagnostics(ctx, self.files, false, free_leaves).concat();
                 if free_leaves {
                     crate::fileregions::pass_done();
                 }
@@ -1707,28 +1699,7 @@ impl Program {
             && self.options().is_incremental()
             && source_files == self.files
             && crate::fileregions::classify(self);
-        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
-            let diagnostics = self.get_bind_and_check_diagnostics_with_checker(
-                ctx, c, file, true, /*includeDeferredGlobals*/
-            );
-            // Build info asks for syntactic and include diagnostics again. Keep the region
-            // whenever those queries need a diagnostic slice or a comment directive.
-            if free_leaves
-                && file.is_check_leaf()
-                && diagnostics.is_empty()
-                && file.comment_directives.get().is_empty()
-                && file.diagnostics().is_empty()
-                && file.js_diagnostics().is_empty()
-                && !ctx.is_canceled()
-                && self.get_include_processor_diagnostics(file).is_empty()
-            {
-                debug_assert_eq!(self.get_syntactic_diagnostics(ctx, Some(file)), []);
-                crate::fileregions::free(file);
-                debug_assert_eq!(self.get_include_processor_diagnostics(file), []);
-            }
-            diagnostics
-        };
-        let all_diags = self.collect_checker_diagnostics_from_files(ctx, source_files, &collect);
+        let all_diags = self.collect_semantic_diagnostics(ctx, source_files, true, free_leaves);
         if free_leaves {
             crate::fileregions::pass_done();
         }
@@ -2970,15 +2941,24 @@ impl Program {
         c: &mut Checker,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
-        let mut result = filter_no_emit_semantic_diagnostics(
+        self.semantic_diagnostics_from(
+            source_file,
             self.get_bind_and_check_diagnostics_with_checker(
                 ctx,
                 c,
                 source_file,
                 false, /*includeDeferredGlobals*/
             ),
-            &self.options(),
-        );
+        )
+    }
+
+    // The rest of `get_semantic_diagnostics_with_checker`, from the file's bind and check diagnostics.
+    fn semantic_diagnostics_from(
+        &'static self,
+        source_file: P<SourceFile>,
+        bind_and_check: Vec<P<Diagnostic>>,
+    ) -> Vec<P<Diagnostic>> {
+        let mut result = filter_no_emit_semantic_diagnostics(bind_and_check, &self.options());
         result.extend(self.get_include_processor_diagnostics(source_file));
         result
     }
@@ -2994,9 +2974,26 @@ impl Program {
         source_file: P<SourceFile>,
         include_deferred_globals: bool,
     ) -> Vec<P<Diagnostic>> {
-        let compiler_options = self.options();
-        if self.skip_type_checking(source_file, false) {
+        let Some(diags) = self.raw_bind_and_check_diagnostics(
+            ctx,
+            file_checker,
+            source_file,
+            include_deferred_globals,
+        ) else {
             return Vec::new();
+        };
+        self.filter_bind_and_check_diagnostics(source_file, diags)
+    }
+
+    fn raw_bind_and_check_diagnostics(
+        &self,
+        ctx: &Context,
+        file_checker: &mut Checker,
+        source_file: P<SourceFile>,
+        include_deferred_globals: bool,
+    ) -> Option<Vec<P<Diagnostic>>> {
+        if self.skip_type_checking(source_file, false) {
+            return None;
         }
         let mut previous_globals = Vec::new();
         if include_deferred_globals {
@@ -3009,7 +3006,7 @@ impl Program {
 
         if include_deferred_globals {
             if file_checker.was_canceled() {
-                return Vec::new();
+                return None;
             }
             let current_globals = file_checker.get_global_diagnostics();
             if current_globals.len() > previous_globals.len() {
@@ -3020,7 +3017,17 @@ impl Program {
                 }));
             }
         }
+        Some(diags)
+    }
 
+    // The rest of `get_bind_and_check_diagnostics_with_checker`: plain JavaScript, JSDoc and comment directives over a
+    // file's bind and checker diagnostics.
+    fn filter_bind_and_check_diagnostics(
+        &self,
+        source_file: P<SourceFile>,
+        mut diags: Vec<P<Diagnostic>>,
+    ) -> Vec<P<Diagnostic>> {
+        let compiler_options = self.options();
         let is_plain_js = ast::is_plain_js_file(Some(source_file), compiler_options.check_js);
         if is_plain_js {
             return diags.into_iter().filter(|d| plain_js_errors().contains(&d.code())).collect();
@@ -3057,6 +3064,86 @@ impl Program {
         apply_content_mapper_diagnostic_directives(source_file, filtered)
     }
 
+    // With sharing, apply directives once to the complete set of diagnostics, including those
+    // another checker found in this file while checking an earlier one. Leaves cannot be reached
+    // from other files. Finish them immediately so that their regions can still be freed.
+    fn collect_semantic_diagnostics(
+        &'static self,
+        ctx: &Context,
+        files: &[P<SourceFile>],
+        incremental: bool,
+        free_leaves: bool,
+    ) -> Vec<Vec<P<Diagnostic>>> {
+        let pool = self.compiler_checker_pool();
+        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
+            let leaf = free_leaves && file.is_check_leaf();
+            if !leaf
+                && c.imports_shared_results()
+                && let Some(pool) = pool
+            {
+                let raw = self.raw_bind_and_check_diagnostics(ctx, c, file, incremental);
+                pool.note_collected(file);
+                return (raw.is_some(), raw.unwrap_or_default());
+            }
+            let diagnostics = if incremental {
+                self.get_bind_and_check_diagnostics_with_checker(ctx, c, file, true)
+            } else {
+                self.get_semantic_diagnostics_with_checker(ctx, c, file)
+            };
+            if leaf {
+                if !incremental {
+                    crate::fileregions::free(file);
+                } else if diagnostics.is_empty()
+                    && file.comment_directives.get().is_empty()
+                    && file.diagnostics().is_empty()
+                    && file.js_diagnostics().is_empty()
+                    && !ctx.is_canceled()
+                    && self.get_include_processor_diagnostics(file).is_empty()
+                {
+                    // Incremental build info asks for syntactic and include diagnostics again.
+                    debug_assert_eq!(self.get_syntactic_diagnostics(ctx, Some(file)), []);
+                    crate::fileregions::free(file);
+                    debug_assert_eq!(self.get_include_processor_diagnostics(file), []);
+                }
+            }
+            (false, diagnostics)
+        };
+        let mut results =
+            self.collect_checker_diagnostics_from_files_ex(ctx, files, !incremental, &collect);
+        if results.iter().any(|(raw, _)| *raw)
+            && let Some(pool) = pool
+        {
+            let mut other = pool.take_cross_file_diagnostics();
+            if !other.is_empty() && !ctx.is_canceled() {
+                // Keep one report's related information, preferring the file's own checker. Merging
+                // different copies can attach notes no single checker reported.
+                other.sort_by(|a, b| compare_diagnostics(*a, *b));
+                other.dedup_by(|a, b| equal_diagnostics_no_related_info(*a, *b));
+                let index: FxHashMap<_, _> =
+                    files.iter().enumerate().map(|(i, &f)| (f, i)).collect();
+                for d in other {
+                    if let Some(&i) = d.file().as_ref().and_then(|file| index.get(file))
+                        && let (true, own) = &mut results[i]
+                        && !own.iter().any(|&o| equal_diagnostics_no_related_info(o, d))
+                    {
+                        own.push(d);
+                    }
+                }
+            }
+        }
+        results
+            .into_iter()
+            .zip(files)
+            .map(|((raw, diags), &file)| {
+                if !raw {
+                    return diags;
+                }
+                let filtered = self.filter_bind_and_check_diagnostics(file, diags);
+                if incremental { filtered } else { self.semantic_diagnostics_from(file, filtered) }
+            })
+            .collect()
+    }
+
     // program.go:1642
     fn get_suggestion_diagnostics_with_checker(
         &self,
@@ -3068,6 +3155,45 @@ impl Program {
             return Vec::new();
         }
         file_checker.get_suggestion_diagnostics(ctx, source_file)
+    }
+
+    // An ignored report cannot affect output. An expected one can still prevent TS2578.
+    pub(crate) fn ts_ignore_hides(&self, file: P<SourceFile>, diagnostic: P<Diagnostic>) -> bool {
+        let directives = file.comment_directives.get();
+        if directives.is_empty() || ast::is_plain_js_file(Some(file), self.options().check_js) {
+            return false;
+        }
+        let Some(pos) = diagnostic.pos() else {
+            return false;
+        };
+        let starts = tsrs_scanner::get_ecma_line_starts(&*file);
+        Self::preceding_directive(starts, file.text(), pos, |line| {
+            let end = starts.get(line + 1).copied().unwrap_or(u32::MAX);
+            // As in the map below, the last directive on a line wins.
+            directives.iter().rev().find(|d| {
+                let at = d.loc.pos().expect_source("comment directives have source positions");
+                starts[line] <= at && at < end
+            })
+        })
+        .is_some_and(|d| d.kind == CommentDirectiveKind::Ignore)
+    }
+
+    fn preceding_directive<T>(
+        starts: &[u32],
+        text: &str,
+        pos: u32,
+        mut lookup: impl FnMut(usize) -> Option<T>,
+    ) -> Option<T> {
+        let line = tsrs_scanner::compute_line_of_position(starts, pos);
+        for current in (0..line).rev() {
+            if let Some(directive) = lookup(current) {
+                return Some(directive);
+            }
+            if !is_comment_or_blank_line(text, starts[current] as usize) {
+                break;
+            }
+        }
+        None
     }
 
     fn get_diagnostics_with_preceding_directives(
@@ -3091,7 +3217,6 @@ impl Program {
         let text = source_file.text();
         let mut filtered = Vec::with_capacity(diags.len());
         for diagnostic in diags {
-            let mut ignore_diagnostic = false;
             if diagnostic.file() != Some(source_file) {
                 filtered.push(diagnostic);
                 continue;
@@ -3100,23 +3225,13 @@ impl Program {
                 filtered.push(diagnostic);
                 continue;
             };
-            let mut line =
-                tsrs_scanner::compute_line_of_position(line_starts, diagnostic_pos).checked_sub(1);
-            while let Some(current_line) = line {
-                // If line contains a @ts-ignore or @ts-expect-error directive, ignore this diagnostic and change
-                // the directive kind to @ts-ignore to indicate it was used.
-                if let Some(directive) = directives_by_line.get_mut(&current_line) {
-                    ignore_diagnostic = true;
+            let used = Self::preceding_directive(line_starts, text, diagnostic_pos, |line| {
+                // Mark matched @ts-expect-error directives as used.
+                directives_by_line.get_mut(&line).map(|directive| {
                     directive.kind = CommentDirectiveKind::Ignore;
-                    break;
-                }
-                // Stop searching backwards when we encounter a line that isn't blank or a comment.
-                if !is_comment_or_blank_line(text, line_starts[current_line] as usize) {
-                    break;
-                }
-                line = current_line.checked_sub(1);
-            }
-            if !ignore_diagnostic {
+                })
+            });
+            if used.is_none() {
                 filtered.push(diagnostic);
             }
         }

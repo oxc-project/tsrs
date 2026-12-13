@@ -76,4 +76,18 @@ pub trait Program: Send + Sync {
     fn tsgo_default_check_slot(&self, _file: P<SourceFile>) -> Option<(u32, u32)> {
         None
     }
+
+    /// Not in Go: `file`'s position in the order the program collects its files' diagnostics, and whether it has
+    /// collected them yet; None when it reports none of them (a file it does not type check, such as a declaration
+    /// file under `skipLibCheck`) or does not say. Read by shared results (sharedresults.rs) when a checker reports a
+    /// diagnostic in another file.
+    fn diagnostics_slot(&self, _file: P<SourceFile>) -> Option<(u32, bool)> {
+        None
+    }
+
+    /// Not in Go: whether a `// @ts-ignore` comment hides `diagnostic` in its file, so that it never reaches the
+    /// output and no `@ts-expect-error` depends on it. Read by shared results (sharedresults.rs).
+    fn hidden_by_ts_ignore(&self, _diagnostic: P<Diagnostic>) -> bool {
+        false
+    }
 }

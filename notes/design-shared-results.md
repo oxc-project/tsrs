@@ -191,6 +191,27 @@ The CLI turns sharing on before a one-shot `--fast` compilation, batch or increm
   benchmark's single-threaded `--fast` runs retired 0.05% to 0.22% more instructions than main on the projects sharing
   does not help.
 
+### 6.2 Diagnostics from cached work
+
+The clean check sees diagnostics added during the computation. It cannot see an earlier error
+from resolving a type that the computation now reads from the checker's cache. For example, in
+[testdata/regressions/shared-results-cached-error](../testdata/regressions/shared-results-cached-error),
+the first call to `f()` in publisher.ts reports TS2705 in lib.ts. Computing `v = !f()` then reads
+the cached return type. If the checker for lib.ts imports `v`, it skips the call and never reports
+the error itself.
+
+Single-threaded Go collects each file's diagnostics immediately after checking that file. With
+sharing enabled, a checker keeps reports in files **later** in program order. The compiler adds
+them to the receiving file's own reports before applying directives, once the workers have
+finished. This includes incremental checking. A report in an **earlier** file might be too late
+for Go to collect. Instead of forwarding it, the checker pauses publication until that file's
+diagnostics have been collected. An error hidden by `@ts-ignore` needs no pause. Losing an error
+under `@ts-expect-error` can itself report TS2578, so that directive still needs one.
+
+This does not change the order in which one checker visits its files. When a single checker
+visits a caller and a declaration in reverse program order, a lazy query can still report too
+early or too late, even with sharing disabled.
+
 ## 7. What blocks the rest
 
 Publishing decisions on one logged t3code-server `--fast` run (the same publishing logic as this branch; counts over

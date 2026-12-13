@@ -373,6 +373,9 @@ impl std::ops::DerefMut for SlotChecker {
 pub struct RetiredCheckers {
     count: usize,
     global_diagnostics: Vec<P<Diagnostic>>,
+    /// What each retired checker reported in later files than the one it was checking
+    /// (`take_cross_file_diagnostics`).
+    cross_file_diagnostics: Vec<P<Diagnostic>>,
     pub(crate) symbol_count: u64,
     pub(crate) type_count: u64,
     pub(crate) instantiation_count: u64,
@@ -498,6 +501,8 @@ pub struct PoolState {
     // Whether the checker in `owners` has done work on each program file: answered a query for it (get_checker_for_file)
     // or run it in a pass. Stealing leaves such a file to that checker (`pin_touched`).
     touched: Vec<std::sync::atomic::AtomicBool>,
+    // A checker that sees a file's diagnostics collected can resume publishing (sharedresults.rs).
+    collected: Vec<std::sync::atomic::AtomicBool>,
     // The static assignment `owners` started from, for a program that reuses this one (`inherited_associations`).
     pub associations: Vec<usize>,
     // Estimated work per program file (checked_file_weights), what stealing balances.
@@ -1004,6 +1009,9 @@ impl CheckerPoolImpl {
             let touched = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
                 .take(associations.len())
                 .collect();
+            let collected = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+                .take(associations.len())
+                .collect();
             let associations_for_reuse = associations;
             let weights =
                 if self.checker_count > 1 { checked_file_weights(program) } else { Vec::new() };
@@ -1013,6 +1021,7 @@ impl CheckerPoolImpl {
                 file_indices,
                 owners,
                 touched,
+                collected,
                 associations: associations_for_reuse,
                 weights,
                 deep,
@@ -1054,6 +1063,36 @@ impl CheckerPoolImpl {
             global_diagnostics.into_iter().flat_map(|d| d.into_inner().unwrap()).collect();
         all.extend_from_slice(&state.retired.lock().unwrap().global_diagnostics);
         sort_and_deduplicate_diagnostics(&all)
+    }
+
+    /// Drain diagnostics from retired and live checkers after all workers have joined.
+    pub(crate) fn take_cross_file_diagnostics(&self) -> Vec<P<Diagnostic>> {
+        let Some(state) = self.state.get() else {
+            return Vec::new();
+        };
+        let mut all = std::mem::take(&mut state.retired.lock().unwrap().cross_file_diagnostics);
+        for slot in state.checkers {
+            all.extend(slot.0.lock().unwrap().take_cross_file_diagnostics());
+        }
+        all
+    }
+
+    pub(crate) fn note_collected(&self, file: P<SourceFile>) {
+        if let Some(state) = self.state.get()
+            && let Some(&i) = state.file_indices.get(&file)
+        {
+            // Release: no import after this point can change the file's collected diagnostics.
+            state.collected[i].store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// tsrs-only: `file`'s index in the program and whether a pass has collected its diagnostics, once the checkers
+    /// exist.
+    pub(crate) fn diagnostics_slot(&self, file: P<SourceFile>) -> Option<(usize, bool)> {
+        let state = self.state.get()?;
+        let i = *state.file_indices.get(&file)?;
+        // Acquire: see the store in `note_collected`.
+        Some((i, state.collected[i].load(std::sync::atomic::Ordering::Acquire)))
     }
 
     // checkerpool.go:476
@@ -1412,9 +1451,11 @@ impl CheckerPoolImpl {
             // Making the replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
             crate::sharedgraph::enter_checker(&old.checker);
             let globals = old.checker.get_global_diagnostics();
+            let cross_file = old.checker.take_cross_file_diagnostics();
             let mut retired = state.retired.lock().unwrap();
             retired.count += 1;
             retired.global_diagnostics.extend(globals);
+            retired.cross_file_diagnostics.extend(cross_file);
             retired.symbol_count += u64::from(old.checker.symbol_count);
             retired.type_count += u64::from(old.checker.type_count);
             retired.instantiation_count += u64::from(old.checker.total_instantiation_count);

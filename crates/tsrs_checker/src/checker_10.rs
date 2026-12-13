@@ -1154,8 +1154,10 @@ impl Checker {
                 None => {
                     if ast::node_is_missing(declaration.body()) {
                         self.any_type
-                    } else {
+                    } else if sig.mapper.get().is_some() {
                         self.get_return_type_from_body(declaration, CheckMode::Normal)
+                    } else {
+                        self.return_type_from_body_shared(declaration)
                     }
                 }
             };

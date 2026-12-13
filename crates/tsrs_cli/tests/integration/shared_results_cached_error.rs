@@ -1,5 +1,6 @@
 // Checking publisher.ts calls f() before computing v = !f(). Only the first call reports TS2705
 // in lib.ts. Put lib.es5.d.ts on lib.ts's checker to give the other checker time to publish v.
+// In the return type case, g() returns !f() instead of assigning it to v.
 // Each run must have Go's output, even if the two checkers happen to race.
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,6 +74,8 @@ fn importing_a_cached_type_keeps_the_error_and_uses_its_directive() {
     for (suffix, mode) in [
         ("", Mode::Check),
         ("", Mode::Incremental),
+        ("-return", Mode::Check),
+        ("-return", Mode::Incremental),
         ("-expected", Mode::Check),
         ("-expected", Mode::NoEmitOnError),
         ("-ignored", Mode::Check),
@@ -83,7 +86,7 @@ fn importing_a_cached_type_keeps_the_error_and_uses_its_directive() {
             let log = check(&dir, "file:checkers.txt", mode);
             imported |= log.contains("tsrs: shared results: 1 imported,");
         }
-        assert!(imported, "{} {mode:?}: no run imported v", dir.display());
+        assert!(imported, "{} {mode:?}: no run imported a shared result", dir.display());
     }
 }
 

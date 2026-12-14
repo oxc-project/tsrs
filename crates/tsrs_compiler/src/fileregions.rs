@@ -1,5 +1,5 @@
-//! tsrs-only: per-file regions in the CLI's `--noEmit` check, and freeing the tree and binder output of a checked
-//! "leaf" file as soon as its checker is done with it (notes/mem-free-leaf-files.md, after Bun's `free_tree`).
+//! tsrs-only: per-file regions let the CLI free the tree and binder output of a leaf after its last use
+//! (notes/mem-free-leaf-files.md, after Bun's `free_tree`).
 //!
 //! When the CLI turns file regions on (`enable`, before it creates the program), the host parses each TypeScript
 //! source file (`.ts`, `.tsx`, `.mts`, `.cts`; not declaration files) that is loaded as a root file of the program and
@@ -12,13 +12,9 @@
 //! A program created with `ProgramOptions::leaf_files` set marks its leaves right before its type-check pass
 //! (`classify`, `SourceFile::is_check_leaf`): type-checked TypeScript modules that no other file refers to and that
 //! declare nothing another file can reach. Only a file with a region can be one: a predicted file that is not a leaf
-//! keeps its region, a leaf that was not predicted is not freed. After a leaf's semantic diagnostics are collected (the
-//! pass's callback), `free` drops its region with `Region::retire_on_free`: its pages go back to the system and its
-//! address range is never reused. Every other region lives for the rest of the process, as the thread arenas did.
-#![expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "Public for the integration tests; the comment keeps its upstream wording."
-)]
+//! keeps its region, a leaf that was not predicted is not freed. After collecting diagnostics with `--noEmit` or
+//! printing the file's outputs, `free` drops its region with `Region::retire_on_free`. Its pages go back to the system
+//! and its address range is never reused. Every other region lives for the rest of the process, as the thread arenas did.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -33,10 +29,10 @@ use crate::program::Program;
 /// What a program does with its file regions (`ProgramOptions::leaf_files`; `TSRS_FREE_LEAVES`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum LeafMode {
-    /// Nothing (the default; `TSRS_FREE_LEAVES=0`, and everywhere but the CLI's `--noEmit` check).
+    /// Nothing (the default outside eligible CLI runs, or `TSRS_FREE_LEAVES=0`).
     #[default]
     Off,
-    /// Leaves are freed once checked (the CLI's default where allowed).
+    /// Leaves are freed once checked or printed (the CLI's default where allowed).
     Free,
     /// Leaves are counted, nothing is freed (`TSRS_FREE_LEAVES=keep`: measures what the regions cost).
     Keep,
@@ -426,7 +422,7 @@ pub(crate) fn bind(file: P<SourceFile>) {
 }
 
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its
-/// `leaf_files` mode asks for it, and returns whether the pass frees them.
+/// `leaf_files` mode asks for it, and returns whether to free them after their last use.
 pub(crate) fn classify(program: &Program) -> bool {
     let mode = program.leaf_files;
     if mode == LeafMode::Off {
@@ -684,13 +680,12 @@ pub(crate) fn assert_not_freed(file: P<SourceFile>) {
     );
 }
 
-/// After the type-check pass that freed leaves: gives back the pages of the last batch of freed regions.
+/// Gives back the last batch of pages after the threads freeing leaves have joined.
 pub(crate) fn pass_done() {
     tsrs_core::arena::flush_retired();
 }
 
-/// Frees `file`'s region (a leaf whose diagnostics the pass has collected). Called on the checker thread that
-/// checked it; nothing reads the file's tree or binder output afterwards (`classify`).
+/// Called by the last reader of a leaf's tree and binder output, its checker or its printer.
 pub(crate) fn free(file: P<SourceFile>) {
     let Some(region) = REGIONS.lock().unwrap().remove(&file) else {
         return;

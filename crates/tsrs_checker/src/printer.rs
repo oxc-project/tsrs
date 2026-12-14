@@ -1381,9 +1381,8 @@ impl Checker {
     }
 
     // tsrs-only (notes/mem-free-leaf-files.md): whether the whole-program loops of getAlternativeContainingModules
-    // must pass over `file` without reading it: a check leaf (`SourceFile::is_check_leaf`, CLI `--noEmit` only) other
-    // than the file this checker is checking, whose tree the checker that checks it frees when it is done (possibly
-    // while this loop runs). Skipping it gives the answer asking it would give, nil:
+    // must pass over `file` without reading it. Another thread can free a leaf after checking or printing it.
+    // Unless this checker is checking or transforming that leaf, asking it would give nil:
     // - Nothing outside a leaf refers to it and it declares nothing global, so a symbol this checker names while it
     //   checks another file is declared outside the leaf: the leaf is not its parent.
     // - A leaf's export table holds only symbols declared in it: it has no alias export (`export { x }`, `export ...
@@ -1395,9 +1394,19 @@ impl Checker {
     //   creates no type and reports nothing: the leaf's export table needs no `export *` merge (the only part of
     //   `getExportsOfModule` that reports), and the module export index entries it would add are keyed by the leaf's
     //   own symbols.
-    // The checker that checks the leaf asks it as before (`checking_file`).
     fn is_unreadable_check_leaf(&self, file: P<SourceFile>) -> bool {
-        file.is_check_leaf() && self.checking_file != Some(file)
+        file.is_check_leaf()
+            && self.checking_file != Some(file)
+            && self.module_export_index.emitting_file != Some(file)
+    }
+
+    /// Let module scans see the file being transformed. Setting `checking_file` here
+    /// would also defer diagnostics until the end of a check that has already finished.
+    pub fn with_emit_file<R>(&mut self, file: P<SourceFile>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.module_export_index.emitting_file.replace(file);
+        let result = f(self);
+        self.module_export_index.emitting_file = saved;
+        result
     }
 
     // See modules_exporting; true when module `i` (symbol `sym`) is summarized.
@@ -2406,6 +2415,7 @@ impl SymbolTrackerImpl {
 #[derive(Default)]
 pub struct ModuleExportIndex {
     started: bool,
+    emitting_file: Option<P<SourceFile>>,
     /// Program file indices of the external modules not summarized yet, in program order.
     pending: Vec<u32>,
     /// Merged resolved target -> the summarized modules (file indices) with an entry resolving to it: the head of a

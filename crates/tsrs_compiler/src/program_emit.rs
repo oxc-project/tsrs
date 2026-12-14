@@ -288,7 +288,7 @@ impl Program {
                     pending_declaration: None,
                     emit_context,
                 };
-                checker_slot.lend(c, || e.transform());
+                c.with_emit_file(source_file, |c| checker_slot.lend(c, || e.transform()));
                 e
             };
             c.forget_scratch_keyed_caches();
@@ -325,9 +325,14 @@ impl Program {
                     outer
                 );
             }
-            // The emitter's own fields are heap values; the region goes last.
+            // Both prints, including their map writes, are done. Drop the transformed
+            // trees before retiring the original tree they can still point into.
+            let file = e.source_file;
             drop(e);
             drop(region);
+            if self.leaf_files == crate::fileregions::LeafMode::Free && file.is_check_leaf() {
+                crate::fileregions::free(file);
+            }
             *results[index].lock().unwrap() = Some(result);
         };
 
@@ -394,6 +399,9 @@ impl Program {
             }
         }
 
+        if self.leaf_files == crate::fileregions::LeafMode::Free {
+            crate::fileregions::pass_done();
+        }
         times.record();
         if let (true, Some((in_use, high_water))) = (mem_log, tsrs_core::ptr::reserve_stats()) {
             eprintln!(

@@ -67,8 +67,7 @@ pub struct ProgramOptions {
     // AssignCheckers, for testing, returns the index of the checker for each
     // file of the program, in place of the usual checker count and assignment.
     pub assign_checkers: Option<AssignCheckers>,
-    /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
-    /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
+    /// tsrs-only: whether the CLI frees each leaf's tree after checking or printing (fileregions.rs).
     pub leaf_files: crate::fileregions::LeafMode,
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
@@ -1667,12 +1666,12 @@ impl Program {
         match source_file {
             // All files: the type-check pass, the one that may move files between checkers.
             None => {
-                // tsrs-only: the CLI's `--noEmit` check frees a leaf's tree and binder output once its diagnostics are
-                // collected (fileregions.rs).
+                // Mark leaves before checking so other files skip them in module scans.
+                // When emitting, keep their trees through their own print.
                 let free_leaves = tsrs_core::phases::time(
                     self.options().diagnostics_enabled(),
                     "Checkers: leaf files",
-                    || crate::fileregions::classify(self),
+                    || crate::fileregions::classify(self) && self.options().no_emit.is_true(),
                 );
                 let diagnostics =
                     self.collect_semantic_diagnostics(ctx, self.files, false, free_leaves).concat();

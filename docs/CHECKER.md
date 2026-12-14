@@ -238,12 +238,15 @@ is ported in util.rs as `process_entrypoint_ending`.
 ## Types
 
 ```rust
-pub struct Type {                          // 24 bytes (const assert in types.rs)
-    pub flags: Cell<TypeFlags>,
-    pub object_flags: Cell<ObjectFlags>,
-    pub id: TypeId,                         // u32 newtype
+pub struct Type {                          // 20 bytes, 24 with plain-ptrs (const assert in types.rs)
+    symbol_or_alias: Cell<PKey>,            // the symbol, or a {symbol, alias} record once an alias is set
     data_tag: TypeDataTag,                  // which payload struct follows the header
-    symbol_or_alias: Cell<TypeSymbolWord>,  // the symbol, or a {symbol, alias} record once an alias is set
+    lazy_properties_resolved: OvCell<bool>, // Go's LazyState.propertiesResolved
+    reserved: u8,
+    has_alias: Cell<bool>,                  // which of the two symbol_or_alias is
+    pub flags: Cell<TypeFlags>,
+    pub object_flags: ObjectFlagsCell,
+    pub id: TypeId,                         // u32 newtype
 }
 #[derive(Clone, Copy)]
 pub enum TypeData { Intrinsic(&'static IntrinsicType), Literal(&'static LiteralType), UniqueESSymbol(..),

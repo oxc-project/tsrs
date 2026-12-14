@@ -2808,7 +2808,7 @@ impl Checker {
         t: P<Type>,
     ) -> &'static [P<Symbol>] {
         let d = t.as_union_or_intersection_type();
-        if d.resolved_properties().is_none() {
+        if t.resolved_properties().is_none() {
             let mut checked: FxHashSet<&'static str> = FxHashSet::default();
             let mut props: Vec<P<Symbol>> = Vec::new();
             let mut types = d.types.get();
@@ -2847,9 +2847,9 @@ impl Checker {
                     }
                 }));
             }
-            d.set_resolved_properties(Some(alloc_vec(props)));
+            t.set_resolved_properties(Some(alloc_vec(props)));
         }
-        d.resolved_properties().unwrap()
+        t.resolved_properties().unwrap()
     }
 
     // checker.go:19231
@@ -4032,8 +4032,7 @@ impl Checker {
             // have the same names. The flags of the listed properties cannot tell: a property merged from instantiations
             // of one declaration with identical types, or from methods, is not a `SyntheticProperty`. The listing has
             // each name once, so it is as long as the constituents' own listings together exactly when none repeats.
-            let Some(props) = base_type.as_union_or_intersection_type().resolved_properties()
-            else {
+            let Some(props) = base_type.resolved_properties() else {
                 return;
             };
             let mut constituent_props = 0;

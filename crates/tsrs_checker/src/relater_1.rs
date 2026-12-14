@@ -2190,7 +2190,6 @@ impl Checker {
         let properties_are_answers =
             reduced_target.flags().intersects(TypeFlags::UnionOrIntersection)
                 && reduced_target
-                    .as_union_or_intersection_type()
                     .resolved_properties()
                     .is_some_and(|resolved| std::ptr::eq(resolved, properties));
         let mut found = found;
@@ -2771,7 +2770,7 @@ impl Checker {
         {
             return None;
         }
-        let prop = t.as_union_or_intersection_type().property_cache(true)?.lookup_hashed(key)?;
+        let prop = t.property_cache(true)?.lookup_hashed(key)?;
         if prop.check_flags().intersects(CheckFlags::ReadPartial) {
             return None;
         }

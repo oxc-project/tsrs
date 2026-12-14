@@ -1,3 +1,5 @@
+use std::mem::MaybeUninit;
+
 use bitflags::bitflags;
 use rustc_hash::FxHashSet;
 use tsrs_ast as ast;
@@ -6,7 +8,7 @@ use tsrs_ast::{
     Diagnostic, DiagnosticExt, FlowFlags, FlowList, FlowNode, Kind, ModifierFlags, Node, NodeFlags,
     NodeList, SourceFile, Symbol, SymbolFlags, SymbolTable,
 };
-use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, tspath};
+use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, alloc_uninit_slice, tspath};
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
@@ -79,6 +81,10 @@ struct Binder {
     bind_diagnostics: Vec<P<Diagnostic>>,
 
     seen_common_js_module_indicator: bool,
+
+    /// Unused slots for one-element `symbol.declarations` slices. The arena aligns most allocations to 8 bytes, so
+    /// a slice that holds a single 4-byte handle would waste as much again.
+    single_declarations: &'static mut [MaybeUninit<P<Node>>],
 }
 
 struct ActiveLabel {
@@ -186,7 +192,16 @@ impl Binder {
             expando_assignments: Vec::new(),
             bind_diagnostics,
             seen_common_js_module_indicator: false,
+            single_declarations: &mut [],
         }
+    }
+
+    fn new_single_declaration(&mut self, declaration: P<Node>) -> &'static [P<Node>] {
+        if self.single_declarations.is_empty() {
+            self.single_declarations = alloc_uninit_slice::<_, 8>();
+        }
+        let slot = self.single_declarations.split_off_first_mut().unwrap();
+        std::slice::from_ref(slot.write(declaration))
     }
 
     fn container(&self) -> P<Node> {
@@ -2488,7 +2503,7 @@ impl Binder {
         if (*locals).get(name).is_none() {
             let symbol = self
                 .new_symbol(SymbolFlags::FunctionScopedVariable | SymbolFlags::ModuleExports, name);
-            symbol.set_declarations(&[self.file.as_node()]);
+            symbol.set_declarations_static(self.new_single_declaration(self.file.as_node()));
             symbol.set_value_declaration(Some(self.file.as_node()));
             if name == "module" {
                 let exports_property =
@@ -3764,7 +3779,9 @@ impl Binder {
         }
         symbol.flags.set(symbol.flags.get() | symbol_flags);
         node.declaration_data().unwrap().symbol.set(Some(symbol));
-        if !symbol.declarations().contains(&node) {
+        if symbol.declarations().is_empty() {
+            symbol.set_declarations_static(self.new_single_declaration(node));
+        } else if !symbol.declarations().contains(&node) {
             symbol.append_declarations(&[node]);
         }
         // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)

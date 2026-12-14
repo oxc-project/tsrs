@@ -18,6 +18,7 @@
 use crate::arena::{self, Arena, Checkpoint};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::mem::MaybeUninit;
 use std::ops::Deref;
 
 thread_local! {
@@ -1184,6 +1185,13 @@ pub fn alloc_slice<T: Copy>(items: &[T]) -> &'static [T] {
     }
     let s: &'static [T] = with_arena(|a| &*a.alloc_slice_copy(items));
     s
+}
+
+/// `N` unwritten arena slots, for a caller that hands them out one at a time. The caller must not keep them past the
+/// allocation scope they were made in.
+#[inline]
+pub fn alloc_uninit_slice<T: Copy, const N: usize>() -> &'static mut [MaybeUninit<T>] {
+    with_arena(|a| a.alloc_slice_copy(&[MaybeUninit::uninit(); N]))
 }
 
 /// `alloc_slice` in the thread's scratch region if one is entered (see `P::new_scratch`), else like `alloc_slice`.

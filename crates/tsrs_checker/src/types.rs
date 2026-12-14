@@ -1204,6 +1204,9 @@ pub struct Type {
     pub(crate) object_flags: ObjectFlagsCell,
     pub id: TypeId,
     data_tag: TypeDataTag,
+    /// Go's `LazyState.propertiesResolved` of the type's current lazy state (`set_lazy_state`), in a byte the
+    /// header has to spare.
+    lazy_properties_resolved: OvCell<bool>,
     symbol_or_alias: Cell<TypeSymbolWord>,
 }
 
@@ -1324,10 +1327,12 @@ pub enum TypeDataTag {
     Intrinsic,
     Literal,
     UniqueESSymbol,
-    Object,
+    // The kinds a parent cast accepts are neighbours, so that it compiles to one range test.
+    DeferredTypeReference,
     TypeReference,
     Interface,
     Tuple,
+    Object,
     InstantiationExpression,
     Mapped,
     ReverseMapped,
@@ -1352,8 +1357,11 @@ impl TypePayload for LiteralType {
 impl TypePayload for UniqueESSymbolType {
     const TAG: TypeDataTag = TypeDataTag::UniqueESSymbol;
 }
-impl TypePayload for ObjectType {
+impl TypePayload for NonReferenceObjectType {
     const TAG: TypeDataTag = TypeDataTag::Object;
+}
+impl TypePayload for DeferredTypeReference {
+    const TAG: TypeDataTag = TypeDataTag::DeferredTypeReference;
 }
 impl TypePayload for TypeReference {
     const TAG: TypeDataTag = TypeDataTag::TypeReference;
@@ -1418,6 +1426,7 @@ impl Type {
             object_flags: ObjectFlagsCell::new(object_flags),
             id,
             data_tag: T::TAG,
+            lazy_properties_resolved: OvCell::default(),
             symbol_or_alias: Cell::new(TypeSymbolWord(0)),
         };
         // SAFETY: `TypeAlloc` is `repr(C)` with the header first; arena values are never moved or freed.
@@ -1443,6 +1452,7 @@ impl Type {
             TypeDataTag::Literal => TypeData::Literal(self.payload()),
             TypeDataTag::UniqueESSymbol => TypeData::UniqueESSymbol(self.payload()),
             TypeDataTag::Object => TypeData::Object(self.payload()),
+            TypeDataTag::DeferredTypeReference => TypeData::DeferredTypeReference(self.payload()),
             TypeDataTag::TypeReference => TypeData::TypeReference(self.payload()),
             TypeDataTag::Interface => TypeData::Interface(self.payload()),
             TypeDataTag::Tuple => TypeData::Tuple(self.payload()),
@@ -1618,8 +1628,22 @@ impl Type {
         self.data().as_object_type().expect("as_object_type: wrong type data")
     }
     #[inline]
+    pub(crate) fn as_non_reference_object_type(&self) -> &'static NonReferenceObjectType {
+        self.data()
+            .as_non_reference_object_type()
+            .expect("as_non_reference_object_type: wrong type data")
+    }
+    #[inline]
     pub fn as_type_reference(&self) -> &'static TypeReference {
         self.data().as_type_reference().expect("as_type_reference: wrong type data")
+    }
+    /// `None` for a reference that is not deferred.
+    #[inline]
+    pub(crate) fn try_as_deferred_type_reference(&self) -> Option<&'static DeferredTypeReference> {
+        match self.data() {
+            TypeData::DeferredTypeReference(d) => Some(d),
+            _ => None,
+        }
     }
     #[inline]
     pub fn as_interface_type(&self) -> &'static InterfaceType {
@@ -1682,11 +1706,26 @@ impl Type {
         self.as_object_type().target.get()
     }
 
+    /// Go's `TypeReference.node`: the source node of a deferred reference, else nil.
+    #[inline]
+    pub(crate) fn deferred_reference_node(&self) -> Option<P<Node>> {
+        self.try_as_deferred_type_reference().map(|d| d.node)
+    }
+
+    /// Go's `ObjectType.mapper`, which is nil for every reference that is not deferred.
+    #[inline]
+    pub(crate) fn object_mapper(&self) -> Option<P<TypeMapper>> {
+        match self.try_as_deferred_type_reference() {
+            Some(d) => d.mapper.get(),
+            None => self.data().as_non_reference_object_type()?.mapper.get(),
+        }
+    }
+
     #[inline]
     pub(crate) fn mapper(&self) -> Option<P<TypeMapper>> {
         let flags = self.flags.get();
         if flags.intersects(TypeFlags::Object) {
-            return self.as_object_type().mapper.get();
+            return self.object_mapper();
         }
         if flags.intersects(TypeFlags::TypeParameter) {
             return self.as_type_parameter().mapper.get();
@@ -1707,6 +1746,14 @@ impl Type {
             return self.as_template_literal_type().types.get();
         }
         panic!("Unhandled case in Type.Types")
+    }
+
+    /// Installs a new lazy state, none of whose properties count as resolved: a type whose members were reset gets
+    /// another one.
+    #[inline]
+    pub(crate) fn set_lazy_state(&self, state: LazyState) {
+        self.as_type_reference().lazy.set(Some(P::new(state)));
+        self.lazy_properties_resolved.set(false);
     }
 
     #[inline]
@@ -1884,7 +1931,8 @@ pub enum TypeData {
     Intrinsic(&'static IntrinsicType),
     Literal(&'static LiteralType),
     UniqueESSymbol(&'static UniqueESSymbolType),
-    Object(&'static ObjectType), // anonymous (and instantiated anonymous) object types
+    Object(&'static NonReferenceObjectType), // anonymous (and instantiated anonymous) object types
+    DeferredTypeReference(&'static DeferredTypeReference),
     TypeReference(&'static TypeReference),
     Interface(&'static InterfaceType),
     Tuple(&'static TupleType),
@@ -1911,6 +1959,7 @@ impl TypeData {
             }
             // Structured types keep their base constraint in the checker (see `StructuredType`).
             TypeData::Object(_)
+            | TypeData::DeferredTypeReference(_)
             | TypeData::TypeReference(_)
             | TypeData::Interface(_)
             | TypeData::Tuple(_)
@@ -1933,6 +1982,7 @@ impl TypeData {
     fn as_structured_type(&self) -> Option<&'static StructuredType> {
         Some(match *self {
             TypeData::Object(d) => d,
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -1950,6 +2000,7 @@ impl TypeData {
     pub fn as_object_type(&self) -> Option<&'static ObjectType> {
         Some(match *self {
             TypeData::Object(d) => d,
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -1962,8 +2013,21 @@ impl TypeData {
     }
 
     #[inline]
+    fn as_non_reference_object_type(&self) -> Option<&'static NonReferenceObjectType> {
+        Some(match *self {
+            TypeData::Object(d) => d,
+            TypeData::InstantiationExpression(d) => d,
+            TypeData::Mapped(d) => d,
+            TypeData::ReverseMapped(d) => d,
+            TypeData::EvolvingArray(d) => d,
+            _ => return None,
+        })
+    }
+
+    #[inline]
     fn as_type_reference(&self) -> Option<&'static TypeReference> {
         Some(match *self {
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -2323,13 +2387,13 @@ impl Checker {
     // types.go:1194
     pub(crate) fn get_properties(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
         if let Some(lazy) = get_lazy_state(t)
-            && !lazy.properties_resolved.get()
+            && !t.lazy_properties_resolved.get()
         {
             let count = lazy.layout.members.len();
             for i in 0..count {
                 self.get_property_at(t, i);
             }
-            lazy.properties_resolved.set(true);
+            t.lazy_properties_resolved.set(true);
             if let Some(slots) = lazy.slots.get() {
                 t.as_structured_type()
                     .set_properties(alloc_vec(slots.iter().filter_map(OvCell::get).collect()));
@@ -2426,7 +2490,6 @@ pub(crate) fn get_lazy_state(t: P<Type>) -> Option<P<LazyState>> {
 pub struct ObjectType {
     structured_type: StructuredType,
     pub(crate) target: Cell<Option<P<Type>>>, // Target of instantiated type
-    pub(crate) mapper: MapperCell,            // Type mapper for instantiated type
                                               // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
                                               // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
                                               // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
@@ -2434,24 +2497,55 @@ pub struct ObjectType {
 }
 embeds!(ObjectType, structured_type, StructuredType);
 
+/// An `ObjectType` that is not a `TypeReference`, with Go's `ObjectType.mapper`. Of the references only the
+/// deferred ones have a mapper, so it is not in `ObjectType` (see `Type::object_mapper`).
+#[derive(Default)]
+#[repr(C)]
+pub struct NonReferenceObjectType {
+    object_type: ObjectType,
+    pub(crate) mapper: MapperCell, // Type mapper for instantiated type
+}
+embeds!(NonReferenceObjectType, object_type, ObjectType);
+
 // TypeReference (instantiation of an InterfaceType)
 
 #[derive(Default)]
 #[repr(C)]
 pub struct TypeReference {
     object_type: ObjectType,
-    pub(crate) node: Cell<Option<P<Node>>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
+    lazy: OvCell<Option<P<LazyState>>>, // Resolved member layout and instantiation state
     pub(crate) resolved_type_arguments: OvOptionThinSliceCell<P<Type>>, // nil = not computed (Go tests against nil)
-    pub(crate) lazy: OvCell<Option<P<LazyState>>>, // Resolved member layout and instantiation state
 }
 embeds!(TypeReference, object_type, ObjectType);
 
-/// Go `LazyState`.
+/// A reference made from a node whose type arguments are resolved on demand. The node and mapper order such
+/// references (`compare_types`), so they stay after the arguments are resolved.
+#[repr(C)]
+pub struct DeferredTypeReference {
+    type_reference: TypeReference,
+    node: P<Node>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode
+    mapper: MapperCell,
+}
+embeds!(DeferredTypeReference, type_reference, TypeReference);
+
+const _: () = assert!(
+    !tsrs_core::COMPRESSED_PTRS
+        || std::mem::size_of::<TypeAlloc<TypeReference>>() == 48
+            && std::mem::size_of::<TypeAlloc<DeferredTypeReference>>() == 56
+            && std::mem::size_of::<LazyState>() == 24
+);
+
+impl DeferredTypeReference {
+    pub(crate) fn new(node: P<Node>, mapper: Option<P<TypeMapper>>) -> Self {
+        Self { type_reference: TypeReference::default(), node, mapper: MapperCell::new(mapper) }
+    }
+}
+
+/// Go `LazyState`. Its `propertiesResolved` is `Type.lazy_properties_resolved`.
 pub struct LazyState {
     pub(crate) layout: P<MemberLayout>,
     pub(crate) mapper: MapperCell,
     pub(crate) base_types: ThinSlice<P<Type>>,
-    pub(crate) properties_resolved: OvCell<bool>,
     // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     pub(crate) slots: OvOptionThinSliceCell<OvCell<Option<P<Symbol>>>>,
@@ -2683,17 +2777,17 @@ impl TupleType {
 #[derive(Default)]
 #[repr(C)]
 pub struct InstantiationExpressionType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) node: Cell<Option<P<Node>>>,
 }
-embeds!(InstantiationExpressionType, object_type, ObjectType);
+embeds!(InstantiationExpressionType, object_type, NonReferenceObjectType);
 
 // MappedType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct MappedType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) declaration: Cell<Option<P<Node>>>, // MappedTypeNode
     pub(crate) type_parameter: Cell<Option<P<Type>>>,
     pub(crate) constraint_type: OvCell<Option<P<Type>>>,
@@ -2703,7 +2797,7 @@ pub struct MappedType {
     pub(crate) resolved_apparent_type: OvCell<Option<P<Type>>>,
     pub(crate) contains_error: Cell<bool>,
 }
-embeds!(MappedType, object_type, ObjectType);
+embeds!(MappedType, object_type, NonReferenceObjectType);
 
 impl MappedType {
     #[inline]
@@ -2736,23 +2830,23 @@ impl MappedType {
 #[derive(Default)]
 #[repr(C)]
 pub struct ReverseMappedType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) source: Cell<Option<P<Type>>>,
     pub(crate) mapped_type: Cell<Option<P<Type>>>,
     pub(crate) constraint_type: Cell<Option<P<Type>>>,
 }
-embeds!(ReverseMappedType, object_type, ObjectType);
+embeds!(ReverseMappedType, object_type, NonReferenceObjectType);
 
 // EvolvingArrayType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct EvolvingArrayType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) element_type: Cell<Option<P<Type>>>,
     pub(crate) final_array_type: OvCell<Option<P<Type>>>,
 }
-embeds!(EvolvingArrayType, object_type, ObjectType);
+embeds!(EvolvingArrayType, object_type, NonReferenceObjectType);
 
 // UnionOrIntersectionTypeData
 

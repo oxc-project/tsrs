@@ -247,7 +247,8 @@ pub struct Type {                          // 24 bytes (const assert in types.rs
 }
 #[derive(Clone, Copy)]
 pub enum TypeData { Intrinsic(&'static IntrinsicType), Literal(&'static LiteralType), UniqueESSymbol(..),
-                    Object(&'static ObjectType) /* anonymous */, TypeReference(..), Interface(..), Tuple(..),
+                    Object(&'static NonReferenceObjectType) /* anonymous */, DeferredTypeReference(..),
+                    TypeReference(..), Interface(..), Tuple(..),
                     InstantiationExpression(..), Mapped(..), ReverseMapped(..), EvolvingArray(..), Union(..),
                     Intersection(..), TypeParameter(..), Index(..), IndexedAccess(..), TemplateLiteral(..),
                     StringMapping(..), Substitution(..), Conditional(..) }
@@ -265,6 +266,9 @@ first field, named after the parent in snake_case (`constrained_type`, `structur
 `interface_type`, `union_or_intersection_type`), and implementing `Deref` to it, so promoted fields and methods resolve
 exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_object_type().target.get()`,
 `t.as_structured_type().properties.get()`.
+Two structs have no Go counterpart, because most references would leave their fields nil: `NonReferenceObjectType` holds
+`ObjectType.mapper`, and `DeferredTypeReference` holds `TypeReference.node` and its mapper. Read them through
+`t.object_mapper()` and `t.deferred_reference_node()`.
 
 - `as_<struct>()` accessors return `&'static <Struct>` and panic on a shape mismatch. The six Go returns-nil casts
   (`AsConstrainedType`, `AsStructuredType`, `AsObjectType`, `AsTypeReference`, `AsInterfaceType`, `AsUnionOrIntersectionType`)

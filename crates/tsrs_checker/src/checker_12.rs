@@ -2646,7 +2646,7 @@ impl Checker {
         } else if object_flags.intersects(ObjectFlags::InstantiationExpressionType) {
             self.new_type(TypeFlags::Object, object_flags, InstantiationExpressionType::default())
         } else if object_flags.intersects(ObjectFlags::Anonymous) {
-            self.new_type(TypeFlags::Object, object_flags, ObjectType::default())
+            self.new_type(TypeFlags::Object, object_flags, NonReferenceObjectType::default())
         } else {
             panic!("Unhandled case in newObjectType")
         };
@@ -2740,12 +2740,11 @@ impl Checker {
                 a.type_arguments.set(alloc_vec(type_arguments));
             }
         }
-        let t = self.new_object_type(ObjectFlags::Reference, target.symbol());
+        let data = DeferredTypeReference::new(node, mapper);
+        data.target.set(Some(target));
+        let t = self.new_type(TypeFlags::Object, ObjectFlags::Reference, data);
+        t.set_symbol(target.symbol());
         t.set_alias(alias);
-        let d = t.as_type_reference();
-        d.target.set(Some(target));
-        d.mapper.set(mapper);
-        d.node.set(Some(node));
         t
     }
 

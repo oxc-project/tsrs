@@ -38,7 +38,7 @@ fn go_type_data_name(tag: TypeDataTag) -> &'static str {
         TypeDataTag::Literal => "LiteralType",
         TypeDataTag::UniqueESSymbol => "UniqueESSymbolType",
         TypeDataTag::Object => "ObjectType",
-        TypeDataTag::TypeReference => "TypeReference",
+        TypeDataTag::DeferredTypeReference | TypeDataTag::TypeReference => "TypeReference",
         TypeDataTag::Interface => "InterfaceType",
         TypeDataTag::Tuple => "TupleType",
         TypeDataTag::InstantiationExpression => "InstantiationExpressionType",

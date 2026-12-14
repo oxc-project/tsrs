@@ -948,7 +948,7 @@ impl Checker {
                 return alloc_vec(vec![self.error_type; n.type_parameters().len()]);
             }
             let mut type_arguments: Vec<P<Type>> = Vec::new();
-            let node = t.as_type_reference().node.get();
+            let node = t.deferred_reference_node();
             if let Some(node) = node {
                 match node.kind() {
                     Kind::TypeReference => {
@@ -974,7 +974,7 @@ impl Checker {
             }
             if self.pop_type_resolution() {
                 if d.resolved_type_arguments.get().is_none() {
-                    let instantiated = self.instantiate_types(&type_arguments, d.mapper.get());
+                    let instantiated = self.instantiate_types(&type_arguments, t.object_mapper());
                     d.resolved_type_arguments.set(Some(alloc_vec(instantiated)));
                 }
             } else {
@@ -1474,7 +1474,7 @@ impl Checker {
             || t.flags().intersects(TypeFlags::Object)
                 && !Self::is_non_generic_top_level_type(t)
                 && (object_flags.intersects(ObjectFlags::Reference)
-                    && (t.as_type_reference().node.get().is_some() || {
+                    && (t.deferred_reference_node().is_some() || {
                         let type_arguments = self.get_type_arguments(t);
                         type_arguments.iter().any(|&a| self.could_contain_type_variables(a))
                     })
@@ -1908,7 +1908,7 @@ impl Checker {
                 .intersects(ObjectFlags::Reference | ObjectFlags::Anonymous | ObjectFlags::Mapped)
             {
                 if object_flags.intersects(ObjectFlags::Reference)
-                    && t.as_type_reference().node.get().is_none()
+                    && t.deferred_reference_node().is_none()
                 {
                     let resolved_type_arguments =
                         t.as_type_reference().resolved_type_arguments.get().unwrap_or(&[]);
@@ -2076,7 +2076,7 @@ impl Checker {
     ) -> P<Type> {
         let declaration: P<Node> = if t.object_flags().intersects(ObjectFlags::Reference) {
             // Deferred type reference
-            t.as_type_reference().node.get().unwrap()
+            t.deferred_reference_node().unwrap()
         } else if t.object_flags().intersects(ObjectFlags::InstantiationExpressionType) {
             t.as_instantiation_expression_type().node.get().unwrap()
         } else {
@@ -2190,7 +2190,7 @@ impl Checker {
             let r = if target.object_flags().intersects(ObjectFlags::Reference) {
                 self.create_deferred_type_reference(
                     t.target().unwrap(),
-                    t.as_type_reference().node.get().unwrap(),
+                    t.deferred_reference_node().unwrap(),
                     Some(new_mapper),
                     new_alias,
                 )
@@ -2383,7 +2383,7 @@ impl Checker {
             );
             result.object_flags.set(result.object_flags_lazy() | propagating);
         }
-        let d = result.as_object_type();
+        let d = result.as_non_reference_object_type();
         d.target.set(Some(t));
         d.mapper.set(Some(m));
         result
@@ -2826,7 +2826,7 @@ impl Checker {
                     && !self.is_marker_type(c)
                     && !self.is_empty_array_literal_type(c)
                     && (has_direct_prop
-                        || (c.as_type_reference().node.get().is_none()
+                        || (c.deferred_reference_node().is_none()
                             && !self.could_contain_type_variables(c)));
                 if can_index {
                     let c_args = self.get_type_arguments(c);

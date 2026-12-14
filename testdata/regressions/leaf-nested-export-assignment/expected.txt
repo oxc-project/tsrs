@@ -1,0 +1,1 @@
+nested.test.ts(1,7): error TS4094: Property 'value' of exported anonymous class type may not be private or protected.

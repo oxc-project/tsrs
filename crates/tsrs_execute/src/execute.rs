@@ -1,7 +1,7 @@
 // Port of Go's execute/tsc.go (no --init or --generateTrace; --help prints a short usage instead of tsc's option
 // list).
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use tsrs_ast::new_compiler_diagnostic;
 use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host, new_program};
@@ -438,6 +438,13 @@ fn leaf_freeing_allowed(
         && !options.explain_files.is_true()
 }
 
+static WORKER_HEAP_HANDOFF: OnceLock<fn()> = OnceLock::new();
+
+/// Installs the CLI allocator's page handoff for one-shot type checks.
+pub fn set_worker_heap_handoff(handoff: fn()) {
+    let _ = WORKER_HEAP_HANDOFF.set(handoff);
+}
+
 fn perform_compilation(
     ctx: &Context,
     sys: &'static dyn System,
@@ -491,6 +498,13 @@ fn perform_compilation(
     let mut program_options = ProgramOptions::new(config, host);
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
+    if testing.is_none()
+        && options.no_emit.is_true()
+        && !options.no_check.is_true()
+        && !options.list_files_only.is_true()
+    {
+        program_options.worker_heap_handoff = WORKER_HEAP_HANDOFF.get().copied();
+    }
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
     // checker has seen before a file: Go's check history keeps one checker per queue.
     program_options.checker_recycling =

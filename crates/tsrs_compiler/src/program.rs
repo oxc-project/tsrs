@@ -73,6 +73,8 @@ pub struct ProgramOptions {
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
     pub borrow_import_names: bool,
+    /// Lets each idle loader worker make its partially used allocator pages available to checkers.
+    pub worker_heap_handoff: Option<fn()>,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -126,6 +128,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            worker_heap_handoff: None,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -158,6 +161,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            worker_heap_handoff: None,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -291,6 +295,7 @@ pub struct Program {
     pub tsgo_import_adjacency: OnceLock<Arc<[Vec<usize>]>>,
     // tsrs-only: `ProgramOptions::checker_recycling`.
     pub(crate) checker_recycling: bool,
+    pub(crate) worker_heap_handoff: Option<fn()>,
     canonical_diagnostics: bool,
     // tsrs-only: `ProgramOptions::checker_regions`.
     pub(crate) checker_regions: bool,
@@ -640,6 +645,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         tsgo_check_slots: OnceLock::new(),
         tsgo_import_adjacency: OnceLock::new(),
         checker_recycling: opts.checker_recycling,
+        worker_heap_handoff: opts.worker_heap_handoff,
         canonical_diagnostics: opts.canonical_diagnostics,
         checker_regions: opts.checker_regions,
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
@@ -925,6 +931,7 @@ impl Program {
             tsgo_check_slots: OnceLock::new(),
             tsgo_import_adjacency: OnceLock::new(),
             checker_recycling: false,
+            worker_heap_handoff: None,
             canonical_diagnostics: self.canonical_diagnostics,
             checker_regions: self.checker_regions,
             checker_diagnostic_regions: self.checker_diagnostic_regions,

@@ -933,14 +933,23 @@ impl CheckerPoolImpl {
             if tsrs_core::memsplit::program_reports() {
                 tsrs_core::memsplit::report("parse end");
             }
-            // The parse workers are done allocating: the checker threads continue in their arenas.
+            let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
             if !self.single_threaded {
                 if self.checker_count > 1 {
                     crate::fileregions::force_shared_lists(program);
                 }
-                crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
+                // Once loading and binding have joined, checkers can reuse the parse workers' pages.
+                // Keep them in place when `--maxMemory` uses resident memory to retire checkers.
+                let handoff = program
+                    .worker_heap_handoff
+                    .filter(|_| !program.opts.size_load_pool && !recycle);
+                crate::program::worker_pool().broadcast(|_| {
+                    tsrs_core::ptr::release_own_arena();
+                    if let Some(handoff) = handoff {
+                        handoff();
+                    }
+                });
             }
-            let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
             let shared = crate::sharedgraph::enabled() && !program.single_threaded();
             let create_and_assign = || {
                 let create_start =

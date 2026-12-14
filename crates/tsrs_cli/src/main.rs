@@ -74,6 +74,17 @@ fn mimalloc_collect(force: bool) {
     let _ = force;
 }
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+fn mimalloc_abandon_pages() {
+    unsafe extern "C" {
+        fn mi_theap_get_default() -> *mut std::ffi::c_void;
+        fn mi_theap_quiescent_abandon(theap: *mut std::ffi::c_void);
+    }
+    // SAFETY: the Rayon worker owns this thread heap and the CLI never deletes it or its main heap.
+    // Abandoning pages preserves live blocks and lets the worker allocate again on the same heap.
+    unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
+}
+
 fn main() -> std::process::ExitCode {
     #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
     tsrs_core::allocator::init_mimalloc();
@@ -111,6 +122,8 @@ fn main() -> std::process::ExitCode {
         }
         _ => {}
     }
+    #[cfg(not(any(feature = "system-alloc", miri)))]
+    execute::set_worker_heap_handoff(mimalloc_abandon_pages);
     let status =
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));

@@ -153,6 +153,8 @@ crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode;
 crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)
+crates/tsrs_cli/src/main.rs	mimalloc_abandon_pages	block	boundary	the Rayon worker owns this thread heap and the CLI never deletes it or its main heap.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/main.rs	mimalloc_abandon_pages	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling thread's heap; no arguments to get wrong.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_collect	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	block	boundary	`mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.	keep	OS, FFI or allocator call

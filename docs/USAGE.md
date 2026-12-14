@@ -57,7 +57,8 @@ persistent cost caches require their own size or path. Experimental shared type 
 [internal switches](DEBUGGING.md#fast-mode-and-reference-defaults).
 
 Leaf freeing requires a Unix build with compressed pointers and a one-shot `--noEmit` run
-without declaration output or `--explainFiles`. With `--incremental`, only the default mode can free leaves,
+without `--explainFiles`. With declaration checking, only leaves with no exports qualify.
+With `--incremental`, only the default mode can free leaves,
 and only when the build info file is absent. By default, the checker upper bound
 computed before files are loaded must be at most 16; reducing the count later for a small program does not
 enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the

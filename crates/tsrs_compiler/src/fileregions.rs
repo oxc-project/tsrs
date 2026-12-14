@@ -445,6 +445,7 @@ pub(crate) fn classify(program: &Program) -> bool {
     let files = program.files;
     let regions = REGIONS.lock().unwrap();
     let referred = leaf_referred(program, |file| regions.contains_key(&file));
+    let check_declarations = program.options().get_emit_declarations();
     let (mut leaves, mut leaf_bytes, mut checked) = (0, 0, 0);
     // `stats`: leaves the prediction missed (parsed into the thread arena, so not freed), and the nodes of both kinds.
     let (mut missed, mut missed_nodes, mut leaf_nodes) = (0, 0, 0);
@@ -472,6 +473,13 @@ pub(crate) fn classify(program: &Program) -> bool {
             .symbol()
             .and_then(|symbol| symbol.exports())
             .is_some_and(|exports| !exports.is_empty());
+        // Even with an empty export table, a nested `export = x` can mark an outer
+        // declaration visible. Rule out export syntax without another tree walk.
+        if check_declarations
+            && (has_exports || !file.diagnostics().is_empty() || file.text().contains("export"))
+        {
+            continue;
+        }
         file.set_check_leaf(true, has_exports);
         leaves += 1;
         if stats() {

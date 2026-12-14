@@ -477,7 +477,9 @@ among them as soon as its diagnostics are collected (`crates/tsrs_compiler/src/f
 notes/mem-free-leaf-files.md). A leaf is a checked TypeScript module that no other file refers to and that exports
 only its own declarations; on vscode 2,289 of the 2,337 leaves are predicted (99.2% of the leaves' nodes). Other files
 are parsed into the thread arenas as before. The text, the `SourceFile` and the diagnostics are kept, so the report is
-the same. It is off with declaration emit (`declaration`, `composite`), `--explainFiles`, `--build`,
+the same. When `declaration` or `composite` requires declaration diagnostics, only leaves without exports,
+parse errors or the text `export` qualify. Even a nested export assignment can make a declaration visible.
+Freeing is off with `--explainFiles`, `--build`,
 watch, in the language server, the API and the
 test harnesses, under the debug modes that walk files or checker tables after the check (`TSRS_FILE_TIMES` and the work census),
 and in builds without compressed pointers (`plain-ptrs`, non-unix): there a freed region's memory stays mapped and the heap its values owned is reused, so a stale read would see a live object, and nothing would be

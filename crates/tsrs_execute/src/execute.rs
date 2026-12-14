@@ -426,16 +426,12 @@ fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine) {
     sys.write("Warning: Failed to start tracing: --generateTrace is not supported by tsrs\n");
 }
 
-// The CLI can retire leaves only when nothing needs their trees after checking. Declaration
-// diagnostics, explainFiles and the test harness can all revisit them even with noEmit.
+// Both explainFiles and the test harness can revisit trees even with noEmit.
 fn leaf_freeing_allowed(
     options: &tsrs_core::CompilerOptions,
     testing: Option<&dyn tsc::CommandLineTesting>,
 ) -> bool {
-    testing.is_none()
-        && options.no_emit.is_true()
-        && !options.get_emit_declarations()
-        && !options.explain_files.is_true()
+    testing.is_none() && options.no_emit.is_true() && !options.explain_files.is_true()
 }
 
 fn perform_compilation(
@@ -493,8 +489,9 @@ fn perform_compilation(
     program_options.borrow_import_names = testing.is_none();
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
     // checker has seen before a file: Go's check history keeps one checker per queue.
-    program_options.checker_recycling =
-        leaf_freeing_allowed && !tsrs_core::compat::go_compatible_history();
+    program_options.checker_recycling = leaf_freeing_allowed
+        && !options.get_emit_declarations()
+        && !tsrs_core::compat::go_compatible_history();
 
     start_tracing_if_needed(sys, &config);
     let parse_start =

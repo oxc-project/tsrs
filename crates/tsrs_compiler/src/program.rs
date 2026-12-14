@@ -2893,6 +2893,15 @@ impl Program {
         c: Option<&mut Checker>,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
+        // The declaration transform drops private declarations. A leaf has no augmentations
+        // or globals, and with declarations enabled we also rule out export syntax.
+        if source_file.is_check_leaf()
+            && self.options().get_emit_declarations()
+            && !crate::fileregions::has_region(source_file)
+        {
+            debug_assert!(!source_file.check_leaf_has_exports());
+            return Vec::new();
+        }
         crate::fileregions::assert_not_freed(source_file);
         if source_file.is_declaration_file.get() {
             return Vec::new();

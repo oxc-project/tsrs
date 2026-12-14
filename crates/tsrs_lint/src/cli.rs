@@ -12,6 +12,15 @@ use crate::{engine, payload, protocol};
 pub fn main(args: Vec<String>) -> i32 {
     tsrs_core::allocator::huge_pages_for_lint();
     tsrs_core::fast::set_enabled(std::env::var_os("TSRS_FAST").is_none_or(|value| value != "0"));
+    // Leaf files are freed once linted, as the CLI's `--noEmit` check frees them once checked (`TSRS_FREE_LEAVES`).
+    // Process-wide, so it is turned on here and not in `run`, which tests call next to programs of other kinds. The
+    // thread budget stands in for the checker count: the programs of a request share it.
+    let leaves = tsrs_compiler::leaf_settings_from_env(engine::thread_budget());
+    if leaves.mode != tsrs_compiler::LeafMode::Off
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        tsrs_compiler::enable_file_regions(leaves, &cwd.to_string_lossy());
+    }
     let result = std::thread::Builder::new()
         .name("tsrs-lint".into())
         .stack_size(512 * 1024 * 1024)
@@ -25,6 +34,9 @@ pub fn main(args: Vec<String>) -> i32 {
     match result {
         Ok(thread) => {
             if let Ok(code) = thread.join() {
+                if let Some(line) = tsrs_compiler::leaf_stats_report() {
+                    eprint!("{line}");
+                }
                 code
             } else {
                 eprintln!("tsrs-lint panicked");

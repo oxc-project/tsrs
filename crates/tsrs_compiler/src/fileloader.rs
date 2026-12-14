@@ -592,7 +592,7 @@ impl FileLoader {
             return None;
         }
         let is_root = self.tasks[t].include_reason.is_some_and(|r| r.is_root_file());
-        crate::fileregions::parse_task(is_root, || {
+        crate::fileregions::parse_task(is_root, self.opts.regions.as_ref(), || {
             self.source_file_parser().parse_source_file(self.parse_options_for_task(t))
         })
     }

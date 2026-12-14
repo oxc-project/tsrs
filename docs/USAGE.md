@@ -60,7 +60,9 @@ Leaf freeing requires a Unix build with compressed pointers and a one-shot `--no
 without declaration output or `--explainFiles`. With `--incremental`, only the default mode can free leaves,
 and only when the build info file is absent. By default, the checker upper bound
 computed before files are loaded must be at most 16; reducing the count later for a small program does not
-enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. See the
+enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. Lint requests free a leaf once its rules have
+run, with the request's thread count as the checker upper bound, unless they report type errors for a project
+with declaration output. See the
 [full eligibility rules](DEBUGGING.md#freeing-checked-leaf-files-tsrs_free_leaves).
 
 ### Side effects

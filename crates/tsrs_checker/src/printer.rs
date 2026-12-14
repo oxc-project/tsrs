@@ -1395,9 +1395,21 @@ impl Checker {
     //   creates no type and reports nothing: the leaf's export table needs no `export *` merge (the only part of
     //   `getExportsOfModule` that reports), and the module export index entries it would add are keyed by the leaf's
     //   own symbols.
-    // The checker that checks the leaf asks it as before (`checking_file`).
+    // The checker that checks the leaf asks it as before (`checking_file`), and so does the one that runs its lint
+    // rules (`readable_leaf`). The first point does not hold for them: they name symbols declared in the leaf, the
+    // leaf is such a symbol's parent, and asking it then returns the symbol. A rule prints types without an enclosing
+    // declaration, which never runs these loops, but its type queries can report a relation error, and one whose two
+    // types print alike is printed again from each type's declaration (`get_type_names_for_error_display`), which
+    // does. Without the exception that answer, which is cached for the symbol, would lose the leaf. Reading the leaf
+    // is safe: the thread that runs its rules frees it only after them.
     fn is_unreadable_check_leaf(&self, file: P<SourceFile>) -> bool {
-        file.is_check_leaf() && self.checking_file != Some(file)
+        file.is_check_leaf() && self.checking_file != Some(file) && self.readable_leaf != Some(file)
+    }
+
+    /// tsrs-only: the check leaf whose tree this checker may read until the next call (`readable_leaf`): the linter
+    /// sets it around a leaf's rules and frees the leaf after them.
+    pub fn set_readable_leaf(&mut self, file: Option<P<SourceFile>>) {
+        self.readable_leaf = file;
     }
 
     // See modules_exporting; true when module `i` (symbol `sym`) is summarized.

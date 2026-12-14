@@ -491,6 +491,14 @@ The builder records references, versions and signatures before checking. Writing
 syntactic and include diagnostics, so the checker keeps leaves with comment directives or diagnostics.
 Subsequent runs that find the build info file keep all trees, even if they reject the old snapshot.
 
+`tsrs --lint` and `tsrs-lint` free leaves in every program of a request. The checker upper bound is the request's
+thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last
+pass over it, and the checker running them reads it until then (`Checker::set_readable_leaf`). A request that
+reports type errors for a project with declaration output keeps every tree, because the declaration pass reads them
+all. A file the request lists under two names is kept. The linter frees each program when it is done, so a program
+with loader regions keeps its file regions with them instead of in the process-wide table, whose entries would
+outlive the files they are keyed by.
+
 | variable | values | effect |
 | --- | --- | --- |
 | `TSRS_FREE_LEAVES` | a comma list of: unset (free with a checker upper bound of at most 16), `1` (free at any count), `0`, `keep`, `stats`, `all` | `0`: no file regions (the layout before). `keep` (any count): file regions and the leaf marks, nothing freed (what the regions alone cost). `all` (any count): every TypeScript root file gets a region, not only the predicted ones (frees every leaf, but moves every tree out of the huge-page thread arenas: +6-9% wall time on vscode at 32 checkers on Linux against +2.5-5% predicted). `stats`: one line on stderr: the leaves freed and the ones the prediction missed (with their share of the leaves' nodes), the bytes their regions used, all file regions' bytes, and the arena address space the run used. Example: `TSRS_FREE_LEAVES=all,stats` |
@@ -504,7 +512,10 @@ filled with `0xA5` and kept, so a read of a freed leaf crashes. The output must 
 -p tsrs_cli --test integration free_leaf_files` covers the checker's loop over every module
 (testdata/regressions/leaf-alternative-containers), the same loop inside an alias resolution
 (leaf-alias-resolution-scan) and a structurally identical instantiation after a freed leaf
-(leaf-structural-instantiation), in both modes.
+(leaf-structural-instantiation), in both modes. `cargo test -p tsrs_lint --test integration freeing_leaf_files`
+lints two tsconfig programs and a file outside both with poisoned arenas and compares the frames with a run that
+frees nothing. `shared_leaf_files` in the same binary lints two projects that both list a referenced project's built
+declaration file as a root: its source is shared by both programs and must outlive the first.
 
 ## Declaration-file member lists parsed on first use: `TSRS_LAZY_DTS`
 

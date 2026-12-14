@@ -383,3 +383,81 @@ fn diagnostic_ids(output: &[u8], base: &str) -> Vec<(String, String)> {
     found.sort();
     found
 }
+
+#[test]
+fn freeing_leaf_files_keeps_the_frames_of_every_program() {
+    // Poisoned arenas: a read of a freed tree crashes or changes the frames.
+    if !crate::isolated::in_child(
+        "lifecycle::freeing_leaf_files_keeps_the_frames_of_every_program",
+        &[("TSRS_ARENA_POISON", "1")],
+    ) {
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let base = format!("{cwd}/target/lint-leaf-files");
+            let test = "import { load } from './lib';\nexport const local = { n: 1 };\n\
+                        export async function run() { await local.n; await load(); }\n\
+                        const wrong: string = 1;\n";
+            let mut overrides = std::collections::BTreeMap::new();
+            let mut file_paths = Vec::new();
+            // Two tsconfig programs, each with leaves: one listed once, one listed under two names, one not listed.
+            for group in ["a", "b"] {
+                let dir = format!("{base}/{group}");
+                overrides.insert(
+                    format!("{dir}/tsconfig.json"),
+                    r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","types":[]}}"#.into(),
+                );
+                overrides.insert(
+                    format!("{dir}/lib.ts"),
+                    "export async function load() { await 123; return 1; }\n".into(),
+                );
+                for name in ["once.test.ts", "twice.test.ts", "unlisted.test.ts"] {
+                    overrides.insert(format!("{dir}/{name}"), test.into());
+                }
+                file_paths.extend([
+                    format!("{dir}/lib.ts"),
+                    format!("{dir}/once.test.ts"),
+                    format!("{dir}/twice.test.ts"),
+                    format!("{dir}/./twice.test.ts"),
+                ]);
+            }
+            // No tsconfig covers this one: its program is made after the other two were freed.
+            let loose = format!("{base}/loose.test.ts");
+            overrides.insert(loose.clone(), "export async function run() { await 1; }\n".into());
+            file_paths.push(loose);
+            let mut payload = Payload {
+                configs: vec![Config {
+                    file_paths,
+                    rules: vec![ConfiguredRule { name: "await-thenable".into(), ..Default::default() }],
+                }],
+                source_overrides: overrides.into_iter().collect(),
+                ..Default::default()
+            };
+            let mut run = |semantic| {
+                payload.report_semantic = semantic;
+                let mut output = Vec::new();
+                engine::run(&payload, Options::default(), &cwd, &mut output).unwrap();
+                output
+            };
+            let kept = [run(false), run(true)];
+            assert!(diagnostic_ids(&kept[1], &base).iter().any(|(_, id)| id == "TS2322"));
+            tsrs_compiler::enable_file_regions(
+                tsrs_compiler::LeafSettings {
+                    mode: tsrs_compiler::LeafMode::Free,
+                    stats: true,
+                    every_file: false,
+                },
+                &cwd,
+            );
+            assert_eq!([run(false), run(true)], kept);
+            // Per request: `once.test.ts` of both projects and `loose.test.ts`.
+            let report = tsrs_compiler::leaf_stats_report().unwrap();
+            assert!(report.contains("; freed 6 ("), "{report}");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

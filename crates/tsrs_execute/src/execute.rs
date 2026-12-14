@@ -585,8 +585,7 @@ fn perform_incremental_compilation(
         && options.generate_trace.is_empty()
         && content_mapper_host.is_none()
         && config.content_mappers().is_empty()
-        && !tsrs_core::fast::enabled()
-        && tsrs_core::compat::go_compatible_history()
+        && (tsrs_core::fast::enabled() || tsrs_core::compat::go_compatible_history())
         && !sys.fs().file_exists(&config.get_build_info_file_name())
     {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(

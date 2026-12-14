@@ -2495,9 +2495,9 @@ impl SourceFile {
         self.is_bound.load(Ordering::Acquire)
     }
 
-    /// tsrs-only: no other file refers to this file and it declares nothing another file can reach, and its tree and
-    /// binder output are freed right after the checker that checks it is done with it (CLI `--noEmit`, `tsrs_compiler`
-    /// fileregions.rs). Only that checker, while checking it, may read its tree; whole-program scans skip it otherwise.
+    /// tsrs-only: no other file refers to this file and it declares nothing another file can reach.
+    /// The CLI can free its tree after checking or printing it (fileregions.rs). Whole-program scans
+    /// skip it unless they are checking or transforming this file.
     pub fn is_check_leaf(&self) -> bool {
         // Relaxed: written before the checker threads of the pass are spawned, which orders it before their reads.
         self.check_leaf.load(Ordering::Relaxed) != 0

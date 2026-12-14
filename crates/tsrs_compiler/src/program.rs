@@ -1288,7 +1288,7 @@ impl Program {
                 if ctx.is_canceled() {
                     return;
                 }
-                crate::fileregions::bind(file);
+                crate::fileregions::bind(file, self.opts.regions.as_deref());
             }
         } else {
             worker_pool().install(|| {
@@ -1297,7 +1297,7 @@ impl Program {
                         return;
                     }
                     let _regions = crate::programregions::enter(self.opts.regions.as_deref());
-                    crate::fileregions::bind(file);
+                    crate::fileregions::bind(file, self.opts.regions.as_deref());
                 });
             });
         }
@@ -1437,7 +1437,7 @@ impl Program {
         collect: impl Fn(&Context, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
     ) -> Vec<P<Diagnostic>> {
         let result = if let Some(file) = source_file {
-            crate::fileregions::assert_not_freed(file);
+            crate::fileregions::assert_not_freed(self, file);
             collect(ctx, file)
         } else {
             let diagnostics =
@@ -1484,7 +1484,7 @@ impl Program {
             return Vec::new();
         }
         if let Some(source_file) = source_file {
-            crate::fileregions::assert_not_freed(source_file);
+            crate::fileregions::assert_not_freed(self, source_file);
             if self.skip_type_checking(source_file, false) {
                 return Vec::new();
             }
@@ -1647,7 +1647,7 @@ impl Program {
             return Vec::new();
         }
         match source_file {
-            Some(file) => crate::fileregions::bind(file),
+            Some(file) => crate::fileregions::bind(file, self.opts.regions.as_deref()),
             None => self.bind_source_files_ctx(ctx),
         }
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {
@@ -2893,7 +2893,7 @@ impl Program {
         c: Option<&mut Checker>,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
-        crate::fileregions::assert_not_freed(source_file);
+        crate::fileregions::assert_not_freed(self, source_file);
         if source_file.is_declaration_file.get() {
             return Vec::new();
         }
@@ -3092,7 +3092,7 @@ impl Program {
             };
             if leaf {
                 if !incremental {
-                    crate::fileregions::free(file);
+                    crate::fileregions::free(self, file);
                 } else if diagnostics.is_empty()
                     && file.comment_directives.get().is_empty()
                     && file.diagnostics().is_empty()
@@ -3102,7 +3102,7 @@ impl Program {
                 {
                     // Incremental build info asks for syntactic and include diagnostics again.
                     debug_assert_eq!(self.get_syntactic_diagnostics(ctx, Some(file)), []);
-                    crate::fileregions::free(file);
+                    crate::fileregions::free(self, file);
                     debug_assert_eq!(self.get_include_processor_diagnostics(file), []);
                 }
             }

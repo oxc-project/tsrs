@@ -679,7 +679,11 @@ impl Speculation<'_> {
             &path,
             &metadata,
         ));
-        festats::timed(Cat::Bind, || file.map(crate::fileregions::bind));
+        festats::timed(Cat::Bind, || {
+            if let Some(file) = file {
+                crate::fileregions::bind(file, ctx.opts.regions.as_deref());
+            }
+        });
         let resolutions = festats::timed(Cat::Resolve, || {
             file.and_then(|file| prefetch_resolutions(self.cancel, ctx, file, &metadata))
                 .map(Box::new)
@@ -1028,18 +1032,23 @@ impl FilesParser {
                                 source_file_meta_data(opts, resolver, project_references, file_name)
                             })
                         };
-                        let file = crate::fileregions::parse_task(is_root, || {
-                            file_parser.parse_source_file(parse_options_for(
-                                host,
-                                project_references,
-                                file_name,
-                                &path,
-                                &metadata,
-                            ))
-                        });
+                        let file =
+                            crate::fileregions::parse_task(is_root, opts.regions.as_ref(), || {
+                                file_parser.parse_source_file(parse_options_for(
+                                    host,
+                                    project_references,
+                                    file_name,
+                                    &path,
+                                    &metadata,
+                                ))
+                            });
                         // Bind here too: the round is bound by file system calls, and the checkers would bind every
                         // file on the same pool later (binding depends only on the file).
-                        festats::timed(Cat::Bind, || file.map(crate::fileregions::bind));
+                        festats::timed(Cat::Bind, || {
+                            if let Some(file) = file {
+                                crate::fileregions::bind(file, opts.regions.as_deref());
+                            }
+                        });
                         if let Some(file) = file {
                             apply_virtual_file_name(&mut metadata, file);
                         }

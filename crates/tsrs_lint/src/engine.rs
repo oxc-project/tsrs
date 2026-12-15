@@ -194,10 +194,13 @@ impl CompilerHost for Host {
         let file = self.shared.keep_option(
             size.saturating_mul(10).saturating_add(4 << 10).min(64 << 20),
             || {
+                // Never as a root of the asking program: a root may get a file region (fileregions.rs), which that
+                // program frees, and this file outlives it.
                 // Bound here, in its region: a program that bound it later would bind it in a region of its own.
-                self.host
-                    .get_source_file(opts.clone())
-                    .inspect(|&f| tsrs_binder::bind_source_file(f))
+                tsrs_compiler::fileregions::parse_task(false, None, || {
+                    self.host.get_source_file(opts.clone())
+                })
+                .inspect(|&f| tsrs_binder::bind_source_file(f))
             },
         );
         self.shared.files.store(opts.clone(), file);
@@ -651,8 +654,7 @@ fn schedule_programs(
         };
         return (1, (0..programs.len()).collect(), vec![concurrency; programs.len()]);
     }
-    let budget = explicit
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get));
+    let budget = thread_budget();
     let workers = budget.min(programs.len()).clamp(1, MAX_PROGRAM_THREADS);
     let base_checkers = (budget / workers).max(1);
     let total_files: usize = programs.iter().map(|(_, files)| files.len()).sum();
@@ -821,6 +823,7 @@ fn create_program(
     options.min_parallel_round_files = concurrency.min_parallel_round_files;
     options.use_source_of_project_reference = references;
     options.regions = Some(loader_regions);
+    options.leaf_files = tsrs_compiler::fileregions::enabled_mode();
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = true;
     // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.
@@ -860,6 +863,12 @@ fn create_program(
     let program = tsrs_compiler::new_program(&Context::default(), options)
         .expect("a program without cancellation is always created");
     ProgramOwner { program, _content_mappers: content_mappers }
+}
+
+/// The threads a request may run at once: `RAYON_NUM_THREADS`, or the available cores.
+pub(crate) fn thread_budget() -> usize {
+    rayon_num_threads()
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
 }
 
 /// `RAYON_NUM_THREADS` (oxlint's thread count), when set to a positive integer.
@@ -918,6 +927,18 @@ fn run_program(
         if pooled { Ok(()) } else { Err("the program has no checker pool".into()) }
     };
     let declarations = payload.report_semantic && program.options().get_emit_declarations();
+    // As the CLI's `--noEmit` check does, a leaf file's tree and binder output go back to the system once nothing
+    // reads them any more (fileregions.rs): here after the file's rules, the last pass over it. No other file refers
+    // to a leaf, so no other file's check or rule reaches it, and the checkers' whole-program scans pass over it. The
+    // declaration pass reads every tree, so a request that runs it keeps them all.
+    let free_leaves = !declarations && tsrs_compiler::fileregions::classify(program);
+    // A file listed under two names is visited twice, so it is kept.
+    let mut visits: FxHashMap<P<SourceFile>, u32> = FxHashMap::default();
+    if free_leaves {
+        for &file in &lint_files {
+            *visits.entry(file).or_default() += 1;
+        }
+    }
     // Every file is type-checked before any rule runs: a rule's type query could otherwise hit an error before the
     // checking `tsrs --noEmit` does, and record it without a location (a global diagnostic) instead.
     for_each_file(&|checker, index, file, output, _| {
@@ -961,14 +982,24 @@ fn run_program(
         let configured = work[index].1;
         // Rules see a content-mapped file's virtual text, whose ranges and fixes do not apply to the file on disk.
         // oxlint does not send such files.
-        if configured.is_empty() || file.is_content_mapped() {
-            return Ok(());
+        let leaf = file.is_check_leaf();
+        if !(configured.is_empty() || file.is_content_mapped()) {
+            // This checker reads the leaf until its rules are done, as the one that checks it does.
+            checker.set_readable_leaf(leaf.then_some(file));
+            let linted = lint_file(program, file, configured, options, checker, file_timings);
+            checker.set_readable_leaf(None);
+            for diagnostic in linted? {
+                emit(&diagnostic, output)?;
+            }
         }
-        for diagnostic in lint_file(program, file, configured, options, checker, file_timings)? {
-            emit(&diagnostic, output)?;
+        if leaf && visits.get(&file) == Some(&1) {
+            tsrs_compiler::fileregions::free(program, file);
         }
         Ok(())
     })?;
+    if free_leaves {
+        tsrs_compiler::fileregions::pass_done();
+    }
     if let Some(error) = errors.into_inner().unwrap().into_iter().next() {
         return Err(error);
     }

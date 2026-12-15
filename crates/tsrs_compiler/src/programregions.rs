@@ -20,7 +20,12 @@ use tsrs_core::arena::{Region, RegionScope};
 const FIRST_CHUNK: usize = 64 << 10;
 
 #[derive(Default)]
-pub struct ProgramRegions(pub Mutex<FxHashMap<ThreadId, Region>>);
+pub struct ProgramRegions(
+    pub Mutex<FxHashMap<ThreadId, Region>>,
+    /// The regions of the program's own files, when files get one each (fileregions.rs). The files themselves are in
+    /// the loader regions above, so both go together.
+    pub(crate) crate::fileregions::Registry,
+);
 
 impl ProgramRegions {
     /// Makes this thread's region of the set the allocation target until the scope is dropped.

@@ -340,7 +340,7 @@ impl Checker {
     /// skipped instantiations lower the counter that places TS2589) the false type comes first and the true type only
     /// when it can still match. An anonymous or class/interface true type never can; reference, mapped and
     /// reverse-mapped types can instantiate to `never`, so they are not skipped
-    /// (`testdata/regressions/simplified-conditional-mapped-never`). A literal `: never` false branch keeps Go's
+    /// (upstream's `simplifiedConditionalMappedNever.ts` compiler test). A literal `: never` false branch keeps Go's
     /// order of instantiation.
     fn get_simplification_branch_types(
         &mut self,

@@ -898,7 +898,7 @@ type counters equal. The 6 files print >1 MB `vi.mocked(..., { partial: true, de
 point depended on **symbol ids**: Go assigns ids on every `valueSymbolLinks` / `symbolNodeLinks` access (those stores
 are id-keyed) and binds files in reverse order when single-threaded (LIFO work group); a well-known-symbol property's
 internal name embeds the id and counts toward the node builder's length budget. Both fixed (regression
-`testdata/regressions/unique-symbol-name-truncation`); conformance unchanged (13,458 / types 12,779 / symbols
+`uniqueSymbolNameTruncatedTypeOrder.ts` in upstream's compiler tests); conformance unchanged (13,458 / types 12,779 / symbols
 12,779). Go's own ids are not deterministic across runs (map iteration), so ids agree as a multiset, not exactly.
 `.symbols` on the private monorepo: the first 5,558 files identical (run stopped, hours per side). All 51 workspace packages
 the private monorepo depends on: types and symbols identical (1,526 files), counters equal. Details: `notes/fix-project-types.md`.

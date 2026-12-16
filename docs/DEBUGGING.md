@@ -183,8 +183,8 @@ element. Neither caches its failure, but what is built from the error type it re
 mode a checker reports the TS2590 only where it first builds the type (notes/open-history-dependence.md section 4).
 `TSRS_TRACE_UNION_REDUCTION=1` prints three kinds of lines on stderr (crates/tsrs_checker/src/uniontrace.rs; the first
 two below are from the reporter's reproduction (PR #228, now testdata/regressions/union-too-complex-cross-product), the third
-from
-testdata/regressions/union-too-complex-canonical-order):
+from upstream's
+ts-ref/tsc/testdata/tests/cases/compiler/unionTooComplexConstituentOrder.ts):
 
 ```
 tsrs check file: checker 1 begins a.ts
@@ -537,7 +537,7 @@ Off in watch, the language server, the API and the test harnesses, and under `TS
 After a change to what the binder does for members of interfaces, classes or type literals, or to what a member list
 can contain, run the suite with `TSRS_LAZY_DTS=force` (also with `TS_TEST_PROGRAM_SINGLE_THREADED=false`) and a corpus
 with `TSRS_ARENA_POISON=1` (rewound first parses are filled with `0xA5` and never reused); both must equal main.
-testdata/regressions/lazy-dts-members holds the cases where a lazy list could differ.
+Upstream's ts-ref/tsc/testdata/tests/cases/compiler/declarationFileMemberMerging.ts holds the cases where a lazy list could differ.
 
 ## Checking a heavy declaration file on several checkers: `TSRS_SPLIT_FILES`
 

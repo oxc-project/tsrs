@@ -150,6 +150,7 @@ crates/tsrs_checker/src/types.rs	restore	block	logic	this function's contract: `
 crates/tsrs_checker/src/types.rs	restore	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	restore_bits	block	logic	this function's contract: `bits` is 0 or the bits of a `P<T>`.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
+crates/tsrs_checker/src/types.rs	slots_as_properties	block	logic	`OvCell` is a transparent `Cell`, and `Option<P<Symbol>>` has `P<Symbol>`'s layout (`P` is non-zero),	keep	layout reinterpretation of filled transparent cells; filled slots are never written again
 crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)

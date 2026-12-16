@@ -2331,12 +2331,36 @@ impl Checker {
             }
             lazy.properties_resolved.set(true);
             if let Some(slots) = lazy.slots.get() {
-                t.as_structured_type()
-                    .set_properties(alloc_vec(slots.iter().filter_map(OvCell::get).collect()));
+                t.as_structured_type().set_properties(
+                    slots_as_properties(slots).unwrap_or_else(|| {
+                        alloc_vec(slots.iter().filter_map(OvCell::get).collect())
+                    }),
+                );
             }
         }
         t.as_structured_type().properties()
     }
+}
+
+/// tsrs: the filled slots of a lazy state read as its property list, without a copy. Once every slot holds a member,
+/// `get_properties` would copy exactly these symbols in this order, and no slot is written again (`get_property_at`
+/// writes only empty slots; `propagate_resolved_declared_members` runs before the type's members are read). `None`
+/// (copy instead) if a slot is empty, or the slots are frozen (shared graph: a fork's writes live in its overlay, not in the slots).
+fn slots_as_properties(
+    slots: &'static [OvCell<Option<P<Symbol>>>],
+) -> Option<&'static [P<Symbol>]> {
+    const _: () = assert!(
+        std::mem::size_of::<OvCell<Option<P<Symbol>>>>() == std::mem::size_of::<P<Symbol>>()
+            && std::mem::align_of::<OvCell<Option<P<Symbol>>>>()
+                == std::mem::align_of::<P<Symbol>>()
+    );
+    if tsrs_core::sharedgraph::frozen(slots) || slots.iter().any(|slot| slot.get().is_none()) {
+        return None;
+    }
+    // SAFETY: `OvCell` is a transparent `Cell`, and `Option<P<Symbol>>` has `P<Symbol>`'s layout (`P` is non-zero),
+    // so a slot holding `Some(p)` is the bytes of `p`. Every slot holds a member and keeps it: nothing writes a filled
+    // slot (above), so reading the cells through a shared slice never observes a write.
+    Some(unsafe { std::slice::from_raw_parts(slots.as_ptr().cast::<P<Symbol>>(), slots.len()) })
 }
 
 /// tsrs: what `get_member(t, key.name)` returns when that is known without instantiating a member: `Some(None)`

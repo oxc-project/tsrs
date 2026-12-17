@@ -19,8 +19,7 @@ impl Parser {
         self.parse_expected(Kind::AsteriskToken);
         self.parse_expected(Kind::AsKeyword);
         let name = self.parse_identifier();
-        let node = self.factory.new_namespace_import(name);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_namespace_import(name), pos)
     }
 
     pub(crate) fn parse_named_imports(&mut self) -> P<Node> {
@@ -37,8 +36,7 @@ impl Parser {
                 Kind::CloseBraceToken,
             )
             .unwrap();
-        let node = self.factory.new_named_imports(imports);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_named_imports(imports), pos)
     }
 
     fn parse_import_specifier(&mut self) -> P<Node> {
@@ -279,8 +277,7 @@ impl Parser {
 
     fn parse_namespace_export(&mut self, pos: u32) -> P<Node> {
         let (export_name, _) = self.parse_module_export_name(false /*disallowKeywords*/);
-        let node = self.factory.new_namespace_export(export_name);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_namespace_export(export_name), pos)
     }
 
     fn parse_named_exports(&mut self) -> P<Node> {
@@ -297,8 +294,7 @@ impl Parser {
                 Kind::CloseBraceToken,
             )
             .unwrap();
-        let node = self.factory.new_named_exports(exports);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_named_exports(exports), pos)
     }
 
     fn parse_export_specifier(&mut self) -> P<Node> {
@@ -453,16 +449,14 @@ impl Parser {
         let pos = self.node_pos();
         self.parse_expected(operator);
         let type_ = self.parse_type_operator_or_higher();
-        let node = self.factory.new_type_operator_node(operator, type_);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_type_operator_node(operator, type_), pos)
     }
 
     fn parse_infer_type(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.parse_expected(Kind::InferKeyword);
         let type_parameter = self.parse_type_parameter_of_infer_type();
-        let node = self.factory.new_infer_type_node(type_parameter);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_infer_type_node(type_parameter), pos)
     }
 
     fn parse_type_parameter_of_infer_type(&mut self) -> P<Node> {
@@ -629,8 +623,7 @@ impl Parser {
     fn parse_this_type_node(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
-        let node = self.factory.new_this_type_node();
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_this_type_node(), pos)
     }
 
     fn parse_this_type_predicate(&mut self, lhs: P<Node>) -> P<Node> {
@@ -644,16 +637,14 @@ impl Parser {
     fn parse_jsdoc_all_type(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
-        let node = self.factory.new_jsdoc_all_type();
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsdoc_all_type(), pos)
     }
 
     fn parse_jsdoc_non_nullable_type(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
         let type_ = self.parse_type_operator_or_higher();
-        let node = self.factory.new_jsdoc_non_nullable_type(type_);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsdoc_non_nullable_type(type_), pos)
     }
 
     fn parse_jsdoc_nullable_type(&mut self) -> P<Node> {
@@ -661,8 +652,7 @@ impl Parser {
         // skip the ?
         self.next_token();
         let type_ = self.parse_type_operator_or_higher();
-        let node = self.factory.new_jsdoc_nullable_type(type_);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsdoc_nullable_type(type_), pos)
     }
 
     pub(crate) fn parse_jsdoc_type(&mut self) -> P<Node> {
@@ -678,8 +668,7 @@ impl Parser {
         }
         if self.token == Kind::EqualsToken {
             self.next_token();
-            let node = self.factory.new_jsdoc_optional_type(t);
-            return self.finish_node(node, pos);
+            return self.finish_node(self.factory.new_jsdoc_optional_type(t), pos);
         }
         t
     }
@@ -702,16 +691,14 @@ impl Parser {
             let node = self.factory.new_prefix_unary_expression(Kind::MinusToken, expression);
             expression = self.finish_node(node, pos);
         }
-        let node = self.factory.new_literal_type_node(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_literal_type_node(expression), pos)
     }
 
     fn parse_type_reference(&mut self) -> P<Node> {
         let pos = self.node_pos();
         let type_name = self.parse_entity_name_of_type_reference();
         let type_arguments = self.parse_type_arguments_of_type_reference();
-        let node = self.factory.new_type_reference_node(type_name, type_arguments);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_type_reference_node(type_name, type_arguments), pos)
     }
 
     fn parse_entity_name_of_type_reference(&mut self) -> P<Node> {
@@ -843,8 +830,7 @@ impl Parser {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
         self.next_token();
-        let node = self.factory.new_private_identifier(text);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_private_identifier(text), pos)
     }
 
     pub(crate) fn re_scan_less_than_token(&mut self) -> Kind {
@@ -971,8 +957,7 @@ impl Parser {
             );
         }
         let value = self.parse_assignment_expression_or_higher();
-        let node = self.factory.new_import_attribute(name, value);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_import_attribute(name, value), pos)
     }
 
     fn parse_import_attributes(&mut self, token: Kind, skip_keyword: bool) -> P<Node> {
@@ -1021,8 +1006,7 @@ impl Parser {
         if !self.has_preceding_line_break() {
             type_arguments = self.parse_type_arguments();
         }
-        let node = self.factory.new_type_query_node(entity_name, type_arguments);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_type_query_node(entity_name, type_arguments), pos)
     }
 
     fn next_is_start_of_mapped_type(&mut self) -> bool {
@@ -1519,8 +1503,7 @@ impl Parser {
         // will error if it sees a comma expression.
         let expression = self.parse_expression_allow_in();
         self.parse_expected(Kind::CloseBracketToken);
-        let node = self.factory.new_computed_property_name(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_computed_property_name(expression), pos)
     }
 
     pub(crate) fn parse_function_block_or_semicolon(
@@ -1713,8 +1696,7 @@ impl Parser {
                 Kind::CloseBracketToken,
             )
             .unwrap();
-        let node = self.factory.new_tuple_type_node(elements);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_tuple_type_node(elements), pos)
     }
 
     fn parse_tuple_element_name_or_tuple_element_type(&mut self) -> P<Node> {
@@ -1778,8 +1760,7 @@ impl Parser {
         self.parse_expected(Kind::OpenParenToken);
         let type_node = self.parse_type();
         self.parse_expected(Kind::CloseParenToken);
-        let node = self.factory.new_parenthesized_type_node(type_node);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_parenthesized_type_node(type_node), pos)
     }
 
     fn parse_asserts_type_predicate(&mut self) -> P<Node> {
@@ -1804,8 +1785,7 @@ impl Parser {
         let pos = self.node_pos();
         let head = self.parse_template_head(false /*isTaggedTemplate*/);
         let spans = self.parse_template_type_spans();
-        let node = self.factory.new_template_literal_type_node(head, spans);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_template_literal_type_node(head, spans), pos)
     }
 
     pub(crate) fn parse_template_head(&mut self, is_tagged_template: bool) -> P<Node> {
@@ -1847,8 +1827,7 @@ impl Parser {
         let pos = self.node_pos();
         let type_ = self.parse_type();
         let literal = self.parse_literal_of_template_span(false /*isTaggedTemplate*/);
-        let node = self.factory.new_template_literal_type_span(type_, literal);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_template_literal_type_span(type_, literal), pos)
     }
 
     pub(crate) fn parse_literal_of_template_span(&mut self, is_tagged_template: bool) -> P<Node> {
@@ -2096,8 +2075,7 @@ impl Parser {
             true,
             Parser::parse_decorator_expression,
         );
-        let node = self.factory.new_decorator(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_decorator(expression), pos)
     }
 
     fn parse_decorator_expression(&mut self) -> P<Node> {

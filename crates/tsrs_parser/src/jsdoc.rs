@@ -144,8 +144,7 @@ impl Parser {
             self.parse_expected_jsdoc(Kind::CloseBraceToken);
         }
 
-        let node = self.factory.new_jsdoc_type_expression(t);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsdoc_type_expression(t), pos)
     }
 
     fn parse_jsdoc_name_reference(&mut self) -> P<Node> {
@@ -158,8 +157,7 @@ impl Parser {
         let full_start = self.scanner.token_full_start();
         self.scanner.reset_pos(full_start);
         self.next_token_jsdoc();
-        let node = self.factory.new_jsdoc_name_reference(entity_name.unwrap());
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsdoc_name_reference(entity_name.unwrap()), pos)
     }
 
     fn parse_jsdoc_comment(
@@ -855,8 +853,7 @@ impl Parser {
     ) -> P<Node> {
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, indent, indent_text);
-        let node = self.factory.new_jsdoc_unknown_tag(tag_name, comments);
-        self.finish_node(node, start)
+        self.finish_node(self.factory.new_jsdoc_unknown_tag(tag_name, comments), start)
     }
 
     fn try_parse_type_expression(&mut self) -> Option<P<Node>> {
@@ -1063,8 +1060,7 @@ impl Parser {
         }
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, indent, indent_text);
-        let node = self.factory.new_jsdoc_see_tag(tag_name, name_expression, comments);
-        self.finish_node(node, start)
+        self.finish_node(self.factory.new_jsdoc_see_tag(tag_name, name_expression, comments), start)
     }
 
     fn parse_implements_tag(
@@ -1091,8 +1087,7 @@ impl Parser {
         let class_name = self.parse_jsdoc_heritage_type_reference();
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
-        let node = self.factory.new_jsdoc_augments_tag(tag_name, class_name, comments);
-        self.finish_node(node, start)
+        self.finish_node(self.factory.new_jsdoc_augments_tag(tag_name, class_name, comments), start)
     }
 
     fn parse_satisfies_tag(
@@ -1401,8 +1396,7 @@ impl Parser {
         if return_tag.is_none() {
             self.rewind(state);
         }
-        let node = self.factory.new_jsdoc_signature(None, parameters, return_tag);
-        self.finish_node(node, start)
+        self.finish_node(self.factory.new_jsdoc_signature(None, parameters, return_tag), start)
     }
 
     fn parse_callback_tag(

@@ -393,8 +393,7 @@ impl Parser {
             let expression = if expressions.len() > 1 {
                 let end = self.node_pos();
                 let list = self.new_node_list(new_text_range(pos, end), &expressions);
-                let array = self.factory.new_array_literal_expression(list, false);
-                self.finish_node(array, pos)
+                self.finish_node(self.factory.new_array_literal_expression(list, false), pos)
             } else {
                 expressions[0]
             };
@@ -1770,8 +1769,7 @@ impl Parser {
         let pos = self.node_pos();
         let kind = self.token;
         self.next_token();
-        let token = self.factory.new_token(kind);
-        self.finish_node(token, pos)
+        self.finish_node(self.factory.new_token(kind), pos)
     }
 
     pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<Node> {
@@ -1982,8 +1980,7 @@ impl Parser {
             // would follow. For recovery and error reporting purposes, return an incomplete declaration.
             let node_pos = self.node_pos();
             self.parse_error_at(node_pos, node_pos, &diagnostics::DECLARATION_EXPECTED, &[]);
-            let result = self.factory.new_missing_declaration(modifiers);
-            return self.finish_node(result, pos);
+            return self.finish_node(self.factory.new_missing_declaration(modifiers), pos);
         }
         panic!("Unhandled case in parseDeclarationWorker");
     }
@@ -2031,8 +2028,7 @@ impl Parser {
                 open_brace_parsed,
                 open_brace_position,
             );
-            let result = self.factory.new_block(statements, multiline);
-            let result = self.finish_node(result, pos);
+            let result = self.finish_node(self.factory.new_block(statements, multiline), pos);
             self.with_jsdoc(result, jsdoc);
             if self.token == Kind::EqualsToken {
                 self.parse_error_at_current_token(&diagnostics::DECLARATION_OR_STATEMENT_EXPECTED_THIS_FOLLOWS_A_BLOCK_OF_STATEMENTS_SO_IF_YOU_INTENDED_TO_WRITE_A_DESTRUCTURING_ASSIGNMENT_YOU_MIGHT_NEED_TO_WRAP_THE_WHOLE_ASSIGNMENT_IN_PARENTHESES, &[]);
@@ -2041,8 +2037,7 @@ impl Parser {
             return result;
         }
         let statements = self.create_missing_list();
-        let result = self.factory.new_block(statements, multiline);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_block(statements, multiline), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2051,8 +2046,7 @@ impl Parser {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::SemicolonToken);
-        let result = self.factory.new_empty_statement();
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_empty_statement(), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2101,8 +2095,7 @@ impl Parser {
         // spec but allowed in consensus reality. Approved -- this is the de-facto standard whereby
         //  do;while(0)x will have a semicolon inserted before x.
         self.parse_optional(Kind::SemicolonToken);
-        let result = self.factory.new_do_statement(statement, expression);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_do_statement(statement, expression), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2121,8 +2114,7 @@ impl Parser {
             open_paren_position,
         );
         let statement = self.parse_statement();
-        let result = self.factory.new_while_statement(expression, statement);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_while_statement(expression, statement), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2204,8 +2196,7 @@ impl Parser {
         self.parse_expected(Kind::BreakKeyword);
         let label = self.parse_identifier_unless_at_semicolon();
         self.parse_semicolon();
-        let result = self.factory.new_break_statement(label);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_break_statement(label), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2216,8 +2207,7 @@ impl Parser {
         self.parse_expected(Kind::ContinueKeyword);
         let label = self.parse_identifier_unless_at_semicolon();
         self.parse_semicolon();
-        let result = self.factory.new_continue_statement(label);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_continue_statement(label), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2238,8 +2228,7 @@ impl Parser {
             expression = Some(self.parse_expression_allow_in());
         }
         self.parse_semicolon();
-        let result = self.factory.new_return_statement(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_return_statement(expression), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2259,8 +2248,7 @@ impl Parser {
         );
         let statement =
             self.do_in_context(NodeFlags::InWithStatement, true, Parser::parse_statement);
-        let result = self.factory.new_with_statement(expression, statement);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_with_statement(expression, statement), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2273,8 +2261,7 @@ impl Parser {
         self.parse_expected(Kind::ColonToken);
         let statements =
             self.parse_list(ParsingContext::SwitchClauseStatements, Parser::parse_statement);
-        let result = self.factory.new_case_clause(expression, statements);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_case_clause(expression, statements), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2286,8 +2273,7 @@ impl Parser {
         self.parse_expected(Kind::ColonToken);
         let statements =
             self.parse_list(ParsingContext::SwitchClauseStatements, Parser::parse_statement);
-        let result = self.factory.new_default_clause(statements);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_default_clause(statements), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2306,8 +2292,7 @@ impl Parser {
         let clauses =
             self.parse_list(ParsingContext::SwitchClauses, Parser::parse_case_or_default_clause);
         self.parse_expected(Kind::CloseBraceToken);
-        let result = self.factory.new_case_block(clauses);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_case_block(clauses), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2345,8 +2330,7 @@ impl Parser {
         if !self.try_parse_semicolon() {
             self.parse_error_for_missing_semicolon_after(expression);
         }
-        let result = self.factory.new_throw_statement(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_throw_statement(expression), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2387,8 +2371,7 @@ impl Parser {
             self.parse_expected(Kind::CloseParenToken);
         }
         let block = self.parse_block(false /*ignoreMissingOpenBrace*/, None);
-        let result = self.factory.new_catch_clause(variable_declaration, block);
-        self.finish_node(result, pos)
+        self.finish_node(self.factory.new_catch_clause(variable_declaration, block), pos)
     }
 
     fn parse_debugger_statement(&mut self) -> P<Node> {
@@ -2396,8 +2379,7 @@ impl Parser {
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::DebuggerKeyword);
         self.parse_semicolon();
-        let result = self.factory.new_debugger_statement();
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_debugger_statement(), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2422,8 +2404,7 @@ impl Parser {
         if !self.try_parse_semicolon() {
             self.parse_error_for_missing_semicolon_after(expression);
         }
-        let result = self.factory.new_expression_statement(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_expression_statement(expression), pos);
         if has_paren {
             jsdoc.remove(JsdocScannerInfo::HasJSDoc);
         }
@@ -2491,8 +2472,7 @@ impl Parser {
                 .unwrap();
             self.context_flags = save_context_flags;
         }
-        let result = self.factory.new_variable_declaration_list(declarations, flags);
-        self.finish_node(result, pos)
+        self.finish_node(self.factory.new_variable_declaration_list(declarations, flags), pos)
     }
 
     fn next_is_identifier_and_close_paren(&mut self) -> bool {
@@ -2569,8 +2549,7 @@ impl Parser {
             .unwrap();
         self.context_flags = save_context_flags;
         self.parse_expected(Kind::CloseBracketToken);
-        let result = self.factory.new_binding_pattern(Kind::ArrayBindingPattern, elements);
-        self.finish_node(result, pos)
+        self.finish_node(self.factory.new_binding_pattern(Kind::ArrayBindingPattern, elements), pos)
     }
 
     fn parse_array_binding_element(&mut self) -> P<Node> {
@@ -2846,8 +2825,7 @@ impl Parser {
         let types = self
             .parse_delimited_list(ParsingContext::HeritageClauseElement, parse_element)
             .unwrap();
-        let result = self.factory.new_heritage_clause(kind, types);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_heritage_clause(kind, types), pos);
         self.check_js_syntax(result)
     }
 }
@@ -2917,8 +2895,7 @@ impl Parser {
         let jsdoc = self.jsdoc_scanner_info();
         if self.token == Kind::SemicolonToken {
             self.next_token();
-            let result = self.factory.new_semicolon_class_element();
-            let result = self.finish_node(result, pos);
+            let result = self.finish_node(self.factory.new_semicolon_class_element(), pos);
             self.with_jsdoc(result, jsdoc);
             return result;
         }
@@ -3410,8 +3387,7 @@ impl Parser {
         let name = self.parse_property_name();
         let initializer =
             self.do_in_context(NodeFlags::DisallowInContext, false, Parser::parse_initializer);
-        let result = self.factory.new_enum_member(name, initializer);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_enum_member(name, initializer), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -3513,8 +3489,7 @@ impl Parser {
         } else {
             statements = self.create_missing_list();
         }
-        let result = self.factory.new_module_block(statements);
-        self.finish_node(result, pos)
+        self.finish_node(self.factory.new_module_block(statements), pos)
     }
 
     fn parse_module_or_namespace_declaration(
@@ -3700,8 +3675,7 @@ impl Parser {
         self.parse_expected(Kind::OpenParenToken);
         let expression = self.parse_module_specifier();
         self.parse_expected(Kind::CloseParenToken);
-        let result = self.factory.new_external_module_reference(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.finish_node(self.factory.new_external_module_reference(expression), pos);
         self.statement_has_await_identifier = save_has_await_identifier;
         result
     }

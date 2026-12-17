@@ -476,8 +476,7 @@ impl Parser {
         if self.token == Kind::AsyncKeyword {
             let pos = self.node_pos();
             self.next_token();
-            let node = self.factory.new_modifier(Kind::AsyncKeyword);
-            let modifier = self.finish_node(node, pos);
+            let modifier = self.finish_node(self.factory.new_modifier(Kind::AsyncKeyword), pos);
             return Some(self.new_modifier_list(modifier.loc(), &[modifier]));
         }
         None
@@ -935,16 +934,14 @@ impl Parser {
         let operator = self.token;
         self.next_token();
         let operand = self.parse_left_hand_side_expression_or_higher();
-        let node = self.factory.new_prefix_unary_expression(operator, operand);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_prefix_unary_expression(operator, operand), pos)
     }
 
     #[inline(never)]
     fn parse_postfix_update_expression(&mut self, pos: u32, expression: P<Node>) -> P<Node> {
         let operator = self.token;
         self.next_token();
-        let node = self.factory.new_postfix_unary_expression(expression, operator);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_postfix_unary_expression(expression, operator), pos)
     }
 
     fn parse_jsx_element_or_self_closing_element_or_fragment(
@@ -1263,8 +1260,7 @@ impl Parser {
                 self.scan_jsx_text();
             }
         }
-        let node = self.factory.new_jsx_closing_element(tag_name);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsx_closing_element(tag_name), pos)
     }
 
     fn parse_jsx_opening_or_self_closing_element_or_opening_fragment(
@@ -1276,8 +1272,7 @@ impl Parser {
         if self.token == Kind::GreaterThanToken {
             // See below for explanation of scanJsxText
             self.scan_jsx_text();
-            let node = self.factory.new_jsx_opening_fragment();
-            return self.finish_node(node, pos);
+            return self.finish_node(self.factory.new_jsx_opening_fragment(), pos);
         }
         let tag_name = self.parse_jsx_element_name();
         let mut type_arguments: Option<P<NodeList>> = None;
@@ -1343,12 +1338,10 @@ impl Parser {
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
             let name = self.parse_jsx_identifier_name();
-            let node = self.factory.new_jsx_namespaced_name(tag_name, name);
-            return self.finish_node(node, pos);
+            return self.finish_node(self.factory.new_jsx_namespaced_name(tag_name, name), pos);
         }
         if is_this {
-            let result = self.factory.new_keyword_expression(Kind::ThisKeyword);
-            return self.finish_node(result, pos);
+            return self.finish_node(self.factory.new_keyword_expression(Kind::ThisKeyword), pos);
         }
         tag_name
     }
@@ -1368,8 +1361,7 @@ impl Parser {
         let pos = self.node_pos();
         let properties =
             self.parse_list(ParsingContext::JsxAttributes, Parser::parse_jsx_attribute);
-        let node = self.factory.new_jsx_attributes(properties);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsx_attributes(properties), pos)
     }
 
     fn parse_jsx_attribute(&mut self) -> P<Node> {
@@ -1379,8 +1371,7 @@ impl Parser {
         let pos = self.node_pos();
         let name = self.parse_jsx_attribute_name();
         let initializer = self.parse_jsx_attribute_value();
-        let node = self.factory.new_jsx_attribute(name, initializer);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsx_attribute(name, initializer), pos)
     }
 
     fn parse_jsx_spread_attribute(&mut self) -> P<Node> {
@@ -1389,8 +1380,7 @@ impl Parser {
         self.parse_expected(Kind::DotDotDotToken);
         let expression = self.parse_expression();
         self.parse_expected(Kind::CloseBraceToken);
-        let node = self.factory.new_jsx_spread_attribute(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsx_spread_attribute(expression), pos)
     }
 
     fn parse_jsx_attribute_name(&mut self) -> P<Node> {
@@ -1400,8 +1390,7 @@ impl Parser {
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
             let name = self.parse_jsx_identifier_name();
-            let node = self.factory.new_jsx_namespaced_name(attr_name, name);
-            return self.finish_node(node, pos);
+            return self.finish_node(self.factory.new_jsx_namespaced_name(attr_name, name), pos);
         }
         attr_name
     }
@@ -1441,8 +1430,7 @@ impl Parser {
                 self.scan_jsx_text();
             }
         }
-        let node = self.factory.new_jsx_closing_fragment();
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_jsx_closing_fragment(), pos)
     }
 
     fn parse_simple_unary_expression(&mut self) -> P<Node> {
@@ -1477,32 +1465,28 @@ impl Parser {
         let operator = self.token;
         self.next_token();
         let operand = self.parse_simple_unary_expression();
-        let node = self.factory.new_prefix_unary_expression(operator, operand);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_prefix_unary_expression(operator, operand), pos)
     }
 
     fn parse_delete_expression(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
-        let node = self.factory.new_delete_expression(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_delete_expression(expression), pos)
     }
 
     fn parse_type_of_expression(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
-        let node = self.factory.new_type_of_expression(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_type_of_expression(expression), pos)
     }
 
     fn parse_void_expression(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
-        let node = self.factory.new_void_expression(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_void_expression(expression), pos)
     }
 
     fn is_await_expression(&mut self) -> bool {
@@ -1521,8 +1505,7 @@ impl Parser {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
-        let node = self.factory.new_await_expression(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_await_expression(expression), pos)
     }
 
     fn parse_type_assertion(&mut self) -> P<Node> {
@@ -1535,8 +1518,7 @@ impl Parser {
         let type_node = self.parse_type();
         self.parse_expected(Kind::GreaterThanToken);
         let expression = self.parse_simple_unary_expression();
-        let node = self.factory.new_type_assertion(type_node, expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_type_assertion(type_node, expression), pos)
     }
 
     #[inline]
@@ -2160,8 +2142,7 @@ impl Parser {
         let pos = self.node_pos();
         self.parse_expected(Kind::DotDotDotToken);
         let expression = self.parse_assignment_expression_or_higher();
-        let node = self.factory.new_spread_element(expression);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_spread_element(expression), pos)
     }
 
     fn parse_tagged_template_rest(
@@ -2194,8 +2175,7 @@ impl Parser {
         let pos = self.node_pos();
         let head = self.parse_template_head(is_tagged_template);
         let spans = self.parse_template_spans(is_tagged_template);
-        let node = self.factory.new_template_expression(head, spans);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_template_expression(head, spans), pos)
     }
 
     fn parse_template_spans(&mut self, is_tagged_template: bool) -> P<NodeList> {
@@ -2216,8 +2196,7 @@ impl Parser {
         let pos = self.node_pos();
         let expression = self.parse_expression_allow_in();
         let literal = self.parse_literal_of_template_span(is_tagged_template);
-        let node = self.factory.new_template_span(expression, literal);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_template_span(expression, literal), pos)
     }
 
     // Identifiers avoid the larger frame needed by the other primary expressions.
@@ -2287,8 +2266,7 @@ impl Parser {
         self.parse_expected(Kind::OpenParenToken);
         let expression = self.parse_expression_allow_in();
         self.parse_expected(Kind::CloseParenToken);
-        let node = self.factory.new_parenthesized_expression(expression);
-        let result = self.finish_node(node, pos);
+        let result = self.finish_node(self.factory.new_parenthesized_expression(expression), pos);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2310,8 +2288,7 @@ impl Parser {
             open_bracket_parsed,
             open_bracket_position,
         );
-        let node = self.factory.new_array_literal_expression(elements, multi_line);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_array_literal_expression(elements, multi_line), pos)
     }
 
     pub(crate) fn parse_object_literal_expression(&mut self) -> P<Node> {
@@ -2331,8 +2308,7 @@ impl Parser {
             open_brace_parsed,
             open_brace_position,
         );
-        let node = self.factory.new_object_literal_expression(properties, multi_line);
-        self.finish_node(node, pos)
+        self.finish_node(self.factory.new_object_literal_expression(properties, multi_line), pos)
     }
 
     fn parse_object_literal_element(&mut self) -> P<Node> {

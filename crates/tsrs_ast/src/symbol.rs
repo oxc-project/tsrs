@@ -127,12 +127,7 @@ impl Symbol {
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
     pub fn new_shared_data(source: P<Symbol>) -> P<Symbol> {
-        let data = if source.shares_data() {
-            // SAFETY: a shared symbol stores its live data owner's key here.
-            unsafe { P::from_key(source.parent_or_tables.get()) }
-        } else {
-            source
-        };
+        let data = source.shared_data_owner().unwrap_or(source);
         let s = P::new(Symbol {
             flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
             check_flags_and_kind: OwnedCell::new(SHARED_DATA),
@@ -165,17 +160,21 @@ impl Symbol {
         }
     }
 
+    /// Shared symbols point directly to the ordinary owner, even through multiple instantiations.
+    #[inline]
+    pub fn shared_data_owner(&self) -> Option<P<Symbol>> {
+        if !self.shares_data() {
+            return None;
+        }
+        let key = self.parent_or_tables.get();
+        assert_ne!(key, 0, "instantiated symbol has no shared data");
+        // SAFETY: new_shared_data stores the live owner's key for the lifetime of the instance.
+        Some(unsafe { P::from_key(key) })
+    }
+
     #[inline]
     fn data_owner(&self) -> &Symbol {
-        if self.shares_data() {
-            let key = self.parent_or_tables.get();
-            assert_ne!(key, 0, "instantiated symbol has no shared data");
-            // SAFETY: `new_shared_data` stores the key of the live data owner, flattening
-            // nested instances. The arena object outlives this instance.
-            unsafe { P::<Symbol>::from_key(key) }.get()
-        } else {
-            self
-        }
+        self.shared_data_owner().map_or(self, |owner| owner.get())
     }
 
     #[inline]

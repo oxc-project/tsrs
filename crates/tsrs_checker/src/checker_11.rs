@@ -343,9 +343,8 @@ impl Checker {
             // Inherit information about parent type.
             result.set_parent(first_value_declaration.symbol().unwrap().parent());
         }
-        let links = self.value_symbol_links.get(result);
-        links.set_containing_type(Some(containing_type));
-        links.set_name_type(name_type);
+        let links = self.value_symbol_links.for_new_symbol(result);
+        links.set_synthetic(containing_type, name_type);
         if prop_types.len() > 2 {
             // When `propTypes` has the potential to explode in size when normalized, defer normalization until absolutely needed
             result.set_check_flags(result.check_flags() | CheckFlags::DeferredType);

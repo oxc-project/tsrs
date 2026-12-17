@@ -223,12 +223,12 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
     let s = Symbol::new(SymbolFlags::Property, "p");
     let m = new_simple_type_mapper(t1, t2);
-    let fields = |l: &ValueSymbolLinks| {
+    let fields = |l: &ValueSymbolLink| {
         (l.target(), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
     };
 
-    // A synthetic property: containing and name type in the words of target and mapper, then a target moves them.
-    let l = ValueSymbolLinks::default();
+    // A synthetic property keeps both types when a write type is added.
+    let l = ValueSymbolLinkStore::default().get(s);
     l.set_containing_type(Some(t1));
     l.set_name_type(Some(t2));
     l.set_target(None);
@@ -241,8 +241,8 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     l.set_containing_type(None);
     assert_eq!(fields(&l), (Some(s), Some(m), None, Some(t2), Some(t1)));
 
-    // An instantiated symbol keeps containing/name types in the tail.
-    let l = ValueSymbolLinks::default();
+    // An explicit target survives promotion and can still be cleared.
+    let l = ValueSymbolLinkStore::default().get(s);
     l.set_target(Some(s));
     l.set_name_type(Some(t2));
     l.set_target(None);
@@ -250,4 +250,18 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
     l.set_mapper(Some(m));
     assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), None));
+
+    // A nested instance shares the original data but can target the first instance.
+    let first = Symbol::new_shared_data(s);
+    let nested = Symbol::new_shared_data(first);
+    let mut store = ValueSymbolLinkStore::default();
+    let l = store.get(first);
+    l.set_instantiation(s, m);
+    assert_eq!(fields(&l), (Some(s), Some(m), None, None, None));
+    store.get(first).set_target(None);
+    assert_eq!(fields(&l), (None, Some(m), None, None, None));
+    let l = store.get(nested);
+    l.set_instantiation(first, m);
+    l.set_name_type(Some(t2));
+    assert_eq!(fields(&l), (Some(first), Some(m), None, Some(t2), None));
 }

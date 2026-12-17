@@ -1087,6 +1087,40 @@ impl<V: 'static> SymbolArenaLinkStore<V> {
     }
 }
 
+/// A value link can use the lookup symbol's data owner as its instantiation target.
+#[derive(Default)]
+pub struct ValueSymbolLinkStore(SymbolArenaLinkStore<ValueSymbolLinks>);
+
+impl std::ops::Deref for ValueSymbolLinkStore {
+    type Target = SymbolArenaLinkStore<ValueSymbolLinks>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl ValueSymbolLinkStore {
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn get(&mut self, symbol: P<Symbol>) -> ValueSymbolLink {
+        ValueSymbolLink { symbol, slot: self.0.get(symbol) }
+    }
+
+    /// A symbol just created by this checker cannot already have links.
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn for_new_symbol(&mut self, symbol: P<Symbol>) -> ValueSymbolLink {
+        let (block, key) = split_raw_id(self.0.generator.get_raw_symbol_id(symbol));
+        let store = if block { &mut self.0.block_store } else { &mut self.0.ordinary_store };
+        debug_assert!(!store.has(u64::from(key)));
+        ValueSymbolLink { symbol, slot: store.create(u64::from(key)) }
+    }
+
+    pub(crate) fn fork(&'static self) -> Self {
+        Self(self.0.fork())
+    }
+}
+
 /// Go `symbolLinkStore` for a value held in the table itself, as `NodeLinkStore` is for nodes.
 ///
 /// Assigns the symbol an id from a checker-local 256-id block when it has none, on `get` and `try_get` alike, as Go

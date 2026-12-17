@@ -464,7 +464,7 @@ impl Checker {
         if ancestor_node.is_some() {
             let mut cached_resolved_signatures: Vec<(P<SignatureLinks>, Option<P<Signature>>)> =
                 Vec::new();
-            let mut cached_types: Vec<(P<ValueSymbolLinks>, Option<P<Type>>)> = Vec::new();
+            let mut cached_types: Vec<(ValueSymbolLink, Option<P<Type>>)> = Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
                 cached_resolved_signatures

@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{
-    self as ast, Diagnostic, Kind, Node, NodeFlags, SourceFile, SourceFileParseOptions,
+    self as ast, Diagnostic, Kind, Node, NodeFlags, SourceFile, SourceFileLike,
+    SourceFileParseOptions,
 };
 use tsrs_compiler::{self as compiler, CompilerHost};
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
@@ -314,18 +315,43 @@ fn compile_files_ex(
     let mut config = tsoptions::new_parsed_command_line(
         P::new(compiler_options),
         program_file_names,
-        Vec::new(),
+        tsconfig.map_or_default(|config| config.project_references().to_vec()),
         ComparePathsOptions {
             current_directory: base_directory,
             use_case_sensitive_file_names: harness_options.use_case_sensitive_file_names,
         },
     );
+    if let Some(tsconfig) = tsconfig {
+        config.parsed_config.content_mappers = Arc::clone(&tsconfig.parsed_config.content_mappers);
+    }
     config.config_file = config_file;
     config.errors = errors;
     let config = P::new(config);
 
-    let inner =
-        compiler::new_compiler_host(current_directory, fs, &bundled::lib_path(), None, None, None);
+    let mapper_host = (config.compiler_options().unwrap().run_external_code.is_true()
+        && !config.content_mappers().is_empty())
+    .then(|| {
+        tsrs_contentmapper::new_host(
+            &tsrs_core::context::Context::background(),
+            tsrs_contentmappertest::new_spawner(),
+            tsrs_core::Locale::DEFAULT,
+        )
+    });
+    let project = mapper_host.as_ref().and_then(|host| {
+        host.project(tsrs_contentmapper::ProjectSpec {
+            config_file_name: config.config_name().to_string(),
+            mappers: config.get().content_mappers().iter().collect(),
+            compiler_options: config.compiler_options(),
+        })
+    });
+    let inner = compiler::new_compiler_host(
+        current_directory,
+        fs,
+        &bundled::lib_path(),
+        None,
+        None,
+        project.clone(),
+    );
     let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
     let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
         &host,
@@ -346,6 +372,12 @@ fn compile_files_ex(
         emit: Some(emit),
     };
     checkorderfuzz::fuzz_check_order(&host, config, harness_options);
+    if let Some(project) = project {
+        project.close().expect("close test mapper project");
+    }
+    if let Some(mapper_host) = mapper_host {
+        mapper_host.close().expect("close test mapper host");
+    }
     result
 }
 
@@ -643,12 +675,10 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
             Err(e) => return Outcome::Error(e),
         };
     let payload = test_case_parser::make_units_from_test(&content, &item.path);
-    if payload.global_options.get("runexternalcode").is_some_and(|v| v == "true") {
-        return Outcome::Skip("content mappers (runExternalCode) are not supported".to_string());
-    }
-    let ts_config = parse_test_ts_config(&payload);
+    let mut harness_config: TestConfiguration =
+        named_configuration.map_or_default(|config| config.config);
+    let ts_config = parse_test_ts_config(&payload, &harness_config);
 
-    let mut harness_config: TestConfiguration = named_configuration.map_or_default(|c| c.config);
     let split = compiler_runner::split_units(
         &payload,
         &mut harness_config,
@@ -657,8 +687,8 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
     let compiler_runner::SplitUnits {
         current_directory,
         ts_config_files,
-        to_be_compiled,
-        other_files,
+        mut to_be_compiled,
+        mut other_files,
     } = split;
 
     let result = match compile_files(
@@ -679,9 +709,46 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
         Err(e) => return Outcome::Error(e),
     };
 
-    let diags = convert_diagnostics(&result.diagnostics);
-    let files: Vec<TestFile> =
-        ts_config_files.iter().chain(&to_be_compiled).chain(&other_files).cloned().collect();
+    let mapped = result
+        .program
+        .get_source_files()
+        .iter()
+        .copied()
+        .filter_map(|file| result.program.get_content_mapper(file).map(|mapper| (file, mapper)))
+        .collect::<Vec<_>>();
+    let is_mapped = |name: &str| mapped.iter().any(|(file, _)| file.file_name() == name);
+    if !mapped.is_empty() {
+        for input in to_be_compiled.iter_mut().chain(&mut other_files) {
+            if let Some(file) = result.program.get_source_file(&input.unit_name)
+                && !file.content_mapper().is_empty()
+            {
+                input.content = file.text().to_string();
+            }
+        }
+        let actual = tsbaseline::content_mapper_baseline(&mapped, &result.diagnostics);
+        let expected = compiler_runner::read_reference_extra_baseline(
+            &item.suite,
+            &item.name,
+            "contentmapper",
+        );
+        if !crate::baseline::baseline_matches(expected.as_deref(), &actual) {
+            return Outcome::Error(format!(
+                ".contentmapper: {}",
+                crate::baseline::first_byte_difference(expected.as_deref(), &actual)
+            ));
+        }
+    }
+    let mut diagnostics = result.diagnostics.clone();
+    diagnostics
+        .retain(|diagnostic| diagnostic.file().is_none_or(|file| !is_mapped(file.file_name())));
+    let diags = convert_diagnostics(&diagnostics);
+    let files: Vec<TestFile> = ts_config_files
+        .iter()
+        .chain(&to_be_compiled)
+        .chain(&other_files)
+        .filter(|file| !is_mapped(&file.unit_name))
+        .cloned()
+        .collect();
     let errors = tsbaseline::do_error_baseline(&files, &diags, result.options.pretty.is_true());
     let js = verify_javascript_output(
         item,
@@ -896,6 +963,11 @@ pub(crate) fn convert_diagnostics(diagnostics: &[P<Diagnostic>]) -> Vec<Diag> {
 
 fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>) -> Diag {
     let file = d.file().map(|f| {
+        if !f.content_mapper().is_empty()
+            && let Some(mapped) = compiler::diagnosticwriter::diagnostic_file(d)
+        {
+            return FileLike::new(mapped.file_name().to_string(), mapped.text().to_string());
+        }
         Rc::clone(
             files
                 .entry(f)
@@ -909,17 +981,21 @@ fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>)
     } else {
         d.message_key().as_str().to_string()
     };
+    let loc = compiler::diagnosticwriter::diagnostic_loc(d);
     Diag {
         file,
-        pos: d.pos(),
-        end: d.end(),
+        pos: loc.source_pos(),
+        end: loc.source_end(),
         code: d.code(),
         category: d.category(),
         source: d.source().to_string(),
         message: d.localize(),
         identity,
         args: d.message_args().to_vec(),
-        chain: d.message_chain().iter().map(|c| convert(*c, files)).collect(),
+        chain: compiler::diagnosticwriter::diagnostic_message_chain(d)
+            .into_iter()
+            .map(|child| convert(child, files))
+            .collect(),
         related: d.related_information().iter().map(|r| convert(*r, files)).collect(),
     }
 }

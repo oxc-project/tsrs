@@ -558,6 +558,9 @@ impl Error {
     }
 
     // Go `errors.Is(err, ErrProjectUnavailable)`.
+    pub fn is_project_unavailable(&self) -> bool {
+        self.chain().any(|error| matches!(error, Self::ProjectUnavailable))
+    }
 
     // Go `errors.Is(err, sentinel)` for the sentinels of package ipc (io.EOF, ipc.ErrConnClosed,
     // context.Canceled, context.DeadlineExceeded).

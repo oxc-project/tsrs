@@ -137,6 +137,33 @@ impl ProjectReferenceFileMapper {
         result
     }
 
+    pub(crate) fn content_mapped_sources(&self) -> Option<Arc<module::MappedProjectSources>> {
+        let mut mapped = module::MappedProjectSources::default();
+        self.range_resolved_project_reference(|_, config, _, _| {
+            let Some(config) = config else {
+                return true;
+            };
+            let extensions = config.content_mapper_extensions();
+            if extensions.is_empty() {
+                return true;
+            }
+            mapped.extensions.extend(extensions);
+            if let Some(sources) = config.source_to_project_reference() {
+                #[expect(
+                    clippy::iter_over_hash_type,
+                    reason = "only builds a set for path membership checks"
+                )]
+                for (path, reference) in sources {
+                    if config.get_content_mapper_for_file_name(&reference.source).is_some() {
+                        mapped.sources.insert(path.clone());
+                    }
+                }
+            }
+            true
+        });
+        (!mapped.extensions.is_empty()).then(|| Arc::new(mapped))
+    }
+
     // projectreferencefilemapper.go:77
     pub(crate) fn get_project_reference_from_source(
         &self,

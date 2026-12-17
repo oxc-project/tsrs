@@ -96,7 +96,7 @@ pub(crate) struct FileLoader {
 #[derive(Default)]
 pub struct ContentMapperBookkeeping {
     content_mapper_failures: FxHashMap<usize, usize>,
-    content_mapper_init_failed: FxHashSet<usize>,
+    content_mapper_unavailable_set: FxHashSet<usize>,
     pub(crate) content_mapper_diagnostics: Vec<P<Diagnostic>>,
 }
 
@@ -243,6 +243,7 @@ pub(crate) fn process_all_program_files(
         compiler_options,
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
+        mapped_project_sources: project_references.mapper.content_mapped_sources(),
         extra_extensions: content_mapper_extensions.clone(),
         content_mapper_file_matcher: Some(opts.config.get().content_mapper_file_matcher()),
         package_json_cache: None,
@@ -655,11 +656,22 @@ impl SourceFileParser<'_> {
             Err(err) => {
                 let source_file =
                     self.empty_content_mapped_file(opts, &mapper.identity(), &transform_identity);
+                if err.is_project_unavailable() {
+                    let (file, loc) = tsoptions::get_content_mapper_diagnostic_location(
+                        &self.opts.config,
+                        mapper,
+                    );
+                    self.record_content_mapper_unavailable(mapper, new_diagnostic(file, loc, &diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED, &[]));
+                    return Some(source_file);
+                }
                 // Go passes `transformError`, which is `err` itself: only a TransformError wraps another error.
                 if err.as_transform_error().is_some_and(|transform_error| {
                     transform_error.kind == TransformErrorKind::Initialize
                 }) {
-                    self.record_content_mapper_initialization_failure(mapper, label, &err);
+                    self.record_content_mapper_unavailable(
+                        mapper,
+                        content_mapper_initialization_diagnostic(label, &err),
+                    );
                     return Some(source_file);
                 }
                 if self.record_content_mapper_failure(mapper, label) {
@@ -1027,24 +1039,19 @@ impl SourceFileParser<'_> {
             return false;
         };
         let state = self.content_mapper_mu.lock().unwrap();
-        state.content_mapper_init_failed.contains(&mapper_key(mapper))
+        state.content_mapper_unavailable_set.contains(&mapper_key(mapper))
             || state.content_mapper_failures.get(&mapper_key(mapper)).copied().unwrap_or(0)
                 >= MAX_CONTENT_MAPPER_FAILURES
     }
 
     // fileloader.go:659
-    fn record_content_mapper_initialization_failure(
-        &self,
-        mapper: &Mapper,
-        label: &str,
-        err: &contentmapper::Error,
-    ) {
+    fn record_content_mapper_unavailable(&self, mapper: &Mapper, diagnostic: P<Diagnostic>) {
         let mut state = self.content_mapper_mu.lock().unwrap();
-        if state.content_mapper_init_failed.contains(&mapper_key(mapper)) {
+        if state.content_mapper_unavailable_set.contains(&mapper_key(mapper)) {
             return;
         }
-        state.content_mapper_init_failed.insert(mapper_key(mapper));
-        state.content_mapper_diagnostics.push(content_mapper_initialization_diagnostic(label, err));
+        state.content_mapper_unavailable_set.insert(mapper_key(mapper));
+        state.content_mapper_diagnostics.push(diagnostic);
     }
 
     // recordContentMapperFailure counts a transform failure for mapper. It returns whether the failure

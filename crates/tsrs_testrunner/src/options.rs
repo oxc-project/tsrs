@@ -200,6 +200,7 @@ pub fn tsoptions_option_table() -> OptionTable {
     // compiler_runner.go compilerTestVaryBy adds harness options that may vary to the compiler options
     // that may vary.
     vary_by.insert("checkorder".to_string());
+    vary_by.insert("runexternalcode".to_string());
 
     let decl = |o: &&'static CommandLineOption| OptionDecl {
         name: o.name.to_string(),
@@ -368,6 +369,10 @@ struct VfsParseConfigHost {
 }
 
 impl tsoptions::ParseConfigHost for VfsParseConfigHost {
+    fn may_contain_mapped_declaration_outputs(&self) -> bool {
+        false
+    }
+
     fn fs(&self) -> &dyn FS {
         &*self.vfs
     }
@@ -399,6 +404,7 @@ fn new_vfs_parse_config_host_with_symlinks(
 // The tsconfig half of makeUnitsFromTest.
 pub fn parse_test_ts_config(
     content: &test_case_parser::TestCaseContent,
+    configuration: &TestConfiguration,
 ) -> Option<P<ParsedCommandLine>> {
     let data = content.ts_config_file_unit_data.as_ref()?;
     let current_directory = &content.current_directory;
@@ -421,8 +427,6 @@ pub fn parse_test_ts_config(
         ))
         .get();
 
-    // Content mappers are gated behind --runExternalCode; this runner skips such tests (compile.rs, materialize.rs), so
-    // none are configured here.
     let config_file_name = tspath::get_normalized_absolute_path(&data.name, current_directory);
     let path = tspath::to_path(&data.name, current_directory, true);
     let config_json = tsrs_parser::parse_source_file(
@@ -432,11 +436,16 @@ pub fn parse_test_ts_config(
     );
     let ts_config_source_file = tsoptions::TsConfigSourceFile::new(config_json);
     let config_dir = tspath::get_directory_path(&config_file_name);
+    let existing_options = configuration
+        .get("runexternalcode")
+        .or_else(|| content.global_options.get("runexternalcode"))
+        .is_some_and(|value| value == "true")
+        .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() });
     Some(P::new(tsoptions::parse_json_source_file_config_file_content(
         ts_config_source_file,
         parse_config_host,
         &config_dir,
-        None,
+        existing_options.as_ref(),
         None,
         &config_file_name,
         &[],

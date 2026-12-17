@@ -404,12 +404,18 @@ fn content_mapper_in_project_untrusted_workspace_does_not_run_the_content_mapper
     );
     let ls = session.get_language_service(&ctx(), &main).unwrap();
 
-    // Without workspace trust, the content mapper gate drops the mappers, so .box is not a recognized
-    // extension and app.box never enters the program.
-    assert!(
-        ls.get_program().get_source_file("/home/project/app.box").is_none(),
-        "app.box should not be loaded without trust"
-    );
+    let program = ls.get_program();
+    let mapped = program.get_source_file("/home/project/app.box").unwrap();
+    assert_eq!(mapped.text(), "");
+    let code =
+        diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED
+            .code();
+    assert!(program.get_program_diagnostics().iter().any(|diagnostic| {
+        diagnostic.code() == code
+            && diagnostic
+                .file()
+                .is_some_and(|file| file.file_name() == "/home/project/tsconfig.json")
+    }));
 
     // No content mapper extensions should be registered without trust.
     session.wait_for_background_tasks();

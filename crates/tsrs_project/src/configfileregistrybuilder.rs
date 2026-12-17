@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
-use tsrs_core::{CompilerOptions, P, Tristate};
 use tsrs_tsoptions::{
     self as tsoptions, ExtendedConfigCache as ExtendedConfigCacheTrait, ParseConfigHost,
     ParsedCommandLine,
@@ -193,20 +193,10 @@ impl ConfigFileRegistryBuilder {
             }
             PendingReload::Full => {
                 logger.log(&format!("Loading config file: {file_name}"));
-                // When the workspace is trusted, enable external content mappers so a config's contentMappers pass
-                // the runExternalCode gate and register, as they would with the CLI flag.
-                let existing_options = if self.session_options.run_external_code {
-                    Some(CompilerOptions {
-                        run_external_code: Tristate::True,
-                        ..Default::default()
-                    })
-                } else {
-                    None
-                };
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
                     file_name,
                     path.clone(),
-                    existing_options.as_ref(),
+                    None,
                     None, /*optionsRaw*/
                     self,
                     Some(self as &dyn ExtendedConfigCacheTrait),

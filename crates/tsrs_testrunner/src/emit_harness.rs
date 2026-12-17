@@ -115,12 +115,13 @@ pub(crate) fn compile_files_with_host_emit(
     let mut pre_config = tsrs_tsoptions::new_parsed_command_line(
         P::new(pre_compiler_options),
         config.file_names().to_vec(),
-        Vec::new(),
+        config.project_references().to_vec(),
         tsrs_core::tspath::ComparePathsOptions {
             current_directory: config.get_current_directory().to_string(),
             use_case_sensitive_file_names: config.use_case_sensitive_file_names(),
         },
     );
+    pre_config.parsed_config.content_mappers = Arc::clone(&config.parsed_config.content_mappers);
     pre_config.config_file = config.config_file;
     pre_config.errors.clone_from(&config.errors);
     let pre_config = P::new(pre_config);
@@ -437,8 +438,6 @@ pub(crate) fn do_js_emit_baseline(
     let decl_file_context =
         prepare_declaration_compilation_context(to_be_compiled, other_files, result, options)?;
     if let Some((decl_input_files, decl_other_files)) = decl_file_context {
-        // compileDeclarationFiles (js_emit_baseline.go:283): Go passes a tsconfig that carries only the config file
-        // (and its content mappers; this runner skips runExternalCode tests, so there are none).
         let tsconfig = result.program.command_line().config_file.map(|config_file| {
             let mut c = tsrs_tsoptions::new_parsed_command_line(
                 P::new(tsrs_core::CompilerOptions::default()),
@@ -447,6 +446,8 @@ pub(crate) fn do_js_emit_baseline(
                 tsrs_core::tspath::ComparePathsOptions::default(),
             );
             c.config_file = Some(config_file);
+            c.parsed_config.content_mappers =
+                Arc::clone(&result.program.command_line().parsed_config.content_mappers);
             P::new(c)
         });
         let decl_result =
@@ -544,14 +545,14 @@ fn prepare_declaration_compilation_context(
             if outputs.dts.is_empty() && !options.no_emit.is_true() {
                 return Err("panic: Expected at least one declaration file to be emitted when emitDeclarationOnly:true and no errors were generated".to_string());
             }
-        } else if outputs.dts.len()
-            != outputs
-                .js
-                .values()
-                .filter(|f| !tspath::file_extension_is(&f.unit_name, tspath::EXTENSION_JSON))
-                .count()
+        } else if program.get_source_files().iter().all(|file| file.content_mapper().is_empty())
+            && outputs.dts.len()
+                != outputs
+                    .js
+                    .values()
+                    .filter(|f| !tspath::file_extension_is(&f.unit_name, tspath::EXTENSION_JSON))
+                    .count()
         {
-            // (content mappers are not supported, so no source file has one)
             return Err("panic: There were no errors and declFiles generated did not match number of js files generated".to_string());
         }
     }
@@ -592,9 +593,10 @@ fn prepare_declaration_compilation_context(
             || tspath::has_json_file_extension(&file.unit_name)
         {
             dts_files.push(file.clone());
-        } else if program.get_source_file(&file.unit_name).is_some()
+        } else if let Some(source) = program.get_source_file(&file.unit_name)
             && (tspath::has_ts_file_extension(&file.unit_name)
-                || (tspath::has_js_file_extension(&file.unit_name) && options.get_allow_js()))
+                || (tspath::has_js_file_extension(&file.unit_name) && options.get_allow_js())
+                || !source.content_mapper().is_empty())
             && let Some(decl_file) = find_result_code_file(&file.unit_name)?
             && !find_unit(&decl_file.unit_name, decl_input_files)
             && !find_unit(&decl_file.unit_name, decl_other_files)

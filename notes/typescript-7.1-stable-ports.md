@@ -7,3 +7,4 @@ Validation uses the final published compiler and its matching source, not interm
 | Upstream | Port |
 | --- | --- |
 | `dd4f06011ccc` | Escape edits according to their destination (strings, snippets, JSX, JSON, JSDoc and reference paths). Preserve non-identifier exports in indexed type queries and exclude them from identifier-only alias searches. The Go harness supplies the updated rename placeholder. |
+| `8659af1eb22b` | Resolve referenced mapped sources by exact path and prefer the missing declaration diagnostic. Read mapper manifests without running them; report a disabled mapper only when its files are loaded, and do not register editor selectors without trust. |

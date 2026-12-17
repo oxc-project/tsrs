@@ -179,13 +179,13 @@ pub(crate) fn fuzz_check_order(
     let mut fuzz_config = tsoptions::new_parsed_command_line(
         P::new(options),
         config.file_names().to_vec(),
-        Vec::new(),
+        config.project_references().to_vec(),
         ComparePathsOptions {
             current_directory: config.get_current_directory().to_string(),
             use_case_sensitive_file_names: config.use_case_sensitive_file_names(),
         },
     );
-    // Content mappers are not configured in this runner (options.rs parse_test_ts_config).
+    fuzz_config.parsed_config.content_mappers = Arc::clone(&config.parsed_config.content_mappers);
     fuzz_config.config_file = config.config_file;
     fuzz_config.errors.clone_from(&config.errors);
     let fuzz_config = P::new(fuzz_config);

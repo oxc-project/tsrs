@@ -747,6 +747,33 @@ impl Checker {
 
         let error_node = error_node?;
 
+        let report_unbuilt = |checker: &mut Self| {
+            let resolved = resolved_module.unwrap();
+            let path = tspath::to_path(
+                resolved.resolved_file_name,
+                &checker.program.get_current_directory(),
+                checker.program.use_case_sensitive_file_names(),
+            );
+            if let Some(redirect) = checker.program.get_project_reference_from_source(&path)
+                && !redirect.output_dts.is_empty()
+            {
+                checker.error(
+                    Some(error_node),
+                    &diagnostics::OUTPUT_FILE_0_HAS_NOT_BEEN_BUILT_FROM_SOURCE_FILE_1,
+                    &[&redirect.output_dts, &resolved.resolved_file_name],
+                );
+                return true;
+            }
+            false
+        };
+        if module_not_found_error.is_some()
+            && is_resolved
+            && resolved_module.unwrap().resolved_using_extra_extensions
+            && report_unbuilt(self)
+        {
+            return None;
+        }
+
         if is_resolved && !resolution_extension_is_ts_or_json(resolved_module.unwrap().extension()) && resolution_diagnostic.is_none()
             || resolution_diagnostic.is_some_and(|d| std::ptr::eq(d, &raw const diagnostics::COULD_NOT_FIND_A_DECLARATION_FILE_FOR_MODULE_0_1_IMPLICITLY_HAS_AN_ANY_TYPE))
         {
@@ -762,24 +789,8 @@ impl Checker {
 
         if let Some(module_not_found_error) = module_not_found_error {
             // See if this was possibly a projectReference redirect
-            if is_resolved {
-                let resolved_module = resolved_module.unwrap();
-                let path = tspath::to_path(
-                    resolved_module.resolved_file_name,
-                    &self.program.get_current_directory(),
-                    self.program.use_case_sensitive_file_names(),
-                );
-                let redirect = self.program.get_project_reference_from_source(&path);
-                if let Some(redirect) = redirect
-                    && !redirect.output_dts.is_empty()
-                {
-                    self.error(
-                        Some(error_node),
-                        &diagnostics::OUTPUT_FILE_0_HAS_NOT_BEEN_BUILT_FROM_SOURCE_FILE_1,
-                        &[&redirect.output_dts, &resolved_module.resolved_file_name],
-                    );
-                    return None;
-                }
+            if is_resolved && report_unbuilt(self) {
+                return None;
             }
 
             if let Some(resolution_diagnostic) = resolution_diagnostic {

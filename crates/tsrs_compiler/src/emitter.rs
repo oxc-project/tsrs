@@ -51,7 +51,10 @@ pub fn source_file_may_be_emitted(
 
     // Check other conditions for file emit
     // Source files from referenced projects are not emitted
-    if host.get_project_reference_from_source(source_file.path()).is_some() {
+    let source_path = source_file
+        .canonical_source_file()
+        .map_or_else(|| source_file.path().clone(), |canonical| canonical.path().clone());
+    if host.get_project_reference_from_source(&source_path).is_some() {
         return false;
     }
 

@@ -658,6 +658,7 @@ impl ParsedCommandLine {
                 fs,
                 &self.content_mapper_extensions(),
                 Some(self.content_mapper_file_matcher()),
+                true,
             )
         };
         parsed_config.file_names = file_names;

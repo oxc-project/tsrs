@@ -1779,21 +1779,24 @@ impl Session {
         let Some(client) = &self.client else {
             return Ok(());
         };
-        let content_mappers = snapshot.config_file_registry.content_mappers();
-        let mut selectors = Vec::with_capacity(
-            snapshot.inferred_project_content_mapper_extensions.len()
-                + content_mappers.selectors.len(),
-        );
-        selectors.extend(snapshot.inferred_project_content_mapper_extensions.iter().map(
-            |extension| ContentMapperSelector {
-                pattern: content_mapper_extension_pattern(extension),
-                extension: extension.clone(),
-                ..Default::default()
-            },
-        ));
-        selectors.extend(content_mappers.selectors.iter().cloned());
-        selectors.sort();
-        selectors.dedup();
+        let mut selectors = Vec::new();
+        if self.options.run_external_code {
+            let content_mappers = snapshot.config_file_registry.content_mappers();
+            selectors.reserve(
+                snapshot.inferred_project_content_mapper_extensions.len()
+                    + content_mappers.selectors.len(),
+            );
+            selectors.extend(snapshot.inferred_project_content_mapper_extensions.iter().map(
+                |extension| ContentMapperSelector {
+                    pattern: content_mapper_extension_pattern(extension),
+                    extension: extension.clone(),
+                    ..Default::default()
+                },
+            ));
+            selectors.extend(content_mappers.selectors.iter().cloned());
+            selectors.sort();
+            selectors.dedup();
+        }
 
         let mut registration = self.content_mapper_registration.lock().unwrap();
         // Background tasks may finish out of order; never let an older snapshot's task overwrite the

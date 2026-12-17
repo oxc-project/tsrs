@@ -416,8 +416,9 @@ impl Program {
         &self,
         file: P<SourceFile>,
     ) -> Option<P<ParsedCommandLine>> {
+        let source = file.canonical_source_file().unwrap_or(file);
         self.project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path())
+            .get_redirect_parsed_command_line_for_resolution(file.file_name(), source.path())
     }
 
     // program.go:231
@@ -1113,9 +1114,7 @@ impl Program {
 
     // program.go:480
     fn needs_import_helpers_import_specifier(&self, file: P<SourceFile>) -> bool {
-        let redirect = self
-            .project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path());
+        let redirect = self.get_redirect_for_resolution(file);
         let redirect =
             redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
@@ -1137,9 +1136,7 @@ impl Program {
         if !ast::is_source_file_js(file) && file.script_kind.get() != ScriptKind::TSX {
             return String::new();
         }
-        let redirect = self
-            .project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path());
+        let redirect = self.get_redirect_for_resolution(file);
         let redirect =
             redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(

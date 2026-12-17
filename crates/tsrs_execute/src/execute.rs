@@ -587,7 +587,6 @@ fn perform_incremental_compilation(
         && config.content_mappers().is_empty()
         && !tsrs_core::fast::enabled()
         && tsrs_core::compat::go_compatible_history()
-        && !sys.fs().file_exists(&config.get_build_info_file_name())
     {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
             &options, false,
@@ -595,10 +594,12 @@ fn perform_incremental_compilation(
     } else {
         tsrs_compiler::LeafSettings::default()
     };
-    let build_program = |cold: bool| {
+    // A warm run frees leaves too: its type-check pass covers the files without stored diagnostics, and a hub edit
+    // leaves few files with any. Whether a build info file exists therefore does not matter here.
+    let build_program = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
-        if cold && leaf_settings.mode != tsrs_compiler::LeafMode::Off {
+        if leaf_settings.mode != tsrs_compiler::LeafMode::Off {
             tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
             program_options.leaf_files = leaf_settings.mode;
         }
@@ -608,11 +609,9 @@ fn perform_incremental_compilation(
     // Go starts tracing between the build info read and the program; nothing in between writes output.
     start_tracing_if_needed(sys, &config);
     let ((old_program, build_info_read_time), (program, parse_time)) =
-        // A missing file predicts a cheap read. Only the read itself can rule out a previous
-        // snapshot, so finish it before enabling leaf regions. Warm reads still overlap parsing.
-        if options.single_threaded.is_true() || leaf_settings.mode != tsrs_compiler::LeafMode::Off {
+        if options.single_threaded.is_true() {
             let read = read_build_info();
-            let program = build_program(read.0.is_none());
+            let program = build_program();
             (read, program)
         } else {
             // Rows print in first-recorded order; keep the read's rows ahead of the program's.
@@ -621,7 +620,7 @@ fn perform_incremental_compilation(
             }
             std::thread::scope(|scope| {
                 let read = scope.spawn(read_build_info);
-                let program = build_program(false);
+                let program = build_program();
                 (read.join().unwrap(), program)
             })
         };

@@ -485,11 +485,14 @@ saved. The upper bound is computed before loading files: one for `--singleThread
 value, or the default count (4, or the machine-based fast count). A later reduction for a small program does not enable freeing.
 Asking a program for one freed leaf's diagnostics after the pass panics (the tree is gone); the CLI never does.
 
-With `--incremental`, only a full check in Go's check history without `--fast`, content mapping, tracing or
-diagnostic statistics qualifies. The CLI must find no build info file and read no previous snapshot.
-The builder records references, versions and signatures before checking. Writing build info can still query
-syntactic and include diagnostics, so the checker keeps leaves with comment directives or diagnostics.
-Subsequent runs that find the build info file keep all trees, even if they reject the old snapshot.
+With `--incremental`, only a check in Go's check history without `--fast`, content mapping, tracing or
+diagnostic statistics qualifies. A cold run checks every file. A warm run checks the files that have no stored
+diagnostics, and frees the leaves among those; a leaf that keeps its stored diagnostics is not checked and stays.
+The builder records references, versions and signatures, and finishes its walk over the affected files, before
+checking. Writing build info can still query syntactic and include diagnostics, so the checker keeps leaves with
+comment directives or diagnostics.
+A warm run that checks little pays for the file regions without freeing much: no-edit runs peak up to 1.4% higher
+(16 KiB pages) for up to 0.8% more instructions.
 
 `tsrs --lint` and `tsrs-lint` free leaves in every program of a request. The checker upper bound is the request's
 thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last

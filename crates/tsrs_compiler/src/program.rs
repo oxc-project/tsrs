@@ -1693,11 +1693,12 @@ impl Program {
         ctx: &Context,
         source_files: &[P<SourceFile>],
     ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
-        // Only the cold noEmit CLI opts in. The builder has already captured versions,
-        // references and signatures and finished the affected-file walk before this full pass.
+        // Only the noEmit CLI opts in. The builder has already captured versions, references and
+        // signatures and finished the affected-file walk before this pass. A cold run passes every
+        // file; a warm run passes the files without stored diagnostics, and a leaf among the others
+        // is not checked and stays.
         let free_leaves = self.leaf_files != crate::fileregions::LeafMode::Off
             && self.options().is_incremental()
-            && source_files == self.files
             && crate::fileregions::classify(self);
         let all_diags = self.collect_semantic_diagnostics(ctx, source_files, true, free_leaves);
         if free_leaves {

@@ -198,6 +198,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
             sym::get_export_specifier_local_target_symbol(h, p)
         }
         "getAliasedSymbol" => sym::alias_query(h, p, AliasQuery::Aliased),
+        "getSymbolFlags" => sym::get_symbol_flags(h, p),
         "getImmediateAliasedSymbol" => sym::alias_query(h, p, AliasQuery::ImmediateAliased),
         "getTargetSymbol" => sym::alias_query(h, p, AliasQuery::Target),
         "getMergedSymbol" => sym::alias_query(h, p, AliasQuery::Merged),
@@ -357,6 +358,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getSignatureFromDeclaration",
     "getExportSpecifierLocalTargetSymbol",
     "getAliasedSymbol",
+    "getSymbolFlags",
     "getImmediateAliasedSymbol",
     "getTargetSymbol",
     "getMergedSymbol",

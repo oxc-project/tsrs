@@ -503,8 +503,12 @@ impl Checker {
     }
 
     // exports.go:312
-    pub fn get_symbol_flags_exported(&mut self, symbol: P<Symbol>) -> SymbolFlags {
-        self.get_symbol_flags(symbol)
+    pub fn get_symbol_flags_exported(
+        &mut self,
+        symbol: P<Symbol>,
+        exclude_type_only_meanings: bool,
+    ) -> SymbolFlags {
+        self.get_symbol_flags_ex(symbol, exclude_type_only_meanings, false)
     }
 
     // exports.go:316

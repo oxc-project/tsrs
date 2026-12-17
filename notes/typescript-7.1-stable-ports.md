@@ -12,3 +12,4 @@ Validation uses the final published compiler and its matching source, not interm
 | `017c1a52d01a` | Use the owning config for referenced mapper transforms, resolution, diagnostics and edits. Retain transitive mapper projects and watch their manifests. Cover supplemental emit and five root/child configuration combinations. |
 | `4e043ccfd005` | Already matched: the shared transpile path in `crates/tsrs_api/src/transpile.rs` sets `program_options.single_threaded = Tristate::True` for both module and declaration transpilation. No behavior change needed. |
 | `09642cbb1a3f` | Honor the optional LSP nodeExecutablePath when spawning a mapper whose first argument is exactly node. Keep explicit paths and other commands unchanged. |
+| `fa5995708b96` | Expose checker.getSymbolFlags and the commonJsModuleIndicator source-file node. Sync SDK declarations and tests, update the server inventory and regenerate protocol v10 fixtures with the pinned Go and Node encoders. |

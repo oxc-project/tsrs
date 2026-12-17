@@ -1,5 +1,5 @@
 //! Rust-encoded bytes decoded by the real pinned JavaScript client. Needs Node.js and an installed
-//! typescript@7.1.1-rc package, so it is ignored by default: `TSRS_CODEC_ORACLE=<dir>/node_modules/typescript
+//! typescript@7.1.2 package, so it is ignored by default: `TSRS_CODEC_ORACLE=<dir>/node_modules/typescript
 //! cargo test -p tsrs_api_codec --test integration node_client -- --ignored` (or `TSRS_CODEC_ORACLE=npm/tsrs` after
 //! building the local SDK; README.md, Verification).
 
@@ -87,10 +87,10 @@ fn synthesized(f: &NodeFactory) -> P<Node> {
 }
 
 #[test]
-#[ignore = "needs node and TSRS_CODEC_ORACLE set to an installed typescript@7.1.1-rc package directory"]
+#[ignore = "needs node and TSRS_CODEC_ORACLE set to an installed typescript@7.1.2 package directory"]
 fn rust_encodings_decode_in_the_pinned_js_client() {
     let oracle = std::env::var("TSRS_CODEC_ORACLE")
-        .expect("TSRS_CODEC_ORACLE must name an installed typescript@7.1.1-rc package directory");
+        .expect("TSRS_CODEC_ORACLE must name an installed typescript@7.1.2 package directory");
     let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("codec_node_client");
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).unwrap();

@@ -43,10 +43,10 @@ pub const HEADER_OFFSET_BINDER_DATA: usize = 60;
 pub(crate) const HEADER_SIZE: usize = 64;
 
 /// Pinned `encoder.ProtocolVersion`, stored in the high byte of the metadata word.
-pub const PROTOCOL_VERSION: u8 = 9;
+pub const PROTOCOL_VERSION: u8 = 10;
 
 /// "No data" marker for optional structured data / string indices in the `SourceFile` extended data.
 pub(crate) const NO_STRUCTURED_DATA: u32 = 0xFFFF_FFFF;
 
-/// Byte size of the `SourceFile` extended data record (19 uint32 fields).
-pub const SOURCE_FILE_EXTENDED_DATA_SIZE: usize = 76;
+/// Byte size of the `SourceFile` extended data record (20 uint32 fields).
+pub const SOURCE_FILE_EXTENDED_DATA_SIZE: usize = 80;

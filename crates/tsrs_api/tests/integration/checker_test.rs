@@ -395,7 +395,7 @@ const MAIN_FILE: &str = "/p/main.ts";
 
 #[test]
 fn coverage_inventory_matches_pinned_proto_and_dispatch() {
-    assert_eq!(PINNED_METHODS.len(), 211);
+    assert_eq!(PINNED_METHODS.len(), 212);
     let mut seen = rustc_hash::FxHashSet::default();
     for row in PINNED_METHODS {
         assert!(seen.insert(row.method), "duplicate {}", row.method);
@@ -501,6 +501,9 @@ fn symbol_types_aliases_and_imports() {
         &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
     );
     assert_eq!(str_of(field(&aliased, "name")), "make");
+    let flags = h
+        .ok("getSymbolFlags", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))));
+    assert_eq!(flags, Value::Number((num(&make_alias, "flags") | num(&aliased, "flags")) as f64));
     let decl = str_of(&arr(field(&aliased, "declarations"))[0]);
     assert!(decl.ends_with("/p/types.d.ts"), "{decl}");
     let immediate = h.ok(

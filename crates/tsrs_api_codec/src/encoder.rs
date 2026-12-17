@@ -420,7 +420,9 @@ fn encode_tree(
     if is_source_file {
         let sf = root.as_source_file();
         let emi = sf.external_module_indicator.get();
+        let common_js = sf.common_js_module_indicator();
         let mut total = sf.imports.get().len() + sf.module_augmentations.get().len();
+        total += usize::from(common_js.is_some());
         if emi.is_some_and(|e| e != root) {
             total += 1;
         }
@@ -431,6 +433,9 @@ fn encode_tree(
             );
             if let Some(e) = emi.filter(|&e| e != root) {
                 map.insert(e, 0);
+            }
+            if let Some(indicator) = common_js {
+                map.insert(indicator, 0);
             }
             node_index_map = Some(map);
         }
@@ -509,6 +514,10 @@ fn encode_tree(
         };
         ext[sf_extended_data_offset + 44..sf_extended_data_offset + 48]
             .copy_from_slice(&emi_index.to_le_bytes());
+        let common_js_index =
+            sf.common_js_module_indicator().and_then(|node| map.get(&node)).copied().unwrap_or(0);
+        ext[sf_extended_data_offset + 48..sf_extended_data_offset + 52]
+            .copy_from_slice(&common_js_index.to_le_bytes());
     }
 
     let metadata = (PROTOCOL_VERSION as u32) << 24;
@@ -646,6 +655,7 @@ pub(crate) fn record_extended_data_source_file(
             NO_STRUCTURED_DATA, // moduleAugmentations (patched)
             NO_STRUCTURED_DATA, // ambientModuleNames (patched)
             0,                  // externalModuleIndicator (patched)
+            0,
             original_text_index,
             span_map_offset,
             supplemental_offset,

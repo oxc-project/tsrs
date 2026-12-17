@@ -1872,7 +1872,7 @@ fn should_include_symbol(
 
     all_flags |= symbol_origin.combined_local_and_export_symbol_flags();
     if symbol.flags().intersects(SymbolFlags::Alias) {
-        all_flags |= type_checker.get_symbol_flags_exported(symbol);
+        all_flags |= type_checker.get_symbol_flags_exported(symbol, false);
     }
 
     // import m = /**/ <-- It can only access namespace (if typing import = x. this would get member symbols and not namespace)

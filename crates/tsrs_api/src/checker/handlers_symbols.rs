@@ -197,6 +197,14 @@ pub fn get_symbol_of_node(
     s.opt_symbol_response(symbol)
 }
 
+pub fn get_symbol_flags(host: &dyn CheckerHost, params: &Params) -> CheckerResult<Value> {
+    let mut checker = setup(host, params)?;
+    let symbol = checker.resolve_symbol(&params.symbol_ref("symbol")?)?;
+    let flags =
+        checker.c().get_symbol_flags_exported(symbol, params.bool("excludeTypeOnlyMeanings")?);
+    Ok(Value::Number(flags.bits() as f64))
+}
+
 pub fn get_fully_qualified_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;

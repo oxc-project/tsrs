@@ -1,74 +1,75 @@
 {
   "server": {
     "source": "microsoft/TypeScript",
-    "commit": "75280642094620aaa7fa01077be1f456d0178655",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
     "build": "cd ts-ref/tsc && GOWORK=off go build ./cmd/tsc",
-    "go": "go version go1.27.4 linux/arm64",
-    "version": "Version 7.1.1-rc",
-    "sha256": "1d0af1d8bc86ed9d5259014e48ab06ff550e0eb750b9faeb58e75dd59470d0f0"
+    "go": "go version go1.27.0 darwin/arm64",
+    "version": "Version 7.1.2",
+    "sha256": "aa7b6f2074c198bbd472da6f5c5bf2bce4e56a803ff94afe2c8e3950a0eeedca"
   },
   "client": {
-    "package": "tsrs@0.0.0-set-by-npm-build"
+    "package": "typescript@7.1.2",
+    "gitHead": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
   },
   "files": {
     "basic.ts": {
-      "bytes": 1316,
-      "clientBytes": 1330,
+      "bytes": 1320,
+      "clientBytes": 1334,
       "inline": false
     },
     "complex.ts": {
-      "bytes": 26542,
-      "clientBytes": 27107,
+      "bytes": 26546,
+      "clientBytes": 27111,
       "inline": false
     },
     "declarations.d.ts": {
-      "bytes": 3695,
-      "clientBytes": 3783,
+      "bytes": 3699,
+      "clientBytes": 3787,
       "inline": false
     },
     "empty.ts": {
-      "bytes": 312,
-      "clientBytes": 312,
+      "bytes": 316,
+      "clientBytes": 316,
       "inline": false
     },
     "errors.ts": {
-      "bytes": 1332,
-      "clientBytes": 1351,
+      "bytes": 1336,
+      "clientBytes": 1355,
       "inline": false
     },
     "jsdoc_checked.js": {
-      "bytes": 6683,
-      "clientBytes": 2877,
+      "bytes": 6687,
+      "clientBytes": 2881,
       "inline": false
     },
     "jsdoc_tags.js": {
-      "bytes": 14571,
-      "clientBytes": 5605,
+      "bytes": 14575,
+      "clientBytes": 5609,
       "inline": false
     },
     "jsx_component.tsx": {
-      "bytes": 3990,
-      "clientBytes": 4196,
+      "bytes": 3994,
+      "clientBytes": 4200,
       "inline": false
     },
     "missing.js": {
-      "bytes": 1173,
-      "clientBytes": 910,
+      "bytes": 1177,
+      "clientBytes": 914,
       "inline": false
     },
     "more_syntax.ts": {
-      "bytes": 7537,
-      "clientBytes": 7647,
+      "bytes": 7541,
+      "clientBytes": 7651,
       "inline": false
     },
     "unicode_escapes.ts": {
-      "bytes": 1217,
-      "clientBytes": 1225,
+      "bytes": 1221,
+      "clientBytes": 1229,
       "inline": false
     },
     "unicode_text.ts": {
-      "bytes": 1291,
-      "clientBytes": 1232,
+      "bytes": 1295,
+      "clientBytes": 1236,
       "inline": false
     }
   },

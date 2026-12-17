@@ -2144,9 +2144,7 @@ impl ProjectCollectionBuilder {
                         && let Some(content_mapper_project) =
                             project.host.as_ref().unwrap().content_mapper_project()
                     {
-                        let dynamic_watched_files =
-                            content_mapper_project.watched_files().unwrap_or_default();
-                        watched_files.extend(dynamic_watched_files);
+                        let _ = content_mapper_project.collect_watched_files(&mut watched_files);
                     }
                     watched_files.sort();
                     watched_files.dedup();

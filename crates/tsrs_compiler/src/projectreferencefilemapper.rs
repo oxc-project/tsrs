@@ -164,6 +164,11 @@ impl ProjectReferenceFileMapper {
         (!mapped.extensions.is_empty()).then(|| Arc::new(mapped))
     }
 
+    pub(crate) fn get_content_mapper_config_for_source(&self, path: &Path) -> P<ParsedCommandLine> {
+        self.get_project_reference_from_source(path)
+            .map_or(self.config, |reference| reference.resolved)
+    }
+
     // projectreferencefilemapper.go:77
     pub(crate) fn get_project_reference_from_source(
         &self,

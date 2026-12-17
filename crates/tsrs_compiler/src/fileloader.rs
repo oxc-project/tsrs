@@ -600,7 +600,7 @@ impl FileLoader {
 
     fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            opts: &self.opts,
+            project_references: self.project_references.mapper,
             host: &*self.host,
             content_mapper_mu: &self.content_mapper_mu,
         }
@@ -612,7 +612,7 @@ impl FileLoader {
 // (filesparser.rs `prefetch`), which Go's work group runs concurrently too.
 #[derive(Clone, Copy)]
 pub struct SourceFileParser<'a> {
-    opts: &'a ProgramConfig,
+    project_references: &'a ProjectReferenceFileMapper,
     host: &'a dyn CompilerHost,
     content_mapper_mu: &'a Mutex<ContentMapperBookkeeping>,
 }
@@ -623,8 +623,10 @@ impl SourceFileParser<'_> {
         &self,
         parse_options: SourceFileParseOptions,
     ) -> Option<P<SourceFile>> {
-        if self.opts.config.get_content_mapper_for_file_name(&parse_options.file_name).is_some() {
-            return self.parse_content_mapped_file(parse_options);
+        let config =
+            self.project_references.get_content_mapper_config_for_source(&parse_options.path).get();
+        if let Some(mapper) = config.get_content_mapper_for_file_name(&parse_options.file_name) {
+            return self.parse_content_mapped_file(parse_options, config, mapper);
         }
         self.host.get_source_file(parse_options)
     }
@@ -638,12 +640,14 @@ impl SourceFileParser<'_> {
     // maxContentMapperFailures, one program diagnostic reports that the mapper was disabled and subsequent
     // files are silently substituted with empty files. It returns nil only if the file cannot be read.
     // fileloader.go:443
-    fn parse_content_mapped_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
-        // A reference into the command line's `content_mappers()`, which the host and the bookkeeping key by address.
-        let mapper: &'static Mapper =
-            self.opts.config.get().get_content_mapper_for_file_name(&opts.file_name).unwrap();
+    fn parse_content_mapped_file(
+        &self,
+        opts: SourceFileParseOptions,
+        config: &tsoptions::ParsedCommandLine,
+        mapper: &'static Mapper,
+    ) -> Option<P<SourceFile>> {
         let label = mapper.diagnostic_name();
-        let transform_identity = self.get_content_mapper_transform_identity(mapper);
+        let transform_identity = self.get_content_mapper_transform_identity(config, mapper);
         if self.content_mapper_unavailable(Some(mapper)) {
             // The mapper failed initialization or exceeded its failure budget; add the file empty without re-reporting.
             return Some(self.empty_content_mapped_file(
@@ -657,10 +661,8 @@ impl SourceFileParser<'_> {
                 let source_file =
                     self.empty_content_mapped_file(opts, &mapper.identity(), &transform_identity);
                 if err.is_project_unavailable() {
-                    let (file, loc) = tsoptions::get_content_mapper_diagnostic_location(
-                        &self.opts.config,
-                        mapper,
-                    );
+                    let (file, loc) =
+                        tsoptions::get_content_mapper_diagnostic_location(config, mapper);
                     self.record_content_mapper_unavailable(mapper, new_diagnostic(file, loc, &diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED, &[]));
                     return Some(source_file);
                 }
@@ -927,16 +929,17 @@ impl SourceFileParser<'_> {
     // `Mapper::transform_identity` (an xxh3-128 fingerprint of the mapper's identity, its definition's options and the
     // compiler options it declared) as 32 hex digits.
     // fileloader.go:590
-    fn get_content_mapper_transform_identity(&self, mapper: &Mapper) -> String {
+    fn get_content_mapper_transform_identity(
+        &self,
+        config: &tsoptions::ParsedCommandLine,
+        mapper: &Mapper,
+    ) -> String {
         if let Some(project) = self.host.content_mapper_project()
             && let Ok(identity) = project.identity(mapper)
         {
             return identity;
         }
-        format!(
-            "{:032x}",
-            mapper.transform_identity(self.opts.config.compiler_options().as_deref())
-        )
+        format!("{:032x}", mapper.transform_identity(config.compiler_options().as_deref()))
     }
 
     // fileloader.go:599
@@ -1233,7 +1236,7 @@ impl FileLoader {
 impl PrefetchContext<'_> {
     pub(crate) fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            opts: self.opts,
+            project_references: self.project_references.mapper,
             host: self.host,
             content_mapper_mu: self.content_mapper_mu,
         }
@@ -1474,6 +1477,22 @@ fn prepare_sub_task(
 
 impl FileLoader {
     pub(crate) fn is_supported_extension(&self, canonical_file_name: &str) -> bool {
+        let config = self
+            .project_references
+            .mapper
+            .get_content_mapper_config_for_source(&Path::from(canonical_file_name));
+        if config != self.opts.config {
+            let options = config.compiler_options();
+            let extensions = tsoptions::get_supported_extensions(
+                options.as_deref(),
+                &config.content_mapper_extensions(),
+            );
+            let extensions = tsoptions::get_supported_extensions_with_json_if_resolve_json_module(
+                options.as_deref(),
+                &extensions,
+            );
+            return is_supported_extension(&extensions, canonical_file_name);
+        }
         is_supported_extension(
             &self.supported_extensions_with_json_if_resolve_json_module,
             canonical_file_name,

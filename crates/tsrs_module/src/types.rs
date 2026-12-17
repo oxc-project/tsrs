@@ -75,6 +75,12 @@ impl std::hash::Hash for ModeAwareCacheKey {
 const _: () = assert!(size_of::<ModeAwareCacheKey>() == 12);
 
 pub trait ResolvedProjectReference: Send + Sync {
+    fn mapper_extensions(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn mapper_matcher(&self) -> Option<&dyn ContentMapperFileMatcher> {
+        None
+    }
     fn config_name(&self) -> &str;
     fn compiler_options(&self) -> Option<P<CompilerOptions>>;
 }

@@ -269,6 +269,8 @@ macro_rules! trace {
 }
 
 struct ResolutionState<'r> {
+    content_mapper_extensions: std::borrow::Cow<'r, [String]>,
+    content_mapper_file_matcher: Option<&'r dyn ContentMapperFileMatcher>,
     resolver: &'r DefaultResolver<'r>,
     tracer: Option<Tracer>,
 
@@ -311,11 +313,13 @@ fn new_resolution_state<'r>(
     is_type_reference_directive: bool,
     resolution_mode: ResolutionMode,
     compiler_options: P<CompilerOptions>,
-    redirected_reference: Option<&dyn ResolvedProjectReference>,
+    redirected_reference: Option<&'r dyn ResolvedProjectReference>,
     resolver: &'r DefaultResolver<'r>,
     trace_builder: Option<Tracer>,
 ) -> ResolutionState<'r> {
     let mut state = ResolutionState {
+        content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
+        content_mapper_file_matcher: resolver.content_mapper_file_matcher,
         name: name.to_string(),
         containing_directory: containing_directory.to_string(),
         containing_directory_has_trailing_separator: false,
@@ -338,6 +342,12 @@ fn new_resolution_state<'r>(
         unclaimed_candidate: String::new(),
     };
 
+    if let Some(reference) = redirected_reference
+        && reference.compiler_options().is_some()
+    {
+        state.content_mapper_extensions = std::borrow::Cow::Owned(reference.mapper_extensions());
+        state.content_mapper_file_matcher = reference.mapper_matcher();
+    }
     if is_type_reference_directive {
         state.extensions = Extensions::Declaration;
     } else if compiler_options.no_dts_resolution == Tristate::True {
@@ -962,6 +972,8 @@ impl<'r> ResolutionState<'r> {
         compiler_options: P<CompilerOptions>,
     ) -> ResolutionState<'r> {
         ResolutionState {
+            content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
+            content_mapper_file_matcher: resolver.content_mapper_file_matcher,
             resolver,
             tracer: None,
             name: String::new(),
@@ -2590,7 +2602,7 @@ impl<'r> ResolutionState<'r> {
         if extensionless == path {
             // Once TS native extensions are handled, handle arbitrary extensions for declaration file mapping
             let extra_extensions: Vec<&str> =
-                self.resolver.extra_extensions.iter().map(std::string::String::as_str).collect();
+                self.content_mapper_extensions.iter().map(std::string::String::as_str).collect();
             let mut extension =
                 tspath::get_longest_extension_from_path(&path, &extra_extensions, false);
             if extension.is_empty() {
@@ -2801,7 +2813,7 @@ impl<'r> ResolutionState<'r> {
             }
             _ => {
                 let is_extra_extension = self.extensions.intersects(Extensions::TypeScript)
-                    && self.resolver.extra_extensions.iter().any(|e| e == original_extension);
+                    && self.content_mapper_extensions.iter().any(|e| e == original_extension);
                 if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let mut resolved = self.try_extension(original_extension, extensionless, false);
@@ -2827,11 +2839,11 @@ impl<'r> ResolutionState<'r> {
                     if !resolved.should_continue_searching() {
                         return resolved;
                     }
-                    let resolver = self.resolver;
-                    if !resolver.extra_extensions.is_empty() {
+                    if !self.content_mapper_extensions.is_empty() {
+                        let extensions = self.content_mapper_extensions.clone();
                         let file_name = format!("{extensionless}{original_extension}");
                         let extra_extensions: Vec<&str> =
-                            resolver.extra_extensions.iter().map(String::as_str).collect();
+                            extensions.iter().map(String::as_str).collect();
                         let mut extension = tspath::get_longest_extension_from_path(
                             &original_extension[1..],
                             &extra_extensions,
@@ -2932,7 +2944,6 @@ impl<'r> ResolutionState<'r> {
         if self.fs().file_exists(file_name) {
             if let Some(unclaimed) = self.unclaimed_content_mapper_file(file_name) {
                 if !self
-                    .resolver
                     .content_mapper_file_matcher
                     .is_some_and(|matcher| matcher.has_registered_extension(&unclaimed))
                 {
@@ -2964,7 +2975,7 @@ impl<'r> ResolutionState<'r> {
             self.resolver.all_content_mapper_extensions.iter().map(String::as_str).collect();
         let extension = tspath::get_longest_extension_from_path(path, &extensions, false);
         if !self.resolver.all_content_mapper_extensions.contains(&extension)
-            || self.resolver.extra_extensions.contains(&extension)
+            || self.content_mapper_extensions.contains(&extension)
         {
             return None;
         }
@@ -3023,12 +3034,12 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
         let loaded = self.loaded_path(file_name);
-        let claimed = match self.resolver.content_mapper_file_matcher {
+        let claimed = match self.content_mapper_file_matcher {
             Some(matcher) => {
                 matcher.has_registered_extension(&loaded) && !matcher.is_unclaimed(&loaded)
             }
             None => {
-                self.resolver.extra_extensions.iter().any(|extension| loaded.ends_with(extension))
+                self.content_mapper_extensions.iter().any(|extension| loaded.ends_with(extension))
             }
         };
         (!claimed && !self.is_mapped_project_reference_source(&loaded)).then_some(loaded)

@@ -159,8 +159,9 @@ fn task_needs_parse(loader: &FileLoader, t: TaskId) -> bool {
     if tspath::has_extension(&task.normalized_file_path) {
         if !task.is_content_mapper_supplemental
             && loader
-                .opts
-                .config
+                .project_references
+                .mapper
+                .get_content_mapper_config_for_source(&task.path)
                 .content_mapper_file_matcher()
                 .is_unclaimed(&task.normalized_file_path)
         {
@@ -208,8 +209,9 @@ fn load(ctx: &Context, t: TaskId, loader: &mut FileLoader) {
         && tspath::has_extension(&loader.tasks[t].normalized_file_path)
     {
         if loader
-            .opts
-            .config
+            .project_references
+            .mapper
+            .get_content_mapper_config_for_source(&loader.tasks[t].path)
             .content_mapper_file_matcher()
             .is_unclaimed(&loader.tasks[t].normalized_file_path)
         {

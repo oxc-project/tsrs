@@ -14,3 +14,4 @@ Validation uses the final published compiler and its matching source, not interm
 | `09642cbb1a3f` | Honor the optional LSP nodeExecutablePath when spawning a mapper whose first argument is exactly node. Keep explicit paths and other commands unchanged. |
 | `fa5995708b96` | Expose checker.getSymbolFlags and the commonJsModuleIndicator source-file node. Sync SDK declarations and tests, update the server inventory and regenerate protocol v10 fixtures with the pinned Go and Node encoders. |
 | `f79767dbd4b6` | Resolve native optional packages relative to the installation. Apply upstream Windows search bounds and POSIX ownership checks, retaining the explicit TSRS_BINARY override and tsrs platform names. |
+| `eb0fd83111ee` | Reject runExternalCode in response files, consuming an explicit boolean or null value without treating it as an input file. |

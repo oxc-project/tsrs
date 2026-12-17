@@ -349,6 +349,15 @@ fn test_response_file_does_not_panic() {
 
 #[test]
 fn test_response_file_parsing() {
+    for value in ["", "true", "false", "null"] {
+        let text = format!("--runExternalCode {value} --strict");
+        let host = new_vfs_parse_config_host(&[("/project/args.txt", &text)], "/project", true);
+        let parsed = parse_command_line(&args(&["@args.txt"]), host);
+        assert_eq!(parsed.errors.len(), 1);
+        assert_eq!(parsed.errors[0].code(), 6266);
+        assert!(parsed.compiler_options().unwrap().strict.is_true());
+        assert!(!parsed.compiler_options().unwrap().run_external_code.is_true());
+    }
     // final token without trailing whitespace
     let host = new_vfs_parse_config_host(
         &[("/project/args.txt", "--strict --outDir dist")],

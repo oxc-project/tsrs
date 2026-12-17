@@ -829,11 +829,12 @@ fn referenced_files_of(
         // An old set whose shared part has the same paths, minus the same file, is equal when the own parts are: both
         // own parts leave out the rest of the shared paths. Comparing the shared parts once per pair of sets instead
         // of once per file matters when every file shares several hundred ambient module files.
-        let same_shared = old.shared().is_some_and(|(old_shared, old_skip)| {
-            old_skip == file_is_ambient.then(|| file.path())
-                && shared_ambient_paths.same(old_shared, ambient_paths)
+        let old_own = old.split_parts().and_then(|(old_own, old_shared, old_skip)| {
+            (old_skip == file_is_ambient.then(|| file.path())
+                && shared_ambient_paths.same(old_shared, ambient_paths))
+            .then_some(old_own)
         });
-        let equal = if same_shared {
+        let equal = if let Some(old_own) = old_own {
             let mut own: Vec<&Path> = import_files
                 .iter()
                 .chain(&augmentation_files)
@@ -843,7 +844,7 @@ fn referenced_files_of(
                 .collect();
             own.sort_unstable();
             own.dedup();
-            own.len() == old.own().len() && own.iter().all(|p| old.own().has(p))
+            own.len() == old_own.len() && own.iter().all(|p| old_own.has(p))
         } else {
             references_equal(
                 program,

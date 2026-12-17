@@ -12,59 +12,124 @@ use tsrs_core::tspath::Path;
 /// Every file references the files declaring its checker's ambient modules (~390 on the 38k-file codebase, ~15 M
 /// entries over all files), so a set computed from the program keeps that part once per checker (`shared`) and only
 /// its own paths per file (`own`, disjoint from `shared` minus `skip`). `skip` is the file itself when it declares an
-/// ambient module: its own set does not reference it through that part. Sets read from a tsbuildinfo are flat.
+/// ambient module: its own set does not reference it through that part.
+///
+/// A set read from a tsbuildinfo stays the list of file ids it was written as, sorted: four bytes a path where a
+/// hash set of paths takes about 26. An unchanged file keeps its old set in the new snapshot, so on a warm run these
+/// lists are most of the reference map (vscode: 1.96 M entries in 8,786 lists, 48.5 MiB as path sets).
 /// Only set operations are offered (size, membership, unordered iteration, equality as sets).
-#[derive(Default)]
-pub struct RefSet {
-    own: Set<Path>,
-    shared: Option<Arc<Set<Path>>>,
-    skip: Option<Path>,
+pub struct RefSet(Repr);
+
+enum Repr {
+    Computed { own: Set<Path>, shared: Option<Arc<Set<Path>>>, skip: Option<Path> },
+    // Sorted, distinct indices into `table.paths`, each the first index of its path.
+    Listed { indices: Box<[u32]>, table: Arc<PathTable> },
+}
+
+/// The paths a tsbuildinfo names by file id, shared by every reference set read from it.
+pub struct PathTable {
+    paths: Vec<Path>,
+    // The first index of each path: two file names can map to one path (a case-insensitive file system), and a set
+    // holds that path once.
+    index: FxHashMap<Path, u32>,
+    // `index[paths[i]]` for every `i`, so that making a set from file ids hashes no path.
+    first: Vec<u32>,
+}
+
+impl PathTable {
+    /// `paths[i]` is the path of file id `i + 1`.
+    pub fn new(paths: Vec<Path>) -> Arc<PathTable> {
+        let mut index = FxHashMap::with_capacity_and_hasher(paths.len(), rustc_hash::FxBuildHasher);
+        let first = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| *index.entry(path.clone()).or_insert(i as u32))
+            .collect();
+        Arc::new(PathTable { paths, index, first })
+    }
+}
+
+impl Default for RefSet {
+    fn default() -> RefSet {
+        RefSet::flat(Set::default())
+    }
 }
 
 impl RefSet {
-    pub(crate) fn flat(own: Set<Path>) -> RefSet {
-        RefSet { own, shared: None, skip: None }
+    pub fn flat(own: Set<Path>) -> RefSet {
+        RefSet(Repr::Computed { own, shared: None, skip: None })
     }
 
     /// `own` must not contain a path of `shared` other than `skip`; `skip`, if given, must be in `shared`.
-    pub(crate) fn split(own: Set<Path>, shared: Arc<Set<Path>>, skip: Option<Path>) -> RefSet {
-        RefSet { own, shared: Some(shared), skip }
+    pub fn split(own: Set<Path>, shared: Arc<Set<Path>>, skip: Option<Path>) -> RefSet {
+        RefSet(Repr::Computed { own, shared: Some(shared), skip })
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.own.len()
-            + self
-                .shared
-                .as_ref()
-                .map_or(0, |shared| shared.len() - usize::from(self.skip.is_some()))
+    /// The paths of `file_ids` in `table`. The ids are one-based, as in a tsbuildinfo's `fileIdsList`.
+    pub fn listed(file_ids: &[u32], table: &Arc<PathTable>) -> RefSet {
+        let mut indices: Vec<u32> =
+            file_ids.iter().map(|&file_id| table.first[file_id as usize - 1]).collect();
+        indices.sort_unstable();
+        indices.dedup();
+        RefSet(Repr::Listed { indices: indices.into_boxed_slice(), table: Arc::clone(table) })
     }
 
-    pub(crate) fn has(&self, path: &Path) -> bool {
-        self.own.has(path)
-            || self
-                .shared
-                .as_ref()
-                .is_some_and(|shared| shared.has(path) && self.skip.as_ref() != Some(path))
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Repr::Computed { own, shared, skip } => {
+                own.len()
+                    + shared.as_ref().map_or(0, |shared| shared.len() - usize::from(skip.is_some()))
+            }
+            Repr::Listed { indices, .. } => indices.len(),
+        }
     }
 
-    /// The file's own paths (all of them for a flat set).
-    pub(crate) fn own(&self) -> &Set<Path> {
-        &self.own
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    /// The shared part and the path left out of it, for a split set.
-    pub(crate) fn shared(&self) -> Option<(&Arc<Set<Path>>, Option<&Path>)> {
-        self.shared.as_ref().map(|shared| (shared, self.skip.as_ref()))
+    pub fn has(&self, path: &Path) -> bool {
+        match &self.0 {
+            Repr::Computed { own, shared, skip } => {
+                own.has(path)
+                    || shared
+                        .as_ref()
+                        .is_some_and(|shared| shared.has(path) && skip.as_ref() != Some(path))
+            }
+            Repr::Listed { indices, table } => {
+                table.index.get(path).is_some_and(|index| indices.binary_search(index).is_ok())
+            }
+        }
+    }
+
+    /// For a set with a shared part: its own paths, the shared part and the path left out of the shared part.
+    pub(crate) fn split_parts(&self) -> Option<(&Set<Path>, &Arc<Set<Path>>, Option<&Path>)> {
+        match &self.0 {
+            Repr::Computed { own, shared: Some(shared), skip } => {
+                Some((own, shared, skip.as_ref()))
+            }
+            _ => None,
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Path> {
-        let skip = self.skip.as_ref();
-        self.own.keys().iter().chain(
-            self.shared
-                .iter()
-                .flat_map(|shared| shared.keys().iter())
-                .filter(move |&path| Some(path) != skip),
-        )
+        let (own, shared, skip, listed) = match &self.0 {
+            Repr::Computed { own, shared, skip } => {
+                (Some(own), shared.as_ref(), skip.as_ref(), None)
+            }
+            Repr::Listed { indices, table } => (None, None, None, Some((indices, table))),
+        };
+        own.into_iter()
+            .flat_map(|own| own.keys().iter())
+            .chain(
+                shared
+                    .into_iter()
+                    .flat_map(|shared| shared.keys().iter())
+                    .filter(move |&path| Some(path) != skip),
+            )
+            .chain(listed.into_iter().flat_map(|(indices, table)| {
+                indices.iter().map(move |&index| &table.paths[index as usize])
+            }))
     }
 }
 

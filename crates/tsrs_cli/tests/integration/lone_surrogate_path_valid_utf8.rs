@@ -1,6 +1,7 @@
-// Go's fs.ValidPath rejects WTF-8 surrogate bytes even when Unix allows them in a file name.
+// Go's fs.ValidPath rejects WTF-8 surrogate bytes even when Unix allows them in a file name. Linux only: APFS on
+// macOS refuses to create a file whose name is not valid UTF-8 (EILSEQ), so the fixture cannot exist there.
 
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;

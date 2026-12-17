@@ -21,6 +21,10 @@ fn scratch(name: &str, include: &str) -> PathBuf {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Canonicalize: on macOS the temp dir is under the `/var` -> `/private/var` symlink, and the child's cwd resolves
+    // through it, so an uncanonical `$SHARED` would be reported relative to `/` instead of as `../shared`.
+    let dir = dir.canonicalize().unwrap();
     let shared = dir.join("shared");
     std::fs::create_dir_all(shared.join("sub")).unwrap();
     std::fs::create_dir_all(dir.join("proj")).unwrap();

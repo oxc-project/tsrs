@@ -122,3 +122,99 @@ fn freed_leaf_is_skipped_by_a_scan_inside_alias_resolution() {
         }
     }
 }
+
+// A warm `--incremental` run checks the files without stored diagnostics, and frees the clean leaves among them as a
+// cold run does. Here the edit changes what lib.ts exports, so lib.test.ts (a predicted leaf that imports it) is
+// checked again and freed; other.test.ts imports nothing that changed, keeps its stored diagnostics and is not
+// checked. The diagnostics and the tsbuildinfo must equal those of a run that frees nothing, also in the poison run.
+#[test]
+fn warm_incremental_run_frees_the_leaves_it_checks() {
+    let dir =
+        std::env::temp_dir().join(format!("tsrs-warm-incremental-leaves-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "strict": true, "noEmit": true, "incremental": true, "tsBuildInfoFile": "./out.tsbuildinfo" } }"#,
+    );
+    write(
+        "lib.ts",
+        "export interface Shape { side: number }\nexport const unit: Shape = { side: 1 };\n",
+    );
+    write("user.ts", "import { unit } from \"./lib\";\nexport const doubled = unit.side * 2;\n");
+    write(
+        "lib.test.ts",
+        "import { unit } from \"./lib\";\nexport const checked: number = unit.side;\n",
+    );
+    write("standalone.ts", "export const one = 1;\n");
+    write(
+        "other.test.ts",
+        "import { one } from \"./standalone\";\nexport const two: number = one + 1;\n",
+    );
+
+    let run = |free_leaves: &str, poison: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+        cmd.current_dir(&dir)
+            .args(["-p", ".", "--pretty", "false", "--singleThreaded"])
+            .env("TSRS_FREE_LEAVES", free_leaves);
+        for var in ["TSRS_CHECKER_ASSIGNMENT", "TSRS_FILE_TIMES", "TSRS_FAST"] {
+            cmd.env_remove(var);
+        }
+        if poison {
+            cmd.env("TSRS_ARENA_POISON", "1");
+        } else {
+            cmd.env_remove("TSRS_ARENA_POISON");
+        }
+        let out = cmd.output().expect("run tsrs");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            std::fs::read(dir.join("out.tsbuildinfo")).unwrap(),
+        )
+    };
+
+    // Cold: both predicted leaves are checked and freed.
+    let (status, stdout, stderr, cold_info) = run("stats", false);
+    assert_eq!((status, stdout.as_str()), (Some(0), ""), "{stderr}");
+    assert!(stderr.contains("freed 2 "), "{stderr}");
+
+    // The edit: `side` becomes a string, so lib.ts, user.ts and lib.test.ts report errors or are checked again.
+    write(
+        "lib.ts",
+        "export interface Shape { side: string }\nexport const unit: Shape = { side: \"1\" };\n",
+    );
+    let mut results = Vec::new();
+    for (free_leaves, poison) in [("0", false), ("stats", false), ("stats", true)] {
+        std::fs::write(dir.join("out.tsbuildinfo"), &cold_info).unwrap();
+        let (status, stdout, stderr, info) = run(free_leaves, poison);
+        assert_eq!(status, Some(2), "TSRS_FREE_LEAVES={free_leaves} poison={poison}: {stderr}");
+        assert!(stdout.contains("lib.test.ts(2,14): error TS2322"), "{stdout}");
+        if free_leaves == "stats" {
+            // lib.test.ts has an error, so its tree stays for the build info; nothing else is a checked leaf.
+            assert!(stderr.contains("freed 0 "), "{stderr}");
+        }
+        results.push((stdout, info));
+    }
+    assert!(results.iter().all(|r| r == &results[0]), "runs differ");
+
+    // An edit that keeps lib.test.ts clean: it is checked again and freed; other.test.ts is not checked.
+    write(
+        "lib.ts",
+        "export interface Shape { side: number; name?: string }\nexport const unit: Shape = { side: 1 };\n",
+    );
+    let mut results = Vec::new();
+    for (free_leaves, poison) in [("0", false), ("stats", false), ("stats", true)] {
+        std::fs::write(dir.join("out.tsbuildinfo"), &cold_info).unwrap();
+        let (status, stdout, stderr, info) = run(free_leaves, poison);
+        assert_eq!((status, stdout.as_str()), (Some(0), ""), "{stderr}");
+        if free_leaves == "stats" {
+            assert!(stderr.contains("freed 1 "), "{stderr}");
+        }
+        results.push((stdout, info));
+    }
+    assert!(results.iter().all(|r| r == &results[0]), "runs differ");
+    assert_ne!(results[0].1, cold_info, "the edit changes the build info");
+    let _ = std::fs::remove_dir_all(&dir);
+}

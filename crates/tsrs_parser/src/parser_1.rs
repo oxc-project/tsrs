@@ -210,8 +210,8 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
 impl Parser {
     /// tsrs-only: puts this parser back into `new_parser`'s state, keeping its factory handle (the two shared
     /// counters) and the `JSDoc` scratch buffers, for the per-thread parser behind `parse_jsdoc_for_node`
-    /// (notes/perf-jsdoc-parser.md). Everything else starts fresh, the scanner's number caches included, so nothing
-    /// of the previous file is carried over.
+    /// (notes/perf-jsdoc-parser.md). Everything else starts fresh, so nothing of the previous file is
+    /// carried over.
     pub(crate) fn recycle(&mut self) {
         let mut fresh = new_parser_with(self.factory.clone());
         fresh.jsdoc_comments_space = std::mem::take(&mut self.jsdoc_comments_space);
@@ -659,7 +659,7 @@ pub struct ParserState {
     jsdoc_has_common_js_construct: bool,
     // Rolling back a parse also discards the arena memory it allocated (notes/mem-recycle.md). Parser data that
     // `rewind` does not truncate and that can receive nodes from inside a speculation (`reparse_list`,
-    // `jsdoc_diagnostics`, the scanner's number caches) calls `tsrs_core::arena_pin`, which cancels that.
+    // `jsdoc_diagnostics`) calls `tsrs_core::arena_pin`, which cancels that.
     arena: tsrs_core::arena::Checkpoint,
 }
 

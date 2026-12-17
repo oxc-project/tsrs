@@ -15,7 +15,7 @@ use tsrs_lsproto as lsproto;
 use tsrs_modulespecifiers::{
     self as modulespecifiers, ImportModuleSpecifierPreference, ResultKind,
 };
-use tsrs_printer::{self as printer, QuoteChar};
+
 use tsrs_scanner as scanner;
 
 use super::export::{Export, ExportSyntax, ModuleID};
@@ -259,14 +259,9 @@ pub fn add_import_type(
         panic!("UsagePosition must be set for JSDoc type import fix");
     };
     let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let (quote_char, quote_kind) = if quote_preference == QuotePreference::Single {
-        ('\'', QuoteChar::SingleQuote)
-    } else {
-        ('"', QuoteChar::DoubleQuote)
-    };
     let import_type_prefix = format!(
-        "import({quote_char}{}{quote_char}).",
-        printer::escape_string(&f.module_specifier, quote_kind)
+        "import({}).",
+        lsutil::quote_string(&f.module_specifier, quote_preference.quote_char())
     );
     tracker.insert_text(file, usage_position, &import_type_prefix);
     diagnostics::CHANGE_0_TO_1.localize(&[&f.name, &format!("{}{}", import_type_prefix, f.name)])
@@ -921,13 +916,12 @@ impl View {
             get_add_as_type_only(is_valid_type_only_use_site, export, &self.program.options());
 
         let mut name = export.name().to_string();
-        let starts_with_upper =
-            tsrs_core::stringutil::unicode_is_upper(u32::from(name.as_bytes()[0]));
-        if for_jsx && !starts_with_upper {
+        if for_jsx && scanner::is_intrinsic_jsx_name(&name) {
             if export.is_renameable() {
-                let first = u32::from(name.as_bytes()[0]);
-                let upper = char::from_u32(tsrs_core::stringutil::unicode_to_upper(first)).unwrap();
-                name = format!("{}{}", upper, &name[1..]);
+                let first = name.chars().next().unwrap();
+                let upper =
+                    char::from_u32(tsrs_core::stringutil::unicode_to_upper(first as u32)).unwrap();
+                name = format!("{}{}", upper, &name[first.len_utf8()..]);
             } else {
                 return Vec::new();
             }
@@ -1640,9 +1634,8 @@ fn promote_from_type_only(
                     let elements = named_imports_node.elements.nodes();
                     if elements.len() > 1 {
                         // Create a synthetic specifier with isTypeOnly=false to compute sorted position
-                        let property_name = spec
-                            .property_name()
-                            .map(|p| changes.node_factory.new_identifier(p.text()));
+                        let property_name =
+                            changes.node_factory.deep_clone_node(spec.property_name());
                         let new_specifier = changes.node_factory.new_import_specifier(
                             false, // isTypeOnly = false
                             property_name,

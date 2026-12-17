@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, TokenFlags};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol};
 use tsrs_checker::{Checker, ContextFlags, LiteralValue, Type};
 use tsrs_compiler::Program;
 use tsrs_core::PathSubstitutions;
@@ -19,7 +19,7 @@ use tsrs_module::packagejson::{ExportsOrImports, InfoCacheEntryExt, JSONValueTyp
 use tsrs_modulespecifiers::{
     self as modulespecifiers, ImportModuleSpecifierEndingPreference, ModuleSpecifierEnding,
 };
-use tsrs_printer::{self as printer, QuoteChar};
+
 use tsrs_scanner as scanner;
 use tsrs_tsoptions as tsoptions;
 
@@ -182,7 +182,7 @@ impl LanguageService {
                 ..Default::default()
             });
         } else if let Some(completion) = completion.from_types {
-            let quote_char = string_completion_quote_char(context_token);
+            let quote_char = lsutil::quote_char_of_literal(context_token);
             let is_jsx_attribute = ast::is_jsx_attribute(context_token.parent().unwrap());
             let mut items: Vec<CompletionItem> = completion
                 .types
@@ -198,7 +198,7 @@ impl LanguageService {
                         position,
                     );
                     if !is_jsx_attribute {
-                        name = printer::escape_string(value, quote_char);
+                        name = lsutil::escape_string(value, quote_char);
                     } else if !jsx_attribute_string_can_contain(value, quote_char as u8) {
                         // JSX attribute strings have no escape sequences, so replace the
                         // string with an expression container holding the value.
@@ -266,7 +266,7 @@ impl LanguageService {
 // possible character reference, or a lone surrogate must be written as an
 // expression instead.
 // string_completions.go:225
-fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> bool {
+pub(crate) fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> bool {
     let bytes = value.as_bytes();
     if bytes.contains(&quote_char) {
         return false;
@@ -293,12 +293,10 @@ fn jsx_expression_container_text(
     preferences: &UserPreferences,
     value: &str,
 ) -> String {
-    let mut quote_char = QuoteChar::DoubleQuote;
-    if lsutil::get_quote_preference(file, preferences) == QuotePreference::Single {
-        quote_char = QuoteChar::SingleQuote;
-    }
-    let q = char::from(quote_char as u8);
-    format!("{{{q}{}{q}}}", printer::escape_string(value, quote_char))
+    format!(
+        "{{{}}}",
+        lsutil::quote_string(value, lsutil::get_quote_preference(file, preferences).quote_char())
+    )
 }
 
 // string_completions.go:250
@@ -318,17 +316,6 @@ pub(crate) fn jsx_attribute_initializer_text(
         }
     }
     jsx_expression_container_text(file, preferences, value)
-}
-
-// string_completions.go:263
-pub(crate) fn string_completion_quote_char(context_token: P<Node>) -> QuoteChar {
-    if context_token.kind() == Kind::NoSubstitutionTemplateLiteral {
-        return QuoteChar::Backtick;
-    }
-    if context_token.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote) {
-        return QuoteChar::SingleQuote;
-    }
-    QuoteChar::DoubleQuote
 }
 
 impl LanguageService {
@@ -354,9 +341,9 @@ impl LanguageService {
                 }
                 let mut insert_text = String::new();
                 if let Some(context_token) = context_token {
-                    let escaped = printer::escape_string(
+                    let escaped = lsutil::escape_string(
                         &path_completion.name,
-                        string_completion_quote_char(context_token),
+                        lsutil::quote_char_of_literal(context_token),
                     );
                     if escaped != path_completion.name {
                         insert_text = escaped;

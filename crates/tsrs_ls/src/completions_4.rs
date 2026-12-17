@@ -1047,7 +1047,10 @@ fn get_jsdoc_param_annotation(
                             Some(emit_context),
                         );
                         emit_context.set_emit_flags(type_node, EmitFlags::SingleLine);
-                        t = p.emit(type_node, Some(file));
+                        let text = p.emit(type_node, Some(file));
+                        if is_safe_in_jsdoc_tag(&text) {
+                            t = text;
+                        }
                     }
                 }
             }
@@ -1083,7 +1086,7 @@ fn get_jsdoc_param_annotation(
 fn get_jsdoc_param_name_with_initializer(param_name: &str, initializer: P<Node>) -> String {
     let initializer_text = scanner::get_text_of_node(initializer);
     let initializer_text = initializer_text.trim();
-    if initializer_text.contains('\n') || initializer_text.len() > 80 {
+    if !is_safe_in_jsdoc_tag(initializer_text) || initializer_text.len() > 80 {
         return format!("[{param_name}]");
     }
     format!("[{param_name}={initializer_text}]")
@@ -1228,7 +1231,7 @@ fn js_doc_param_element_worker(
         } else {
             element.name().unwrap().text().to_string()
         };
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_jsdoc_tag(&property_name) {
             return Vec::new();
         }
         let param_name = format!("{path}.{property_name}");
@@ -1249,7 +1252,7 @@ fn js_doc_param_element_worker(
         // `{ b: {...} }` or `{ b: [...] }`
         let property_name =
             ast::try_get_text_of_property_name(property_name_node).unwrap_or_default();
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_jsdoc_tag(&property_name) {
             return Vec::new();
         }
         return js_doc_param_pattern_worker(
@@ -1453,7 +1456,8 @@ impl LanguageService {
                     new_line: tsrs_core::get_new_line_kind(&new_line_char),
                     ..Default::default()
                 },
-                None, /*emitContext*/
+                None,
+                true,
             );
             let mut texts: Vec<String> = Vec::with_capacity(new_clauses.len());
             texts.extend(new_clauses.iter().enumerate().map(|(i, &clause)| {
@@ -1672,17 +1676,22 @@ impl SnippetPrinter {
     }
 }
 
+fn is_safe_in_jsdoc_tag(text: &str) -> bool {
+    !text.contains("*/") && !tsrs_core::stringutil::contains_line_break(text)
+}
+
 // completions.go:6836
 pub(crate) fn create_snippet_printer(
     options: PrinterOptions,
     emit_context: Option<P<EmitContext>>,
+    escape_text: bool,
 ) -> SnippetPrinter {
     let emit_context = emit_context.unwrap_or_else(printer::new_emit_context);
     let base_writer =
         printer::new_change_tracker_writer(options.new_line.get_new_line_character(), None);
     let printer =
         printer::new_printer(options, base_writer.get_print_handlers(), Some(emit_context));
-    let writer = SnippetEmitTextWriter { base: base_writer, escapes: Vec::new() };
+    let writer = SnippetEmitTextWriter { base: base_writer, escape_text, escapes: Vec::new() };
     SnippetPrinter {
         emit_context,
         printer,
@@ -1695,6 +1704,7 @@ pub(crate) fn create_snippet_printer(
 // completions.go:6855
 struct SnippetEmitTextWriter {
     base: ChangeTrackerWriter,
+    escape_text: bool,
     escapes: Vec<TextChange>,
 }
 
@@ -1705,6 +1715,10 @@ impl SnippetEmitTextWriter {
     // to escape it post-formatting.
     // completions.go:6888
     fn escaping_write(&mut self, s: &str, write: impl FnOnce(&mut ChangeTrackerWriter)) {
+        if !self.escape_text {
+            write(&mut self.base);
+            return;
+        }
         let escaped = escape_snippet_text(s);
         if escaped == s {
             write(&mut self.base);

@@ -19,7 +19,7 @@ use crate::completions::{get_switched_type, is_equality_operator_kind};
 use crate::findallreferences::{RefInfo, get_range_of_node};
 use crate::languageservice::LanguageService;
 use crate::lsformat::get_range_of_enclosing_comment;
-use crate::lsutil::{self, QuotePreference, UserPreferences};
+use crate::lsutil::{self, UserPreferences};
 use crate::spanmap::{Feature, Fidelity};
 
 // utilities.go:26 (strings.NewReplacer("'", `\'`, `\"`, `"`): one left-to-right pass)
@@ -456,23 +456,26 @@ impl LanguageService {
 // utilities.go:309
 pub fn quote(file: P<SourceFile>, preferences: &UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
-    let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let mut quoted = format!(
-        "\"{}\"",
-        map_lone_surrogates(text, |s| {
-            let quoted = tsrs_core::json::marshal_indent(
-                &tsrs_core::json::Value::String(s.to_string()),
-                "", /*prefix*/
-                "", /*indent*/
-            )
-            .unwrap_or_default();
-            stringutil::strip_quotes(&quoted).to_string()
-        })
-    );
-    if quote_preference == QuotePreference::Single {
-        quoted = format!("'{}'", quote_replacer_replace(stringutil::strip_quotes(&quoted)));
+    lsutil::quote_string(text, lsutil::get_quote_preference(file, preferences).quote_char())
+}
+
+pub fn escape_json_string(text: &str, quote: tsrs_printer::QuoteChar) -> String {
+    let escaped = map_lone_surrogates(text, |part| {
+        let quoted = tsrs_core::json::marshal_indent(
+            &tsrs_core::json::Value::String(part.to_string()),
+            "",
+            "",
+        )
+        .unwrap_or_default();
+        stringutil::strip_quotes(&quoted)
+            .replace('\u{2028}', r"\u2028")
+            .replace('\u{2029}', r"\u2029")
+    });
+    if quote == tsrs_printer::QuoteChar::SingleQuote {
+        quote_replacer_replace(&escaped)
+    } else {
+        escaped
     }
-    quoted
 }
 
 // mapLoneSurrogates applies f to the text between the lone surrogates in s and

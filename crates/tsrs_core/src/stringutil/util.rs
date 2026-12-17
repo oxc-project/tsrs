@@ -59,6 +59,10 @@ pub fn is_line_break(ch: Rune) -> bool {
     )
 }
 
+pub fn contains_line_break(text: &str) -> bool {
+    text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
+}
+
 pub fn is_digit(ch: Rune) -> bool {
     ch >= '0' as Rune && ch <= '9' as Rune
 }

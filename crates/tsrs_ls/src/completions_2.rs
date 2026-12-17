@@ -26,7 +26,7 @@ use crate::codeactions_missingmemberfixer::{new_missing_member_fixer, preserveOp
 use crate::completions::*;
 use crate::languageservice::LanguageService;
 use crate::lsutil::{self, JsxAttributeCompletionStyle, QuotePreference, UserPreferences};
-use crate::string_completions::{jsx_attribute_initializer_text, string_completion_quote_char};
+use crate::string_completions::jsx_attribute_initializer_text;
 use crate::utilities::{
     TrackerValue, get_possible_generic_signatures, get_possible_type_arguments_info,
     new_case_clause_tracker, quote,
@@ -330,7 +330,7 @@ impl LanguageService {
 
             if let Some(import_statement_completion) = &data.import_statement_completion {
                 is_snippet = client_supports_item_snippet(ctx);
-                (insert_text, replacement_span) =
+                let completion = |snippet| {
                     get_insert_text_and_replacement_span_for_import_completion(
                         &auto_import.fix,
                         autoimport::get_import_kind_for_import_statement(
@@ -342,11 +342,13 @@ impl LanguageService {
                         use_semicolons,
                         file,
                         &preferences,
-                        is_snippet,
-                    );
+                        snippet,
+                    )
+                };
+                (insert_text, replacement_span) = completion(is_snippet);
                 // The edit range covers the whole import statement typed so far, and clients match that text against the
                 // filter text, so it has to be the statement being inserted (as in Strada), not just the bare name.
-                filter_text.clone_from(&insert_text);
+                filter_text = if is_snippet { completion(false).0 } else { insert_text.clone() };
                 sort_text = SORT_TEXT_LOCATION_PRIORITY.to_string();
             }
 
@@ -443,8 +445,7 @@ fn get_insert_text_and_replacement_span_for_import_completion(
 ) -> (String, Option<lsproto::Range>) {
     let mut quoted_module_specifier = quote(file, preferences, &fix.module_specifier);
     if is_snippet {
-        quoted_module_specifier =
-            escape_snippet_text(&quoted_module_specifier.replace('\\', "\\\\"));
+        quoted_module_specifier = escape_snippet_text(&quoted_module_specifier);
     }
     let tab_stop = if is_snippet { "$1" } else { "" };
     let suffix = if use_semicolons { ";" } else { "" };
@@ -453,7 +454,7 @@ fn get_insert_text_and_replacement_span_for_import_completion(
     } else {
         " ".to_string()
     };
-    let name = escape_snippet_text(&fix.name);
+    let name = if is_snippet { escape_snippet_text(&fix.name) } else { fix.name.clone() };
     let replacement_span = import_statement_completion.replacement_span;
 
     match import_kind {
@@ -552,7 +553,7 @@ impl LanguageService {
         let preferences = self.user_preferences().clone();
         if data.completion_kind == CompletionKind::String {
             let escaped =
-                printer::escape_string(&name, string_completion_quote_char(context_token.unwrap()));
+                lsutil::escape_string(&name, lsutil::quote_char_of_literal(context_token.unwrap()));
             if escaped != tsrs_core::stringutil::js_string_for_json(&name) {
                 insert_text = escaped;
             }
@@ -931,6 +932,7 @@ impl LanguageService {
         enclosing_declaration: P<Node>,
         file: P<SourceFile>,
     ) -> Option<SymbolOriginInfoObjectLiteralMethod> {
+        let is_snippet = client_supports_item_snippet(ctx);
         let mut snippet_printer = create_snippet_printer(
             printer::PrinterOptions {
                 remove_comments: true,
@@ -938,10 +940,9 @@ impl LanguageService {
                 target: self.get_program().options().get_emit_script_target(),
                 ..Default::default()
             },
-            None, /*emitContext*/
+            None,
+            is_snippet,
         );
-
-        let is_snippet = client_supports_item_snippet(ctx);
         let method = self.create_object_literal_method(
             &snippet_printer,
             type_checker,
@@ -1309,6 +1310,7 @@ impl LanguageService {
                 ..Default::default()
             },
             Some(change_tracker.emit_context),
+            is_snippet,
         );
 
         let mut decorated_node: Option<P<Node>> = None;

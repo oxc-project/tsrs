@@ -1,3 +1,30 @@
+use tsrs_printer::QuoteChar;
+
+pub(crate) fn escape_string(text: &str, quote: QuoteChar) -> String {
+    tsrs_printer::escape_string(text, quote).replace("*/", r"*\/")
+}
+
+pub(crate) fn quote_string(text: &str, quote: QuoteChar) -> String {
+    let delimiter = char::from(quote as u8);
+    format!("{delimiter}{}{delimiter}", escape_string(text, quote))
+}
+
+pub(crate) fn quote_char_of_literal(node: P<Node>) -> QuoteChar {
+    if node.kind() == Kind::NoSubstitutionTemplateLiteral {
+        QuoteChar::Backtick
+    } else if node.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote) {
+        QuoteChar::SingleQuote
+    } else {
+        QuoteChar::DoubleQuote
+    }
+}
+
+impl QuotePreference {
+    pub(crate) fn quote_char(self) -> QuoteChar {
+        if self == Self::Single { QuoteChar::SingleQuote } else { QuoteChar::DoubleQuote }
+    }
+}
+
 use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile, Symbol, TokenFlags};
 use tsrs_compiler::Program;
 use tsrs_core::stringutil::{push_rune, unicode_to_upper};

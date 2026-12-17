@@ -17,3 +17,4 @@ Validation uses the final published compiler and its matching source, not interm
 | `eb0fd83111ee` | Reject runExternalCode in response files, consuming an explicit boolean or null value without treating it as an input file. |
 | `bb78358f01e9` | Sync the vendored JSON-RPC scheduling changes for environments without setImmediate. |
 | `5606cf34ac68` | Set the TypeScript source default to 7.1.2 and refresh version-dependent module-resolution and build-info expectations from Go. The tsrs package version stays at 7.1.0-rc.5. |
+| `022951a99f11` | Sync WasmTransport so a failed reactor cannot be reused for later requests. |

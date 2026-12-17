@@ -101,9 +101,6 @@ pub struct NodeFactory {
     /// while the checker has escaped from it: the factory of a per-file emit context, whose nodes die with the file
     /// (notes/mem-emit-regions.md).
     scratch: bool,
-    /// The common allocation path has neither a create hook nor scratch routing. Keeping that fact beside the
-    /// factory folds the allocation-route and create-hook tests into one branch for every node it creates.
-    plain_create: bool,
 }
 
 impl Default for NodeFactory {
@@ -118,14 +115,7 @@ pub fn new_node_factory(hooks: NodeFactoryHooks) -> NodeFactory {
 
 /// `new_node_factory`; `scratch`: see `NodeFactory::scratch`.
 pub fn new_node_factory_ex(hooks: NodeFactoryHooks, scratch: bool) -> NodeFactory {
-    let plain_create = !scratch && hooks.on_create.is_none();
-    NodeFactory {
-        hooks,
-        node_count: Rc::default(),
-        text_count: Rc::default(),
-        scratch,
-        plain_create,
-    }
+    NodeFactory { hooks, node_count: Rc::default(), text_count: Rc::default(), scratch }
 }
 
 fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
@@ -137,85 +127,9 @@ fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
     }
 }
 
-/// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
-pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    new_node_hooked(kind, data, hooks)
-}
-
-#[inline]
-fn new_node_plain<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
-    // SAFETY: `NodeAlloc` is `repr(C)` with the header first, so the pointer to the allocation is a pointer to
-    // its header; the header is never moved or freed (leak arena).
-    unsafe { P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>() }
-}
-
-#[inline]
-fn new_node_hooked<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    // SAFETY: `NodeAlloc` is `repr(C)` with the header first, so the pointer to the allocation is a pointer to
-    // its header; the header is never moved or freed (leak arena).
-    let n = unsafe { P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_scratch<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    // SAFETY: as in `new_node_hooked`, but this allocation is owned by the active scratch region.
-    let n = unsafe {
-        P::new_scratch(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>()
-    };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-/// Creates a node whose data struct `data` is followed by its rare tail `rare` (`NodeAllocRare`; the header's
-/// rare bit says the tail is there). The factory uses it when one of the struct's rare fields is set.
-fn new_node_with_rare_hooked<T: NodeRareTail>(
-    kind: Kind,
-    data: T,
-    rare: T::Rare,
-    hooks: &NodeFactoryHooks,
-) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node` (`NodeAllocRare` is `repr(C)` with the header first).
-    let n = unsafe { P::new(NodeAllocRare { node: header, data, rare }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_with_rare_scratch<T: NodeRareTail>(
-    kind: Kind,
-    data: T,
-    rare: T::Rare,
-    hooks: &NodeFactoryHooks,
-) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node_with_rare_hooked`, but this allocation is owned by the active scratch region.
-    let n = unsafe { P::new_scratch(NodeAllocRare { node: header, data, rare }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_with_rare_plain<T: NodeRareTail>(kind: Kind, data: T, rare: T::Rare) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node_plain` (`NodeAllocRare` is `repr(C)` with the header first).
-    unsafe { P::new(NodeAllocRare { node: header, data, rare }).cast::<Node>() }
+/// Creates a node that no factory makes (flow data), whose data struct is `data`.
+pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
+    P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).get().node.as_p()
 }
 
 /// The rare tail of the node whose data struct is `data`, if it was allocated with one.
@@ -236,46 +150,38 @@ pub(crate) fn rare_tail<T: NodeRareTail>(data: &T) -> Option<&'static T::Rare> {
     Some(unsafe { tsrs_core::ptr::arena_neighbor(data, off as isize) })
 }
 
-/// Creates a node whose data struct has no fields (`Token`, `KeywordTypeNode`, ...): just the header.
-fn new_empty_node_hooked(kind: Kind, data_tag: NodeDataTag, hooks: &NodeFactoryHooks) -> P<Node> {
-    let n = P::new(node_header(kind, data_tag));
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_empty_node_scratch(kind: Kind, data_tag: NodeDataTag, hooks: &NodeFactoryHooks) -> P<Node> {
-    let n = P::new_scratch(node_header(kind, data_tag));
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_empty_node_plain(kind: Kind, data_tag: NodeDataTag) -> P<Node> {
-    P::new(node_header(kind, data_tag))
-}
-
 impl NodeFactory {
     pub fn new(hooks: NodeFactoryHooks) -> NodeFactory {
         new_node_factory(hooks)
     }
 
+    /// Allocates what one node consists of (its header alone, or a struct that starts with the header) where this
+    /// factory's nodes live.
     #[inline]
-    pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
+    fn alloc<A>(&self, allocation: A) -> &'static A {
         self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_node_plain(kind, data)
-        } else if self.scratch {
-            new_node_scratch(kind, data, &self.hooks)
-        } else {
-            new_node_hooked(kind, data, &self.hooks)
-        }
+        P::new_in(self.scratch, allocation).get()
     }
 
+    /// The node whose header `alloc` made, reported to the create hook.
+    #[inline]
+    fn created(&self, header: &'static Node) -> P<Node> {
+        let node = header.as_p();
+        if let Some(on_create) = &self.hooks.on_create {
+            on_create(node);
+        }
+        node
+    }
+
+    /// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
+    #[inline]
+    pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
+        self.created(&self.alloc(NodeAlloc { node: node_header(kind, T::TAG), data }).node)
+    }
+
+    /// Creates a node whose data struct `data` is followed by its rare tail `rare` (`NodeAllocRare`; the header's
+    /// rare bit says the tail is there). The generated constructors use it when one of the struct's rare fields is
+    /// set.
     #[inline]
     pub(crate) fn new_node_with_rare<T: NodeRareTail>(
         &self,
@@ -283,26 +189,16 @@ impl NodeFactory {
         data: T,
         rare: T::Rare,
     ) -> P<Node> {
-        self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_node_with_rare_plain(kind, data, rare)
-        } else if self.scratch {
-            new_node_with_rare_scratch(kind, data, rare, &self.hooks)
-        } else {
-            new_node_with_rare_hooked(kind, data, rare, &self.hooks)
-        }
+        let () = T::SAME_OFFSET;
+        let mut node = node_header(kind, T::TAG);
+        node.header = OwnedCell::new(node.header.get().with_rare_tail());
+        self.created(&self.alloc(NodeAllocRare { node, data, rare }).node)
     }
 
+    /// Creates a node whose data struct has no fields (`Token`, `KeywordTypeNode`, ...): just the header.
     #[inline]
     pub(crate) fn new_empty_node(&self, kind: Kind, data_tag: NodeDataTag) -> P<Node> {
-        self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_empty_node_plain(kind, data_tag)
-        } else if self.scratch {
-            new_empty_node_scratch(kind, data_tag, &self.hooks)
-        } else {
-            new_empty_node_hooked(kind, data_tag, &self.hooks)
-        }
+        self.created(self.alloc(node_header(kind, data_tag)))
     }
 
     pub fn node_count(&self) -> usize {

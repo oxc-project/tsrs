@@ -354,12 +354,11 @@ Use `Option<P<Type>>` only where Go can really hold nil. Check the Go callers an
 results, following [the porting guide](PORTING.md#memory-model-the-important-part). Change a signature only when
 it is wrong for the Go semantics, and update its callers in the same change.
 
-## Signature indexes
+## Finding signatures
 
-The Rust sources are the reference. `docs/sigs/checker.txt` (and the other `docs/sigs/*.txt`) is an index with one
-line per function, generated from the Rust sources by `node tools/sigs-from-rust.mjs`. CI does not run it, so run
-it after changing signatures (or grep the sources). The bootstrap stub generator and its advisory signature files
-have been removed.
+The Rust sources are the reference: grep them for a function's signature
+(`rg -n 'fn get_type_of_symbol\b' crates/tsrs_checker/src`). There is no separate signature index; the generated
+`docs/sigs/*.txt` files and the bootstrap stub generator with its advisory signature files have been removed.
 
 Use [the porting guide](PORTING.md) for type and callback mappings. Keep each ported function's Go origin marker
-(`// checker.go:1234`); the indexes use it to locate the corresponding Go code. Hand-written helpers have no marker.
+(`// checker.go:1234`); it locates the corresponding Go code. Hand-written helpers have no marker.

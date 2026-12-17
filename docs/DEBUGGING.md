@@ -637,13 +637,12 @@ overlay JSON that maps *both* the symlinked and the real path of the file to the
 ## How to fix
 
 - The Go source (`ts-ref/tsc/internal/…`) is the specification. Find the Go function behind the wrong behavior, read it
-  next to the Rust port (`// file.go:LINE` origin markers; `docs/sigs/checker.txt` maps names), and make the Rust do
-  what the Go does. Most bugs are small porting slips: a dropped branch, a swapped argument, `intersects` vs
+  next to the Rust port (`// file.go:LINE` origin markers; the Rust name is the Go name in snake_case), and make the
+  Rust do what the Go does. Most bugs are small porting slips: a dropped branch, a swapped argument, `intersects` vs
   `contains`, nil-vs-empty, an `unwrap()` where Go tolerates nil, evaluation order, a wrong flag constant.
 - Never special-case a test, never paper over a symptom, never "improve" on Go. If Go has a quirk, port the quirk.
 - Fix root causes in shared helpers rather than at one call site; then look for the same slip elsewhere
   (grep for the pattern) — sibling bugs are common because the same agent ported neighboring functions.
-- When a signature changes, run `node tools/sigs-from-rust.mjs` to refresh `docs/sigs/checker.txt`.
 - Keep a short log in `notes/fix-<agent-name>.md` (root causes found, patterns worth grepping for, things you could not
   resolve). It is committed with your work and read by the other agents.
 - Do not stop at the first fix. Work through your cluster until it is done or what remains is blocked on something

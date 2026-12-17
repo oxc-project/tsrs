@@ -608,6 +608,15 @@ fn content_mapper_package_must_be_in_workspace() {
             allowed: true,
         },
         PackageMustBeInWorkspaceCase {
+            name: "same workspace realpath with different casing",
+            project_directory: "/home/Trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_package: "./mapper",
+            mapper_path: "/home/Trusted/mapper/package.json",
+            mapper_target: "",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
             name: "directory mapper outside workspace",
             project_directory: "/home/untrusted",
             workspace_roots: &["/home/trusted"],

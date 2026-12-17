@@ -1051,29 +1051,29 @@ impl ParseConfigHost for ConfigFileRegistryBuilder {
         let Some(initial_workspace_roots) = &self.session_options.initial_workspace_roots else {
             return true;
         };
-        let use_case_sensitive_file_names = self.fs.use_case_sensitive_file_names();
-        if initial_workspace_roots.iter().any(|root| {
-            tspath::relative_file_path_from_directory(
-                root,
-                package_directory,
-                use_case_sensitive_file_names,
-            )
-            .is_some()
-        }) {
-            return true;
-        }
-        let Some((_, node_modules_path)) =
-            tspath::split_at_last_component(package_directory, "node_modules")
-        else {
-            return false;
+        let exact = tspath::ComparePathsOptions {
+            current_directory: String::new(),
+            use_case_sensitive_file_names: true,
+        };
+        let options = tspath::ComparePathsOptions {
+            use_case_sensitive_file_names: self.fs.use_case_sensitive_file_names(),
+            ..exact.clone()
         };
         initial_workspace_roots.iter().any(|root| {
-            tspath::relative_file_path_from_directory(
-                root,
-                node_modules_path,
-                use_case_sensitive_file_names,
-            )
-            .is_some()
+            if tspath::contains_path(root, package_directory, &exact) {
+                return true;
+            }
+            let mut ancestor = package_directory.to_string();
+            loop {
+                if tspath::compare_paths(&ancestor, root, &options).is_eq() {
+                    return self.fs.realpath(root) == self.fs.realpath(&ancestor);
+                }
+                let parent = tspath::get_directory_path(&ancestor);
+                if parent == ancestor {
+                    return false;
+                }
+                ancestor = parent;
+            }
         })
     }
 }

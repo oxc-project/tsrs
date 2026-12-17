@@ -325,9 +325,9 @@ if links.resolved_type.get().is_none() {
 
 Link stores are keyed by the arena object. Most are `LinkStore<K, V>` (links.rs: `LinkStore<Node, NodeLinks>`,
 `LinkStore<Symbol, AliasSymbolLinks>`, …), whatever store flavor Go uses, with `get` (creates the links on first use),
-`try_get` and `has`. `KeyedLinkStore` and `SymbolArenaLinkStore` have the same API, `NodeLinkStore` has `get`/`try_get`
-only, and `SymbolReferenceLinkStore` stores reference kinds (`reference_kinds`/`add_reference_kinds`); see the field
-types in checker.rs.
+`try_get` and `has`. `NodeValueLinkStore` and `SymbolArenaLinkStore` have the same API, `NodeLinkStore` and
+`SymbolLinkStore` have `get`/`try_get` only, and `SymbolReferenceLinkStore` stores reference kinds
+(`reference_kinds`/`add_reference_kinds`); see the field types in checker.rs.
 `MembersAndExportsLinks` derefs to `[Cell<Option<P<SymbolTable>>>; 2]`: `links[kind as usize].get()`.
 
 ## Name resolution in module files

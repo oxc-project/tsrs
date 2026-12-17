@@ -2943,13 +2943,13 @@ pub fn get_content_mapper_option_diagnostic_location(
     // Go `slices.Index(config.ContentMappers(), mapper)` compares the *Mapper pointers.
     let index = config.content_mappers().iter().position(|m| std::ptr::eq(m, mapper));
     let mapper_node = get_content_mapper_syntax(Some(config_file.source_file), index, "");
-    let mut node = get_content_mapper_syntax(Some(config_file.source_file), index, "options");
-    if node.is_none() {
-        node = mapper_node;
-    }
+    let Some(mut node) =
+        get_content_mapper_syntax(Some(config_file.source_file), index, "options").or(mapper_node)
+    else {
+        return (None, tsrs_core::undefined_text_range());
+    };
     for segment in path {
-        // Go dereferences the node here even when it is nil (ast.IsArrayLiteralExpression / IsObjectLiteralExpression).
-        let current = node.unwrap();
+        let current = node;
         let mut next = None;
         if segment.is_index && tsrs_ast::is_array_literal_expression(current) {
             let elements = current.elements();
@@ -2964,14 +2964,11 @@ pub fn get_content_mapper_option_diagnostic_location(
                 None,
             );
         }
-        if next.is_none() {
+        let Some(next) = next else {
             break;
-        }
+        };
         node = next;
     }
-    let Some(node) = node else {
-        return (None, tsrs_core::undefined_text_range());
-    };
     let file = config_file.source_file;
     (
         Some(file),

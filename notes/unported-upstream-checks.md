@@ -1,6 +1,6 @@
 # Upstream checks tsrs does not run
 
-What upstream's Go test suite checks at the source pin (`752806420946`, 7.1.1-rc) that no tsrs test or
+What upstream's Go test suite checks at the source pin (`715a8bf8d11b`, 7.1.2) that no tsrs test or
 gate checks yet. None of these is a known wrong result unless it says so; each is coverage tsrs does not have. When a
 port lands, remove its entry.
 
@@ -12,8 +12,6 @@ port lands, remove its entry.
   implements transpile (`crates/tsrs_api/src/transpile.rs`) but nothing compares it with these baselines.
 - The per-variant union-ordering and parent-pointer checks Go runs on every non-skipped variant. A one-off run of the
   parent-pointer check on 2026-12-05 passed on all 14,076 variants tsrs runs.
-- The 41 content-mapper variants (31 files) and their content-mapper baselines, skipped since #260; upstream runs and
-  passes all of them. `crates/tsrs_contentmappertest` already ports the in-process test mappers.
 
 ## Go unit tests with no Rust port (compiler crates)
 

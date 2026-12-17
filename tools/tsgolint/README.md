@@ -173,6 +173,14 @@ class property has an untyped explicit `this` parameter. Rust treats an absent a
 non-void and reports the unbound reference, matching the `this: any` control. This deliberate
 robustness difference is covered in the headless regressions for both strict modes and all fix flags.
 
+## Content mappers
+
+Without `--runExternalCode`, `tsc` reports TS18068 for a tsconfig that lists `contentMappers`, and checks the program
+without the mappers. tsrs-lint does not report this error and lints that program, so the script files of the tsconfig
+keep their type-aware reports. If the payload sets `report_notices`, tsrs-lint sends a notice instead. If a content
+mapper fails at run time, tsrs-lint reports the failure and does not lint the program, as `tsc` reports no type errors
+after this failure.
+
 ## Switch default-case comments
 
 The switch-exhaustiveness rule recognizes trailing `no default` comments and custom

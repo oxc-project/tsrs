@@ -393,6 +393,288 @@ fn a_rule_skips_a_return_that_the_mapper_wrote() {
 }
 
 #[test]
+fn a_rule_skips_a_logical_operator_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!tags || Comp` becomes `void (Comp || Comp);`, with both `Comp`s mapped verbatim and the `||` in no mapping, as
+    // the Vue mapper writes `<Comp>text</Comp>` as one reference for each tag, joined by `||`. `Comp` is an object, so
+    // `no-unnecessary-condition` and `strict-boolean-expressions` reported the left `Comp` as always truthy, at the
+    // user's tag name, but the user wrote no condition. The verdict depends on the `||`, so the rules ask
+    // `RuleContext::is_first_token_mapper_written` for the operator. The same holds for a `&&` that the mapper wrote.
+    // A `||` that the user wrote is still reported.
+    let base = project_with_files(
+        "mapper-written-logical-operator",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "const Comp = { name: 'Comp' };\nconst user = { a: 1 };\nexport const both = user || 'x';\n//!tags || Comp\n//!tags && Comp\n",
+        )],
+    );
+    let payload = payload_for_rules(
+        &base,
+        &["src/g.cmp"],
+        &["no-unnecessary-condition", "strict-boolean-expressions"],
+        false,
+        true,
+    );
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp no-unnecessary-condition \"user\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp strict-boolean-expressions \"user\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn unbound_method_skips_a_reference_that_goes_into_a_call_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!outlet box.open` becomes `__on(box.open);`, with `box.` mapped as one atom to `box.open`, `open` mapped
+    // verbatim, and `__on(` in no mapping, as the Vue mapper writes `<slot name="open" />` as
+    // `__VLS_asFunctionalSlot(__VLS_slots.open)`. `unbound-method` reported the method reference at the user's slot
+    // name, but the user wrote only the name: the mapper wrote the call and the object. A reference is still reported
+    // if the user wrote the callee (`keep(box.close)`, and `$ctx.keep($ctx.open)`, where the mapper wrote only the
+    // object), or the object (`//!pass box.toggle` becomes `__on(box.toggle);`, as svelte2tsx writes
+    // `<Child on:toggle={box.toggle} />` as a call of `$on` that it wrote).
+    let base = project_with_files(
+        "mapper-written-call",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const box: { open(): void; close(): void; toggle(): void };\ndeclare const __ctx: { keep(cb: () => void): void; open(): void };\ndeclare function keep(cb: () => void): void;\nkeep(box.close);\n$ctx.keep($ctx.open);\n//!outlet box.open\n//!pass box.toggle\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["unbound-method"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp unbound-method \"box.close\" labels=1 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"open\" labels=1 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"box.toggle\" labels=1 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn unbound_method_skips_a_binding_pattern_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!take show` becomes `const { show: __take0 } = __slots;`, with only `show` mapped verbatim, as the Vue mapper
+    // writes `<template #show>` in a parent component. `unbound-method` reported the slot name, but the user wrote no
+    // destructuring: the mapper wrote the `{` and the local name. A binding that the user wrote is still reported:
+    // a pattern inside code that the mapper wrote (`//!params { item, open }` becomes
+    // `const [{ item, open }] = __params;`, as the Vue mapper copies the slot props pattern of
+    // `<template #row="{ item, open }">`), and a local name after a `{` that the mapper wrote (`//!let ping` becomes
+    // `const {ping,} = __slots;`, as svelte2tsx writes `<Child let:ping>`).
+    let base = project_with_files(
+        "mapper-written-pattern",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const __slots: { show(): void; hide(): void; ping(): void };\ndeclare const __params: [{ item: string; open(): void }];\nconst { hide } = __slots;\n//!take show\n//!params { item, open }\n//!let ping\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["unbound-method"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp unbound-method \"hide\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"open\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp unbound-method \"ping\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn two_copies_of_the_same_original_text_give_one_report() {
+    if !has_node() {
+        return;
+    }
+    // `//!twice box['mode']` becomes the two statements `box['mode'];`, both mapped verbatim to `box['mode']`, as the
+    // Vue mapper copies the value of `v-model="form.flags['mode']"` on a component to a read and a write, and also
+    // repeats it in the supplemental output when `//!supplemental` is present. `dot-notation` reports each copy, and
+    // all copies move to the same original range: only the first is kept. Reports at different original ranges are all
+    // kept.
+    let base = project_with_files(
+        "two-copies",
+        WITH_MAPPER,
+        &[(
+            "src/g.cmp",
+            "declare const box: { mode: number; size: number };\nbox['size'];\n//!twice box['mode']\n//!supplemental\ndeclare const box: { mode: number };\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/g.cmp"], &["dot-notation"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/g.cmp dot-notation \"'size'\" labels=0 fixes=0 suggestions=0",
+            "/src/g.cmp dot-notation \"'mode'\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn dot_notation_skips_brackets_that_the_mapper_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `//!slot` becomes `__slots['default'];`, mapped as atoms to `slot`, as the Vue mapper writes the default slot of
+    // `<slot />` and maps it to the tag. `dot-notation` reported `'default'` at the tag, but the user wrote no
+    // brackets. A key in brackets that the user wrote is still reported, also when the mapper changed its spelling
+    // (`'$camel(on-close)'` becomes `'onClose'`).
+    let base = project_with_files(
+        "mapper-written-key",
+        WITH_MAPPER,
+        &[(
+            "src/h.cmp",
+            "declare const __slots: { default: () => void; header: () => void; onClose: () => void };\n__slots['header'];\n__slots['$camel(on-close)'];\n//!slot\n",
+        )],
+    );
+    let payload = payload_for_rules(&base, &["src/h.cmp"], &["dot-notation"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/h.cmp dot-notation \"'header'\" labels=0 fixes=0 suggestions=0",
+            "/src/h.cmp dot-notation \"'$camel(on-close)'\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn no_unsafe_member_access_skips_a_property_access_that_the_mapper_added() {
+    if !has_node() {
+        return;
+    }
+    // `member$value` becomes `member.value`, with `value` mapped as an atom to `member`, as the Vue mapper reads a ref
+    // in a template. For `member.foo` on an `any` ref, the rule reported the `.value` at `member`, and not `.foo`,
+    // because it reports only the first unsafe access of a chain. The added access is not reported now, and the user's
+    // next access is checked as the first one. After an unsafe access that the user wrote (`.x`), the chain stays
+    // unsafe across an added access. A name that the mapper wrote for other original text is the user's access
+    // (`$camel(on-close)` becomes `onClose`), so it is still reported.
+    let base = project_with_files(
+        "mapper-added-access",
+        WITH_MAPPER,
+        &[(
+            "src/i.cmp",
+            "declare const anyValue: any;\nconst member = anyValue;\nmember$value.foo;\nmember$value;\nanyValue.bar;\nanyValue.x$value.y;\nanyValue.$camel(on-close);\n",
+        )],
+    );
+    let payload =
+        payload_for_rules(&base, &["src/i.cmp"], &["no-unsafe-member-access"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(
+        describe(&base, &frames),
+        [
+            "/src/i.cmp no-unsafe-member-access \"foo\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"bar\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"x\" labels=0 fixes=0 suggestions=0",
+            "/src/i.cmp no-unsafe-member-access \"on-close\" labels=0 fixes=0 suggestions=0",
+        ]
+    );
+}
+
+#[test]
+fn messages_show_the_text_that_the_user_wrote() {
+    if !has_node() {
+        return;
+    }
+    // `$ctx.k` becomes `__ctx.k`, with `__ctx.` an atom that maps to `k` and `k` verbatim, as the Vue mapper writes
+    // `__VLS_ctx.k` for `k` in a template. The messages named `__ctx.k`, which the user did not write. If the verbatim
+    // text is not all of the user's text, the message keeps the linted text: `user.$camel(nick-name)` becomes
+    // `user.nickName`, and its verbatim text `user.` would name a different expression.
+    let base = project_with_files(
+        "message-text",
+        WITH_MAPPER,
+        &[(
+            "src/j.cmp",
+            "declare const __ctx: { k: any; name: string; obj: { a: number } };\ndeclare const anyValue: any;\ndeclare const record: Record<string, number>;\ndeclare const user: { nickName: string };\nrecord[$ctx.k];\nanyValue[$ctx.name];\nString($ctx.obj);\nanyValue[user.$camel(nick-name)];\n",
+        )],
+    );
+    let payload = payload_for_rules(
+        &base,
+        &["src/j.cmp"],
+        &["no-unsafe-member-access", "no-base-to-string"],
+        false,
+        true,
+    );
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    let messages: Vec<_> = frames
+        .iter()
+        .map(|(_, value)| string(field(field(value, "message"), "description")))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Computed name [k] resolves to an `any` value.",
+            "Unsafe member access [name] on an `any` value.",
+            "'obj' will use Object's default stringification format ('[object Object]') when stringified.",
+            "Unsafe member access [user.nickName] on an `any` value.",
+        ]
+    );
+}
+
+#[test]
+fn messages_show_the_name_of_a_binding_that_the_mapper_wrote_with_value() {
+    if !has_node() {
+        return;
+    }
+    // `//!unref note` makes the mapper write `note.value` as one atom for `note`, as `@vue/content-mapper`
+    // 4.0.0-alpha.5 does. The declarations are in a `.d.ts` file, so that the mapper does not rewrite them. In
+    // `key('R&amp;D')`, the atom `&D')` does not start with its original text `&amp`, so the message keeps the linted
+    // text. The atom ends at `)`, so that all of it is in the reported range and the spelling check decides the
+    // message.
+    let base = project_with_files(
+        "message-text-value",
+        WITH_MAPPER,
+        &[
+            (
+                "src/v.d.ts",
+                "declare const note: { value: any };\ndeclare const list: { value: Record<string, number> };\ndeclare const kind: string;\ndeclare const offset: number;\ndeclare const anyValue: any;\ndeclare const record: Record<string, number>;\ndeclare function key(s: string): any;\n",
+            ),
+            (
+                "src/v.cmp",
+                "//!unref note\n//!unref list\nrecord[note.visibility];\nanyValue[kind as keyof typeof list];\nrecord[offset + note.visibility];\nrecord[key('R&amp;D')];\n",
+            ),
+        ],
+    );
+    let payload =
+        payload_for_rules(&base, &["src/v.cmp"], &["no-unsafe-member-access"], false, true);
+    let (status, frames) = run(&payload, &["--runExternalCode"]);
+    assert_eq!(status, 0, "{frames:?}");
+    let messages: Vec<_> = frames
+        .iter()
+        .map(|(_, value)| string(field(field(value, "message"), "description")))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Computed name [note.visibility] resolves to an `any` value.",
+            "Unsafe member access .visibility on an `any` value.",
+            "Unsafe member access [kind as keyof typeof list] on an `any` value.",
+            "Computed name [offset + note.visibility] resolves to an `any` value.",
+            "Unsafe member access .visibility on an `any` value.",
+            "Computed name [key('R&D')] resolves to an `any` value.",
+        ]
+    );
+}
+
+#[test]
 fn without_run_external_code_a_mapped_file_in_files_does_not_stop_its_program() {
     if !has_node() {
         return;

@@ -67,6 +67,25 @@ impl NoUnsafeMemberAccess {
             self.state_cache.insert(node, State::Unsafe);
             return State::Unsafe;
         }
+        // A content mapper can add a property access that the user did not write, such as the `.value` that the Vue
+        // mapper adds to a ref in a template. Its name is not a copy of the user's text, and it maps into the original
+        // text of its object (`value` maps to `member` in `member.value`) or nowhere. It is not reported, and the
+        // user's next access on its value is checked as the first access of the chain: `member.foo` on an `any` ref
+        // reports `.foo`, not `.value`. A name that stands for other original text, such as a directive name that the
+        // mapper camelizes, is still checked.
+        if node.kind() == Kind::PropertyAccessExpression && context.segments.is_some() {
+            let name = trim_node_range(context.source_file, node.name().unwrap());
+            if !context.is_original_text(name)
+                && context.original_range(name).is_none_or(|name| {
+                    context
+                        .original_range(trim_node_range(context.source_file, expression))
+                        .is_some_and(|object| object.pos <= name.pos && name.end <= object.end)
+                })
+            {
+                self.state_cache.insert(node, State::Safe);
+                return State::Safe;
+            }
+        }
         let ty = context.checker.get_type_at_location(expression);
         let state = if ty.flags().intersects(TypeFlags::Any) { State::Unsafe } else { State::Safe };
         self.state_cache.insert(node, state);
@@ -77,10 +96,7 @@ impl NoUnsafeMemberAccess {
                 (node.as_element_access_expression().argument_expression, "[", "]")
             };
             let range = trim_node_range(context.source_file, property);
-            let property_name = format!(
-                "{prefix}{}{suffix}",
-                &context.source_file.text()[range.pos as usize..range.end as usize]
-            );
+            let property_name = format!("{prefix}{}{suffix}", context.message_text(range));
             let options = context.program.options();
             if !options.get_strict_option_value(options.no_implicit_this)
                 && let Some(this) = utils::get_this_expression(node)
@@ -141,8 +157,7 @@ impl Rule for NoUnsafeMemberAccess {
                 let ty = context.checker.get_type_at_location(argument);
                 if ty.flags().intersects(TypeFlags::Any) {
                     let range = trim_node_range(context.source_file, argument);
-                    let property_name =
-                        &context.source_file.text()[range.pos as usize..range.end as usize];
+                    let property_name = context.message_text(range);
                     context.report_node(
                         argument,
                         RuleMessage {

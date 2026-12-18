@@ -179,9 +179,22 @@ fn modulespecifiers_oracle() {
     let expected = std::fs::read_to_string(format!("{dir}/expected.jsonl")).unwrap();
     let mut failures = Vec::new();
     let mut count = 0;
-    for (s, e) in scenarios.lines().zip(expected.lines()) {
+    // The Go oracle skips blank scenario lines and writes one line per remaining scenario.
+    let scenarios: Vec<&str> = scenarios.lines().filter(|l| !l.is_empty()).collect();
+    let expected: Vec<&str> = expected.lines().collect();
+    assert_eq!(
+        scenarios.len(),
+        expected.len(),
+        "scenarios.jsonl and expected.jsonl differ in length"
+    );
+    for (s, e) in scenarios.into_iter().zip(expected) {
         let s = json::unmarshal(s).unwrap();
         let e = json::unmarshal(e).unwrap();
+        assert_eq!(
+            str_field(&s, "name"),
+            str_field(&e, "name"),
+            "expected.jsonl is out of step with scenarios.jsonl"
+        );
         let actual = run(&s);
         let (Value::Array(actual_results), Value::Array(expected_results)) =
             (field(&actual, "results"), field(&e, "results"))

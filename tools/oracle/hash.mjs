@@ -104,21 +104,31 @@ export async function driver(printer) {
         bad = [],
         panics = [],
         crashes = [],
+        goFailures = [],
         nonUTF8 = [];
     let skipped = 0,
-        goPanics = 0,
         total = 0;
+    // A stale cache from `--rust-only` may not cover the list. Those entries count as Go failures so that a short
+    // cache can never make the run look clean.
+    const uncached = lines.filter((l) => !Object.hasOwn(before, l.split("\t")[0]));
+    if (uncached.length)
+        console.error(`warning: ${uncached.length} entries have no Go hash in ${cache}; rerun without --rust-only`);
     for (const line of lines) {
         const p = line.split("\t")[0];
-        if (!Object.hasOwn(before, p)) continue;
         if (printer && before[p] === "SKIP" && after[p] === "SKIP") {
             skipped++;
             continue;
         }
         total++;
-        if (before[p] === "PANIC") goPanics++;
-        if (before[p] === after[p]) continue;
-        if (printer) bad.push(line);
+        // A Go panic or crash leaves nothing to compare against, even when Rust fails the same way.
+        if (!Object.hasOwn(before, p) || before[p] === "PANIC" || before[p] === "CRASH") {
+            goFailures.push(line);
+            continue;
+        }
+        if (after[p] === "PANIC") panics.push(line);
+        else if (!after[p] || after[p] === "CRASH") crashes.push(line);
+        else if (before[p] === after[p]) continue;
+        else if (printer) bad.push(line);
         else {
             const bytes = fs.readFileSync(p);
             let utf8 = true;
@@ -130,19 +140,18 @@ export async function driver(printer) {
                 }
             }
             if (!utf8) nonUTF8.push(line);
-            else if (after[p] === "PANIC") panics.push(line);
-            else if (!after[p] || after[p] === "CRASH") crashes.push(line);
             else bad.push(line);
         }
     }
-    const failures = [...panics, ...crashes, ...bad];
+    const failures = [...goFailures, ...panics, ...crashes, ...bad];
     write(path.join(out, `mismatches${suffix}.list`), failures.map((l) => l + "\n").join(""));
     if (!printer) write(path.join(out, "non_utf8.list"), nonUTF8.map((l) => l + "\n").join(""));
     console.log(
-        printer
-            ? `${a._[0]} [${a.mode}]: ${total - bad.length}/${total} identical (${skipped} skipped with parse errors, ${goPanics} Go panics), ${bad.length} mismatches`
-            : `${a._[0]}: ${total - failures.length - nonUTF8.length}/${total} identical, ${bad.length} mismatches, ${panics.length} panics, ${crashes.length} crashes, ${nonUTF8.length} non-UTF-8 mismatches`,
+        `${a._[0]}${printer ? ` [${a.mode}]` : ""}: ${total - failures.length - nonUTF8.length}/${total} identical${printer ? ` (${skipped} skipped with parse errors)` : ""}, ${bad.length} mismatches, ${panics.length} panics, ${crashes.length} crashes, ${goFailures.length} Go panics, crashes or missing hashes${printer ? "" : `, ${nonUTF8.length} non-UTF-8 mismatches`}`,
     );
+    // Non-UTF-8 inputs are a known divergence (Rust source text is UTF-8), so they are reported but do not fail the
+    // run.
+    if (failures.length) process.exitCode = 1;
     for (const line of failures.slice(0, a.diffs)) {
         const [file, flags = "-"] = line.split("\t"),
             command = printer ? ["print", a.mode, file, flags] : ["dump", file, flags];

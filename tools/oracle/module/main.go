@@ -268,4 +268,8 @@ func main() {
 		w.Write(b)
 		w.WriteByte('\n')
 	}
+	// A line over the buffer size or a read error ends the loop early, which must not pass for the end of input.
+	if err := scanner.Err(); err != nil {
+		panic(err)
+	}
 }

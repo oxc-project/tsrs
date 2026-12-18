@@ -1,0 +1,26 @@
+[package]
+name = "tsrs_pnp"
+version = "7.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+readme.workspace = true
+include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
+description = "Yarn Plug'n'Play manifest parsing and package resolution for tsrs"
+
+[lints]
+workspace = true
+
+[dependencies]
+tsrs_core.workspace = true
+tsrs_vfs.workspace = true
+rustc-hash.workspace = true
+regex.workspace = true
+
+[lib]
+test = false
+doctest = false

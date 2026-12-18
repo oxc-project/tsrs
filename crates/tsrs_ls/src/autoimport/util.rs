@@ -359,6 +359,8 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
 struct ResolutionHostImpl {
     fs: wrapvfs::WrappedFS,
     current_directory: String,
+    /// The manifest the auto-import resolver resolves through (Go `util.go:329`).
+    pnp_api: Option<Arc<tsrs_pnp::pnpapi::PnpApi>>,
 }
 
 impl ResolutionHost for ResolutionHostImpl {
@@ -370,6 +372,10 @@ impl ResolutionHost for ResolutionHostImpl {
     // util.go:329
     fn fs(&self) -> &dyn FS {
         &self.fs
+    }
+
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.pnp_api.as_deref()
     }
 }
 
@@ -389,6 +395,7 @@ pub(crate) fn get_module_resolver(
             },
         ),
         current_directory: host.get_current_directory().to_string(),
+        pnp_api: RegistryCloneHost::pnp_api(host),
     });
     let opts = ResolverOptions::new(rh, tsrs_core::empty_compiler_options());
     module::new_resolver(opts)

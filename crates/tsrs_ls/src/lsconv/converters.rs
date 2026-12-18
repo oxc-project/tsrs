@@ -637,7 +637,10 @@ pub fn file_name_to_document_uri(file_name: &str) -> lsproto::DocumentUri {
     let parts: Vec<String> =
         file_name.split('/').map(|part| extra_escape_replace(&url_path_escape(part))).collect();
 
-    lsproto::DocumentUri(format!("file://{}{}", volume, parts.join("/")))
+    // A path inside a zip archive is addressed with the `zip:` scheme, so a client can tell an
+    // archive entry from a file on disk.
+    let prefix = if tspath::is_zip_path(file_name) { "zip:" } else { "file:" };
+    lsproto::DocumentUri(format!("{prefix}//{}{}", volume, parts.join("/")))
 }
 
 // Go net/url `PathEscape` (`escape(s, encodePathSegment)`).

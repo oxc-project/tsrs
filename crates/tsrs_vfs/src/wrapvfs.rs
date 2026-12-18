@@ -58,6 +58,13 @@ impl FS for WrappedFS {
         self.fs.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(f) = &self.replacements.read_file {
+            return f(path).map(String::into_bytes);
+        }
+        self.fs.read_file_bytes(path)
+    }
+
     // wrapvfs.go:60
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         if let Some(f) = &self.replacements.write_file {

@@ -14,6 +14,7 @@ use tsrs_core::{
 };
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Message;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::FS;
 use tsrs_vfs::vfsmatch;
 
@@ -1102,6 +1103,12 @@ pub trait ParseConfigHost: Send + Sync {
     fn may_contain_mapped_declaration_outputs(&self) -> bool {
         true
     }
+
+    /// The Yarn Plug'n'Play API when the project is installed that way, so a config that extends a
+    /// package and a content-mapper package resolve through the manifest.
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        None
+    }
 }
 
 // Adapts a parse host for the module resolver while one `extends` or content-mapper lookup runs; it lives on that
@@ -1117,6 +1124,10 @@ impl tsrs_module::ResolutionHost for ResolverHost<'_> {
 
     fn get_current_directory(&self) -> &str {
         self.host.get_current_directory()
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.host.pnp_api()
     }
 }
 

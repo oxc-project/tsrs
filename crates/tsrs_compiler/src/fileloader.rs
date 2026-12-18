@@ -62,6 +62,22 @@ pub(crate) struct SourceFileFromReferenceDiagnostic {
     args: Vec<String>,
 }
 
+struct BorrowedResolutionHost<'a>(&'a dyn CompilerHost);
+
+impl module::ResolutionHost for BorrowedResolutionHost<'_> {
+    fn fs(&self) -> &dyn tsrs_vfs::FS {
+        self.0.fs()
+    }
+
+    fn get_current_directory(&self) -> &str {
+        self.0.get_current_directory()
+    }
+
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.0.pnp_api()
+    }
+}
+
 pub(crate) struct FileLoader {
     pub(crate) opts: ProgramConfig,
     pub(crate) host: std::sync::Arc<dyn CompilerHost>,
@@ -490,10 +506,13 @@ impl FileLoader {
         let mut type_resolutions_in_file = ModeAwareCache::default();
         let mut type_resolutions_trace = Vec::new();
         let mut p_diagnostics = Vec::new();
+        // Automatic type directives read type-root directories through the program's own host
+        // rather than a project-reference mapper's declaration-faking host (which panics on
+        // directory listings), without leaking an Arc<dyn CompilerHost> via resolution_host_for.
+        let program_host = BorrowedResolutionHost(&*self.host);
         let automatic_type_directive_names = module::get_automatic_type_directive_names(
             &self.opts.config.compiler_options().unwrap(),
-            self.host.get_current_directory(),
-            self.host.fs(),
+            &program_host,
         );
         for name in automatic_type_directive_names {
             if ctx.is_canceled() {

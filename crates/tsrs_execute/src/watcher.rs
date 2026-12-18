@@ -10,8 +10,10 @@ use std::time::SystemTime;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions, new_compiler_diagnostic};
 use tsrs_compiler::{
-    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host, new_program,
+    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host_with_pnp_api,
+    new_program,
 };
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
@@ -130,6 +132,10 @@ pub struct Watcher {
     // Created once per watch session (when enabled) and reused across cycles.
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
     content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
+    // The manifest read once when the watch started, when the project is installed with Yarn
+    // Plug'n'Play. Probing for it per host build would stat the project's ancestors on every cycle,
+    // and an idle watch must not touch the file system.
+    pnp_api: Option<Arc<PnpApi>>,
 
     program: Option<P<tsrs_incremental::Program>>,
     extended_config_cache: Arc<ExtendedConfigCache>,
@@ -177,6 +183,7 @@ impl tsc::Watcher for Watcher {
 pub(crate) fn run_watcher(
     ctx: &Context,
     sys: &'static dyn System,
+    pnp_api: Option<Arc<PnpApi>>,
     config: P<ParsedCommandLine>,
     compiler_options_from_command_line: P<CompilerOptions>,
     command_line_raw: Option<CompilerOptionsValue>,
@@ -201,6 +208,7 @@ pub(crate) fn run_watcher(
     tsrs_compiler::bind_in_file_regions();
     let mut w = Box::new(Watcher {
         sys,
+        pnp_api,
         shared_program_data: None,
         free_replaced: None,
         signature_job: None,
@@ -328,12 +336,21 @@ impl Watcher {
     }
 
     fn new_compiler_host(&self, fs: Arc<dyn FS>) -> Arc<dyn CompilerHost> {
-        new_compiler_host(
+        // A watched project that Yarn installed with Plug'n'Play resolves through its manifest, and
+        // the packages the manifest points at are read out of their archives.
+        // The manifest was read once, when the watch started; each host gets its own overlay so a
+        // rebuilt host re-reads an archive the install replaced.
+        let (fs, pnp_api): (Arc<dyn FS>, Option<Arc<PnpApi>>) = match &self.pnp_api {
+            Some(pnp_api) => (Arc::new(tsrs_pnp::pnpvfs_from(fs)), Some(Arc::clone(pnp_api))),
+            None => (fs, None),
+        };
+        new_compiler_host_with_pnp_api(
             self.sys.get_current_directory(),
             fs,
             self.sys.default_library_path(),
             Some(Arc::clone(&self.extended_config_cache)
                 as Arc<dyn tsoptions::ExtendedConfigCache + Send>),
+            pnp_api,
             Some(crate::execute::get_trace_from_sys(self.sys, self.testing)),
             self.content_mapper_project.clone(),
         )

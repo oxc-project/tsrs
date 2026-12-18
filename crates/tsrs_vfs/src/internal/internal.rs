@@ -150,8 +150,12 @@ impl<R: RootFor> Common<R> {
             .unwrap_or_default()
     }
 
+    pub(crate) fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.with_root_and_path(path, |fsys, rest| fsys.read_file(rest).ok()).flatten()
+    }
+
     pub fn read_file(&self, path: &str) -> Option<String> {
-        let b = self.with_root_and_path(path, |fsys, rest| fsys.read_file(rest).ok()).flatten()?;
+        let b = self.read_file_bytes(path)?;
 
         if b.is_empty() {
             return Some(String::new());

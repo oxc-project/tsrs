@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use tsrs_ast::new_compiler_diagnostic;
-use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host, new_program};
+use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host_with_pnp_api, new_program};
 use tsrs_core::P;
 use tsrs_core::tspath;
 use tsrs_diagnostics as diagnostics;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, ParseConfigHost, ParsedCommandLine};
 use tsrs_vfs::{FS, listingvfs};
 
@@ -21,12 +22,13 @@ use crate::tsc::{
 pub struct SysParseConfigHost {
     sys: &'static dyn System,
     fs: Arc<dyn FS>,
+    pnp_api: Option<Arc<PnpApi>>,
     listings: Option<Arc<listingvfs::FS<Arc<dyn FS>>>>,
 }
 
 /// The config parse host for `sys` (leaked: tsoptions keeps it for the parsed command line's lifetime).
 pub fn parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
-    Box::leak(Box::new(SysParseConfigHost { sys, fs: sys.fs(), listings: None }))
+    Box::leak(Box::new(SysParseConfigHost { sys, fs: sys.fs(), pnp_api: None, listings: None }))
 }
 
 /// The config parse host of a command that is not a build.
@@ -39,10 +41,17 @@ fn one_shot_parse_config_host(sys: &'static dyn System) -> &'static SysParseConf
     }
     let listings = Arc::new(listingvfs::from(sys.fs()));
     let fs: Arc<dyn FS> = Arc::<listingvfs::FS<_>>::clone(&listings);
-    Box::leak(Box::new(SysParseConfigHost { sys, fs, listings: Some(listings) }))
+    Box::leak(Box::new(SysParseConfigHost { sys, fs, pnp_api: None, listings: Some(listings) }))
 }
 
 impl SysParseConfigHost {
+    // The config may be outside the working directory. Its extends clauses need the
+    // same archive access as the program, including on the first read of the config.
+    fn with_pnp(&self, directory: &str) -> Option<Self> {
+        let (fs, api) = tsrs_pnp::pnp::init_pnp_project(Arc::clone(&self.fs), directory)?;
+        Some(Self { sys: self.sys, fs, listings: self.listings.clone(), pnp_api: Some(api) })
+    }
+
     fn stop_sharing_listings(&self) {
         if let Some(listings) = &self.listings {
             listings.disable();
@@ -51,6 +60,10 @@ impl SysParseConfigHost {
 }
 
 impl ParseConfigHost for SysParseConfigHost {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
+    }
+
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -302,6 +315,17 @@ fn tsc_compilation(
         }
     }
 
+    let project_directory = if config_file_name.is_empty() {
+        sys.get_current_directory().to_string()
+    } else {
+        tspath::get_directory_path(&tspath::get_normalized_absolute_path(
+            &config_file_name,
+            sys.get_current_directory(),
+        ))
+    };
+    let project_host = host.with_pnp(&project_directory);
+    let host = project_host.as_ref().unwrap_or(host);
+
     // !!! convert to options with absolute paths is usually done here, but for ease of implementation, it's done in `tsoptions.ParseCommandLine()`
     let compiler_options_from_command_line = command_line_options;
     let mut config_for_compilation = command_line;
@@ -377,6 +401,7 @@ fn tsc_compilation(
         let watcher = crate::watcher::run_watcher(
             ctx,
             sys,
+            host.pnp_api.clone(),
             config_for_compilation,
             compiler_options_from_command_line,
             command_line_raw,
@@ -396,7 +421,7 @@ fn tsc_compilation(
         return perform_incremental_compilation(
             ctx,
             sys,
-            fs,
+            host,
             config_for_compilation,
             &report_diagnostic,
             format_diagnostic.as_ref(),
@@ -409,7 +434,7 @@ fn tsc_compilation(
     perform_compilation(
         ctx,
         sys,
-        fs,
+        host,
         config_for_compilation,
         &report_diagnostic,
         format_diagnostic.as_ref(),
@@ -466,7 +491,7 @@ fn leaf_freeing_allowed(
 fn perform_compilation(
     ctx: &Context,
     sys: &'static dyn System,
-    fs: Arc<dyn FS>,
+    config_host: &SysParseConfigHost,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -482,11 +507,12 @@ fn perform_compilation(
         host: content_mapper_host.clone(),
         project: content_mapper_project.clone(),
     };
-    let host = new_cached_fs_compiler_host(
+    let host = new_cached_fs_compiler_host_with_pnp_api(
         sys.get_current_directory(),
-        fs,
+        Arc::clone(&config_host.fs),
         sys.default_library_path(),
         Some(extended_config_cache),
+        config_host.pnp_api.clone(),
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );
@@ -560,7 +586,7 @@ fn perform_compilation(
 fn perform_incremental_compilation(
     ctx: &Context,
     sys: &'static dyn System,
-    fs: Arc<dyn FS>,
+    config_host: &SysParseConfigHost,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -576,11 +602,12 @@ fn perform_incremental_compilation(
         host: content_mapper_host.clone(),
         project: content_mapper_project.clone(),
     };
-    let host = new_cached_fs_compiler_host(
+    let host = new_cached_fs_compiler_host_with_pnp_api(
         sys.get_current_directory(),
-        fs,
+        Arc::clone(&config_host.fs),
         sys.default_library_path(),
         Some(extended_config_cache),
+        config_host.pnp_api.clone(),
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );

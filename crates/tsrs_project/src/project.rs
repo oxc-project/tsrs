@@ -214,6 +214,9 @@ pub struct Project {
     pub(crate) typings_watch: Option<Arc<WatchedFiles<PatternsAndIgnored>>>,
     pub(crate) content_mapper_watch: Option<Arc<WatchedFiles<Vec<String>>>>,
     pub(crate) content_mapper_watched_files: Option<Arc<Set<Path>>>,
+    /// Watches the manifest of a project Yarn installed with Plug'n'Play: one rewrite replaces
+    /// every package location the project resolved (Go `pnpManifestWatch`).
+    pub(crate) pnp_manifest_watch: Option<Arc<WatchedFiles<PatternsAndIgnored>>>,
 
     pub checker_pool: Option<Arc<CheckerPoolImpl>>,
     // Memory regions (not in Go): owns the program and what is freed with it (memregions.rs).
@@ -400,6 +403,16 @@ fn new_project(
         &builder.session_options.current_directory,
         use_case_sensitive_file_names,
     );
+    // The manifest is not a project file, so it gets its own watcher, filled in once the program
+    // knows where the install put it.
+    let pnp_manifest_watch = builder.pnp_api.is_some().then(|| {
+        new_watched_files(
+            format!("pnp manifest files for {}", id.0),
+            lsproto::WatchKind::CHANGE,
+            relative_pattern_support,
+            Arc::new(|input: &PatternsAndIgnored| input.clone()),
+        )
+    });
     Project {
         kind,
         id,
@@ -420,6 +433,7 @@ fn new_project(
         typings_watch,
         content_mapper_watch: Some(content_mapper_watch),
         content_mapper_watched_files: None,
+        pnp_manifest_watch,
         checker_pool: None,
         program_owner: None,
         module_resolver_factory: None,
@@ -902,6 +916,7 @@ impl Cloneable for Project {
             typings_watch: self.typings_watch.clone(),
             content_mapper_watch: self.content_mapper_watch.clone(),
             content_mapper_watched_files: self.content_mapper_watched_files.clone(),
+            pnp_manifest_watch: self.pnp_manifest_watch.clone(),
 
             checker_pool: self.checker_pool.clone(),
             program_owner: self.program_owner.clone(),

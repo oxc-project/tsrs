@@ -129,6 +129,10 @@ impl<T: VFS> VFS for FS<T> {
         self.fs.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
+    }
+
     fn realpath(&self, path: &str) -> String {
         if self.enabled()
             && let Some(ret) = self.realpath_cache.load(path)

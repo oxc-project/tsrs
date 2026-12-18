@@ -35,6 +35,7 @@ fn new_project_session(
         content_mapper_logger: None,
         parse_cache: None,
         content_mapped_parse_cache: None,
+        pnp_api: None,
     })
 }
 

@@ -138,3 +138,66 @@ fn program_reads_through_client_callbacks() {
 fn unknown_callbacks_are_rejected() {
     assert!(CallbackConfig::parse(&["nope"]).is_err());
 }
+
+#[test]
+fn unwired_and_failing_read_file_callbacks_surface_errors_without_reading_disk() {
+    struct FailingClient;
+    impl Caller for FailingClient {
+        fn notify(&self, _method: &str, _params: Option<&[u8]>) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn call(&self, _method: &str, _params: Option<&[u8]>) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Protocol("readFile callback failed".to_string()))
+        }
+    }
+
+    let dir = TempDir::new("cbfs-err");
+    let file_path = format!("{}/secret.ts", dir.dir());
+    std::fs::write(&file_path, "export const onDisk = 1;\n").unwrap();
+
+    // Unwired CallbackFs with --callbacks=readFile must unwind rather than fall back to disk.
+    let unwired = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile"]).unwrap(),
+        Some(true),
+    );
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unwired.read_file(&file_path)
+    }))
+    .is_err());
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unwired.read_file_bytes(&file_path)
+    }))
+    .is_err());
+
+    // --callbacks=readFile:error must unwind on both read_file and read_file_bytes.
+    let err_fs = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile:error"]).unwrap(),
+        Some(true),
+    );
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        err_fs.read_file(&file_path)
+    }))
+    .is_err());
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        err_fs.read_file_bytes(&file_path)
+    }))
+    .is_err());
+
+    // A transport error from the client must unwind rather than fall back to disk.
+    let failing = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile"]).unwrap(),
+        Some(true),
+    );
+    failing.set_connection(Arc::new(FailingClient));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        failing.read_file(&file_path)
+    }))
+    .is_err());
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        failing.read_file_bytes(&file_path)
+    }))
+    .is_err());
+}

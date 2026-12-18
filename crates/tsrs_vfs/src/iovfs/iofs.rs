@@ -190,6 +190,10 @@ impl<T: IoFS> FS for IoVFS<T> {
         self.common.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.common.read_file_bytes(path)
+    }
+
     fn remove(&self, path: &str) -> Result<(), String> {
         let _ = internal::root_length(path); // Assert path is rooted
         let (rest, _) = cut_slash(path);

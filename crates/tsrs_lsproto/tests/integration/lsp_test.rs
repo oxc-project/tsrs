@@ -145,3 +145,19 @@ fn test_dynamic_document_uri_roundtrip() {
             .ends_with(".d.css.ts")
     );
 }
+
+#[test]
+fn zip_uris_parse_to_their_archive_paths() {
+    // The `zip:` scheme addresses a path inside a Yarn archive and round-trips like `file:`.
+    for file_name in [
+        "/project/.yarn/cache/pkg.zip/node_modules/pkg/index.d.ts",
+        "/project/.yarn/cache/pkg.zip",
+    ] {
+        let uri = tsrs_lsproto::DocumentUri(format!("zip://{file_name}"));
+        assert_eq!(uri.file_name(), file_name);
+    }
+
+    // The degenerate form has no authority and no path, and the reference's parse gives an empty
+    // string for it. It is the case the pinned Go cannot express, so it is pinned here.
+    assert_eq!(tsrs_lsproto::DocumentUri("zip://".to_string()).file_name(), "");
+}

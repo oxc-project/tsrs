@@ -14,6 +14,7 @@ use tsrs_module::{
     DiagAndArgs, ResolutionData, ResolutionHost, ResolvedModule, ResolvedProjectReference,
     ResolvedTypeReferenceDirective, Resolver, ResolverOptions,
 };
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_project::ModuleResolverFactory;
 use tsrs_vfs::FS;
 
@@ -486,6 +487,8 @@ impl ModuleResolverFactory for Factory {
 struct FsHost {
     fs: Arc<dyn FS>,
     cwd: String,
+    /// The manifest the request resolves through, when Yarn installed the project that way.
+    pnp_api: Option<Arc<PnpApi>>,
 }
 
 impl ResolutionHost for FsHost {
@@ -494,6 +497,9 @@ impl ResolutionHost for FsHost {
     }
     fn get_current_directory(&self) -> &str {
         &self.cwd
+    }
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
     }
 }
 
@@ -713,7 +719,7 @@ impl Session {
         } else {
             let mut extra_extensions = Vec::new();
             let mut content_mapper_file_matcher = None;
-            let fs: Arc<dyn FS> = if snapshot != 0 {
+            let (fs, pnp_api): (Arc<dyn FS>, Option<Arc<PnpApi>>) = if snapshot != 0 {
                 let sd = self.snapshot_data(snapshot)?;
                 let fs = sd.snapshot.fs();
                 extra_extensions = sd.snapshot.content_mapper_extensions();
@@ -727,12 +733,17 @@ impl Session {
                     content_mapper_file_matcher = Some(config.get().content_mapper_file_matcher()
                         as &'static dyn tsrs_module::ContentMapperFileMatcher);
                 }
+                let pnp_api = if sd.file_system.is_some() {
+                    tsrs_pnp::pnp::init_pnp_api(Arc::clone(&fs), &cwd).map(Arc::new)
+                } else {
+                    sd.snapshot.shared_pnp_api()
+                };
                 _sd_pin = sd;
-                fs
+                (fs, pnp_api)
             } else {
-                self.fs()
+                (self.fs(), self.snapshot_host.shared_pnp_api())
             };
-            call_host = FsHost { fs, cwd: cwd.clone() };
+            call_host = FsHost { fs, cwd: cwd.clone(), pnp_api };
             let mut options = ResolverOptions::new(&call_host, data.compiler_options);
             options.extra_extensions = extra_extensions;
             options.content_mapper_file_matcher = content_mapper_file_matcher;

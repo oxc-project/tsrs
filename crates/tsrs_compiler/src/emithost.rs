@@ -62,6 +62,11 @@ impl OutputPathsHost for EmitHost {
 }
 
 impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for EmitHost {
+    // emitHost.go:29, which forwards the program's host.
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.program.pnp_api()
+    }
+
     fn get_symlink_cache(&self) -> P<KnownSymlinks> {
         let _outer = tsrs_core::arena::escape_scratch();
         tsrs_modulespecifiers::ModuleSpecifierGenerationHost::get_symlink_cache(self.program)

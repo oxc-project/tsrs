@@ -13,6 +13,7 @@ use tsrs_ast::{Node, SourceFile, Symbol};
 use tsrs_core::tspath::Path;
 use tsrs_core::{P, ResolutionMode};
 use tsrs_module::packagejson;
+use tsrs_pnp::pnpapi::PnpApi;
 
 use crate::*;
 
@@ -58,6 +59,11 @@ pub struct ModulePath {
 /// come from the supertrait `outputpaths.OutputPathsHost` (Go passes the host to `outputpaths` functions).
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
+    /// The Yarn Plug'n'Play API the specifiers resolve through, when the project is installed that
+    /// way: a package the manifest places in an archive is named by the manifest's package name.
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        None
+    }
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
     fn get_symlink_cache(&self) -> P<KnownSymlinks>;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
@@ -235,10 +241,12 @@ pub(crate) static REGEX_PATTERN_CACHE: LazyLock<
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NodeModulePathParts {
-    pub top_level_node_modules_index: usize,
-    pub top_level_package_name_index: usize,
+    /// Go leaves these three at -1 when a path has no `node_modules` shape — which is what a path
+    /// a manifest manages has — so they are `None` the way `package_root_index` is.
+    pub top_level_node_modules_index: Option<usize>,
+    pub top_level_package_name_index: Option<usize>,
     pub package_root_index: Option<usize>,
-    pub file_name_index: usize,
+    pub file_name_index: Option<usize>,
 }
 
 #[repr(u8)]

@@ -7,7 +7,10 @@ use tsrs_core::tspath::{self, Path};
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode, Tristate, alloc_str};
 use tsrs_module::packagejson::InfoCacheEntry;
 use tsrs_module::symlinks::KnownSymlinks;
-use tsrs_module::{DefaultResolver, ModeAwareCache, ModeAwareCacheKey, ResolvedModule};
+use tsrs_module::{
+    DefaultResolver, ModeAwareCache, ModeAwareCacheKey, ResolutionHost, ResolvedModule,
+};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_modulespecifiers::ModuleSpecifierGenerationHost;
 use tsrs_tsoptions::outputpaths::OutputPathsHost;
 use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
@@ -283,6 +286,14 @@ impl OutputPathsHost for AliasResolver {
 }
 
 impl ModuleSpecifierGenerationHost for AliasResolver {
+    // aliasresolver.go:249
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        // The registry clone host is a resolution host as well, and its borrow of the manifest is
+        // what a specifier generation host hands out; the Arc it also offers is for the resolutions
+        // that have to keep the manifest for longer than the host.
+        ResolutionHost::pnp_api(self.host)
+    }
+
     // aliasresolver.go:143
     fn get_symlink_cache(&self) -> P<KnownSymlinks> {
         panic!("unimplemented")

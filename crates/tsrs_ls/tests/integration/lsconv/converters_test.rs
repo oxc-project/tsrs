@@ -478,3 +478,20 @@ fn utf8_offset_inside_character_snaps_to_its_start() {
         15
     );
 }
+
+#[test]
+fn test_file_name_to_document_uri_zip_paths() {
+    // A path inside a Yarn archive is addressed with the `zip:` scheme, which parses back to the
+    // same path; a path on disk keeps the `file:` scheme.
+    for (file_name, uri) in [
+        (
+            "/project/.yarn/cache/pkg.zip/node_modules/pkg/index.d.ts",
+            "zip:///project/.yarn/cache/pkg.zip/node_modules/pkg/index.d.ts",
+        ),
+        ("/project/.yarn/cache/pkg.zip", "zip:///project/.yarn/cache/pkg.zip"),
+        ("/project/src/index.ts", "file:///project/src/index.ts"),
+    ] {
+        assert_eq!(file_name_to_document_uri(file_name).0, uri, "{file_name}");
+        assert_eq!(tsrs_lsproto::DocumentUri(uri.to_string()).file_name(), file_name);
+    }
+}

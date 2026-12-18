@@ -23,8 +23,9 @@ impl DocumentUri {
         if tsrs_vfs::bundled::is_bundled(uri) {
             return uri.to_string();
         }
-        if uri.starts_with("file://") {
-            let Ok((host, path)) = parse_file_url(uri) else {
+        // `zip:` addresses a path inside a zip archive and parses like a `file:` URI.
+        if uri.starts_with("file://") || uri.starts_with("zip:") {
+            let Ok((host, path)) = parse_uri_path(uri) else {
                 panic!("invalid file URI: {uri}");
             };
             let path = if host.is_empty() {
@@ -251,9 +252,9 @@ fn check_uri(uri: &str) -> Result<(), String> {
     if tsrs_vfs::bundled::is_bundled(uri) {
         return Ok(());
     }
-    if uri.starts_with("file://") {
-        let (host, path) =
-            parse_file_url(uri).map_err(|err| format!("invalid file URI {uri:?}: {err}"))?;
+    if uri.starts_with("file://") || uri.starts_with("zip:") {
+        let (host, path) = parse_uri_path(uri)
+            .map_err(|err| format!("invalid file URI {uri:?}: {err}"))?;
         if host.is_empty() && !tspath::path_is_absolute(fix_windows_uri_path(&path)) {
             return Err(format!("file URI {uri:?} has no absolute path"));
         }
@@ -291,7 +292,8 @@ impl IsZero for DocumentUri {
 }
 
 // Go `url.Parse` as far as `FileName` uses it: the host and the unescaped path of a `file://` URI.
-fn parse_file_url(raw_url: &str) -> Result<(String, String), String> {
+/// The host and unescaped path of a `file:` or `zip:` URI (Go `url.Parse`).
+fn parse_uri_path(raw_url: &str) -> Result<(String, String), String> {
     let parsed = parse_url(raw_url)?;
     Ok((
         tsrs_core::utf8::from_utf8_lossy(&parsed.host).into_owned(),

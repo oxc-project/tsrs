@@ -470,6 +470,21 @@ impl FS for OverlayFS {
         self.get_file(file_name).map(|file| file.content().to_string())
     }
 
+    fn read_file_bytes(&self, file_name: &str) -> Option<Vec<u8>> {
+        let (overlay, is_dir) = {
+            let st = self.mu.read().unwrap();
+            let path = (self.to_path)(file_name);
+            (st.overlays.get(&path).cloned(), st.overlay_directories.contains_key(&path))
+        };
+        if let Some(file) = overlay {
+            return Some(file.content().as_bytes().to_vec());
+        }
+        if is_dir {
+            return None;
+        }
+        self.host.fs().read_file_bytes(file_name)
+    }
+
     // overlayfs.go:287
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.host.fs().write_file(path, data)
@@ -708,6 +723,9 @@ impl OverlayFS {
                         events.watch_changed = true;
                         events.saved = false;
                     }
+                }
+                FileChangeKind::WatchPnpInstall => {
+                    result.invalidate_all = true;
                 }
                 FileChangeKind::WatchDelete => {
                     events.watch_changed = false;

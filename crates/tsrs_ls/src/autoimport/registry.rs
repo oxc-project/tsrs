@@ -693,6 +693,10 @@ pub struct RegistryChange {
 
 // registry.go:514 (Go embeds module.ResolutionHost and repeats its FS(); `ResolutionHost::fs` covers both)
 pub trait RegistryCloneHost: ResolutionHost {
+    /// The Yarn Plug'n'Play API the clones resolve through, when the project is installed that way.
+    fn pnp_api(&self) -> Option<Arc<tsrs_pnp::pnpapi::PnpApi>> {
+        None
+    }
     fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<&'static Program>);
     fn get_program_for_project(&self, project_id: &ProjectID) -> Option<&'static Program>;
     fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry>;

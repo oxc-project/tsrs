@@ -2,6 +2,7 @@ use std::fmt;
 
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_core::tspath;
 use tsrs_core::{CompilerOptions, P, PackedStr, ResolutionMode};
 use tsrs_vfs::FS;
@@ -12,6 +13,12 @@ use crate::resolver::DiagAndArgs;
 pub trait ResolutionHost: Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn get_current_directory(&self) -> &str;
+
+    /// The Yarn Plug'n'Play API when the project is installed that way; a host without one resolves
+    /// through `node_modules`, which is what every host did before `PnP` existed.
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        None
+    }
 }
 
 pub trait Resolver: Send + Sync {

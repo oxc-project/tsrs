@@ -1940,12 +1940,20 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         api_clean_exists: Mutex::new(FxHashMap::default()),
         content_mapper_host: Mutex::new(None),
     }));
-    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
-    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
+    // A build resolves through the manifest of the project it builds, when Yarn installed it that
+    // way, and reads the packages the manifest points at out of their archives.
+    let (base_fs, pnp_api) =
+        match tsrs_pnp::pnp::init_pnp_project(sys.fs(), sys.get_current_directory()) {
+            Some((overlay, pnp_api)) => (overlay, Some(pnp_api)),
+            None => (sys.fs(), None),
+        };
+    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(base_fs));
+    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host_with_pnp_api(
         sys.get_current_directory(),
         Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&cached_fs),
         sys.default_library_path(),
         None,
+        pnp_api,
         None,
         None,
     );

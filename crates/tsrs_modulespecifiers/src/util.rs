@@ -296,8 +296,8 @@ pub fn get_node_module_path_parts(full_path: &str) -> Option<NodeModulePathParts
     // Example of expected pattern: /base/path/node_modules/[@scope/otherpackage/@otherscope/node_modules/]package/[subdirectory/]file.js
     // Returns indices:                       ^            ^                                                      ^             ^
 
-    let mut top_level_node_modules_index = 0;
-    let mut top_level_package_name_index = 0;
+    let mut top_level_node_modules_index = None;
+    let mut top_level_package_name_index = None;
     let mut package_root_index = None;
 
     let mut part_start = 0;
@@ -310,9 +310,10 @@ pub fn get_node_module_path_parts(full_path: &str) -> Option<NodeModulePathParts
         match state {
             NodeModulesPathParseState::BeforeNodeModules => {
                 if full_path[part_start..].starts_with("/node_modules/") {
-                    top_level_node_modules_index = part_start;
-                    top_level_package_name_index =
-                        part_end.expect("node_modules path has a following package segment");
+                    top_level_node_modules_index = Some(part_start);
+                    top_level_package_name_index = Some(
+                        part_end.expect("node_modules path has a following package segment"),
+                    );
                     state = NodeModulesPathParseState::NodeModules;
                 }
             }
@@ -336,7 +337,7 @@ pub fn get_node_module_path_parts(full_path: &str) -> Option<NodeModulePathParts
         }
     }
 
-    let file_name_index = part_start;
+    let file_name_index = Some(part_start);
 
     if state > NodeModulesPathParseState::NodeModules {
         return Some(NodeModulePathParts {

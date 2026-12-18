@@ -284,6 +284,7 @@ pub fn get_session_init_options(
             background_ctx: Context::background(),
             options: Arc::new(options),
             fs,
+            pnp_api: None,
             client: Some(client_mock),
             logger: Some(logger),
             npm_executor: None,

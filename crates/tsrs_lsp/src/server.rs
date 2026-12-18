@@ -2110,6 +2110,14 @@ impl Server {
         let logger: Arc<dyn logging::Logger> = self.logger_arc();
         let npm_executor: Arc<dyn project::NpmExecutor> =
             Arc::new(SessionClient(Arc::downgrade(self)));
+        // A Yarn Plug'n'Play project resolves through its manifest, and the packages the manifest
+        // points at are read out of their archives; every other project keeps the server's file
+        // system.
+        let server_fs = self.fs.clone().expect("FS is required");
+        let (fs, pnp_api) = match tsrs_pnp::pnp::init_pnp_project(Arc::clone(&server_fs), &cwd) {
+            Some((overlay, pnp_api)) => (overlay, Some(pnp_api)),
+            None => (server_fs, None),
+        };
         let session = project::new_session(&project::SessionInit {
             background_ctx: lsproto::with_client_capabilities(
                 &self.background_ctx(),
@@ -2130,7 +2138,8 @@ impl Server {
                 initial_workspace_folders: workspace_folders,
                 ..Default::default()
             }),
-            fs: self.fs.clone().expect("FS is required"),
+            fs,
+            pnp_api,
             logger: Some(logger),
             client: Some(client),
             npm_executor: Some(npm_executor),

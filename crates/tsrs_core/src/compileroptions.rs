@@ -311,21 +311,25 @@ impl CompilerOptions {
         self.strict != Tristate::False
     }
 
-    pub fn get_effective_type_roots(&self, current_directory: &str) -> (Vec<String>, bool) {
-        if let Some(type_roots) = &self.type_roots {
-            return (type_roots.clone(), true);
-        }
-        let base_dir = if self.config_file_path.is_empty() {
+    pub fn get_base_dir_from_options(&self, current_directory: &str) -> String {
+        if self.config_file_path.is_empty() {
             // This was accounted for in the TS codebase, but only for third-party API usage
             // where the module resolution host does not provide a getCurrentDirectory().
             assert!(
                 !current_directory.is_empty(),
-                "cannot get effective type roots without a config file path or current directory"
+                "cannot get the base directory without a config file path or current directory"
             );
             current_directory.to_string()
         } else {
             tspath::get_directory_path(&self.config_file_path)
-        };
+        }
+    }
+
+    pub fn get_effective_type_roots(&self, current_directory: &str) -> (Vec<String>, bool) {
+        if let Some(type_roots) = &self.type_roots {
+            return (type_roots.clone(), true);
+        }
+        let base_dir = self.get_base_dir_from_options(current_directory);
 
         let mut type_roots = Vec::with_capacity(base_dir.matches('/').count());
         tspath::for_each_ancestor_directory(&base_dir, |dir| -> Option<()> {

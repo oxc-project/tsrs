@@ -8,6 +8,7 @@ use tsrs_compiler::{CompilerHost, Program};
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::collections::{Set, SyncMap, SyncSet, new_set_with_size_hint};
 use tsrs_core::context::Context;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{
     BreadthFirstSearchLevel, BreadthFirstSearchOptions, breadth_first_search_parallel_ex,
@@ -28,6 +29,7 @@ use crate::dirty::{self, Shared, SyncMapEntry, Value};
 use crate::extendedconfigcache::ExtendedConfigCache;
 use crate::filechange::{EXCESSIVE_CHANGE_THRESHOLD, FileChangeSummary};
 use crate::logging::LogTree;
+use crate::watch::PatternsAndIgnored;
 use crate::overlayfs::{OverlayMap, ToPath};
 use crate::parsecache::{ContentMappedParseCache, ParseCache, ParseCacheJournal};
 use crate::project::{
@@ -68,6 +70,8 @@ pub struct ProjectCollectionBuilder {
     /// The parse-cache references this clone's programs take (rolled back if the clone unwinds).
     pub(crate) parse_cache_journal: Arc<ParseCacheJournal>,
     pub(crate) content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
+    /// The Yarn Plug'n'Play API for the file system the projects resolve through.
+    pub(crate) pnp_api: Option<Arc<PnpApi>>,
     pub(crate) to_path: ToPath,
 
     pub(crate) ctx: Context,
@@ -113,12 +117,14 @@ pub fn new_project_collection_builder(
     content_mapped_parse_cache: Arc<ContentMappedParseCache>,
     extended_config_cache: Arc<ExtendedConfigCache>,
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
+    pnp_api: Option<Arc<PnpApi>>,
     client: Option<Arc<dyn Client>>,
 ) -> ProjectCollectionBuilder {
     let open_files = open_file_paths(&overlays);
     let is_open_overlays = Arc::clone(&overlays);
     ProjectCollectionBuilder {
         ctx: ctx.clone(),
+        pnp_api: pnp_api.clone(),
         to_path: Arc::clone(&fs.to_path),
         compiler_options_for_inferred_projects,
         inferred_content_mappers,
@@ -138,6 +144,7 @@ pub fn new_project_collection_builder(
             extended_config_cache,
             new_snapshot_id,
             Arc::clone(&session_options),
+            pnp_api,
             custom_config_file_name,
             &LogTree::nil(),
         )),
@@ -2116,6 +2123,7 @@ impl ProjectCollectionBuilder {
                         project,
                         self,
                         logger.fork("CompilerHost"),
+                        self.pnp_api.clone(),
                     ));
                     let result = project.create_program(&self.ctx);
                     let mut watched_files: Vec<String> = Vec::new();
@@ -2175,6 +2183,18 @@ impl ProjectCollectionBuilder {
                     if result.update_kind == ProgramUpdateKind::NewFiles {
                         files_changed = true;
                         project.program_files_watch = project.clone_watchers();
+                        if let Some(manifest_watch) = project.pnp_manifest_watch.clone()
+                            && let Some(pnp_api) = self.pnp_api.as_ref()
+                        {
+                            let manifest_path = pnp_api.get_manifest_path();
+                            if !manifest_path.is_empty() {
+                                project.pnp_manifest_watch =
+                                    Some(manifest_watch.clone_with(PatternsAndIgnored {
+                                        patterns_inside_workspace: vec![manifest_path],
+                                        ..Default::default()
+                                    }));
+                            }
+                        }
                     }
                     project.dirty = false;
                     project.dirty_file_path = Path::default();

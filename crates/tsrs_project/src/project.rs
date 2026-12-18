@@ -738,18 +738,25 @@ impl Project {
             new_program_result =
                 new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }
-        let cleanup = cleanup_module_resolver.lock().unwrap().take();
-        if let Some(cleanup) = cleanup {
-            cleanup();
-        }
+        // tsrs-only: if the rest unwinds (a panic, which the API turns into an error, or `tsrs --api` running out of the
+        // compressed-pointer range while it binds a file the parse cache did not), the program still gets its owner
+        // below, whose drop frees it, before the unwind goes on.
+        let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let cleanup = cleanup_module_resolver.lock().unwrap().take();
+            if let Some(cleanup) = cleanup {
+                cleanup();
+            }
 
-        if !program_cloned
-            && self.program.is_some_and(|program| program.has_same_file_names(new_program_result))
-        {
-            update_kind = ProgramUpdateKind::SameFileNames;
-        }
+            if !program_cloned
+                && self
+                    .program
+                    .is_some_and(|program| program.has_same_file_names(new_program_result))
+            {
+                update_kind = ProgramUpdateKind::SameFileNames;
+            }
 
-        new_program_result.bind_source_files();
+            new_program_result.bind_source_files();
+        }));
         drop(region_scope);
 
         let checker_pool = pool_slot.lock().unwrap().take();
@@ -766,6 +773,10 @@ impl Project {
         ));
         if let Some(pool) = &checker_pool {
             pool.set_owner(Arc::downgrade(&owner));
+        }
+        if let Err(panic) = finished {
+            drop(owner);
+            std::panic::resume_unwind(panic);
         }
         CreateProgramResult { program: new_program_result, update_kind, checker_pool, owner }
     }

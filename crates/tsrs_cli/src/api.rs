@@ -99,6 +99,10 @@ pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let Ok(mut flags) = parse_api_flags(args) else {
         return 2;
     };
+    // tsrs-only: a snapshot request that runs out of the compressed-pointer range while it builds projects fails
+    // instead of ending the server (`Session::handle_request` catches the panic). Elsewhere the server still aborts
+    // (`tsrs_core::ptr::range_exhaustion_unwinds`).
+    tsrs_core::ptr::unwind_on_range_exhaustion();
     let system = sys::new_system();
     // Go `Cwd: tspath.ToRootedDirectoryPath(flags.cwd, system.cwd)`: a relative --cwd resolves against the process
     // directory, and a trailing separator is dropped.

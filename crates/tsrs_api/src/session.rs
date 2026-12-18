@@ -625,6 +625,10 @@ impl Session {
 
 impl Handler for Session {
     fn handle_request(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
+        // tsrs-only: a request from inside a client callback (sync mode) runs on the thread of the request that made
+        // the callback, which can be building a snapshot, where running out of the compressed-pointer range unwinds.
+        // This request may check, so it aborts there unless it builds a snapshot itself.
+        let _aborts = tsrs_core::ptr::range_exhaustion_aborts();
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.dispatch(method, params)
         })) {
@@ -641,6 +645,12 @@ impl Handler for Session {
                     return Err(ApiError::client(format!(
                         "unsupported moduleResolution value {n} (not a ModuleResolutionKind)"
                     )));
+                }
+                // tsrs-only: the compressed-pointer range ran out while a snapshot's projects were built (`tsrs --api`
+                // unwinds there instead of aborting). The unwind freed what the request built; the message says what to
+                // do.
+                if message.starts_with(tsrs_core::ptr::RANGE_EXHAUSTED) {
+                    return Err(ApiError::internal(message));
                 }
                 Err(ApiError::internal(format!("panic: {message}")))
             }

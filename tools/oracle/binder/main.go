@@ -295,7 +295,3 @@ func main() {
 		}
 	}
 }
-
-func rfp(p string) tspath.RootedFilePath {
-	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
-}

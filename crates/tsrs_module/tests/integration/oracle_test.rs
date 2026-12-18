@@ -1,6 +1,7 @@
 // Differential test against the Go resolver (tools/oracle/module). Generate the inputs with
 //   node tools/oracle/module/gen.mjs > target/scratch/module/scenarios.jsonl
-//   bin/tsrs-oracle-module < target/scratch/module/scenarios.jsonl > target/scratch/module/expected.jsonl
+//   "$(node tools/oracle/build.mjs module)" < target/scratch/module/scenarios.jsonl \
+//     > target/scratch/module/expected.jsonl
 // and run `cargo test -p tsrs_module oracle -- --ignored`. `testdata/oracle` holds the handcrafted subset
 // (`grep handcrafted`) of both files.
 

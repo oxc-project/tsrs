@@ -8,8 +8,7 @@
 // modulespecifiers.GetModuleSpecifiersForFileWithInfo with the node builder's preferences
 // (ImportModuleSpecifierPreferenceProjectRelative).
 //
-// Build (from ts-ref/tsc, source copied to cmd/tsrs-oracle-modulespecifiers/main.go):
-//   GOTOOLCHAIN=auto go build -o ../../bin/tsrs-oracle-modulespecifiers ./cmd/tsrs-oracle-modulespecifiers
+// Build with `node tools/oracle/build.mjs modulespecifiers`.
 package main
 
 import (

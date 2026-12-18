@@ -5,17 +5,14 @@
 set -e -o pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-BIN=${TSRS_WORK:-$ROOT/../..}/bin
-node "$HERE/gen_registry.mjs"
-mkdir -p "$ROOT/ts-ref/tsc/cmd/tsrs-oracle-lsproto"
-cp "$HERE/main.go" "$HERE/registry_gen.go" "$ROOT/ts-ref/tsc/cmd/tsrs-oracle-lsproto/"
-(cd "$ROOT/ts-ref/tsc" && GOTOOLCHAIN=auto go build -o "$BIN/tsrs-oracle-lsproto" ./cmd/tsrs-oracle-lsproto)
+# build.mjs regenerates registry_gen.go before building.
+ORACLE=$(node "$HERE/../build.mjs" lsproto)
 OUT="$ROOT/crates/tsrs_lsproto/tests/testdata"
 mkdir -p "$OUT"
 TMP=$(mktemp)
-{ "$BIN/tsrs-oracle-lsproto" gen 1 2 | node "$HERE/mutate.mjs"; cat "$HERE/edge_cases.txt"; } > "$TMP"
-"$BIN/tsrs-oracle-lsproto" check < "$TMP" > "$TMP.out"
+{ "$ORACLE" gen 1 2 | node "$HERE/mutate.mjs"; cat "$HERE/edge_cases.txt"; } > "$TMP"
+"$ORACLE" check < "$TMP" > "$TMP.out"
 paste "$TMP" "$TMP.out" > "$OUT/oracle.txt"
 rm -f "$TMP" "$TMP.out"
 wc -l "$OUT/oracle.txt"
-"$BIN/tsrs-oracle-lsproto" filename < "$HERE/uris.txt" > "$OUT/filename.txt"
+"$ORACLE" filename < "$HERE/uris.txt" > "$OUT/filename.txt"

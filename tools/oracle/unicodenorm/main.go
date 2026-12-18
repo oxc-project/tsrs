@@ -1,9 +1,9 @@
 // Generates crates/tsrs_core/src/stringutil/norm_generated.rs: the Go `unicode.Mn` and `unicode.Upper` range tables
 // used by the language service's organize-imports collation (ls/lsutil/organizeimports.go).
 //
-// Build/run from the Go module: copy to ts-ref/tsc/cmd/tsrs-oracle-unicodenorm/main.go and
+// Regenerate from the repository root:
 //
-//	GOTOOLCHAIN=auto go run ./cmd/tsrs-oracle-unicodenorm > <repo>/crates/tsrs_core/src/stringutil/norm_generated.rs
+//	"$(node tools/oracle/build.mjs unicodenorm)" > crates/tsrs_core/src/stringutil/norm_generated.rs
 package main
 
 import (

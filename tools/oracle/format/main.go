@@ -3,7 +3,7 @@
 // where <edits> is the concatenation of "pos,end,<json-quoted newText>;" for each edit. Used to compare
 // tsrs_ls::format against the Go formatter (crates/tsrs_ls/tests/integration/format/oracle_test.rs).
 //
-// Copy to ts-ref/tsc/cmd/tsrs-oracle-format/main.go and run with GOTOOLCHAIN=auto go run ./cmd/tsrs-oracle-format.
+// Build with `node tools/oracle/build.mjs format`.
 package main
 
 import (

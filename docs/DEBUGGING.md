@@ -62,8 +62,8 @@ understand, read both versions and the Go source; do not blindly take one side.
   (`comm -23 <(sort before/pass.txt) <(sort target/test-results/pass.txt)` must be empty, or every lost test must be
   explained by an upstream change you just rebased onto). Record the new totals in your commit message.
 - Reference behavior for anything outside the suite: `target/reference/tsgo`, or a shared `tsgo-ref` built from the
-  same verified pin. Oracle tools for scanner/parser/binder/module resolution/printer live in `tools/oracle/` with
-  binaries in `$TSRS_WORK/bin/`.
+  same verified pin. Oracle tools for scanner/parser/binder/module resolution/printer live in `tools/oracle/`.
+  `node tools/oracle/build.mjs <name>` builds one into `target/oracle/<ts-ref commit>/` and prints its path.
 
 ## Fast mode and reference defaults
 
@@ -233,7 +233,8 @@ the types already hold and resolves nothing. When two runs disagree on a TS2590:
 
 ## `.types` / `.symbols` comparisons against a cached reference
 
-Generate reference dumps with the Go oracle (`tools/oracle/project-types`) built from the verified source pin.
+Generate reference dumps with the Go oracle (`tools/oracle/project-types`) built from the verified source pin
+(`node tools/oracle/build.mjs project-types`).
 Keep cached manifests at `$TSRS_WORK/project-ref-dump/<types|symbols>/manifest.<kind>` outside tracked files.
 Record the reference commit, project revision and compiler flags with each cache; regenerate it when any changes.
 The measurements in [the earlier project-types note](../notes/fix-project-types.md) used an older TypeScript pin

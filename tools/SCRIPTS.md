@@ -139,6 +139,7 @@ Seeded fuzz and mutation generators use a deterministic JavaScript PRNG, so a se
 | `vp run perf:leaf` | `node tools/perf/leafprobe.mjs` |
 | `vp run perf:slack` | `node tools/perf/slackprobe.mjs` |
 | `vp run perf:cluster` | `node tools/perf/clusterprobe.mjs` |
+| `vp run perf:summary` | `node tools/perf/profile-summary.mjs` |
 | `vp run perf:probe` | `bash tools/perf/probe.sh` |
 | `vp run perf:leaf-workflow` | `bash tools/perf/leafprobe.sh` |
 | `vp run perf:slack-workflow` | `bash tools/perf/slackprobe.sh` |

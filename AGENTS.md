@@ -65,7 +65,8 @@ to measure wall time, retired instructions and peak RSS. Profile release binarie
 stripping disabled (`profile.release.debug=true`, `profile.release.strip=false`). Compare baseline and candidate
 with the same build configuration, hardware, workload and checker count. Use warmups and repeated, interleaved runs
 to distinguish improvements from run-to-run variation; measure single-threaded instructions and default-checker
-peak RSS.
+peak RSS. To read a samply or `perf` profile, run `vp run perf:summary` on it (docs/DEBUGGING.md "Profiling")
+instead of writing a profile reader.
 
 ## Keep the capability table current
 

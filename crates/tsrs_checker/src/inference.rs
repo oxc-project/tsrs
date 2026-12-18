@@ -2219,8 +2219,8 @@ impl Checker {
             compare_types,
         ));
         if !tsrs_core::lazymembers::lazy_inference_mappers() {
-            n.mapper();
-            n.non_fixing_mapper();
+            n.get().mapper();
+            n.get().non_fixing_mapper();
         }
         n
     }
@@ -2348,7 +2348,7 @@ impl Checker {
                         let backreference_mapper = self.new_backreference_mapper(n, index);
                         let mapper = merge_type_mappers(
                             Some(backreference_mapper),
-                            n.non_fixing_mapper().unwrap(),
+                            n.get().non_fixing_mapper().unwrap(),
                         );
                         inferred_type = Some(self.instantiate_type(default_type, Some(mapper)));
                         // SAFETY: both made here for this one instantiation (the list of the backreference mapper
@@ -2384,7 +2384,7 @@ impl Checker {
             let constraint = self.get_constraint_of_type_parameter(type_parameter);
             if let Some(constraint) = constraint {
                 let instantiated_constraint =
-                    self.instantiate_type(constraint, n.non_fixing_mapper());
+                    self.instantiate_type(constraint, n.get().non_fixing_mapper());
                 let compare_types = n.compare_types.get().unwrap();
                 if let Some(inferred) = inferred_type {
                     // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.
@@ -2466,7 +2466,7 @@ impl Checker {
     // n and the result are Option (Go returns nil for a nil context; callers pass nil-able contexts).
     pub(crate) fn get_mapper_from_context(n: Option<P<InferenceContext>>) -> Option<P<TypeMapper>> {
         let n = n?;
-        n.mapper()
+        n.get().mapper()
     }
 
     // Return a type mapper that combines the context's return mapper with a mapper that erases any additional type parameters
@@ -2476,6 +2476,7 @@ impl Checker {
         if context.outer_return_mapper().is_none() {
             let mut mapper = Self::clone_inference_context(Some(context), InferenceFlags::None)
                 .unwrap()
+                .get()
                 .mapper()
                 .unwrap();
             if let Some(return_mapper) = context.return_mapper() {

@@ -2596,8 +2596,8 @@ impl Relater {
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
                     );
-                    source_extends = c.instantiate_type(source_extends, ctx.mapper());
-                    mapper = ctx.mapper();
+                    source_extends = c.instantiate_type(source_extends, ctx.get().mapper());
+                    mapper = ctx.get().mapper();
                 }
                 if c.is_type_identical_to(
                     source_extends,

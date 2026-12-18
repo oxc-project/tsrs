@@ -1885,7 +1885,7 @@ fn get_recursion_identity_from_target(t: P<Type>) -> RecursionId {
     // Object and array literals are known not to contain recursive references and don't need a recursion identity.
     if t.flags().intersects(TypeFlags::Object) && !is_object_or_array_literal_type(t) {
         if t.object_flags().intersects(ObjectFlags::Reference)
-            && let Some(node) = t.as_type_reference().node.get()
+            && let Some(node) = t.deferred_reference_node()
         {
             // Deferred type references are tracked through their associated AST node. This gives us finer
             // granularity than using their associated target because each manifest type reference has a
@@ -2190,7 +2190,6 @@ impl Checker {
         let properties_are_answers =
             reduced_target.flags().intersects(TypeFlags::UnionOrIntersection)
                 && reduced_target
-                    .as_union_or_intersection_type()
                     .resolved_properties()
                     .is_some_and(|resolved| std::ptr::eq(resolved, properties));
         let mut found = found;
@@ -2771,7 +2770,7 @@ impl Checker {
         {
             return None;
         }
-        let prop = t.as_union_or_intersection_type().property_cache(true)?.lookup_hashed(key)?;
+        let prop = t.property_cache(true)?.lookup_hashed(key)?;
         if prop.check_flags().intersects(CheckFlags::ReadPartial) {
             return None;
         }

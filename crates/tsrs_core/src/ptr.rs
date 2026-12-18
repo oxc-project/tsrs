@@ -842,8 +842,9 @@ impl fmt::Debug for PackedStr {
 /// arena copy of the `&'static [T]` reference itself, tagged with bit 0 (`T` is at least 2-aligned, so a data
 /// pointer never has it), so `get` returns exactly the slice that was packed (same pointer and length) in
 /// either form. The word is never zero (a slice's data pointer, even an empty one's, is non-null), so
-/// `Option<ThinSlice<T>>` is one word too.
+/// `Option<ThinSlice<T>>` is one word too. It is 4-aligned, so a struct can pack it with handles.
 #[cfg(target_pointer_width = "64")]
+#[repr(C, packed(4))]
 pub struct ThinSlice<T: 'static>(std::ptr::NonNull<()>, std::marker::PhantomData<&'static [T]>);
 
 /// 32-bit targets (wasm32): the data pointer and the length, 8 bytes like a fat `&'static [T]` (and `Option` of it
@@ -922,7 +923,7 @@ impl<T> Copy for ThinSlice<T> {}
 impl<T> PartialEq for ThinSlice<T> {
     fn eq(&self, other: &Self) -> bool {
         #[cfg(target_pointer_width = "64")]
-        return self.0 == other.0;
+        return { self.0 } == { other.0 };
         #[cfg(target_pointer_width = "32")]
         return self.0 == other.0 && self.1 == other.1;
     }

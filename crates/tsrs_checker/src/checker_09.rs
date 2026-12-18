@@ -1002,8 +1002,7 @@ fn is_type_reference_with_generic_arguments(c: &mut Checker, t: P<Type>) -> bool
 
 // checker.go:17986
 pub fn is_non_deferred_type_reference(t: P<Type>) -> bool {
-    t.object_flags().intersects(ObjectFlags::Reference)
-        && t.as_type_reference().node.get().is_none()
+    t.object_flags().intersects(ObjectFlags::Reference) && t.deferred_reference_node().is_none()
 }
 
 impl Checker {
@@ -2809,7 +2808,7 @@ impl Checker {
         t: P<Type>,
     ) -> &'static [P<Symbol>] {
         let d = t.as_union_or_intersection_type();
-        if d.resolved_properties().is_none() {
+        if t.resolved_properties().is_none() {
             let mut checked: FxHashSet<&'static str> = FxHashSet::default();
             let mut props: Vec<P<Symbol>> = Vec::new();
             let mut types = d.types.get();
@@ -2848,9 +2847,9 @@ impl Checker {
                     }
                 }));
             }
-            d.set_resolved_properties(Some(alloc_vec(props)));
+            t.set_resolved_properties(Some(alloc_vec(props)));
         }
-        d.resolved_properties().unwrap()
+        t.resolved_properties().unwrap()
     }
 
     // checker.go:19231
@@ -3662,14 +3661,12 @@ impl Checker {
             &construct_signatures,
             &index_infos,
         );
-        let lazy_state = P::new(LazyState {
+        t.set_lazy_state(LazyState {
             layout,
             mapper: MapperCell::new(mapper),
             base_types: ThinSlice::new(instantiated_base_types),
-            properties_resolved: tsrs_core::sharedgraph::OvCell::default(),
             slots: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
         });
-        t.as_type_reference().lazy.set(Some(lazy_state));
         self.propagate_resolved_declared_members();
         self.resolving_object_type_stack.pop();
     }
@@ -4035,8 +4032,7 @@ impl Checker {
             // have the same names. The flags of the listed properties cannot tell: a property merged from instantiations
             // of one declaration with identical types, or from methods, is not a `SyntheticProperty`. The listing has
             // each name once, so it is as long as the constituents' own listings together exactly when none repeats.
-            let Some(props) = base_type.as_union_or_intersection_type().resolved_properties()
-            else {
+            let Some(props) = base_type.resolved_properties() else {
                 return;
             };
             let mut constituent_props = 0;
@@ -4114,7 +4110,7 @@ impl Checker {
             if base_type.object_flags().intersects(ObjectFlags::Reference) {
                 self.resolve_structured_type_members(base_type);
                 b.write_byte(b'+');
-                b.write_uint32(base_type.as_type_reference().lazy.get().unwrap().layout.id);
+                b.write_uint32(get_lazy_state(base_type).unwrap().layout.id);
             } else {
                 b.write_byte(b'-');
                 b.write_type(base_type);
@@ -4152,8 +4148,7 @@ impl Checker {
             {
                 self.resolve_structured_type_members(base_type);
                 has_layout_base = true;
-                let base_members =
-                    &base_type.as_type_reference().lazy.get().unwrap().layout.members;
+                let base_members = &get_lazy_state(base_type).unwrap().layout.members;
                 for i in 0..base_members.len() {
                     let symbol = base_members.symbol_at(i);
                     if !is_static_private_identifier_property(symbol) {

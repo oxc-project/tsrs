@@ -716,7 +716,9 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
                 }
             }
             // Here we know we have references to instantiations of the same type because we have matching targets.
-            if r1.node.get().is_none() && r2.node.get().is_none() {
+            let node1 = t1.deferred_reference_node();
+            let node2 = t2.deferred_reference_node();
+            if node1.is_none() && node2.is_none() {
                 // Non-deferred type references with the same target are sorted by their type argument lists.
                 let r = compare_type_lists(
                     c,
@@ -728,17 +730,13 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
                 }
             } else {
                 // Deferred type references with the same target are ordered by the source location of the reference.
-                let r = c.compare_nodes(r1.node.get(), r2.node.get());
+                let r = c.compare_nodes(node1, node2);
                 if r != Ordering::Equal {
                     return r;
                 }
                 // Instantiations of the same deferred type reference are ordered by their associated type mappers
                 // (which reflect the mapping of in-scope type parameters to type arguments).
-                let r = compare_type_mappers(
-                    c,
-                    t1.as_object_type().mapper.get(),
-                    t2.as_object_type().mapper.get(),
-                );
+                let r = compare_type_mappers(c, t1.object_mapper(), t2.object_mapper());
                 if r != Ordering::Equal {
                     return r;
                 }
@@ -771,8 +769,8 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
                     return r;
                 }
             }
-            let mut m1 = t1.as_object_type().mapper.get();
-            let mut m2 = t2.as_object_type().mapper.get();
+            let mut m1 = t1.object_mapper();
+            let mut m2 = t2.object_mapper();
             if t1.object_flags().intersects(ObjectFlags::Mapped) {
                 // instantiateAnonymousType prepends a fresh type parameter mapping.
                 // Compare the effective instantiation, not the identity of that fresh parameter.

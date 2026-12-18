@@ -238,16 +238,20 @@ is ported in util.rs as `process_entrypoint_ending`.
 ## Types
 
 ```rust
-pub struct Type {                          // 24 bytes (const assert in types.rs)
-    pub flags: Cell<TypeFlags>,
-    pub object_flags: Cell<ObjectFlags>,
-    pub id: TypeId,                         // u32 newtype
+pub struct Type {                          // 20 bytes, 24 with plain-ptrs (const assert in types.rs)
+    symbol_or_alias: Cell<PKey>,            // the symbol, or a {symbol, alias} record once an alias is set
     data_tag: TypeDataTag,                  // which payload struct follows the header
-    symbol_or_alias: Cell<TypeSymbolWord>,  // the symbol, or a {symbol, alias} record once an alias is set
+    lazy_properties_resolved: OvCell<bool>, // Go's LazyState.propertiesResolved
+    reserved: u8,
+    has_alias: Cell<bool>,                  // which of the two symbol_or_alias is
+    pub flags: Cell<TypeFlags>,
+    pub object_flags: ObjectFlagsCell,
+    pub id: TypeId,                         // u32 newtype
 }
 #[derive(Clone, Copy)]
 pub enum TypeData { Intrinsic(&'static IntrinsicType), Literal(&'static LiteralType), UniqueESSymbol(..),
-                    Object(&'static ObjectType) /* anonymous */, TypeReference(..), Interface(..), Tuple(..),
+                    Object(&'static NonReferenceObjectType) /* anonymous */, DeferredTypeReference(..),
+                    TypeReference(..), Interface(..), Tuple(..),
                     InstantiationExpression(..), Mapped(..), ReverseMapped(..), EvolvingArray(..), Union(..),
                     Intersection(..), TypeParameter(..), Index(..), IndexedAccess(..), TemplateLiteral(..),
                     StringMapping(..), Substitution(..), Conditional(..) }
@@ -265,6 +269,9 @@ first field, named after the parent in snake_case (`constrained_type`, `structur
 `interface_type`, `union_or_intersection_type`), and implementing `Deref` to it, so promoted fields and methods resolve
 exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_object_type().target.get()`,
 `t.as_structured_type().properties.get()`.
+Two structs have no Go counterpart, because most references would leave their fields nil: `NonReferenceObjectType` holds
+`ObjectType.mapper`, and `DeferredTypeReference` holds `TypeReference.node` and its mapper. Read them through
+`t.object_mapper()` and `t.deferred_reference_node()`.
 
 - `as_<struct>()` accessors return `&'static <Struct>` and panic on a shape mismatch. The six Go returns-nil casts
   (`AsConstrainedType`, `AsStructuredType`, `AsObjectType`, `AsTypeReference`, `AsInterfaceType`, `AsUnionOrIntersectionType`)

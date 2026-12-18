@@ -2242,7 +2242,7 @@ impl NodeBuilderImpl {
                         );
                     }
                     if is_iterable_reference {
-                        let node = t.as_type_reference().node.get();
+                        let node = t.deferred_reference_node();
                         if node.is_none()
                             || !ast::is_type_reference_node(node.unwrap())
                             || node.unwrap().type_arguments().len() < type_parameter_count
@@ -2318,14 +2318,14 @@ impl NodeBuilderImpl {
             && t.symbol().unwrap().flags().intersects(SymbolFlags::Class);
         let id: Option<CompositeSymbolIdentity> =
             if t.object_flags().intersects(ObjectFlags::Reference)
-                && t.as_type_reference().node.get().is_some()
+                && t.deferred_reference_node().is_some()
             {
                 // A deferred reference, array and tuple ones included, nests through its
                 // node, which is how a recursive type nests without end.
                 Some(CompositeSymbolIdentity {
                     is_constructor_node: false,
                     symbol_id: SymbolId(0),
-                    node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
+                    node_id: ast::get_node_id(t.deferred_reference_node().unwrap()),
                 })
             } else if t.flags().intersects(TypeFlags::Conditional) {
                 Some(CompositeSymbolIdentity {
@@ -2785,7 +2785,7 @@ impl NodeBuilderImpl {
             if c.is_array_or_tuple_type(t) {
                 return self
                     .visit_and_transform_type(c, t, |c, b, t| b.array_or_tuple_type_to_node(c, t));
-            } else if t.as_type_reference().node.get().is_some() {
+            } else if t.deferred_reference_node().is_some() {
                 return self
                     .visit_and_transform_type(c, t, |c, b, t| b.type_reference_to_type_node(c, t));
             }

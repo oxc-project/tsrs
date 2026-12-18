@@ -1123,7 +1123,7 @@ fn report_type_error(
         &Diagnostic {
             range: original_range(diagnostic, file),
             message: RuleMessage {
-                id: format!("TS{}", diagnostic.code()),
+                id: diagnostic_id(diagnostic),
                 description: message_text(diagnostic)?,
                 help: String::new(),
             },
@@ -1147,7 +1147,7 @@ fn report_global_error(
     emit(
         &Diagnostic {
             message: RuleMessage {
-                id: format!("TS{}", diagnostic.code()),
+                id: diagnostic_id(diagnostic),
                 description: message_text(diagnostic)?,
                 help: String::new(),
             },
@@ -1157,6 +1157,14 @@ fn report_global_error(
         },
         writer,
     )
+}
+
+// The code of a diagnostic with its prefix, as `tsc` prints it (`diagnosticwriter.go` `diagnosticPrefix`): `"TS"` for
+// a compiler diagnostic, or `diagnostic.source()` when it is not empty.
+fn diagnostic_id(diagnostic: P<TsDiagnostic>) -> String {
+    let source = diagnostic.source();
+    let prefix = if source.is_empty() { "TS" } else { source };
+    format!("{prefix}{}", diagnostic.code())
 }
 
 // The message of a diagnostic with its message chain, one line for each message, as `tsc` prints it.

@@ -7929,3 +7929,261 @@ fn extension_shadowed_unimported_file_falls_back_when_config_or_program_has_diag
     assert!(both.iter().any(|entry| entry == "src/orphan.tsx TS2322"), "{both:?}");
     assert!(both.iter().any(|entry| entry.ends_with(" tsconfig-error")), "{both:?}");
 }
+
+#[test]
+fn content_mapper_diagnostics_use_the_mapper_diagnostic_source_prefix() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/contentmapper");
+    let collect_reported = |files: &[String]| {
+        let input = json::marshal(&protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    (
+                        "file_paths",
+                        Value::Array(files.iter().cloned().map(Value::String).collect()),
+                    ),
+                    ("rules", Value::Array(Vec::new())),
+                ])]),
+            ),
+            ("report_syntactic", Value::Bool(true)),
+            ("report_semantic", Value::Bool(true)),
+        ]))
+        .unwrap();
+        let (status, frames) = run_raw(&input, &["--runExternalCode"]);
+        assert_eq!(status, 0, "{frames:?}");
+        frames
+            .into_iter()
+            .map(|(_, value)| {
+                let Value::Object(diagnostic) = value else { panic!("{value:?}") };
+                let Value::String(file_path) = &diagnostic["file_path"] else {
+                    panic!("{diagnostic:?}")
+                };
+                let Value::String(category) = &diagnostic["category"] else {
+                    panic!("{diagnostic:?}")
+                };
+                assert_eq!(category, "error", "{diagnostic:?}");
+                let Value::Object(message) = &diagnostic["message"] else {
+                    panic!("{diagnostic:?}")
+                };
+                let Value::String(id) = &message["id"] else { panic!("{diagnostic:?}") };
+                let Value::String(description) = &message["description"] else {
+                    panic!("{diagnostic:?}")
+                };
+                let Value::Object(range) = &diagnostic["range"] else { panic!("{diagnostic:?}") };
+                let [Value::Number(pos), Value::Number(end)] = [&range["pos"], &range["end"]]
+                else {
+                    panic!("{diagnostic:?}")
+                };
+                (file_path.clone(), id.clone(), description.clone(), (*pos as usize, *end as usize))
+            })
+            .collect::<Vec<_>>()
+    };
+    let span_in = |file: &str, needle: &str| {
+        let text = std::fs::read_to_string(file).unwrap();
+        let pos = text.find(needle).unwrap();
+        (pos, pos + needle.len())
+    };
+
+    // testdata/contentmapper/mapper-diagnostic (`expected.txt`: `src/a.vue(3,1): error header7: The mapper rejected this line.`).
+    let header_base =
+        std::env::current_dir().unwrap().join("target/lint-content-mapper-header-diagnostic");
+    let _ = std::fs::remove_dir_all(&header_base);
+    for (from, to) in [
+        ("mapper-diagnostic/tsconfig.json", "tsconfig.json"),
+        ("mapper-diagnostic/src/a.vue", "src/a.vue"),
+        ("mapper-diagnostic/src/index.ts", "src/index.ts"),
+        ("header-mapper/package.json", "node_modules/header-mapper/package.json"),
+        ("header-mapper/mapper.mjs", "node_modules/header-mapper/mapper.mjs"),
+    ] {
+        let to = header_base.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(fixtures.join(from), to).unwrap();
+    }
+    let header_files = ["src/a.vue", "src/index.ts"].map(|file| {
+        tsrs_core::tspath::normalize_slashes(&header_base.join(file).to_string_lossy())
+    });
+    assert_eq!(
+        collect_reported(&header_files),
+        vec![
+            (
+                header_files[0].clone(),
+                "header7".into(),
+                "The mapper rejected this line.".into(),
+                span_in(&header_files[0], "//!mapper-error"),
+            ),
+            (
+                header_files[1].clone(),
+                "TS2322".into(),
+                "Type 'number' is not assignable to type 'string'.".into(),
+                span_in(&header_files[1], "total"),
+            ),
+        ],
+    );
+
+    // A mapper with `diagnosticSource: "reylo"` reporting both a transform diagnostic (`reylo6`) and an unused expect
+    // directive (`reylo2578`), beside TypeScript syntactic (`TS1109`) and semantic (`TS2322`) diagnostics.
+    let reylo_base =
+        std::env::current_dir().unwrap().join("target/lint-content-mapper-reylo-diagnostic");
+    let _ = std::fs::remove_dir_all(&reylo_base);
+    let reylo_mapper = r#"import process from 'node:process'
+
+const HEADER = '// synthesized by reylo-mapper\nexport {};\n'
+
+function respond(message) {
+  const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }))
+  process.stdout.write(`Content-Length: ${body.length}\r\n\r\n`)
+  process.stdout.write(body)
+}
+
+function transform(params) {
+  const content = params.content
+  const text = HEADER + content
+  const diagnostics = []
+  const errorMarker = '//!reylo-error'
+  const errorIndex = content.indexOf(errorMarker)
+  if (errorIndex !== -1) {
+    diagnostics.push({
+      messageText: 'Unknown attribute.',
+      start: errorIndex,
+      length: errorMarker.length,
+      code: 6,
+    })
+  }
+  let diagnosticDirectives
+  const expectMarker = '//!reylo-expect-error'
+  const expectIndex = content.indexOf(expectMarker)
+  if (expectIndex !== -1) {
+    diagnosticDirectives = {
+      unusedExpectDirectiveDiagnostics: [
+        { code: 2578, messageText: "Unused '@reylo-expect-error' directive." },
+      ],
+      directives: [
+        [
+          expectIndex,
+          expectMarker.length,
+          HEADER.length + expectIndex,
+          HEADER.length + expectIndex + expectMarker.length,
+          1,
+        ],
+      ],
+    }
+  }
+  return {
+    text,
+    extension: '.ts',
+    mappings: content.length ? [[HEADER.length, content.length, 0, content.length, 0]] : [],
+    diagnostics,
+    ...(diagnosticDirectives ? { diagnosticDirectives } : {}),
+  }
+}
+
+function handle(request) {
+  if (request.id === undefined) return
+  switch (request.method) {
+    case 'initialize':
+      respond({ id: request.id, result: { positionEncoding: 'utf-8', diagnosticSource: 'reylo' } })
+      break
+    case 'openProject':
+      respond({ id: request.id, result: {} })
+      break
+    case 'closeProject':
+      respond({ id: request.id, result: null })
+      break
+    case 'transform':
+      respond({ id: request.id, result: transform(request.params) })
+      break
+    default:
+      respond({ id: request.id, error: { code: -32601, message: `Unknown method: ${request.method}` } })
+  }
+}
+
+let pending = Buffer.alloc(0)
+process.stdin.on('data', (chunk) => {
+  pending = Buffer.concat([pending, chunk])
+  for (;;) {
+    const headerEnd = pending.indexOf('\r\n\r\n')
+    if (headerEnd === -1) return
+    const match = /Content-Length:\s*(\d+)/i.exec(pending.subarray(0, headerEnd).toString())
+    if (!match) throw new Error('missing Content-Length')
+    const length = Number(match[1])
+    const start = headerEnd + 4
+    if (pending.length < start + length) return
+    const body = pending.subarray(start, start + length).toString()
+    pending = pending.subarray(start + length)
+    handle(JSON.parse(body))
+  }
+})
+process.stdin.on('end', () => process.exit(0))
+"#;
+    for (to, text) in [
+        (
+            "tsconfig.json",
+            r#"{
+  "compilerOptions": { "strict": true, "noEmit": true, "module": "esnext", "target": "es2022", "types": [] },
+  "contentMappers": [{ "package": "reylo-mapper", "extensions": [".vue"] }],
+  "include": ["src"]
+}"#,
+        ),
+        (
+            "node_modules/reylo-mapper/package.json",
+            r#"{
+  "name": "reylo-mapper",
+  "version": "1.0.0",
+  "typescript": { "contentMapper": { "exec": ["node", "mapper.mjs"] } }
+}"#,
+        ),
+        ("node_modules/reylo-mapper/mapper.mjs", reylo_mapper),
+        (
+            "src/a.vue",
+            "export const count: string = 1\nexport const label = 'items'\n//!reylo-error\n//!reylo-expect-error\n",
+        ),
+        ("src/b.vue", "export const broken = ;\n"),
+        (
+            "src/index.ts",
+            "import { label } from './a.vue'\nconst total: number = label\nexport { total }\n",
+        ),
+    ] {
+        let to = reylo_base.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text).unwrap();
+    }
+    let reylo_files = ["src/a.vue", "src/b.vue", "src/index.ts"]
+        .map(|file| tsrs_core::tspath::normalize_slashes(&reylo_base.join(file).to_string_lossy()));
+    assert_eq!(
+        collect_reported(&reylo_files),
+        vec![
+            (
+                reylo_files[0].clone(),
+                "reylo6".into(),
+                "Unknown attribute.".into(),
+                span_in(&reylo_files[0], "//!reylo-error"),
+            ),
+            (
+                reylo_files[0].clone(),
+                "TS2322".into(),
+                "Type 'number' is not assignable to type 'string'.".into(),
+                span_in(&reylo_files[0], "count"),
+            ),
+            (
+                reylo_files[0].clone(),
+                "reylo2578".into(),
+                "Unused '@reylo-expect-error' directive.".into(),
+                span_in(&reylo_files[0], "//!reylo-expect-error"),
+            ),
+            (
+                reylo_files[1].clone(),
+                "TS1109".into(),
+                "Expression expected.".into(),
+                span_in(&reylo_files[1], ";"),
+            ),
+            (
+                reylo_files[2].clone(),
+                "TS2322".into(),
+                "Type 'string' is not assignable to type 'number'.".into(),
+                span_in(&reylo_files[2], "total"),
+            ),
+        ],
+    );
+}

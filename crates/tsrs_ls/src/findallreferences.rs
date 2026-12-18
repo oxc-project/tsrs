@@ -147,6 +147,12 @@ pub struct ReferenceEntry {
 }
 
 impl ReferenceEntry {
+    pub(crate) fn set_range(&self, file: P<SourceFile>, range: TextRange) {
+        self.source_file.set(Some(file));
+        self.text_range.set(Some(range));
+        self.lsp_range.take();
+    }
+
     fn new(kind: EntryKind, node: Option<P<Node>>, context: Option<P<Node>>) -> ReferenceEntry {
         ReferenceEntry {
             kind,

@@ -973,6 +973,36 @@ pub fn params_fields(method: &str) -> &'static [FieldSpec] {
                 elem: None,
             },
         ],
+        "getSymbolFlags" => &[
+            FieldSpec {
+                name: "snapshot",
+                go_type: "SnapshotID",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "project",
+                go_type: "project.Handle",
+                kind: FieldKind::U64,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "symbol",
+                go_type: "SymbolReference",
+                kind: FieldKind::Object,
+                nullable: false,
+                elem: None,
+            },
+            FieldSpec {
+                name: "excludeTypeOnlyMeanings",
+                go_type: "bool",
+                kind: FieldKind::Bool,
+                nullable: false,
+                elem: None,
+            },
+        ],
         "getTypesOfSymbols" => &[
             FieldSpec {
                 name: "snapshot",

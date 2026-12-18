@@ -177,8 +177,6 @@ impl LanguageService {
             _ => return Ok(lsproto::WorkspaceEditOrNull::default()),
         }
 
-        let entries: Vec<_> =
-            data.symbols_and_entries.iter().flat_map(|s| s.references.iter().cloned()).collect();
         let mut mapped_edits: Vec<MappedRenameEdit> = Vec::new();
         let mut ch = program.get_type_checker(ctx);
         let ch: &mut Checker = &mut ch;
@@ -187,7 +185,25 @@ impl LanguageService {
         let use_aliases_for_rename =
             self.user_preferences().use_aliases_for_rename.is_true_or_unknown();
 
-        mapped_edits.extend(entries.iter().filter_map(|entry| {
+        let non_identifier = use_aliases_for_rename && !is_identifier_text(&params.new_name);
+        let mut entries = Vec::new();
+        for group in &data.symbols_and_entries {
+            if non_identifier
+                && let Some(symbol) = group.definition_symbol()
+                && let Some(spec) = ast::get_declaration_of_kind(symbol, Kind::ImportSpecifier)
+                && spec.property_name().is_none()
+                && !is_renaming_import_specifier_local(original_node, spec, ch)
+            {
+                entries.extend(group.references.iter().filter(|entry| {
+                    entry.kind != EntryKind::Range
+                        && entry.node.is_some()
+                        && ast::get_reparsed_node_for_node(entry.node) == spec.name()
+                }));
+            } else {
+                entries.extend(&group.references);
+            }
+        }
+        mapped_edits.extend(entries.into_iter().filter_map(|entry| {
             let uri = self.get_file_name_of_entry(entry);
             if self.user_preferences().allow_rename_of_import_path != Tristate::True
                 && entry.node.is_some_and(|node| {
@@ -197,6 +213,31 @@ impl LanguageService {
             {
                 return None;
             }
+            let mut jsx_text = String::new();
+            if entry.kind != EntryKind::Range
+                && let Some(node) = entry.node
+                && ast::is_string_literal(node)
+                && node.parent().is_some_and(ast::is_jsx_attribute)
+            {
+                let file = ast::get_source_file_of_node(node).unwrap();
+                let start = tsrs_scanner::get_token_pos_of_node(node, file, false);
+                if crate::string_completions::jsx_attribute_string_can_contain(
+                    &params.new_name,
+                    file.text().as_bytes()[start as usize],
+                ) {
+                    jsx_text.clone_from(&params.new_name);
+                } else {
+                    entry.set_range(
+                        file,
+                        TextRange::new(start, node.end().expect_source("parsed node")),
+                    );
+                    jsx_text = crate::string_completions::jsx_attribute_initializer_text(
+                        file,
+                        self.user_preferences(),
+                        &params.new_name,
+                    );
+                }
+            }
             let Some(rng) = self.rename_edit_range(entry) else {
                 // The occurrence lies outside a verbatim span of a content-mapped file, so it cannot be
                 // written back to the original text. Skip it and keep renaming the remaining occurrences.
@@ -204,14 +245,18 @@ impl LanguageService {
             };
             let text_edit = lsproto::TextEdit {
                 range: rng,
-                new_text: Self::get_text_for_rename(
-                    original_node,
-                    entry,
-                    &params.new_name,
-                    ch,
-                    quote_preference,
-                    use_aliases_for_rename,
-                ),
+                new_text: if jsx_text.is_empty() {
+                    Self::get_text_for_rename(
+                        original_node,
+                        entry,
+                        &params.new_name,
+                        ch,
+                        quote_preference,
+                        use_aliases_for_rename,
+                    )
+                } else {
+                    jsx_text
+                },
             };
             Some(MappedRenameEdit { uri, edit: text_edit })
         }));
@@ -573,6 +618,7 @@ impl LanguageService {
             let kind = entry.kind;
             let parent = node.parent().unwrap();
             let name = original_node.text();
+            let property_text = quote_non_identifier_name(new_text, quote_preference);
             let is_shorthand_assignment = ast::is_shorthand_property_assignment(parent);
             if is_shorthand_assignment
                 || (is_object_binding_element_without_property_name(parent)
@@ -583,7 +629,7 @@ impl LanguageService {
                     return format!("{name}: {new_text}");
                 }
                 if kind == EntryKind::SearchedPropertyFoundLocal {
-                    return format!("{new_text}: {name}");
+                    return format!("{property_text}: {name}");
                 }
                 // In `const o = { x }; o.x`, symbolAtLocation at `x` in `{ x }` is the property symbol.
                 // For a binding element `const { x } = o;`, symbolAtLocation at `x` is the property symbol.
@@ -597,41 +643,68 @@ impl LanguageService {
                     {
                         return format!("{name}: {new_text}");
                     }
-                    return format!("{new_text}: {name}");
+                    return format!("{property_text}: {name}");
                 }
                 return format!("{name}: {new_text}");
             } else if ast::is_import_specifier(parent) && parent.property_name().is_none() {
                 // If the original symbol was using this alias, just rename the alias.
-                let original_symbol = if ast::is_export_specifier(original_node.parent().unwrap()) {
-                    ch.get_export_specifier_local_target_symbol(original_node.parent().unwrap())
-                } else {
-                    ch.get_symbol_at_location_exported(original_node)
-                };
-                if original_symbol.is_some_and(|s| s.declarations().contains(&parent)) {
+                if is_renaming_import_specifier_local(original_node, parent, ch) {
                     return format!("{name} as {new_text}");
+                }
+                if property_text != new_text {
+                    return format!("{property_text} as {name}");
                 }
                 return new_text.to_string();
             } else if ast::is_export_specifier(parent) && parent.property_name().is_none() {
                 // If the symbol for the node is same as declared node symbol use prefix text
-                if Some(original_node) == entry.node
+                let prefix = Some(original_node) == entry.node
                     || ch.get_symbol_at_location_exported(original_node)
-                        == ch.get_symbol_at_location_exported(entry.node.unwrap())
-                {
-                    return format!("{name} as {new_text}");
+                        == ch.get_symbol_at_location_exported(entry.node.unwrap());
+                if ast::is_string_literal_like(node) {
+                    let quote = lsutil::quote_char_of_literal(node);
+                    let delimiter = char::from(quote as u8);
+                    let (export, local) = if prefix { (name, new_text) } else { (new_text, name) };
+                    return string_literal_rename_text(
+                        node,
+                        format!(
+                            "{}{delimiter} as {delimiter}{}",
+                            lsutil::escape_string(export, quote),
+                            lsutil::escape_string(local, quote)
+                        ),
+                    );
                 }
-                return format!("{new_text} as {name}");
+                return if prefix {
+                    format!("{name} as {property_text}")
+                } else {
+                    format!("{property_text} as {name}")
+                };
             }
         }
 
-        // If the node is a numerical indexing literal, then add quotes around the property access.
         if entry.kind != EntryKind::Range
-            && ast::is_numeric_literal(entry.node.unwrap())
-            && ast::is_access_expression(entry.node.unwrap().parent().unwrap())
+            && let Some(node) = entry.node
         {
-            let quote = get_quote_from_preference(quote_preference);
-            return format!("{quote}{new_text}{quote}");
+            if ast::is_string_literal_like(node) {
+                return string_literal_rename_text(
+                    node,
+                    lsutil::escape_string(new_text, lsutil::quote_char_of_literal(node)),
+                );
+            }
+            if ast::is_numeric_literal(node) {
+                if node.parent().is_some_and(ast::is_access_expression) {
+                    return lsutil::quote_string(new_text, quote_preference.quote_char());
+                }
+                if ast::is_declaration_name(node)
+                    && (new_text.starts_with('-')
+                        || !tsrs_core::jsnum::is_numeric_literal_name(new_text))
+                {
+                    return quote_non_identifier_name(new_text, quote_preference);
+                }
+            }
+            if ast::is_identifier(node) && is_module_export_name_of_specifier(node) {
+                return quote_non_identifier_name(new_text, quote_preference);
+            }
         }
-
         new_text.to_string()
     }
 }
@@ -650,12 +723,64 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
     String::new()
 }
 
-// rename.go:423
-fn get_quote_from_preference(quote_preference: QuotePreference) -> &'static str {
-    if quote_preference == QuotePreference::Single {
-        return "'";
+fn is_renaming_import_specifier_local(
+    original: P<Node>,
+    spec: P<Node>,
+    checker: &mut Checker,
+) -> bool {
+    let symbol = if let Some(parent) =
+        original.parent().filter(|&parent| ast::is_export_specifier(parent))
+    {
+        checker.get_export_specifier_local_target_symbol(parent)
+    } else {
+        checker.get_symbol_at_location_exported(original)
+    };
+    symbol.is_some_and(|symbol| symbol.declarations().contains(&spec))
+}
+
+fn is_module_export_name_of_specifier(node: P<Node>) -> bool {
+    let Some(parent) = node.parent() else { return false };
+    match parent.kind() {
+        Kind::ImportSpecifier => parent.property_name() == Some(node),
+        Kind::ExportSpecifier => {
+            parent.name() == Some(node)
+                || parent
+                    .parent()
+                    .unwrap()
+                    .parent()
+                    .unwrap()
+                    .as_export_declaration()
+                    .module_specifier
+                    .is_some()
+        }
+        Kind::NamespaceExport => true,
+        _ => false,
     }
-    "\""
+}
+
+fn is_identifier_text(text: &str) -> bool {
+    tsrs_scanner::is_identifier_text(text, tsrs_core::LanguageVariant::Standard)
+}
+
+fn quote_non_identifier_name(text: &str, pref: QuotePreference) -> String {
+    if is_identifier_text(text) {
+        text.to_owned()
+    } else {
+        lsutil::quote_string(text, pref.quote_char())
+    }
+}
+
+fn string_literal_rename_text(node: P<Node>, contents: String) -> String {
+    let start = tsrs_scanner::get_token_pos_of_node(
+        node,
+        ast::get_source_file_of_node(node).unwrap(),
+        false,
+    );
+    if node.end().expect_source("parsed node") <= start + 2 {
+        let quote = char::from(lsutil::quote_char_of_literal(node) as u8);
+        return format!("{quote}{contents}{quote}");
+    }
+    contents
 }
 
 // Go localizes with `locale.FromContext(ctx)`; only English is ported.

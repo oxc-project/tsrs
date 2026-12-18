@@ -380,7 +380,7 @@ fn are_intersected_types_avoiding_string_reduction(
 
 // completions.go:3734
 pub(crate) fn escape_snippet_text(text: &str) -> String {
-    text.replace('$', "\\$")
+    text.replace('\\', "\\\\").replace('$', "\\$")
 }
 
 // completions.go:3738

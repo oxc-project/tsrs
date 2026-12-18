@@ -658,6 +658,7 @@ impl ParsedCommandLine {
                 fs,
                 &self.content_mapper_extensions(),
                 Some(self.content_mapper_file_matcher()),
+                true,
             )
         };
         parsed_config.file_names = file_names;
@@ -707,6 +708,13 @@ pub struct SourceAndOutputMaps {
 
 // Go passes `*ParsedCommandLine` where module resolution takes a `module.ResolvedProjectReference`.
 impl tsrs_module::ResolvedProjectReference for ParsedCommandLine {
+    fn mapper_extensions(&self) -> Vec<String> {
+        self.content_mapper_extensions()
+    }
+    fn mapper_matcher(&self) -> Option<&dyn tsrs_module::ContentMapperFileMatcher> {
+        Some(self.content_mapper_file_matcher())
+    }
+
     fn config_name(&self) -> &str {
         ParsedCommandLine::config_name(self)
     }

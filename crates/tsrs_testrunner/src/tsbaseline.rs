@@ -4,6 +4,9 @@ use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use tsrs_ast::{Diagnostic, SourceFile};
+use tsrs_compiler::diagnosticwriter as compiler_writer;
+use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 
 use crate::baseline::NO_CONTENT;
@@ -12,6 +15,60 @@ use crate::harnessutil::TestFile;
 
 // IO
 const HARNESS_NEW_LINE: &str = "\r\n";
+
+pub(crate) fn content_mapper_baseline(
+    mapped: &[(P<SourceFile>, &tsrs_contentmapper::Mapper)],
+    diagnostics: &[P<Diagnostic>],
+) -> String {
+    let mut output = String::new();
+    for (file, mapper) in mapped {
+        writeln!(
+            output,
+            "//// [{}] (ScriptKind: {}, ContentMapper: [{}])",
+            remove_test_path_prefixes(file.file_name(), false),
+            file.script_kind(),
+            mapper.definition.extensions.join(" ")
+        )
+        .unwrap();
+        for (label, text) in [("Original", file.original_text()), ("Transformed", file.text())] {
+            writeln!(output, "--- {label} ---").unwrap();
+            output.push_str(text);
+            if !text.is_empty() && !text.ends_with('\n') {
+                output.push('\n');
+            }
+        }
+        output.push('\n');
+    }
+    output.push_str("=== Diagnostics ===\n\n");
+    let options = compiler_writer::FormattingOptions {
+        compare_paths_options: ComparePathsOptions::default(),
+        new_line: "\n".to_string(),
+    };
+    let mut rendered = Vec::new();
+    for &diagnostic in diagnostics {
+        if let Some(source) = diagnostic.file()
+            && mapped.iter().any(|(file, _)| file.file_name() == source.file_name())
+        {
+            if !rendered.is_empty() {
+                rendered.push(b'\n');
+            }
+            compiler_writer::format_diagnostic_with_color_and_context(
+                &mut rendered,
+                diagnostic,
+                &options,
+            );
+        }
+    }
+    if rendered.is_empty() {
+        writeln!(output, "{NO_CONTENT}").unwrap();
+    } else {
+        static ANSI_ESCAPE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*m").unwrap());
+        let text = String::from_utf8(rendered).unwrap();
+        output.push_str(&remove_test_path_prefixes(&ANSI_ESCAPE.replace_all(&text, ""), false));
+    }
+    output
+}
 
 fn format_opts() -> FormattingOptions {
     FormattingOptions {

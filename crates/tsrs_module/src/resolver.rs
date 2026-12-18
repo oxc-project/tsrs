@@ -269,6 +269,8 @@ macro_rules! trace {
 }
 
 struct ResolutionState<'r> {
+    content_mapper_extensions: std::borrow::Cow<'r, [String]>,
+    content_mapper_file_matcher: Option<&'r dyn ContentMapperFileMatcher>,
     resolver: &'r DefaultResolver<'r>,
     tracer: Option<Tracer>,
 
@@ -311,11 +313,13 @@ fn new_resolution_state<'r>(
     is_type_reference_directive: bool,
     resolution_mode: ResolutionMode,
     compiler_options: P<CompilerOptions>,
-    redirected_reference: Option<&dyn ResolvedProjectReference>,
+    redirected_reference: Option<&'r dyn ResolvedProjectReference>,
     resolver: &'r DefaultResolver<'r>,
     trace_builder: Option<Tracer>,
 ) -> ResolutionState<'r> {
     let mut state = ResolutionState {
+        content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
+        content_mapper_file_matcher: resolver.content_mapper_file_matcher,
         name: name.to_string(),
         containing_directory: containing_directory.to_string(),
         containing_directory_has_trailing_separator: false,
@@ -338,6 +342,12 @@ fn new_resolution_state<'r>(
         unclaimed_candidate: String::new(),
     };
 
+    if let Some(reference) = redirected_reference
+        && reference.compiler_options().is_some()
+    {
+        state.content_mapper_extensions = std::borrow::Cow::Owned(reference.mapper_extensions());
+        state.content_mapper_file_matcher = reference.mapper_matcher();
+    }
     if is_type_reference_directive {
         state.extensions = Extensions::Declaration;
     } else if compiler_options.no_dts_resolution == Tristate::True {
@@ -405,12 +415,19 @@ pub struct DefaultResolver<'h> {
     conditions_cache: SyncMap<(usize, ResolutionMode), std::sync::Arc<[String]>>,
 }
 
+#[derive(Debug, Default)]
+pub struct MappedProjectSources {
+    pub sources: rustc_hash::FxHashSet<tspath::Path>,
+    pub extensions: Vec<String>,
+}
+
 pub struct ResolverOptions<'h> {
     pub host: &'h dyn ResolutionHost,
     pub compiler_options: P<CompilerOptions>,
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
+    pub mapped_project_sources: Option<Arc<MappedProjectSources>>,
     /// Go `ContentMapperFileMatcher`: files of a registered extension that no mapper's include claims are skipped.
     pub content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
     pub package_json_cache: Option<P<InfoCache>>,
@@ -429,6 +446,7 @@ impl<'h> ResolverOptions<'h> {
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
+            mapped_project_sources: None,
             content_mapper_file_matcher: None,
             package_json_cache: None,
             shared_module_resolution_cache: None,
@@ -954,6 +972,8 @@ impl<'r> ResolutionState<'r> {
         compiler_options: P<CompilerOptions>,
     ) -> ResolutionState<'r> {
         ResolutionState {
+            content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
+            content_mapper_file_matcher: resolver.content_mapper_file_matcher,
             resolver,
             tracer: None,
             name: String::new(),
@@ -2572,11 +2592,17 @@ impl<'r> ResolutionState<'r> {
         if !base.contains('.') {
             return continue_searching(); // extensionless import, no lookups performed, since we don't support extensionless files
         }
+        if self.extensions.intersects(Extensions::TypeScript)
+            && self.resolver.mapped_project_sources.is_some()
+            && let Some(resolved) = self.try_mapped_project_reference_source(&path)
+        {
+            return Some(resolved);
+        }
         let mut extensionless = tspath::remove_file_extension(&path);
         if extensionless == path {
             // Once TS native extensions are handled, handle arbitrary extensions for declaration file mapping
             let extra_extensions: Vec<&str> =
-                self.resolver.extra_extensions.iter().map(std::string::String::as_str).collect();
+                self.content_mapper_extensions.iter().map(std::string::String::as_str).collect();
             let mut extension =
                 tspath::get_longest_extension_from_path(&path, &extra_extensions, false);
             if extension.is_empty() {
@@ -2787,7 +2813,7 @@ impl<'r> ResolutionState<'r> {
             }
             _ => {
                 let is_extra_extension = self.extensions.intersects(Extensions::TypeScript)
-                    && self.resolver.extra_extensions.iter().any(|e| e == original_extension);
+                    && self.content_mapper_extensions.iter().any(|e| e == original_extension);
                 if is_extra_extension {
                     // A fully specified import of an extraExtension resolves directly to the file.
                     let mut resolved = self.try_extension(original_extension, extensionless, false);
@@ -2813,11 +2839,11 @@ impl<'r> ResolutionState<'r> {
                     if !resolved.should_continue_searching() {
                         return resolved;
                     }
-                    let resolver = self.resolver;
-                    if !resolver.extra_extensions.is_empty() {
+                    if !self.content_mapper_extensions.is_empty() {
+                        let extensions = self.content_mapper_extensions.clone();
                         let file_name = format!("{extensionless}{original_extension}");
                         let extra_extensions: Vec<&str> =
-                            resolver.extra_extensions.iter().map(String::as_str).collect();
+                            extensions.iter().map(String::as_str).collect();
                         let mut extension = tspath::get_longest_extension_from_path(
                             &original_extension[1..],
                             &extra_extensions,
@@ -2881,7 +2907,8 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
 
-        let is_extra_extension = self.resolver.extra_extensions.iter().any(|e| e == extension);
+        let is_extra_extension =
+            self.resolver.all_content_mapper_extensions.iter().any(|e| e == extension);
         let ext = if is_extra_extension {
             extension
         } else {
@@ -2916,6 +2943,12 @@ impl<'r> ResolutionState<'r> {
     fn try_file_lookup(&mut self, file_name: &str) -> bool {
         if self.fs().file_exists(file_name) {
             if let Some(unclaimed) = self.unclaimed_content_mapper_file(file_name) {
+                if !self
+                    .content_mapper_file_matcher
+                    .is_some_and(|matcher| matcher.has_registered_extension(&unclaimed))
+                {
+                    return false;
+                }
                 trace!(
                     self.tracer,
                     diagnostics::FILE_0_HAS_A_REGISTERED_CONTENT_MAPPER_EXTENSION_BUT_DOES_NOT_MATCH_ANY_CONTENT_MAPPER_S_INCLUDE,
@@ -2937,20 +2970,79 @@ impl<'r> ResolutionState<'r> {
         false
     }
 
-    // unclaimedContentMapperFile returns the path the existing file would be loaded under if no
-    // content mapper's include claims it. Includes match the loaded path, which is the realpath
-    // when resolution resolves symlinks.
-    fn unclaimed_content_mapper_file(&mut self, file_name: &str) -> Option<String> {
-        let matcher = self.resolver.content_mapper_file_matcher?;
-        if !matcher.has_registered_extension(file_name) {
+    fn try_mapped_project_reference_source(&mut self, path: &str) -> Option<Resolved> {
+        let extensions: Vec<_> =
+            self.resolver.all_content_mapper_extensions.iter().map(String::as_str).collect();
+        let extension = tspath::get_longest_extension_from_path(path, &extensions, false);
+        if !self.resolver.all_content_mapper_extensions.contains(&extension)
+            || self.content_mapper_extensions.contains(&extension)
+        {
             return None;
         }
-        let file_name = if self.should_resolve_symlink(file_name) {
+        let stem = tspath::remove_extension(path, &extension);
+        let suffixes = self.compiler_options.get().module_suffixes.as_deref().unwrap_or_default();
+        for index in 0..suffixes.len().max(1) {
+            let suffix = suffixes.get(index).map_or("", String::as_str);
+            let candidate = format!("{stem}{suffix}{extension}");
+            if !self.fs().file_exists(&candidate) {
+                trace!(self.tracer, diagnostics::FILE_0_DOES_NOT_EXIST, candidate);
+                continue;
+            }
+            let loaded = self.loaded_path(&candidate);
+            if self.is_mapped_project_reference_source(&loaded) {
+                trace!(
+                    self.tracer,
+                    diagnostics::FILE_0_EXISTS_USE_IT_AS_A_NAME_RESOLUTION_RESULT,
+                    candidate
+                );
+                return Some(Resolved {
+                    path: candidate,
+                    extension,
+                    resolved_using_extra_extensions: true,
+                    ..Default::default()
+                });
+            }
+        }
+        None
+    }
+
+    fn loaded_path(&mut self, file_name: &str) -> String {
+        if self.should_resolve_symlink(file_name) {
             self.real_path(file_name)
         } else {
             file_name.to_string()
+        }
+    }
+
+    fn is_mapped_project_reference_source(&self, file_name: &str) -> bool {
+        self.resolver.mapped_project_sources.as_ref().is_some_and(|mapped| {
+            mapped.sources.contains(&tspath::to_path(
+                file_name,
+                self.resolver.host.get_current_directory(),
+                self.fs().use_case_sensitive_file_names(),
+            ))
+        })
+    }
+
+    fn unclaimed_content_mapper_file(&mut self, file_name: &str) -> Option<String> {
+        if !self
+            .resolver
+            .all_content_mapper_extensions
+            .iter()
+            .any(|extension| file_name.ends_with(extension))
+        {
+            return None;
+        }
+        let loaded = self.loaded_path(file_name);
+        let claimed = match self.content_mapper_file_matcher {
+            Some(matcher) => {
+                matcher.has_registered_extension(&loaded) && !matcher.is_unclaimed(&loaded)
+            }
+            None => {
+                self.content_mapper_extensions.iter().any(|extension| loaded.ends_with(extension))
+            }
         };
-        matcher.is_unclaimed(&file_name).then_some(file_name)
+        (!claimed && !self.is_mapped_project_reference_source(&loaded)).then_some(loaded)
     }
 
     fn load_node_module_from_directory(

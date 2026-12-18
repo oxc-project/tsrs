@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
-use tsrs_core::{CompilerOptions, P, Tristate};
 use tsrs_tsoptions::{
     self as tsoptions, ExtendedConfigCache as ExtendedConfigCacheTrait, ParseConfigHost,
     ParsedCommandLine,
@@ -193,20 +193,10 @@ impl ConfigFileRegistryBuilder {
             }
             PendingReload::Full => {
                 logger.log(&format!("Loading config file: {file_name}"));
-                // When the workspace is trusted, enable external content mappers so a config's contentMappers pass
-                // the runExternalCode gate and register, as they would with the CLI flag.
-                let existing_options = if self.session_options.run_external_code {
-                    Some(CompilerOptions {
-                        run_external_code: Tristate::True,
-                        ..Default::default()
-                    })
-                } else {
-                    None
-                };
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
                     file_name,
                     path.clone(),
-                    existing_options.as_ref(),
+                    None,
                     None, /*optionsRaw*/
                     self,
                     Some(self as &dyn ExtendedConfigCacheTrait),
@@ -1061,29 +1051,29 @@ impl ParseConfigHost for ConfigFileRegistryBuilder {
         let Some(initial_workspace_roots) = &self.session_options.initial_workspace_roots else {
             return true;
         };
-        let use_case_sensitive_file_names = self.fs.use_case_sensitive_file_names();
-        if initial_workspace_roots.iter().any(|root| {
-            tspath::relative_file_path_from_directory(
-                root,
-                package_directory,
-                use_case_sensitive_file_names,
-            )
-            .is_some()
-        }) {
-            return true;
-        }
-        let Some((_, node_modules_path)) =
-            tspath::split_at_last_component(package_directory, "node_modules")
-        else {
-            return false;
+        let exact = tspath::ComparePathsOptions {
+            current_directory: String::new(),
+            use_case_sensitive_file_names: true,
+        };
+        let options = tspath::ComparePathsOptions {
+            use_case_sensitive_file_names: self.fs.use_case_sensitive_file_names(),
+            ..exact.clone()
         };
         initial_workspace_roots.iter().any(|root| {
-            tspath::relative_file_path_from_directory(
-                root,
-                node_modules_path,
-                use_case_sensitive_file_names,
-            )
-            .is_some()
+            if tspath::contains_path(root, package_directory, &exact) {
+                return true;
+            }
+            let mut ancestor = package_directory.to_string();
+            loop {
+                if tspath::compare_paths(&ancestor, root, &options).is_eq() {
+                    return self.fs.realpath(root) == self.fs.realpath(&ancestor);
+                }
+                let parent = tspath::get_directory_path(&ancestor);
+                if parent == ancestor {
+                    return false;
+                }
+                ancestor = parent;
+            }
         })
     }
 }

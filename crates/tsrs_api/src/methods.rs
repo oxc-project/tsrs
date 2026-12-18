@@ -1,5 +1,5 @@
 // Method inventory: every `Method` constant in microsoft/TypeScript
-// tsc/internal/api/proto.go through c4c1873e1fcf41948c52e0b16090b815d065dbcd (211 entries, same order).
+// tsc/internal/api/proto.go through 715a8bf8d11b6ffac48be74167ea8caefa09e7a7 (212 entries, same order).
 // `status` is the honest implementation state in tsrs; it must only become `Supported` when a real
 // compiler-backed test exercises the method (docs/NODE_API.md keeps the matrix in sync).
 
@@ -33,7 +33,7 @@ pub struct MethodInfo {
     status: Status,
 }
 
-pub const METHODS: [MethodInfo; 211] = [
+pub const METHODS: [MethodInfo; 212] = [
     MethodInfo { name: "release", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "releaseSourceFile", owner: Owner::Core, status: Status::Supported },
     MethodInfo { name: "retainSourceFile", owner: Owner::Core, status: Status::Partial },
@@ -352,6 +352,7 @@ pub const METHODS: [MethodInfo; 211] = [
         status: Status::Partial,
     },
     MethodInfo { name: "getAliasedSymbol", owner: Owner::Checker, status: Status::Partial },
+    MethodInfo { name: "getSymbolFlags", owner: Owner::Checker, status: Status::Supported },
     MethodInfo {
         name: "getImmediateAliasedSymbol",
         owner: Owner::Checker,
@@ -618,6 +619,7 @@ pub(crate) const PARAMS_TYPES: &[(&str, Option<&str>)] = &[
     ("getSignatureFromDeclaration", Some("CheckerNodeParams")),
     ("getExportSpecifierLocalTargetSymbol", Some("CheckerNodeParams")),
     ("getAliasedSymbol", Some("CheckerSymbolParams")),
+    ("getSymbolFlags", Some("GetSymbolFlagsParams")),
     ("getImmediateAliasedSymbol", Some("CheckerSymbolParams")),
     ("getTargetSymbol", Some("CheckerSymbolParams")),
     ("getMergedSymbol", Some("CheckerSymbolParams")),

@@ -1741,6 +1741,49 @@ fn test_content_mapper_option_diagnostic_location() {
     );
 }
 
+#[test]
+fn test_content_mapper_option_diagnostic_location_inherited_from_extended_config() {
+    let config = TestConfig {
+        json_text: r#"{ "extends": "../base/tsconfig.base.json" }"#,
+        config_file_name: "tsconfig.json",
+        base_path: "/project",
+        all_file_list: &[
+            (
+                "/base/tsconfig.base.json",
+                r#"{ "contentMappers": [{ "package": "mapper", "extensions": [".vue"], "options": { "plugins": [{ "name": 1 }] } }] }"#,
+            ),
+            ("/project/index.ts", "export {};"),
+            (
+                "/node_modules/mapper/package.json",
+                r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["mapper"] } } }"#,
+            ),
+        ],
+        existing_options: Some(CompilerOptions {
+            run_external_code: Tristate::True,
+            ..Default::default()
+        }),
+    };
+    let host = new_vfs_parse_config_host(config.all_file_list, config.base_path, true);
+    let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+    assert_eq!(parsed.errors.len(), 0, "{:?}", parsed.errors);
+    assert_eq!(parsed.content_mappers().len(), 1);
+    let mapper = &parsed.content_mappers()[0];
+    let path = [
+        OptionPathSegment { property: "plugins".to_string(), ..Default::default() },
+        OptionPathSegment { index: 0, is_index: true, ..Default::default() },
+        OptionPathSegment { property: "name".to_string(), ..Default::default() },
+    ];
+    let unknown = tsrs_tsoptions::Mapper::default();
+    for (mapper, segments) in
+        [(mapper, &path[..]), (mapper, &path[..2]), (mapper, &path[..0]), (&unknown, &path[..1])]
+    {
+        let (file, location) =
+            get_content_mapper_option_diagnostic_location(Some(&parsed), mapper, segments);
+        assert!(file.is_none());
+        assert_eq!(location, tsrs_core::undefined_text_range());
+    }
+}
+
 // tsconfigparsing_test.go:1219
 #[test]
 fn test_content_mappers_are_inherited_from_extended_config() {
@@ -1860,18 +1903,22 @@ fn test_inherited_content_mapper_package_path_is_resolved_from_declaring_config(
 
 // tsconfigparsing_test.go:1250
 #[test]
-fn test_content_mappers_require_flag() {
+fn test_content_mappers_register_without_run_external_code() {
     let config = TestConfig {
         json_text: r#"{ "contentMappers": [{ "package": "vue-mapper", "extensions": [".vue"] }] }"#,
         config_file_name: "tsconfig.json",
         base_path: "/",
-        all_file_list: &[("/app.ts", "export {}")],
+        all_file_list: &[
+            ("/app.ts", "export {}"),
+            ("/App.vue", "<template />"),
+            (
+                "/node_modules/vue-mapper/package.json",
+                r#"{"name":"vue-mapper","typescript":{"contentMapper":{"exec":["run"]}}}"#,
+            ),
+        ],
         // existingOptions omitted: --runExternalCode is not set.
         ..Default::default()
     };
-    let expected_code =
-        diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED
-            .code();
     for (name, get_parsed) in [
         ("json api", get_parsed_with_json_api as GetParsed),
         ("jsonSourceFile api", get_parsed_with_json_source_file_api),
@@ -1884,12 +1931,10 @@ fn test_content_mappers_require_flag() {
             true, /*useCaseSensitiveFileNames*/
         );
         let parsed = get_parsed(&config, host, config.base_path);
-        let found = parsed.errors.iter().any(|d| d.code() == expected_code);
-        assert!(
-            found,
-            "{name}: expected diagnostic {expected_code}, got errors: {:?}",
-            parsed.errors
-        );
+        assert!(parsed.errors.is_empty(), "{name}: {:?}", parsed.errors);
+        assert_eq!(parsed.content_mappers().len(), 1);
+        assert_eq!(parsed.content_mapper_extensions(), [".vue"]);
+        assert!(parsed.file_names().iter().any(|file| file == "/App.vue"));
     }
 }
 

@@ -250,19 +250,15 @@ impl CompilerHost for CompilerHostImpl {
     fn content_mapper_project(&self) -> Option<Arc<dyn contentmapper::Project>> {
         self.content_mapper_project
             .get_or_init(|| {
-                let builder = self.builder.read().unwrap();
-                let content_mapper_host = builder.as_ref()?.content_mapper_host.as_ref()?;
-                // References into the command line's own list (an arena object): the host keys the project by
-                // their addresses.
-                let command_line: &'static ParsedCommandLine =
-                    self.project.read().unwrap().as_ref()?.1?.get();
-                if command_line.content_mappers().is_empty() {
-                    return None;
-                }
-                content_mapper_host.project(contentmapper::ProjectSpec {
-                    config_file_name: command_line.config_name().to_string(),
-                    mappers: command_line.content_mappers().iter().collect(),
-                    compiler_options: command_line.compiler_options(),
+                let host = self.builder.read().unwrap().as_ref()?.content_mapper_host.clone()?;
+                let root = self.project.read().unwrap().as_ref()?.1?;
+                crate::contentmapperproject::new_content_mapper_projects(&*host, root, |name| {
+                    let path = tsrs_core::tspath::to_path(
+                        name,
+                        &self.current_directory,
+                        self.fs().use_case_sensitive_file_names(),
+                    );
+                    self.get_resolved_project_reference(name, path)
                 })
             })
             .clone()

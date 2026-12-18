@@ -908,19 +908,29 @@ impl NodeBuilderImpl {
                 ));
             }
 
-            let split_node = get_topmost_indexed_access_type(non_root_parts.unwrap());
-            let split = split_node.as_indexed_access_type_node();
-            let qualifier = split.object_type.as_type_reference_node().type_name;
-            return Some(self.f.new_indexed_access_type_node(
-                self.f.new_import_type_node(
-                    is_type_of,
-                    lit,
-                    attributes,
-                    Some(qualifier),
-                    type_parameter_nodes,
-                ),
-                split.index_type,
-            ));
+            let mut access = non_root_parts.unwrap();
+            let mut indices = Vec::new();
+            while is_indexed_access_type_node(access) {
+                let indexed = access.as_indexed_access_type_node();
+                indices.push(indexed.index_type);
+                access = indexed.object_type;
+            }
+            let (is_type_of, qualifier) = if is_parenthesized_type_node(access) {
+                (true, access.as_parenthesized_type_node().type_.as_type_query_node().expr_name)
+            } else {
+                (is_type_of, access.as_type_reference_node().type_name)
+            };
+            let mut rebuilt = self.f.new_import_type_node(
+                is_type_of,
+                lit,
+                attributes,
+                Some(qualifier),
+                type_parameter_nodes,
+            );
+            for index in indices.into_iter().rev() {
+                rebuilt = self.f.new_indexed_access_type_node(rebuilt, index);
+            }
+            return Some(rebuilt);
         }
 
         let entity_name =
@@ -934,15 +944,6 @@ impl NodeBuilderImpl {
         }
         Some(self.f.new_type_reference_node(entity_name, type_arguments))
     }
-}
-
-// nodebuilderimpl.go:745
-fn get_topmost_indexed_access_type(node: P<Node>) -> P<Node> {
-    let object_type = node.as_indexed_access_type_node().object_type;
-    if is_indexed_access_type_node(object_type) {
-        return get_topmost_indexed_access_type(object_type);
-    }
-    node
 }
 
 impl NodeBuilderImpl {
@@ -1008,7 +1009,8 @@ impl NodeBuilderImpl {
             }
         }
 
-        if symbol_name.is_empty() {
+        let use_export_name = symbol_name.is_empty();
+        if use_export_name {
             let mut name: Option<P<Node>> = None;
             let declarations = symbol.declarations().to_vec();
             for d in declarations {
@@ -1075,6 +1077,25 @@ impl NodeBuilderImpl {
             );
         }
 
+        let export_name = if use_export_name { symbol.name() } else { &symbol_name };
+        if index > stopper
+            && !tsrs_scanner::is_identifier_text(export_name, LanguageVariant::Standard)
+        {
+            let mut lhs = self.create_access_from_symbol_chain(
+                c,
+                chain,
+                index - 1,
+                stopper,
+                override_type_arguments,
+            );
+            if !is_indexed_access_type_node(lhs) {
+                lhs = self.f.new_parenthesized_type_node(self.f.new_type_query_node(lhs, None));
+            }
+            return self.f.new_indexed_access_type_node(
+                lhs,
+                self.f.new_literal_type_node(self.new_string_literal(c, export_name)),
+            );
+        }
         let identifier = self.new_identifier(c, &symbol_name, Some(symbol));
         self.e.add_emit_flags(identifier, EmitFlags::NoAsciiEscaping);
 
@@ -1086,6 +1107,12 @@ impl NodeBuilderImpl {
                 stopper,
                 override_type_arguments,
             );
+            if is_indexed_access_type_node(lhs) {
+                return self.f.new_indexed_access_type_node(
+                    lhs,
+                    self.f.new_literal_type_node(self.new_string_literal(c, export_name)),
+                );
+            }
             if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
                 && index < chain.len() - 1
                 && let Some(type_parameter_nodes) = type_parameter_nodes

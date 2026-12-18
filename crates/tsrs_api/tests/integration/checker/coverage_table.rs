@@ -1,4 +1,4 @@
-// @generated from tsc/internal/api/proto.go at microsoft/TypeScript 752806420946. One row per Method constant.
+// @generated from tsc/internal/api/proto.go at microsoft/TypeScript 715a8bf8d11b. One row per Method constant.
 // Lane: Checker = owned by the checker lane; Ls = language-service backed (unassigned, needs core decision); Other = owned by another lane.
 use crate::checker::coverage_types::{Lane::*, Row, Status::*};
 
@@ -165,6 +165,7 @@ pub const PINNED_METHODS: &[Row] = &[
     Row { method: "getSignatureFromDeclaration", lane: Checker, status: Tested },
     Row { method: "getExportSpecifierLocalTargetSymbol", lane: Checker, status: Tested },
     Row { method: "getAliasedSymbol", lane: Checker, status: Tested },
+    Row { method: "getSymbolFlags", lane: Checker, status: Tested },
     Row { method: "getImmediateAliasedSymbol", lane: Checker, status: Tested },
     Row { method: "getTargetSymbol", lane: Checker, status: Tested },
     Row { method: "getMergedSymbol", lane: Checker, status: Tested },

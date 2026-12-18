@@ -1098,6 +1098,10 @@ pub trait ParseConfigHost: Send + Sync {
     fn is_content_mapper_package_allowed(&self, _package_directory: &str) -> bool {
         true
     }
+
+    fn may_contain_mapped_declaration_outputs(&self) -> bool {
+        true
+    }
 }
 
 // Adapts a parse host for the module resolver while one `extends` or content-mapper lookup runs; it lives on that
@@ -2201,8 +2205,6 @@ fn parse_json_config_file_content_worker(
             containing_file = tspath::combine_paths(&base_path_for_file_names, &["tsconfig.json"]);
         }
     }
-    let run_external_code =
-        parsed_config.options.as_ref().is_some_and(|o| o.run_external_code.is_true());
     let content_mappers_of_raw =
         get_prop_from_raw("contentMappers", &is_object, "object", &mut errors);
     for (i, element) in content_mappers_of_raw.slice_value.iter().flatten().enumerate() {
@@ -2218,7 +2220,7 @@ fn parse_json_config_file_content_worker(
             continue;
         };
         let raw_mapper = element.as_object().unwrap();
-        if run_external_code {
+        {
             let (manifest, package_directory, diagnostic) =
                 resolve_content_mapper_manifest(host, &containing_file, &mapper.definition.package);
             mapper.package_directory = package_directory;
@@ -2402,18 +2404,7 @@ fn parse_json_config_file_content_worker(
             }
         }
     }
-    if !content_mappers.is_empty() && !run_external_code {
-        errors.push(set_content_mapper_diagnostic_location(
-            new_compiler_diagnostic(&diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED, &[]),
-            content_mapper_source_file,
-            get_content_mappers_key_syntax(content_mapper_source_file),
-        ));
-        // Without the flag the mappers are not trusted to run, so drop them entirely: their extensions are
-        // not registered and their files are not intercepted (they are treated as unknown foreign files).
-        content_mappers = Vec::new();
-        content_mapper_indices = Vec::new();
-        content_mapper_extensions = Vec::new();
-    } else if !content_mappers.is_empty() {
+    if !content_mappers.is_empty() {
         let mut resolved_content_mappers: Vec<Mapper> = Vec::with_capacity(content_mappers.len());
         let mut resolved_content_mapper_indices: Vec<usize> =
             Vec::with_capacity(content_mappers.len());
@@ -2553,6 +2544,7 @@ fn parse_json_config_file_content_worker(
                 host.fs(),
                 &content_mapper_extensions,
                 Some(&mapper_matcher),
+                host.may_contain_mapped_declaration_outputs(),
             );
         if should_report_no_input_files(
             &file_names,
@@ -2917,6 +2909,25 @@ fn get_content_mapper_syntax(
     })
 }
 
+pub fn get_content_mapper_diagnostic_location(
+    config: &ParsedCommandLine,
+    mapper: &Mapper,
+) -> (Option<P<SourceFile>>, TextRange) {
+    if config.content_mappers().iter().any(|item| std::ptr::eq(item, mapper))
+        && let Some(file) = config.config_file.map(|config| config.source_file)
+        && let Some(node) = get_content_mappers_key_syntax(Some(file))
+    {
+        return (
+            Some(file),
+            TextRange::new(
+                tsrs_scanner::skip_trivia(file.text(), node.pos().expect_source("parsed node")),
+                node.end().expect_source("parsed node"),
+            ),
+        );
+    }
+    (None, tsrs_core::undefined_text_range())
+}
+
 // tsconfigparsing.go:1706
 pub fn get_content_mapper_option_diagnostic_location(
     config: Option<&ParsedCommandLine>,
@@ -2932,13 +2943,13 @@ pub fn get_content_mapper_option_diagnostic_location(
     // Go `slices.Index(config.ContentMappers(), mapper)` compares the *Mapper pointers.
     let index = config.content_mappers().iter().position(|m| std::ptr::eq(m, mapper));
     let mapper_node = get_content_mapper_syntax(Some(config_file.source_file), index, "");
-    let mut node = get_content_mapper_syntax(Some(config_file.source_file), index, "options");
-    if node.is_none() {
-        node = mapper_node;
-    }
+    let Some(mut node) =
+        get_content_mapper_syntax(Some(config_file.source_file), index, "options").or(mapper_node)
+    else {
+        return (None, tsrs_core::undefined_text_range());
+    };
     for segment in path {
-        // Go dereferences the node here even when it is nil (ast.IsArrayLiteralExpression / IsObjectLiteralExpression).
-        let current = node.unwrap();
+        let current = node;
         let mut next = None;
         if segment.is_index && tsrs_ast::is_array_literal_expression(current) {
             let elements = current.elements();
@@ -2953,14 +2964,11 @@ pub fn get_content_mapper_option_diagnostic_location(
                 None,
             );
         }
-        if next.is_none() {
+        let Some(next) = next else {
             break;
-        }
+        };
         node = next;
     }
-    let Some(node) = node else {
-        return (None, tsrs_core::undefined_text_range());
-    };
     let file = config_file.source_file;
     (
         Some(file),
@@ -3285,6 +3293,7 @@ pub(crate) fn get_file_names_from_config_specs(
     host: &dyn FS,
     extra_extensions: &[String],
     mapper_matcher: Option<&FileMatcher>,
+    may_contain_mapped_declaration_outputs: bool,
 ) -> (Vec<String>, usize, Vec<String>) {
     let base_path = tspath::normalize_path(base_path);
     let key_mappper =
@@ -3334,6 +3343,7 @@ pub(crate) fn get_file_names_from_config_specs(
             .collect();
         let mapped_extensions: Vec<&str> = extra_extensions
             .iter()
+            .filter(|_| may_contain_mapped_declaration_outputs)
             .map(String::as_str)
             .filter(|ext| {
                 !tspath::ALL_SUPPORTED_EXTENSIONS_WITH_JSON.iter().any(|group| group.contains(ext))

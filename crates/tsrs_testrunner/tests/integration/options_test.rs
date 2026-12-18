@@ -44,14 +44,11 @@ fn options_and_tsconfig_match_go_harness() {
             for item in compiler_runner::expand_test_file(suite, &path, &table).unwrap() {
                 let content = compiler_runner::read_test_file(&path);
                 let payload = test_case_parser::make_units_from_test(&content, &path);
-                if payload.global_options.get("runexternalcode").is_some_and(|v| v == "true") {
-                    continue;
-                }
                 let mut config =
                     compiler_runner::find_configuration(&content, &table, &item.config)
                         .unwrap()
                         .map_or_default(|c| c.config);
-                let ts_config = parse_test_ts_config(&payload);
+                let ts_config = parse_test_ts_config(&payload, &config);
                 let split = compiler_runner::split_units(
                     &payload,
                     &mut config,

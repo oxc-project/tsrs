@@ -150,6 +150,7 @@ struct ResolverOptionsTemplate {
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
+    mapped_project_sources: Option<Arc<tsrs_module::MappedProjectSources>>,
     content_mapper_file_matcher: Option<&'static dyn tsrs_module::ContentMapperFileMatcher>,
 }
 
@@ -160,6 +161,7 @@ impl ResolverOptionsTemplate {
             typings_location: o.typings_location.clone(),
             project_name: o.project_name.clone(),
             extra_extensions: o.extra_extensions.clone(),
+            mapped_project_sources: o.mapped_project_sources.clone(),
             content_mapper_file_matcher: o.content_mapper_file_matcher,
         }
     }
@@ -168,6 +170,7 @@ impl ResolverOptionsTemplate {
         o.typings_location.clone_from(&self.typings_location);
         o.project_name.clone_from(&self.project_name);
         o.extra_extensions.clone_from(&self.extra_extensions);
+        o.mapped_project_sources.clone_from(&self.mapped_project_sources);
         o.content_mapper_file_matcher = self.content_mapper_file_matcher;
         o
     }

@@ -8,6 +8,10 @@ use tsrs_core::*;
 
 use crate::*;
 
+fn is_identifier_export_name(name: &str) -> bool {
+    tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard)
+}
+
 // TODO: Memoize once per checker to retain threadsafety
 // printer.go:13
 fn create_printer_with_defaults(emit_context: P<EmitContext>) -> Printer {
@@ -1284,6 +1288,7 @@ impl Checker {
         let exports = self.get_exports_of_symbol(container);
         let quick = exports.and_then(|exports| exports.lookup(symbol.name()));
         if let Some(quick) = quick
+            && is_identifier_export_name(quick.name())
             && self.get_symbol_if_same_reference(quick, symbol).is_some()
         {
             return Some(quick);
@@ -1292,11 +1297,11 @@ impl Checker {
         if let Some(exports) = exports
             && !self.exports_by_target(exports, symbol, &mut candidates)
         {
-            candidates.extend(
-                exports.values().into_iter().filter(|&exported| {
-                    self.get_symbol_if_same_reference(exported, symbol).is_some()
-                }),
-            );
+            candidates.extend(exports.entries().into_iter().filter_map(|(name, exported)| {
+                (is_identifier_export_name(name)
+                    && self.get_symbol_if_same_reference(exported, symbol).is_some())
+                .then_some(exported)
+            }));
         }
         if !candidates.is_empty() {
             self.sort_symbols(&mut candidates); // _must_ sort exports for stable results - symbol table is randomly iterated
@@ -1477,12 +1482,15 @@ impl Checker {
             }
             self.get_symbol_target_for_alias_lookup(symbol)
         } else {
-            let entries = exports.values();
+            let entries = exports.entries();
             let mut pairs: Vec<(P<Symbol>, P<Symbol>)> = Vec::with_capacity(entries.len());
             let mut target = None;
-            for (i, &exported) in entries.iter().enumerate() {
+            for (name, exported) in entries {
+                if !is_identifier_export_name(name) {
+                    continue;
+                }
                 let a = self.get_symbol_target_for_alias_lookup(exported);
-                if i == 0 {
+                if target.is_none() {
                     target = Some(self.get_symbol_target_for_alias_lookup(symbol));
                 }
                 pairs.push((a, exported));
@@ -1762,6 +1770,7 @@ impl Checker {
                     // While exports are generally considered to be in scope, export-specifier declared symbols are _not_
                     // See similar comment in `resolveName` for details
                     && (ignore_qualification || get_declarations_of_kind(symbol_from_symbol_table, Kind::ExportSpecifier).is_empty())
+                    && (!ignore_qualification || ctx.meaning.contains(SymbolFlags::Value) || is_identifier_export_name(symbol_from_symbol_table.name()))
             {
                 let resolved_imported_symbol = self.resolve_alias(symbol_from_symbol_table);
                 let candidate = self.get_candidate_list_for_symbol(ctx, symbol_from_symbol_table, resolved_imported_symbol, ignore_qualification);

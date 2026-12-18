@@ -19975,6 +19975,9 @@ pub struct InitializationOptions {
     // RunExternalCode allows configured content mappers to launch external plugin processes. The client should set this only for trusted workspaces. It mirrors the --runExternalCode CLI flag.
     pub run_external_code: Option<bool>,
 
+    // If set, replaces a bare `node` command in a content mapper's `exec`.
+    pub node_executable_path: Option<String>,
+
     // The level at which we track flaky diagnostics, if at all.
     pub track_flaky_diagnostics: Option<DiagnosticFlakeLogLevel>,
 }
@@ -19984,7 +19987,7 @@ impl Json for InitializationOptions {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.opt("disablePushDiagnostics", self.disable_push_diagnostics.as_ref());
         w.opt(
             "codeLensShowLocationsCommandName",
@@ -19994,6 +19997,7 @@ impl Json for InitializationOptions {
         w.opt("enableTelemetry", self.enable_telemetry.as_ref());
         w.opt("logVerbosity", self.log_verbosity.as_ref());
         w.opt("runExternalCode", self.run_external_code.as_ref());
+        w.opt("nodeExecutablePath", self.node_executable_path.as_ref());
         w.opt("trackFlakyDiagnostics", self.track_flaky_diagnostics.as_ref());
         w.finish()
     }
@@ -20022,6 +20026,9 @@ impl Json for InitializationOptions {
                 }
                 "runExternalCode" => {
                     s.run_external_code = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "nodeExecutablePath" => {
+                    s.node_executable_path = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "trackFlakyDiagnostics" => {
                     s.track_flaky_diagnostics = opt_non_null(k, v, Self::GO_TYPE)?;

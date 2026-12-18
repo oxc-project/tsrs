@@ -4367,8 +4367,20 @@ impl Server {
     // the server cannot spawn processes.
     fn content_mapper_spawner(&self) -> Option<Arc<dyn tsrs_contentmapper::Spawner>> {
         let spawn = Arc::clone(self.spawn.as_ref()?);
+        let node_path = self
+            .initialization_options()
+            .node_executable_path
+            .clone()
+            .filter(|path| !path.is_empty());
         Some(Arc::new(tsrs_contentmapper::SpawnerFunc(
             move |command: &[String], dir: &str, stderr: Option<Box<dyn Write + Send>>| {
+                if let Some(path) = &node_path
+                    && command.first().is_some_and(|name| name == "node")
+                {
+                    let mut command = command.to_vec();
+                    command[0].clone_from(path);
+                    return spawn(&command, dir, stderr);
+                }
                 spawn(command, dir, stderr)
             },
         )))

@@ -16,17 +16,64 @@ export default function getExePath({ fs, module, path, url }) {
     }
 
     const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+    const tsPackageJsonPath = path.join(__dirname, "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(tsPackageJsonPath, "utf8"));
     const platformPackagePrefix = "@tsrs/";
     const require = module.createRequire(import.meta.url);
     const platformPackageName = getPlatformPackageName({ fs, childProcess: require("node:child_process") });
     const exeName = process.platform === "win32" ? "tsrs.exe" : "tsrs";
 
-    let packageDir;
-    try {
-        packageDir = path.dirname(require.resolve(`${platformPackageName}/package.json`));
+    const normalizeWinPath = p => p.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "");
+
+    function resolvePlatformPackageJson(fromPackageJsonPath, name) {
+        if (process.versions.pnp) {
+            if (typeof import.meta.resolve === "undefined") {
+                const require = module.createRequire(import.meta.url);
+                return require.resolve(name + "/package.json");
+            }
+            return url.fileURLToPath(import.meta.resolve(name + "/package.json"));
+        }
+
+        const tsDir = path.dirname(fromPackageJsonPath);
+        let realTsDir = tsDir;
+        try {
+            realTsDir = fs.realpathSync(tsDir);
+        }
+        catch {}
+        const searchDirs = realTsDir !== tsDir ? [realTsDir, tsDir] : [tsDir];
+        const isWin32 = process.platform === "win32";
+
+        for (const startDir of searchDirs) {
+            const normalizedStartDir = isWin32 ? normalizeWinPath(startDir) : startDir;
+            for (let dir = startDir, prev; dir !== prev; prev = dir, dir = path.dirname(dir)) {
+                if (path.basename(dir).toLowerCase() === "node_modules") continue;
+                let isRoot = false;
+                if (isWin32) {
+                    const normalizedDir = normalizeWinPath(dir);
+                    if (path.dirname(normalizedDir) === normalizedDir) {
+                        isRoot = true;
+                        const rootNodeModules = path.join(normalizedDir, "node_modules");
+                        const tsRel = path.relative(rootNodeModules, normalizedStartDir);
+                        if (tsRel.startsWith("..") || path.isAbsolute(tsRel)) {
+                            break;
+                        }
+                    }
+                }
+                const candidate = path.join(dir, "node_modules", name, "package.json");
+                if (fs.existsSync(candidate)) {
+                    return candidate;
+                }
+                if (isRoot) break;
+            }
+        }
     }
-    catch {
+
+    let packageJsonPath;
+    try {
+        packageJsonPath = resolvePlatformPackageJson(tsPackageJsonPath, platformPackageName);
+    }
+    catch {}
+    if (!packageJsonPath) {
         const supported = Object.keys(pkg.optionalDependencies ?? {});
         const isSupported = supported.includes(platformPackageName);
         throw new Error(
@@ -41,6 +88,7 @@ export default function getExePath({ fs, module, path, url }) {
         );
     }
 
+    const packageDir = path.dirname(packageJsonPath);
     let exe = path.join(packageDir, exeName);
     if (process.platform === "win32" && exe.length >= 248) {
         exe = "\\\\?\\" + exe;
@@ -48,5 +96,37 @@ export default function getExePath({ fs, module, path, url }) {
     if (!fs.existsSync(exe)) {
         throw new Error(`${platformPackageName} is installed at ${packageDir} but has no ${exeName}.`);
     }
+    if (platformPackageName && process.platform !== "win32") {
+        const tsDir = path.dirname(tsPackageJsonPath);
+        const tsUid = fs.statSync(tsPackageJsonPath).uid;
+        const euid = process.geteuid?.();
+        const isTrustedUid = uid => uid === 0 || uid === tsUid || uid === euid;
+        const checkOwnedBelowCommonAncestor = (targetPath, basePath) => {
+            let common = basePath;
+            while (true) {
+                const rel = path.relative(common, targetPath);
+                if (!rel.startsWith("..") && !path.isAbsolute(rel)) break;
+                const parent = path.dirname(common);
+                if (parent === common) break;
+                common = parent;
+            }
+            for (let cur = targetPath; cur !== common; cur = path.dirname(cur)) {
+                const stat = fs.lstatSync(cur);
+                if (!isTrustedUid(stat.uid)) {
+                    throw new Error("Refusing to load " + platformPackageName + " owned by a different user: " + cur);
+                }
+                const parent = path.dirname(cur);
+                if (parent === cur) break;
+            }
+        };
+        const realExe = fs.realpathSync(exe);
+        const realTsDir = fs.realpathSync(tsDir);
+        checkOwnedBelowCommonAncestor(realExe, realTsDir);
+        if (exe !== realExe) {
+            checkOwnedBelowCommonAncestor(exe, realTsDir);
+        }
+        exe = realExe;
+    }
+
     return exe;
 }

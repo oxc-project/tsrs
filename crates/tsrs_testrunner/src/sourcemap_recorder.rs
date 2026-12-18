@@ -404,17 +404,9 @@ impl RecordedSpanWriter<'_, '_> {
         // Convert UTF-16 character offset from the source map to a byte position.
         let source_pos = tsrs_scanner::compute_position_of_line_and_utf16_character(
             &self.w.ts_line_map,
-            usize::try_from(
-                current_span
-                    .source_map_span
-                    .source_line
-                    .expect("source mappings have source lines"),
-            )
-            .expect("source line exceeds usize"),
-            current_span
-                .source_map_span
-                .source_character
-                .expect("source mappings have source characters"),
+            usize::try_from(current_span.source_map_span.source_line.unwrap_or_default())
+                .expect("source line exceeds usize"),
+            current_span.source_map_span.source_character.unwrap_or_default(),
             &self.w.ts_code,
             true, /*allowEdits*/
         );

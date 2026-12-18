@@ -242,6 +242,7 @@ pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
                 &opts.typings_location,
                 &opts.project_name,
                 &opts.extra_extensions,
+                &opts.mapped_project_sources,
                 opts.content_mapper_file_matcher
                     .map(ContentMapperFileMatcher::resolution_inputs_key),
             ),
@@ -313,6 +314,8 @@ pub struct ResolutionData {
     pub(crate) typings_location: String,
     pub(crate) project_name: String,
     pub(crate) extra_extensions: Vec<String>,
+    pub(crate) all_content_mapper_extensions: Vec<String>,
+    pub(crate) mapped_project_sources: Option<std::sync::Arc<crate::MappedProjectSources>>,
     pub(crate) content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
 
     pub(crate) package_json_info_cache: P<InfoCache>,
@@ -326,7 +329,17 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> P<ResolutionData
             opts.host.fs().use_case_sensitive_file_names(),
         )),
     };
+    let mut all_content_mapper_extensions = opts.extra_extensions.clone();
+    if let Some(mapped) = &opts.mapped_project_sources {
+        for extension in &mapped.extensions {
+            if !all_content_mapper_extensions.contains(extension) {
+                all_content_mapper_extensions.push(extension.clone());
+            }
+        }
+    }
     P::new(ResolutionData {
+        all_content_mapper_extensions,
+        mapped_project_sources: opts.mapped_project_sources,
         compiler_options: opts.compiler_options,
         typings_location: opts.typings_location,
         project_name: opts.project_name,
@@ -344,6 +357,8 @@ impl ResolutionData {
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
             extra_extensions: self.extra_extensions.clone(),
+            all_content_mapper_extensions: self.all_content_mapper_extensions.clone(),
+            mapped_project_sources: self.mapped_project_sources.clone(),
             content_mapper_file_matcher: self.content_mapper_file_matcher,
             package_json_info_cache: P::new(self.package_json_info_cache.clone_cache()),
         })

@@ -336,6 +336,16 @@ impl CommandLineParser {
         opt: &'static CommandLineOption,
         diag: &'static Message,
     ) -> usize {
+        if opt.name == "runExternalCode" && !self.response_file_stack.is_empty() {
+            self.errors.push(new_compiler_diagnostic(
+                &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_ON_COMMAND_LINE,
+                &[&opt.name],
+            ));
+            if matches!(args.get(i).map(String::as_str), Some("true" | "false" | "null")) {
+                i += 1;
+            }
+            return i;
+        }
         if opt.is_tsconfig_only && i <= args.len() {
             let opt_value = if i < args.len() { args[i].as_str() } else { "" };
             if opt_value == "null" {

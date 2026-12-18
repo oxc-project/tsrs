@@ -384,6 +384,10 @@ pub trait Project: Send + Sync {
     // It returns an error if project configuration cannot be opened or validated.
     // host.go:284
     fn watched_files(&self) -> Result<Vec<String>, Error>;
+    fn collect_watched_files(&self, files: &mut Vec<String>) -> Result<(), Error> {
+        files.extend(self.watched_files()?);
+        Ok(())
+    }
     // Diagnostics returns option diagnostics cached by mapper projects that have already been opened.
     // host.go:286
     fn diagnostics(&self) -> Vec<OptionDiagnostic>;
@@ -558,6 +562,9 @@ impl Error {
     }
 
     // Go `errors.Is(err, ErrProjectUnavailable)`.
+    pub fn is_project_unavailable(&self) -> bool {
+        self.chain().any(|error| matches!(error, Self::ProjectUnavailable))
+    }
 
     // Go `errors.Is(err, sentinel)` for the sentinels of package ipc (io.EOF, ipc.ErrConnClosed,
     // context.Canceled, context.DeadlineExceeded).

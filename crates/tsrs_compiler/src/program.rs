@@ -416,8 +416,9 @@ impl Program {
         &self,
         file: P<SourceFile>,
     ) -> Option<P<ParsedCommandLine>> {
+        let source = file.canonical_source_file().unwrap_or(file);
         self.project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path())
+            .get_redirect_parsed_command_line_for_resolution(file.file_name(), source.path())
     }
 
     // program.go:231
@@ -828,9 +829,7 @@ impl Program {
             // reproduce. Re-run the transform through the host; any failure (or a missing file) falls back to
             // a full rebuild so the file loader's failure policy runs.
             // (Go passes a nil mapper on to the host, whose transform then fails; that is the same fallback.)
-            let Some(mapper) =
-                self.opts.config.get().get_content_mapper_for_file_name(old_file.file_name())
-            else {
+            let Some(mapper) = self.get_content_mapper(old_file) else {
                 return (None, None, false);
             };
             match new_host.get_content_mapped_source_files(old_file.parse_options().clone(), mapper)
@@ -1113,9 +1112,7 @@ impl Program {
 
     // program.go:480
     fn needs_import_helpers_import_specifier(&self, file: P<SourceFile>) -> bool {
-        let redirect = self
-            .project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path());
+        let redirect = self.get_redirect_for_resolution(file);
         let redirect =
             redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
@@ -1137,9 +1134,7 @@ impl Program {
         if !ast::is_source_file_js(file) && file.script_kind.get() != ScriptKind::TSX {
             return String::new();
         }
-        let redirect = self
-            .project_reference_file_mapper
-            .get_redirect_parsed_command_line_for_resolution(file.file_name(), file.path());
+        let redirect = self.get_redirect_for_resolution(file);
         let redirect =
             redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
@@ -1174,13 +1169,19 @@ impl Program {
         if file.content_mapper().is_empty() {
             return None;
         }
-        let mapper = self.opts.config.get().get_content_mapper_for_file_name(file.file_name());
+        let mapper = self
+            .project_reference_file_mapper
+            .get_content_mapper_config_for_source(file.path())
+            .get()
+            .get_content_mapper_for_file_name(file.file_name());
         mapper.filter(|mapper| mapper.identity() == file.content_mapper())
     }
 
     // program.go:589
     pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
-        self.opts.config.content_mapper_extension_for_file_name(file_name)
+        self.project_reference_file_mapper
+            .get_content_mapper_config_for_source(&self.to_path(file_name))
+            .content_mapper_extension_for_file_name(file_name)
     }
 
     pub(crate) fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
@@ -1776,10 +1777,26 @@ impl Program {
             return;
         };
         let option_diagnostics = project.diagnostics();
-        let config = self.opts.config;
         self.content_mapper_option_diagnostics = option_diagnostics
             .iter()
             .map(|diagnostic| {
+                let mut config = self.opts.config;
+                if self.project_reference_file_mapper.use_source_of_project_reference {
+                    self.project_reference_file_mapper.range_resolved_project_reference(
+                        |_, reference, _, _| {
+                            if let Some(reference) = reference
+                                && reference
+                                    .content_mappers()
+                                    .iter()
+                                    .any(|mapper| std::ptr::eq(mapper, diagnostic.mapper))
+                            {
+                                config = reference;
+                                return false;
+                            }
+                            true
+                        },
+                    );
+                }
                 let (file, loc) = tsoptions::get_content_mapper_option_diagnostic_location(
                     Some(&config),
                     diagnostic.mapper,

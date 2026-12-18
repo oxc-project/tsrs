@@ -404,12 +404,18 @@ fn content_mapper_in_project_untrusted_workspace_does_not_run_the_content_mapper
     );
     let ls = session.get_language_service(&ctx(), &main).unwrap();
 
-    // Without workspace trust, the content mapper gate drops the mappers, so .box is not a recognized
-    // extension and app.box never enters the program.
-    assert!(
-        ls.get_program().get_source_file("/home/project/app.box").is_none(),
-        "app.box should not be loaded without trust"
-    );
+    let program = ls.get_program();
+    let mapped = program.get_source_file("/home/project/app.box").unwrap();
+    assert_eq!(mapped.text(), "");
+    let code =
+        diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED
+            .code();
+    assert!(program.get_program_diagnostics().iter().any(|diagnostic| {
+        diagnostic.code() == code
+            && diagnostic
+                .file()
+                .is_some_and(|file| file.file_name() == "/home/project/tsconfig.json")
+    }));
 
     // No content mapper extensions should be registered without trust.
     session.wait_for_background_tasks();
@@ -599,6 +605,15 @@ fn content_mapper_package_must_be_in_workspace() {
             mapper_package: "./mapper",
             mapper_path: "/home/trusted/mapper",
             mapper_target: "/home/outside/mapper",
+            allowed: true,
+        },
+        PackageMustBeInWorkspaceCase {
+            name: "same workspace realpath with different casing",
+            project_directory: "/home/Trusted",
+            workspace_roots: &["/home/trusted"],
+            mapper_package: "./mapper",
+            mapper_path: "/home/Trusted/mapper/package.json",
+            mapper_target: "",
             allowed: true,
         },
         PackageMustBeInWorkspaceCase {
@@ -2045,4 +2060,150 @@ fn content_mapper_created_file_adopted_by_configured_project() {
         box_file.unwrap().text()
     );
     session.close();
+}
+#[test]
+fn content_mapper_project_reference_supplemental() {
+    let manifest = contentmappertest::package_json(contentmappertest::SUPPLEMENTAL_MAPPER);
+    let files: &[(&str, &str)] = &[
+        (
+            "/home/project/tsconfig.json",
+            r#"{
+            "compilerOptions": { "composite": true, "emitDeclarationOnly": true, "outDir": "dist", "module": "esnext", "moduleResolution": "bundler", "strict": true, "types": [] },
+            "files": ["test.ts"], "references": [{"path": "./lib"}]
+        }"#,
+        ),
+        (
+            "/home/project/lib/tsconfig.json",
+            r#"{
+            "compilerOptions": { "composite": true, "emitDeclarationOnly": true, "outDir": "dist", "module": "esnext", "moduleResolution": "bundler", "strict": true, "types": [] },
+            "contentMappers": [{ "package": "mapper", "extensions": [".foo"] }], "include": ["*.foo"]
+        }"#,
+        ),
+        ("/home/project/node_modules/mapper/package.json", &manifest),
+        ("/home/project/lib/greet.foo", "import './dependency.foo'; export {};"),
+        ("/home/project/lib/dependency.foo", "export {};"),
+        ("/home/project/test.ts", "import \"./lib/greet.foo\"; export {};"),
+    ];
+    let (session, _) = new_mapper_session(
+        files,
+        session_options("/home/project", true),
+        contentmappertest::new_spawner(),
+    );
+    let main = uri("file:///home/project/test.ts");
+    session.did_open_file(
+        &ctx(),
+        main.clone(),
+        1,
+        file(files, "/home/project/test.ts").to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    let service = session.get_language_service(&ctx(), &main).unwrap();
+    let program = service.get_program();
+    let mapped = program.get_source_file("/home/project/lib/greet.foo").unwrap();
+    assert_eq!(mapped.supplemental_source_files().len(), 1);
+    assert!(program.get_source_file("/home/project/lib/dependency.foo").is_some());
+    assert_eq!(program.get_options_diagnostics().len(), 0);
+    assert!(!program.source_file_may_be_emitted(mapped, false));
+    assert!(!program.source_file_may_be_emitted(mapped.supplemental_source_files()[0], false));
+    assert!(program.source_file_may_be_emitted(
+        program.get_source_file("/home/project/test.ts").unwrap(),
+        false
+    ));
+    session.close();
+}
+
+#[test]
+fn content_mapper_project_reference_configuration() {
+    let manifest = contentmappertest::package_json(contentmappertest::TRANSFORMING_MAPPER);
+    let root_manifest = contentmappertest::package_json(contentmappertest::VERBATIM_MAPPER);
+    for mappers in [
+        "[]",
+        r#"[{"package":"root-mapper","extensions":[".foo"],"include":["src"]}]"#,
+        r#"[{"package":"root-mapper","extensions":[".bar"]}]"#,
+        r#"[{"package":"mapper","extensions":[".foo"]}]"#,
+        r#"[{"package":"root-mapper","extensions":[".foo"]}]"#,
+    ] {
+        let root_config = format!(
+            r#"{{
+            "compilerOptions": {{"target":"es2020", "module":"esnext", "moduleResolution":"bundler", "strict":true, "types":[]}},
+            "contentMappers": {mappers}, "files":["main.ts"], "references":[{{"path":"./lib"}}]
+        }}"#
+        );
+        let files: &[(&str, &str)] = &[
+            ("/home/project/tsconfig.json", &root_config),
+            (
+                "/home/project/lib/tsconfig.json",
+                r#"{
+                "compilerOptions": {"target":"es2022", "composite":true, "outDir":"dist", "module":"esnext", "moduleResolution":"bundler", "strict":true, "types":[]},
+                "contentMappers": [{"package":"mapper", "extensions":[".foo"], "include":["*.foo"]}], "include":["*.foo","*.ts"]
+            }"#,
+            ),
+            ("/home/project/node_modules/mapper/package.json", &manifest),
+            ("/home/project/node_modules/root-mapper/package.json", &root_manifest),
+            (
+                "/home/project/main.ts",
+                r#"import { version } from "./lib/greet.foo"; export const result: number = version;"#,
+            ),
+            (
+                "/home/project/lib/greet.foo",
+                "import './ignored/hidden.foo';\nexport { version } from './helper.foo';\n",
+            ),
+            ("/home/project/lib/helper.foo", "export const version = #{target};\n"),
+            ("/home/project/lib/ignored/hidden.foo", "export {};"),
+        ];
+        let (session, _) = new_mapper_session(
+            files,
+            session_options("/home/project", true),
+            contentmappertest::new_spawner(),
+        );
+        let main = uri("file:///home/project/main.ts");
+        session.did_open_file(
+            &ctx(),
+            main.clone(),
+            1,
+            file(files, "/home/project/main.ts").to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let verify = |edited| {
+            let service = session.get_language_service(&ctx(), &main).unwrap();
+            let program = service.get_program();
+            let helper = program.get_source_file("/home/project/lib/helper.foo").unwrap();
+            assert!(
+                helper.text().contains("export const version = 9;"),
+                "{mappers}: {}",
+                helper.text()
+            );
+            assert_eq!(helper.text().contains("export const edited = true;"), edited);
+            assert_eq!(program.get_content_mapper(helper).unwrap().definition.package, "mapper");
+            assert_eq!(program.content_mapper_extension_for_file_name(helper.file_name()), ".foo");
+            assert!(program.get_source_file("/home/project/lib/ignored/hidden.foo").is_none());
+            assert_eq!(program.get_program_diagnostics().len(), 0);
+            assert_eq!(
+                program
+                    .get_semantic_diagnostics(
+                        &ctx(),
+                        program.get_source_file("/home/project/main.ts")
+                    )
+                    .len(),
+                0
+            );
+        };
+        verify(false);
+        let helper = uri("file:///home/project/lib/helper.foo");
+        session.did_open_file(
+            &ctx(),
+            helper.clone(),
+            1,
+            file(files, "/home/project/lib/helper.foo").to_string(),
+            lsproto::LanguageKind("foo"),
+        );
+        session.did_change_file(
+            &ctx(),
+            helper,
+            2,
+            whole("export const version = #{target};\nexport const edited = true;\n"),
+        );
+        verify(true);
+        session.close();
+    }
 }

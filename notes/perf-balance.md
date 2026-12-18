@@ -68,6 +68,15 @@ slower. Nothing is better on all three projects, so the default stays unchanged.
   off the slowest checker while that lowers the predicted maximum: only if the slowest checker is >= 3% above the
   mean, until it is within 1%, at most 64 moves. A moved group is predicted to cost 1.3x at the destination (measured:
   moving two groups worth 0.545 s off the slowest checker took 0.54 s off it and added 0.72 s to the destination).
+- Before those moves, big groups (at least a quarter of an average checker's measured cost) are spread, largest
+  first, so that no checker holds two while another holds none; small groups stay where they were
+  (`spread_big_groups`). The moves cannot separate two big groups, since moving either makes its destination the
+  slowest checker. On opencode-core at 16 checkers they moved the ~20 small session and schema files off the checker
+  holding `protocol/src/api.ts` and `core/src/session/diff.ts` instead; the two big files had reused types those
+  files built, so they got costlier (0.86 s -> 1.24 s together), the next run's cache recorded that, and every warm
+  run was ~14% slower than no cache. With the spread step the median warm run took 0.90x of no-cache time (16 runs on
+  two m8g.4xlarge), but single runs ranged from 0.88x to 1.19x: a file's cost still depends on what its checker
+  checked before it. drizzle-orm stays 2-10% slower with the cache, with or without the spread step.
 
 Why it is built this way (each measured on the private monorepo, vscode and mui-docs):
 

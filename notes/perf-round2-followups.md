@@ -149,6 +149,13 @@ Read each rejection's reason before retrying it. Under the
 does not prevent a new trial. Correctness defects, regressions and stated prerequisites still need new evidence
 or a changed constraint before revisiting the approach.
 
+- A helper or lint for `to_vec` / `extend_from_slice` / `Vec::clone` of `P` lists, which miss std's `memcpy` path
+  and stay scalar in the PGO build ([perf-pgo-tovec-audit.md](perf-pgo-tovec-audit.md), `6fdd5f14`). Even with every
+  such copy a `memcpy` (a nightly `TrivialClone` experiment), PGO + BOLT wall time moves on none of eight projects;
+  instructions drop 0.2-0.4% on three and less elsewhere. The loops take 0.11-0.45% of samples over dozens of
+  sites. Revisit for a site that copies per element of a long list (the `insert_type` shape) or one above about 1%
+  of samples.
+
 - Collection redesign trials on `f9a7c8d6` (`notes/data-structure-redesigns.md`): papaya 0.2.5 and scc 3.8.8
   adapters do not preserve vacant-insertion Clone-panic/lock-poisoning behavior. Papaya also regresses the
   seven-project instruction/RSS screen. A poisoning-compatible parking_lot 0.12.5 adapter adds no consistent

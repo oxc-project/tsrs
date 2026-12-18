@@ -1,0 +1,13 @@
+{
+    "compilerOptions": {
+        "strict": true,
+        "noEmit": true,
+        "types": [],
+        "module": "esnext",
+        "moduleResolution": "bundler"
+    },
+    "files": [
+        "left.ts",
+        "right.ts"
+    ]
+}

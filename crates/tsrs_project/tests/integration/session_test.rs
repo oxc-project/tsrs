@@ -1394,6 +1394,44 @@ fn did_change_watched_files_pnpm_install_links_local_package() {
     );
 }
 
+// tsrs-only: a referenced project's unbuilt output, reached through a symlinked workspace package, resolves to its
+// source (`ProjectReferenceDtsFakingVfs::file_or_directory_exists_using_source`).
+#[test]
+fn symlinked_project_reference_output_resolves_to_source() {
+    let files: &[(&str, &str)] = &[
+        (
+            "/home/projects/pnpm/packages/alpha/package.json",
+            r#"{ "name": "@repo/alpha", "types": "dist/index.d.ts" }"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/alpha/tsconfig.json",
+            r#"{ "compilerOptions": { "noLib": true, "composite": true, "rootDir": "src", "outDir": "dist" } }"#,
+        ),
+        ("/home/projects/pnpm/packages/alpha/src/index.ts", "export const alpha = 1;"),
+        ("/home/projects/pnpm/packages/beta/package.json", r#"{ "name": "@repo/beta" }"#),
+        (
+            "/home/projects/pnpm/packages/beta/tsconfig.json",
+            r#"{ "compilerOptions": { "noLib": true }, "references": [{ "path": "../alpha" }] }"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/beta/index.ts",
+            r#"import { alpha } from "@repo/alpha"; export const n: number = alpha;"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/beta/node_modules/@repo/alpha",
+            "symlink:/home/projects/pnpm/packages/alpha",
+        ),
+    ];
+    let (session, _utils) = setup(files);
+    open(&session, files, "/home/projects/pnpm/packages/beta/index.ts");
+    let program = ls_program(&session, "/home/projects/pnpm/packages/beta/index.ts");
+    assert_eq!(
+        semantic_diagnostics_count(program, "/home/projects/pnpm/packages/beta/index.ts"),
+        0
+    );
+    assert!(program.get_source_file("/home/projects/pnpm/packages/alpha/src/index.ts").is_some());
+}
+
 // session_test.go:1244 TestSession/DidChangeWatchedFiles/symlinked node_modules package.json change invalidates resolution
 #[test]
 fn did_change_watched_files_symlinked_node_modules_package_json_change_invalidates_resolution() {

@@ -31,7 +31,6 @@ pub mod checkerpool;
 mod compilerhost;
 pub mod configfileregistry;
 mod configfileregistrybuilder;
-mod contentmapperproject;
 mod memregions;
 pub mod project;
 pub mod projectcollection;

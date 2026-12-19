@@ -661,6 +661,17 @@ impl SourceFileParser<'_> {
                 let source_file =
                     self.empty_content_mapped_file(opts, &mapper.identity(), &transform_identity);
                 if err.is_project_unavailable() {
+                    debug_assert!(
+                        !self.project_references.use_source_of_project_reference
+                            || (self.host.content_mapper_project().is_none()
+                                && !self
+                                    .project_references
+                                    .config
+                                    .compiler_options()
+                                    .is_some_and(|options| options.run_external_code.is_true())),
+                        "content mapper `{label}` in `{}` returned ProjectUnavailable with external code enabled on a host using project reference sources",
+                        config.config_name(),
+                    );
                     let (file, loc) =
                         tsoptions::get_content_mapper_diagnostic_location(config, mapper);
                     self.record_content_mapper_unavailable(mapper, new_diagnostic(file, loc, &diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED, &[]));

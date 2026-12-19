@@ -1,6 +1,7 @@
 pub mod affinity;
 mod checker_program;
 pub mod checkerpool;
+mod contentmapperproject;
 pub mod diagnosticwriter;
 mod emithost;
 mod emitter;
@@ -26,6 +27,7 @@ pub use checkerpool::{
     parse_memory_size, set_checker_assignment_from_cli, set_checker_cost_cache_from_cli,
     set_max_memory_from_cli, use_go_default_checker_count,
 };
+pub use contentmapperproject::new_content_mapper_projects;
 pub use emitter::EmitOnly;
 pub use file_include::FileIncludeReason;
 pub use fileloader::{

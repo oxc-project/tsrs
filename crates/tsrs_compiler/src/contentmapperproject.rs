@@ -7,6 +7,10 @@ use tsrs_contentmapper::{
 use tsrs_core::{P, tspath};
 use tsrs_tsoptions::ParsedCommandLine;
 
+// project/contentmapperproject.go:22 (Go's project package; here so tsrs_lint, whose programs also load referenced
+// projects' sources, uses it too.) The content mapper project of a program that uses the sources of its project
+// references: one mapper project per configuration (the root and each config it references, transitively) that
+// declares content mappers, with each transform routed to the project that owns its mapper.
 #[derive(Default)]
 struct ContentMapperProjects {
     projects: Vec<Arc<dyn Project>>,
@@ -14,6 +18,8 @@ struct ContentMapperProjects {
     packages: Vec<String>,
 }
 
+// contentmapperproject.go:30. Mappers are matched by address, so `get_reference` must return the command lines the
+// program's own host returns from `get_resolved_project_reference`, and they must outlive the returned project.
 pub fn new_content_mapper_projects(
     host: &dyn Host,
     root: P<ParsedCommandLine>,

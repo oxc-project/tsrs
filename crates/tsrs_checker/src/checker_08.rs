@@ -1573,12 +1573,14 @@ impl Checker {
         let mut symbol: Option<P<Symbol>>;
         match name.kind() {
             Kind::Identifier => {
-                let mut message: Option<&'static Message> = None;
+                let mut message: Option<tsrs_binder::NameNotFoundMessage> = None;
                 if !ignore_errors {
                     if meaning == SymbolFlags::Namespace || ast::node_is_synthesized(name) {
-                        message = Some(&diagnostics::CANNOT_FIND_NAMESPACE_0);
+                        message = Some(tsrs_binder::NameNotFoundMessage::Message(
+                            &diagnostics::CANNOT_FIND_NAMESPACE_0,
+                        ));
                     } else {
-                        message = Some(self.get_cannot_find_name_diagnostic_for_name(
+                        message = Some(tsrs_binder::NameNotFoundMessage::ForName(
                             ast::get_first_identifier(name),
                         ));
                     }
@@ -1614,7 +1616,7 @@ impl Checker {
                         }
                     }
                     if symbol.is_none() && message.is_some() {
-                        self.resolve_name(
+                        self.resolve_name_lazy(
                             Some(resolve_location),
                             name.text(),
                             meaning,
@@ -1625,7 +1627,7 @@ impl Checker {
                     }
                 } else {
                     symbol = self
-                        .resolve_name(
+                        .resolve_name_lazy(
                             Some(resolve_location),
                             name.text(),
                             meaning,

@@ -12,12 +12,19 @@ pub fn set_enabled(enabled: bool) {
     MODE.store(if enabled { 1 } else { 2 }, Ordering::Relaxed);
 }
 
+#[inline]
 pub fn enabled() -> bool {
-    static ENV: OnceLock<bool> = OnceLock::new();
     // Relaxed: see `set_enabled`; workers start after configuration.
     match MODE.load(Ordering::Relaxed) {
         1 => true,
         2 => false,
-        _ => *ENV.get_or_init(|| std::env::var("TSRS_FAST").is_ok_and(|v| v == "1")),
+        _ => env_enabled(),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn env_enabled() -> bool {
+    static ENV: OnceLock<bool> = OnceLock::new();
+    *ENV.get_or_init(|| std::env::var("TSRS_FAST").is_ok_and(|v| v == "1"))
 }

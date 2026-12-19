@@ -383,6 +383,7 @@ pub fn get_this_container(
     }
 }
 
+#[inline]
 pub fn get_immediately_invoked_function_expression(func: P<Node>) -> Option<P<Node>> {
     if is_function_expression_or_arrow_function(func) {
         let mut prev = func;
@@ -391,7 +392,9 @@ pub fn get_immediately_invoked_function_expression(func: P<Node>) -> Option<P<No
             prev = parent;
             parent = parent.parent().unwrap();
         }
-        if is_call_expression(parent) && parent.expression() == Some(prev) {
+        if parent.data_tag() == NodeDataTag::CallExpression
+            && parent.payload::<CallExpression>().expression == prev
+        {
             return Some(parent);
         }
     }

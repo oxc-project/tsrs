@@ -189,7 +189,7 @@ impl Identifier {
 
     /// `text().len()`, without forming the text (a compact identifier keeps its length in the word).
     #[inline]
-    pub(crate) fn text_len(&self) -> usize {
+    pub fn text_len(&self) -> usize {
         let word = self.word.get();
         if Self::mode(word) == MODE_TEXT {
             return self.stored_text().len();

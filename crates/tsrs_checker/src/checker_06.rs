@@ -3663,7 +3663,10 @@ impl Checker {
             if ast::is_declaration_node(left_parent)
                 && ast::get_assignment_declaration_kind(left_parent)
                     == JSDeclarationKind::ExportsProperty
-                && let Some(symbol) = self.symbol_node_links.get(left).resolved_symbol.get()
+                && let Some(symbol) = self
+                    .symbol_node_links
+                    .try_get_if_id_assigned(left)
+                    .and_then(|links| links.resolved_symbol.get())
                 && symbol.declarations().len() > 1
                 && right_type.flags().intersects(TypeFlags::Undefined)
             {

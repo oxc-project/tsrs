@@ -252,7 +252,7 @@ impl CompilerHost for CompilerHostImpl {
             .get_or_init(|| {
                 let host = self.builder.read().unwrap().as_ref()?.content_mapper_host.clone()?;
                 let root = self.project.read().unwrap().as_ref()?.1?;
-                crate::contentmapperproject::new_content_mapper_projects(&*host, root, |name| {
+                tsrs_compiler::new_content_mapper_projects(&*host, root, |name| {
                     let path = tsrs_core::tspath::to_path(
                         name,
                         &self.current_directory,

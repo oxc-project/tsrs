@@ -7761,19 +7761,22 @@ fn run_external_code_maps_a_referenced_projects_files_with_its_own_content_mappe
         ],
     );
     let files = ["test.ts", "uses.ts"];
+    let flag_required = [(
+        "app/tsconfig.json".into(),
+        "tsconfig-error".into(),
+        "Content mappers require the '--runExternalCode' command line flag to be enabled.".into(),
+    )];
 
-    assert_eq!(
-        semantic_diagnostics_under(&base, &files, &[], &[]),
-        [(
-            "app/tsconfig.json".into(),
-            "tsconfig-error".into(),
-            "Content mappers require the '--runExternalCode' command line flag to be enabled."
-                .into()
-        )]
-    );
+    assert_eq!(semantic_diagnostics_under(&base, &["test.ts"], &[], &[]), flag_required);
+    assert_eq!(semantic_diagnostics_under(&base, &files, &[], &[]), flag_required);
     for (flags, env) in
         [(&["--runExternalCode"][..], &[][..]), (&[], &[("TSRS_LINT_RUN_EXTERNAL_CODE", "1")])]
     {
+        assert_eq!(
+            semantic_diagnostics_under(&base, &["test.ts"], flags, env),
+            [],
+            "test.ts only {flags:?} {env:?}"
+        );
         assert_eq!(
             semantic_diagnostics_under(&base, &files, flags, env),
             [("uses.ts".into(), "TS2322".into(), "total".into())],
@@ -7784,8 +7787,8 @@ fn run_external_code_maps_a_referenced_projects_files_with_its_own_content_mappe
 
 #[test]
 fn run_external_code_maps_files_with_the_mappers_of_the_root_and_its_transitive_references() {
-    // The root maps root.vue with its own mappers and reaches `app`, whose mappers map App.vue, through `mid`, which
-    // `app` references back.
+    // The root maps `.bar` files with its own mapper and reaches `app`, whose mapper maps `.vue`, through `mid`,
+    // which `app` references back. Disjoint extensions ensure `app/App.vue` is routed to `app`'s mapper project.
     let base = write_header_mapper_project(
         "lint-transitive-referenced-content-mappers",
         &[
@@ -7794,7 +7797,7 @@ fn run_external_code_maps_files_with_the_mappers_of_the_root_and_its_transitive_
                 r#"{
   "compilerOptions": { "strict": true, "types": [] },
   "files": ["uses.ts"],
-  "contentMappers": [{ "package": "header-mapper", "extensions": [".vue"] }],
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".bar"] }],
   "references": [{ "path": "./mid" }]
 }"#,
             ),
@@ -7812,10 +7815,10 @@ fn run_external_code_maps_files_with_the_mappers_of_the_root_and_its_transitive_
 }"#,
             ),
             ("app/App.vue", "export const count = 3\n"),
-            ("root.vue", "export const label = 'items'\n"),
+            ("root.bar", "export const label = 'items'\n"),
             (
                 "uses.ts",
-                "import { count } from './app/App.vue'\nimport { label } from './root.vue'\n\
+                "import { count } from './app/App.vue'\nimport { label } from './root.bar'\n\
                  export const a: string = count\nexport const b: number = label\n",
             ),
         ],

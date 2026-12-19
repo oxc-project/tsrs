@@ -65,7 +65,7 @@ An upgrade is a pull request of its own:
 
 ## Source checks
 
-`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks five things
+`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks six things
 clippy cannot express:
 
 - **`unsafe impl Send` / `Sync`.** `tools/lint/send_sync.tsv` lists all of them (31 on 2026-10-10). Adding or removing
@@ -94,6 +94,9 @@ clippy cannot express:
   crate's test target has `harness = false`), and `#[test]`, `#[cfg(test)]` or `cfg!(test)` in `src` fail: with
   `test = false` a unit test would never run. tsrs_wasm is exempt; it is cdylib only, so no integration test can
   link it.
+- **Referenced-project content mappers.** A crate outside `tsrs_compiler` that sets `use_source_of_project_reference`
+  must open content mappers through `tsrs_compiler::new_content_mapper_projects` instead of constructing a
+  single-config `ProjectSpec` directly (issue #1429).
 
 The other source checks cover `crates/*/src` and `tasks/*/src`. Test files and generated files are not scanned.
 

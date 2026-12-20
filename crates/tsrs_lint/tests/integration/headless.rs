@@ -7314,6 +7314,61 @@ fn type_check_uses_inferred_options_for_files_outside_referenced_configs() {
     }
 }
 
+// A listed file the program does not type-check (`skipLibCheck` for a declaration file, `noCheck`, `// @ts-nocheck`)
+// still reports its syntax errors but no semantic ones, as in tsgolint and `tsrs --noEmit`.
+#[test]
+fn type_check_skips_files_the_program_options_skip() {
+    for (case, option, expected) in [
+        ("skip-lib-check", r#""skipLibCheck":true"#, vec!["broken.d.ts TS1138", "index.ts TS2322"]),
+        (
+            "no-skip-lib-check",
+            r#""skipLibCheck":false"#,
+            vec!["broken.d.ts TS1138", "index.ts TS2322", "shim.d.ts TS2309"],
+        ),
+        ("no-check", r#""noCheck":true"#, vec!["broken.d.ts TS1138"]),
+    ] {
+        let fixture = format!("lint-type-check-skipped-{case}");
+        let root = std::env::current_dir().unwrap().join("target").join(&fixture);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            format!(
+                r#"{{"compilerOptions":{{"module":"commonjs","strict":true,"noEmit":true,"types":[],{option}}}}}"#
+            ),
+        )
+        .unwrap();
+        // TS2309: `export =` beside other exports.
+        std::fs::write(
+            root.join("shim.d.ts"),
+            "declare module \"some-lib\" {\n  export interface Options { retries?: number }\n  export default class \
+             Lock { constructor(options?: Options) }\n  export = Lock;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("broken.d.ts"),
+            "declare function f(a: number,, b: number): void;\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("index.ts"), "export const n: number = \"one\";\n").unwrap();
+        std::fs::write(root.join("nocheck.ts"), "// @ts-nocheck\nexport const s: string = 1;\n")
+            .unwrap();
+        let file = |name: &str| Value::String(root.join(name).to_string_lossy().into_owned());
+        let input = type_check_payload(vec![
+            file("shim.d.ts"),
+            file("broken.d.ts"),
+            file("index.ts"),
+            file("nocheck.ts"),
+        ]);
+        for fast in ["0", "1"] {
+            assert_eq!(
+                reported_ids(&input, &[("TSRS_FAST", fast)], &fixture),
+                expected,
+                "case={case}, fast={fast}",
+            );
+        }
+    }
+}
+
 // With or without the fast preset, semantic reporting covers only the files the payload lists, including a listed
 // file outside every tsconfig, as tsgolint does.
 #[test]

@@ -1853,12 +1853,13 @@ impl Checker {
         if links.resolved_symbol.get().is_none() {
             let mut symbol: Option<P<Symbol>> = None;
             if !ast::node_is_missing(node) {
-                let message = self.get_cannot_find_name_diagnostic_for_name(node);
+                // Go chooses the message here with `getCannotFindNameDiagnosticForName(node)`; the sentinel
+                // defers that choice to `on_failed_to_resolve_symbol`, whose error location is this node.
                 symbol = self.resolve_name(
                     Some(node),
                     node.text(),
                     SymbolFlags::Value | SymbolFlags::ExportValue,
-                    Some(message),
+                    Some(&diagnostics::CANNOT_FIND_NAME_FOR_ERROR_LOCATION),
                     !ast::is_write_only_access(node),
                     false, /*excludeGlobals*/
                 );

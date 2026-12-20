@@ -849,6 +849,18 @@ impl Checker {
         if is_const_type_reference_name(error_location) {
             return;
         }
+        // `get_resolved_symbol_worker` leaves the message to be chosen here, from the node it resolved.
+        let name_not_found_message = match error_location {
+            Some(loc)
+                if std::ptr::eq(
+                    name_not_found_message,
+                    &raw const diagnostics::CANNOT_FIND_NAME_FOR_ERROR_LOCATION,
+                ) =>
+            {
+                self.get_cannot_find_name_diagnostic_for_name(loc)
+            }
+            _ => name_not_found_message,
+        };
         if let Some(loc) = error_location
             && (loc.parent().unwrap().kind() == Kind::JSDocLink
                 || self.check_and_report_error_for_missing_prefix(loc, name)

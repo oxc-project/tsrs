@@ -102,6 +102,21 @@ impl Message {
     }
 }
 
+/// A placeholder for the "cannot find name" message that suits the error location, chosen on failure.
+///
+/// Not a diagnostic of its own: a name resolver caller passes it, by address, so the message is chosen only if
+/// resolution fails. Most resolutions succeed, so this skips choosing a message for each of them. It carries
+/// `CANNOT_FIND_NAME_0`'s contents, so code that does not recognize it still reports that message.
+pub static CANNOT_FIND_NAME_FOR_ERROR_LOCATION: Message = Message {
+    code: 2304,
+    category: Category::Error,
+    key: Key("Cannot_find_name_0_2304"),
+    text: "Cannot find name '{0}'.",
+    reports_unnecessary: false,
+    elided_in_compatibility_pyramid: false,
+    reports_deprecated: false,
+};
+
 // For debugging only.
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

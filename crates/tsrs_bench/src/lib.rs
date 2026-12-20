@@ -25,8 +25,8 @@ fn project_config(name: &str) -> &'static str {
 }
 
 fn workspace_directory() -> String {
-    // cargo-codspeed runs from the package directory. The walltime binary is built on a different
-    // runner, so CARGO_MANIFEST_DIR points to a path that does not exist when it executes.
+    // The benchmark is built on a different runner from the one that measures it, so CARGO_MANIFEST_DIR points to a
+    // path that does not exist when it executes. Cargo also runs benchmarks from the package directory.
     let cwd = std::env::current_dir().expect("current directory");
     let workspace = cwd
         .ancestors()
@@ -117,37 +117,6 @@ impl PreparedProject {
             "memory-only compilation differs from filesystem capture"
         );
     }
-}
-
-/// Disk-backed compilation with fast mode's adaptive checker count, for walltime and peak memory.
-/// Call once in a fresh process so earlier compilations cannot inflate its physical-memory peak.
-pub fn default_invocation(name: &str) -> (&'static BenchmarkSystem, Vec<String>) {
-    let cwd = workspace_directory();
-    let config = tspath::combine_paths(&cwd, &[project_config(name)]);
-    let fs = Arc::new(bundled::wrap_fs(osvfs::fs()));
-    assert!(
-        fs.file_exists(&config),
-        "missing benchmark config {config:?}; run pnpm bench prepare first"
-    );
-    let args = [
-        "-p",
-        &config,
-        "--fast",
-        "--noEmit",
-        "--incremental",
-        "false",
-        "--pretty",
-        "false",
-        "--diagnostics",
-        "false",
-        "--extendedDiagnostics",
-        "false",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect();
-    let sys = BenchmarkSystem::new(&cwd, &bundled::default_lib_path(), fs);
-    (sys, args)
 }
 
 pub struct BenchmarkSystem {

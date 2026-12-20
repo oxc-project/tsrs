@@ -183,7 +183,7 @@ does.
   run sequentially: the runner rewrites the shared GitHub event file when starting steps, so parallel actions
   can read an incomplete payload.
   `benchmark.yml` asks Clef whether a push or PR needs measurement, then builds all release benchmark artifacts in one
-  job before sharding CodSpeed and PR comparisons. Cross-compiler reports run only by manual dispatch and remain in
+  job before sharding Seabed and PR comparisons. Cross-compiler reports run only by manual dispatch and remain in
   workflow artifacts without opening update PRs. Manual dispatch forces measurement; unavailable Clef decisions run
   benchmarks. PR comparisons and cross-compiler reports share the plain release CLI.
   PR comparisons report single-threaded wall time and instruction counts alongside default-checker wall time and

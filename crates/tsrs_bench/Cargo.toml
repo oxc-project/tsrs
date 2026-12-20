@@ -17,26 +17,18 @@ tsrs_vfs.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-codspeed.workspace = true
 criterion2.workspace = true
 mimalloc-safe.workspace = true
 
 [features]
-codspeed = ["criterion2/codspeed"]
+# criterion2's `callgrind` feature marks the measured routine, so Seabed counts only the routine.
+seabed = ["criterion2/callgrind"]
 
 [[bench]]
 name = "compiler"
 harness = false
-# A CLI compilation keeps its arenas until exit. CodSpeed runs a bounded number of iterations;
-# ordinary Criterion calibration would keep allocating programs until the process runs out of memory.
-required-features = ["codspeed"]
-
-[[bench]]
-name = "compiler_default"
-harness = false
-# One compilation per process: memory must not include earlier arena-heavy warmups. Walltime samples are child
-# processes.
-required-features = ["codspeed"]
+# A CLI compilation keeps its arenas until exit, so the benchmark runs only in test mode, as Seabed runs it.
+required-features = ["seabed"]
 
 [lib]
 test = false

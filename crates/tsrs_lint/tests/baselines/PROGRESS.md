@@ -65,7 +65,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | restrict-plus-operands | Updated to Go HEAD |
 | restrict-template-expressions | Updated to c21e8f5e |
 | return-await | Updated to Go HEAD |
-| strict-boolean-expressions | Updated to Go HEAD |
+| strict-boolean-expressions | Updated to 3e814af2 (tsgolint #1296) |
 | strict-void-return | Updated to Go HEAD |
 | switch-exhaustiveness-check | Updated to Go HEAD |
 | unbound-method | Updated to e03ef6e1 |

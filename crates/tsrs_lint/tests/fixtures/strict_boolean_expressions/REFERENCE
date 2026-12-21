@@ -1,6 +1,9 @@
-Expected records from tsgolint HEAD 8897346fff24a9bd0c719099dc1af8e7200572c1,
-compiler 2bd066d87f5bafd315be9f40889d0a60b9e58e0b with all six shipped patches; Go 1.27.1.
-Binary SHA-256: 4bf2bd341d7bd53b69c59228820c2045da45eb7ea0e25119a906a28524972d87
-Physical fixture tree with matching source overrides; all four fix modes replayed.
-All 24 local inputs/options preserved; ESNext, no ambient types, strict configuration
+Expected records from oxlint-tsgolint 7.1.2000, darwin-arm64
+(tsgolint 545e1071bf41a1204741a4d0ebff9cf170c82a0d).
+Binary SHA-256: bf1dba253b56a9aba4d1ce60f5841174b92c496ba0df0d40373b00f44066131b
+Physical fixture tree; all four fix modes replayed.
+All 24 original local inputs/options preserved; only the branded-primitives records changed.
+The 13 branded-* and intersected-* cases added after them cover tsgolint 3e814af2a
+(oxc-project/tsgolint#1296, tsrs issue #1447); branded-primitives is one of the original 24.
+ESNext, no ambient types, strict configuration
 per case, explicit files lists. All fix modes produce equal diagnostic multisets.

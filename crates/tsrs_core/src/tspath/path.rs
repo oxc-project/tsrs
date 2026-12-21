@@ -695,37 +695,6 @@ pub fn has_relative_path_segment(p: &str) -> bool {
         return true;
     }
     let mut i = 0;
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    {
-        if n >= 16 {
-            // SAFETY: target_feature = "neon" is enabled by cfg, and `i + 16 <= n` guarantees
-            // 16 readable bytes at `p.as_ptr().add(i)`.
-            unsafe {
-                use std::arch::aarch64::{
-                    vandq_u8, vceqq_u8, vdupq_n_u8, vextq_u8, vld1q_u8, vmaxvq_u8, vorrq_u8,
-                };
-                let slash_v = vdupq_n_u8(b'/');
-                let dot_v = vdupq_n_u8(b'.');
-                let zero = vdupq_n_u8(0);
-                while i + 16 <= n {
-                    let chunk = vld1q_u8(p.as_ptr().add(i));
-                    let slashes = vceqq_u8(chunk, slash_v);
-                    let dots = vceqq_u8(chunk, dot_v);
-                    let next_slash_or_dot = vextq_u8::<1>(vorrq_u8(slashes, dots), zero);
-                    let pairs = vandq_u8(slashes, next_slash_or_dot);
-                    if vmaxvq_u8(pairs) != 0 {
-                        for j in i..i + 15 {
-                            if relative_segment_after(p, j) {
-                                return true;
-                            }
-                        }
-                    }
-                    i += 15;
-                }
-            }
-        }
-    }
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
         const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
         const HIGHS: u64 = u64::from_ne_bytes([0x80; 8]);

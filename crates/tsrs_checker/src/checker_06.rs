@@ -1876,7 +1876,12 @@ impl Checker {
         let Some(value_declaration) = value_declaration else {
             return;
         };
-        if ast::get_source_file_of_node(node).unwrap().is_declaration_file() {
+        // tsrs: the flag test first. A declaration file is parsed in an ambient context, so each of its nodes is
+        // ambient, and the walk up to the source file (about 0.5% of a check, run on every property access) is only
+        // needed for an ambient node.
+        if node.flags().intersects(NodeFlags::Ambient)
+            && ast::get_source_file_of_node(node).unwrap().is_declaration_file()
+        {
             return;
         }
         let mut diagnostic: Option<P<Diagnostic>> = None;

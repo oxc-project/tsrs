@@ -18,7 +18,7 @@ concurrency:
 jobs:
   lint:
     name: Lint
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: &required-linux-runner namespace-profile-linux-x64-default;job.priority=1
     timeout-minutes: 30
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -57,7 +57,7 @@ jobs:
   build-correctness:
     name: Build correctness binaries
     runs-on:
-      - nscloud-ubuntu-24.04-amd64-16x32-with-cache
+      - nscloud-ubuntu-24.04-amd64-16x32-with-cache;job.priority=1
       - nscloud-cache-size-50gb
       - nscloud-cache-tag-tsrs-build-correctness
     timeout-minutes: 30
@@ -86,7 +86,7 @@ jobs:
   workspace-tests:
     name: Workspace tests
     runs-on:
-      - nscloud-ubuntu-24.04-amd64-8x16-with-cache
+      - nscloud-ubuntu-24.04-amd64-8x16-with-cache;job.priority=1
       - nscloud-cache-size-50gb
       - nscloud-cache-tag-tsrs-workspace-tests
     timeout-minutes: 60
@@ -134,7 +134,7 @@ jobs:
   conformance:
     name: Conformance
     needs: build-correctness
-    runs-on: nscloud-ubuntu-24.04-amd64-8x16
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
     timeout-minutes: 60
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -189,7 +189,7 @@ jobs:
     name: Test Linux
     needs: [workspace-tests, conformance]
     if: always()
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 5
     steps:
       - name: Require workspace tests and conformance
@@ -293,7 +293,7 @@ jobs:
 
   fourslash:
     name: Fourslash
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 60
     env:
       # Match the runner's cache directory so setup-go restores and saves its build cache.
@@ -435,7 +435,7 @@ jobs:
   determinism-shard:
     name: Determinism shard ${{ matrix.shard }}
     needs: build-correctness
-    runs-on: nscloud-ubuntu-24.04-amd64-8x16
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
     timeout-minutes: 120
     permissions:
       contents: read
@@ -518,7 +518,7 @@ jobs:
     name: Determinism
     needs: determinism-shard
     if: always()
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 5
     steps:
       - name: Require every determinism shard

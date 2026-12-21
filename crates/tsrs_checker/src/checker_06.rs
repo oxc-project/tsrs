@@ -855,9 +855,7 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        if !self.is_evolving_array_operation_target(node)
-            && (t == self.auto_type || t == self.auto_array_type)
-        {
+        if type_is_automatic && !self.is_evolving_array_operation_target(node) {
             if flow_type == self.auto_type || flow_type == self.auto_array_type {
                 if self.no_implicit_any {
                     let symbol_string = self.symbol_to_string(symbol);

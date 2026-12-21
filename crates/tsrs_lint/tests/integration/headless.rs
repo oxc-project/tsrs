@@ -6924,15 +6924,10 @@ fn type_diagnostic_rendering_matches_go_utf8_truncation() {
     }
 }
 
-#[test]
-fn type_parameter_reference_traversal_matches_go_terminal_reference_branch() {
-    let Value::Array(cases) =
-        json::unmarshal(include_str!("../fixtures/type_parameter_references/regressions.json"))
-            .unwrap()
-    else {
-        panic!()
-    };
-    let base = std::env::current_dir().unwrap().join("target/lint-type-parameter-references");
+/// Lints each case with every fix mode and compares the frames with the recorded tsgolint output.
+fn assert_matches_recorded_modes(rule: &str, directory: &str, cases: &str) {
+    let Value::Array(cases) = json::unmarshal(cases).unwrap() else { panic!() };
+    let base = std::env::current_dir().unwrap().join(directory);
     let file = base.join("a.ts").to_string_lossy().into_owned();
     for case in cases {
         let Value::Object(case) = case else { panic!() };
@@ -6940,7 +6935,7 @@ fn type_parameter_reference_traversal_matches_go_terminal_reference_branch() {
             ("version", Value::Integer(2)),
             ("configs", Value::Array(vec![protocol::object([
                 ("file_paths", Value::Array(vec![Value::String(file.clone())])),
-                ("rules", Value::Array(vec![protocol::object([("name", Value::String("no-unnecessary-type-parameters".into()))])])),
+                ("rules", Value::Array(vec![protocol::object([("name", Value::String(rule.into()))])])),
             ])])),
             ("source_overrides", Value::Object([
                 (file.clone(), case["source"].clone()),
@@ -6968,6 +6963,24 @@ fn type_parameter_reference_traversal_matches_go_terminal_reference_branch() {
             assert_eq!(frames, expected, "{:?} {flags:?}", case["name"]);
         }
     }
+}
+
+#[test]
+fn type_parameter_reference_traversal_matches_go_terminal_reference_branch() {
+    assert_matches_recorded_modes(
+        "no-unnecessary-type-parameters",
+        "target/lint-type-parameter-references",
+        include_str!("../fixtures/type_parameter_references/regressions.json"),
+    );
+}
+
+#[test]
+fn no_useless_default_assignment_keeps_defaults_for_contextual_parameters_with_initializers() {
+    assert_matches_recorded_modes(
+        "no-useless-default-assignment",
+        "target/lint-no-useless-default-assignment",
+        include_str!("../fixtures/no_useless_default_assignment/regressions.json"),
+    );
 }
 
 #[test]

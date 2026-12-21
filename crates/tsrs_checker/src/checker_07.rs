@@ -1853,12 +1853,11 @@ impl Checker {
         if links.resolved_symbol.get().is_none() {
             let mut symbol: Option<P<Symbol>> = None;
             if !ast::node_is_missing(node) {
-                let message = self.get_cannot_find_name_diagnostic_for_name(node);
-                symbol = self.resolve_name(
+                symbol = self.resolve_name_lazy(
                     Some(node),
                     node.text(),
                     SymbolFlags::Value | SymbolFlags::ExportValue,
-                    Some(message),
+                    Some(tsrs_binder::NameNotFoundMessage::ForName(node)),
                     !ast::is_write_only_access(node),
                     false, /*excludeGlobals*/
                 );

@@ -1067,10 +1067,18 @@ impl Checker {
             return self.get_enum_member_value(node).value;
         }
 
-        if self.symbol_node_links.get(node).resolved_symbol.get().is_none() {
+        if self
+            .symbol_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_symbol.get())
+            .is_none()
+        {
             self.check_expression_cached(node); // ensure cached resolved symbol is set
         }
-        let mut symbol = self.symbol_node_links.get(node).resolved_symbol.get();
+        let mut symbol = self
+            .symbol_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_symbol.get());
         if symbol.is_none() && ast::is_entity_name_expression(node) {
             symbol = self.resolve_entity_name(
                 node,

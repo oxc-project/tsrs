@@ -2943,6 +2943,66 @@ fn no_unnecessary_condition_keeps_unicode_help_and_loop_option_fallbacks() {
 }
 
 #[test]
+fn no_unnecessary_condition_matches_regression_records() {
+    let Value::Array(cases) =
+        json::unmarshal(include_str!("../fixtures/no_unnecessary_condition/regressions.json"))
+            .unwrap()
+    else {
+        panic!()
+    };
+    let base = std::env::current_dir().unwrap().join("target/lint-condition-regressions");
+    let config = base.join("tsconfig.json").to_string_lossy().into_owned();
+    let file = base.join("a.ts").to_string_lossy().into_owned();
+    for case in cases {
+        let Value::Object(case) = case else { panic!() };
+        let Value::Bool(unchecked) = case["noUncheckedIndexedAccess"] else { panic!() };
+        let label = format!("{:?}, noUncheckedIndexedAccess: {unchecked}", case["name"]);
+        let config_text = format!(
+            r#"{{"compilerOptions":{{"strict":true,"target":"esnext","types":[],"noUncheckedIndexedAccess":{unchecked}}},"files":["a.ts"]}}"#
+        );
+        let payload = protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-unnecessary-condition".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    [
+                        (file.clone(), case["source"].clone()),
+                        (config.clone(), Value::String(config_text)),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ),
+        ]);
+        let Value::Array(expected) = &case["expected"] else { panic!() };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|value| {
+                let Value::Object(mut diagnostic) = value.clone() else { panic!() };
+                diagnostic.insert("file_path", Value::String(file.clone()));
+                (protocol::MessageType::Diagnostic as u8, Value::Object(diagnostic))
+            })
+            .collect();
+        let (status, frames) = run(&payload, &["-fix-suggestions"]);
+        assert_eq!(status, 0, "{label}: {frames:?}");
+        assert_eq!(frames, expected, "{label}");
+    }
+}
+
+#[test]
 fn no_unnecessary_qualifier_resets_nested_suppression_and_keeps_utf8_fix_ranges() {
     let file = std::env::current_dir()
         .unwrap()

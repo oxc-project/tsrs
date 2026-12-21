@@ -629,27 +629,6 @@ fn is_optionable_expression(context: &mut RuleContext<'_>, node: P<Node>) -> boo
     own_nullable && is_nullish_type(t)
 }
 
-fn is_safe_tuple_access(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let access = node.as_element_access_expression();
-    let argument = access.argument_expression();
-    let argument = ast::skip_parentheses(argument);
-    argument.kind() == Kind::NumericLiteral
-        && get_resolved_type(context, access.expression)
-            .is_some_and(checker::is_tuple_type_exported)
-}
-
-fn has_unsafe_element_access(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let node = ast::skip_parentheses(node);
-    if node.kind() == Kind::ElementAccessExpression
-        && !has_question_dot(node)
-        && !context.program.options().no_unchecked_indexed_access.is_true()
-        && !is_safe_tuple_access(context, node)
-    {
-        return true;
-    }
-    chain_expression(node).is_some_and(|inner| has_unsafe_element_access(context, inner))
-}
-
 fn chained_element_type(
     context: &mut RuleContext<'_>,
     base: P<Type>,
@@ -691,16 +670,8 @@ fn check_optional_chain(context: &mut RuleContext<'_>, node: P<Node>) {
         return;
     }
     let expression = chain_expression(node).expect("optional chain expression");
-    let skipped = ast::skip_parentheses(expression);
-    if skipped.kind() == Kind::ElementAccessExpression
-        && !context.program.options().no_unchecked_indexed_access.is_true()
-        && !has_question_dot(skipped)
-        && !is_safe_tuple_access(context, skipped)
-    {
-        return;
-    }
-    if has_question_dot(ast::skip_parentheses(expression))
-        && has_unsafe_element_access(context, expression)
+    if !context.program.options().no_unchecked_indexed_access.is_true()
+        && option_chain_contains_option_array_index(context, node)
     {
         return;
     }

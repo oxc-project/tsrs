@@ -1,0 +1,6 @@
+Expected records for optional chains after element access (issue #1441, tsgolint #1499), run with
+-fix-suggestions: oxlint-tsgolint 7.1.2000 from npm, darwin-arm64.
+Go build module revision: 545e1071bf41a1204741a4d0ebff9cf170c82a0d (modified build).
+Binary SHA-256: bf1dba253b56a9aba4d1ce60f5841174b92c496ba0df0d40373b00f44066131b
+The two cases named after tsgolint #1499 are its upstream tests; the others are local.
+The rule's baseline pin stays at 6753fe58: tsgolint #1494 to #1497, which precede #1499, are not ported.

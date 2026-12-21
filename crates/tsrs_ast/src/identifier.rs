@@ -162,18 +162,18 @@ impl Identifier {
             return self.stored_text();
         }
         let Some(end) = self.node().end().source_offset() else {
-            return self.text_slow();
+            self.text_slow();
         };
         let index = if Self::mode(word) == MODE_SOURCE_FLOW {
             let Some(flow) = slot_flow(word) else {
-                return self.text_slow();
+                self.text_slow();
             };
             flow.text_index()
         } else {
             (word & SLOT_MASK) as u32
         };
         let Some(slot) = SOURCE_TEXT_PTRS.get(index as usize) else {
-            return self.text_slow();
+            self.text_slow();
         };
         let len = ((word >> LEN_SHIFT) & LEN_MAX) as usize;
         let end = end as usize;
@@ -190,17 +190,14 @@ impl Identifier {
         }
     }
 
+    /// The cases `text` leaves out: a source identifier without a source end, without its flow node, or with an
+    /// unregistered text index. None can occur; kept out of line so `text` needs no stack frame.
     #[cold]
     #[inline(never)]
-    fn text_slow(&self) -> &'static str {
+    fn text_slow(&self) -> ! {
         let word = self.word.get();
-        if Self::mode(word) == MODE_TEXT {
-            return self.stored_text();
-        }
-        let _ = self.node().end().expect_source("source identifiers have source positions");
-        let index = Self::text_index(word);
-        let _ = &SOURCE_TEXT_PTRS[index as usize];
-        unreachable!()
+        self.node().end().expect_source("source identifiers have source positions");
+        panic!("identifier text index {} is not registered", Self::text_index(word))
     }
 
     /// `text().len()`, without forming the text (a compact identifier keeps its length in the word).

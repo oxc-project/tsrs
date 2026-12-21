@@ -1775,11 +1775,20 @@ impl Checker {
         node: P<Node>,
         in_destructuring: bool,
     ) -> bool {
-        let mut seen: FxHashMap<String, DeclarationMeaning> = FxHashMap::default();
-
         let properties = node.as_object_literal_expression().properties.nodes();
+        if properties.is_empty() {
+            return false;
+        }
+        let use_small = properties.len() <= 8;
+        let mut small_seen: [Option<(std::borrow::Cow<'static, str>, DeclarationMeaning)>; 8] =
+            [const { None }; 8];
+        let mut small_len = 0usize;
+        let mut seen: FxHashMap<std::borrow::Cow<'static, str>, DeclarationMeaning> =
+            FxHashMap::default();
+
         for &prop in properties {
-            if prop.kind() == Kind::SpreadAssignment {
+            let prop_kind = prop.kind();
+            if prop_kind == Kind::SpreadAssignment {
                 let spread_assignment = prop.as_spread_assignment();
                 if in_destructuring {
                     // a rest property cannot be destructured any further
@@ -1796,13 +1805,17 @@ impl Checker {
                 }
                 continue;
             }
-            let name = prop.name().unwrap();
+            let name = match prop_kind {
+                Kind::PropertyAssignment => prop.as_property_assignment().name(),
+                Kind::ShorthandPropertyAssignment => prop.as_shorthand_property_assignment().name(),
+                _ => prop.name().unwrap(),
+            };
             if name.kind() == Kind::ComputedPropertyName {
                 // If the name is not a ComputedPropertyName, the grammar checking will skip it
                 self.check_grammar_computed_property_name(name);
             }
 
-            if prop.kind() == Kind::ShorthandPropertyAssignment && !in_destructuring {
+            if prop_kind == Kind::ShorthandPropertyAssignment && !in_destructuring {
                 let shorthand_prop = prop.as_shorthand_property_assignment();
                 if let Some(object_assignment_initializer) =
                     shorthand_prop.object_assignment_initializer.get()
@@ -1871,9 +1884,9 @@ impl Checker {
             //    d.IsAccessorDescriptor(previous) is true and IsAccessorDescriptor(propId.descriptor) is true
             // and either both previous and propId.descriptor have[[Get]] fields or both previous and propId.descriptor have[[Set]] fields
 
-            let current_kind: DeclarationMeaning = match prop.kind() {
+            let current_kind: DeclarationMeaning = match prop_kind {
                 Kind::ShorthandPropertyAssignment | Kind::PropertyAssignment => {
-                    let common_prop = if prop.kind() == Kind::ShorthandPropertyAssignment {
+                    let common_prop = if prop_kind == Kind::ShorthandPropertyAssignment {
                         &prop.as_shorthand_property_assignment().named_member_base
                     } else {
                         &prop.as_property_assignment().named_member_base
@@ -1910,13 +1923,29 @@ impl Checker {
             };
 
             if !in_destructuring {
+                if properties.len() == 1 && name.kind() != Kind::ComputedPropertyName {
+                    continue;
+                }
                 let (effective_name, ok) =
                     self.get_effective_property_name_for_property_name_node(name);
-                if !ok {
+                if !ok || properties.len() == 1 {
                     continue;
                 }
 
-                let entry = seen.entry(effective_name).or_default();
+                let entry: &mut DeclarationMeaning = if use_small {
+                    if let Some(slot) = small_seen[..small_len]
+                        .iter_mut()
+                        .find(|slot| slot.as_ref().is_some_and(|(k, _)| *k == effective_name))
+                    {
+                        &mut slot.as_mut().unwrap().1
+                    } else {
+                        small_seen[small_len] = Some((effective_name, current_kind));
+                        small_len += 1;
+                        continue;
+                    }
+                } else {
+                    seen.entry(effective_name).or_default()
+                };
                 let existing_kind = *entry;
                 if existing_kind.is_empty() {
                     *entry = current_kind;

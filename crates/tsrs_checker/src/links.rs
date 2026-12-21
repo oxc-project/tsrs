@@ -211,13 +211,19 @@ bitwise_link_copy!(Cell<u64>, Cell<u32>, Cell<Option<P<Symbol>>>);
 #[derive(Default)]
 pub struct SymbolReferenceLinkStore {
     pub slots: hashbrown::HashTable<ReferenceKindsSlot>,
+    last_key: PKey,
+    last_kinds: SymbolFlags,
 }
 
 impl SymbolReferenceLinkStore {
     /// Shared graph: a copy (the slots are heap data of the frozen seed checker).
     #[must_use]
     pub(crate) fn fork(&'static self) -> Self {
-        SymbolReferenceLinkStore { slots: self.slots.clone() }
+        SymbolReferenceLinkStore {
+            slots: self.slots.clone(),
+            last_key: 0,
+            last_kinds: SymbolFlags::None,
+        }
     }
 }
 
@@ -246,15 +252,31 @@ impl SymbolReferenceLinkStore {
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn add_reference_kinds(&mut self, symbol: P<Symbol>, meaning: SymbolFlags) {
         let key = symbol.key();
-        let slot = match self.slots.entry(Self::hash(key), |s| s.key == key, |s| Self::hash(s.key))
-        {
-            hashbrown::hash_table::Entry::Occupied(slot) => slot.into_mut(),
-            hashbrown::hash_table::Entry::Vacant(slot) => {
-                crate::sitecount::hit("links", "SymbolReferenceLinks");
-                slot.insert(ReferenceKindsSlot { key, kinds: SymbolFlags::None }).into_mut()
+        if key == self.last_key && self.last_kinds.contains(meaning) {
+            return;
+        }
+        let hash = Self::hash(key);
+        if let Some(slot) = self.slots.find_mut(hash, |s| s.key == key) {
+            let kinds = slot.kinds | meaning;
+            if kinds != slot.kinds {
+                slot.kinds = kinds;
             }
-        };
-        slot.kinds |= meaning;
+            self.last_key = key;
+            self.last_kinds = kinds;
+            return;
+        }
+        self.insert_reference_kinds(key, hash, meaning);
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn insert_reference_kinds(&mut self, key: PKey, hash: u64, meaning: SymbolFlags) {
+        crate::sitecount::hit("links", "SymbolReferenceLinks");
+        self.slots
+            .insert_unique(hash, ReferenceKindsSlot { key, kinds: meaning }, |s| Self::hash(s.key));
+        self.last_key = key;
+        self.last_kinds = meaning;
     }
 
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds`, without creating a record for a symbol never

@@ -224,10 +224,8 @@ jobs:
   seabed:
     name: Seabed (${{ matrix.project }})
     needs: [decide, build]
-    # Fork PRs get no OIDC token to upload with.
-    if: >-
-      needs.decide.outputs.run == 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Fork PRs run too: the Seabed action saves their counts as an artifact that Seabed reads from GitHub.
+    if: needs.decide.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -271,7 +269,7 @@ jobs:
         run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler"
 
       - name: Measure with Seabed
-        uses: oxc-project/seabed/actions/criterion@22c3678805c94e1cc25f24b3ecb4a8a4b5ebbe12
+        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
         env:
           MIMALLOC_ARENA_PURGE_MULT: "-1"
           RAYON_NUM_THREADS: "1"

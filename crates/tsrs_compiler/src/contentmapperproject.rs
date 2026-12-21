@@ -39,7 +39,10 @@ pub fn new_content_mapper_projects(
                 mappers: config.content_mappers().iter().collect(),
                 compiler_options: config.compiler_options(),
             }) else {
-                continue;
+                // `host.project` returns `None` only once the host is closed; drop partial projects rather than
+                // returning a composite project that omits remaining configs.
+                let _ = result.close();
+                return None;
             };
             for mapper in config.content_mappers() {
                 result.by_mapper.insert(std::ptr::from_ref(mapper) as usize, result.projects.len());

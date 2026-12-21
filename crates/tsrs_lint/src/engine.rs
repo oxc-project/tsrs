@@ -228,6 +228,15 @@ impl CompilerHost for Host {
         file_name: &str,
         path: tspath::Path,
     ) -> Option<P<ParsedCommandLine>> {
+        // A reference cycle back to the root config must return the root's own command line so project-reference
+        // bookkeeping and address-keyed content mappers agree on its identity, as the language server's registry does.
+        if self
+            .config
+            .config_file
+            .is_some_and(|config_file| config_file.source_file.path() == &path)
+        {
+            return Some(self.config);
+        }
         if let Some(config) = self.shared.references.load(file_name) {
             return config;
         }

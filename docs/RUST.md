@@ -94,7 +94,7 @@ clippy cannot express:
   crate's test target has `harness = false`), and `#[test]`, `#[cfg(test)]` or `cfg!(test)` in `src` fail: with
   `test = false` a unit test would never run. tsrs_wasm is exempt; it is cdylib only, so no integration test can
   link it.
-- **Referenced-project content mappers.** A crate outside `tsrs_compiler` that sets `use_source_of_project_reference`
+- **Referenced-project content mappers.** A crate outside `tsrs_compiler` that uses `use_source_of_project_reference`
   must open content mappers through `tsrs_compiler::new_content_mapper_projects` instead of constructing a
   single-config `ProjectSpec` directly (issue #1429).
 

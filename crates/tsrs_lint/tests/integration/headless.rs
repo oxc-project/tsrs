@@ -7834,6 +7834,49 @@ fn run_external_code_maps_files_with_the_mappers_of_the_root_and_its_transitive_
 }
 
 #[test]
+fn run_external_code_maps_root_files_when_a_reference_cycles_back_to_root() {
+    // A referenced project cycling back to the root config must reuse the root's own command line rather than
+    // parsing a second copy whose mappers are skipped by `new_content_mapper_projects`.
+    let base = write_header_mapper_project(
+        "lint-root-cycle-content-mappers",
+        &[
+            (
+                "tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".bar"] }],
+  "include": ["uses.ts", "root.bar"],
+  "references": [{ "path": "./app" }]
+}"#,
+            ),
+            (
+                "app/tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".vue"] }],
+  "references": [{ "path": ".." }]
+}"#,
+            ),
+            ("app/App.vue", "export const count = 3\n"),
+            ("root.bar", "export const label = 'items'\n"),
+            (
+                "uses.ts",
+                "import { count } from './app/App.vue'\nimport { label } from './root.bar'\n\
+                 export const a: string = count\nexport const b: number = label\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        semantic_diagnostics_under(&base, &["uses.ts"], &["--runExternalCode"], &[]),
+        [
+            ("uses.ts".into(), "TS2322".into(), "a".into()),
+            ("uses.ts".into(), "TS2322".into(), "b".into())
+        ]
+    );
+}
+
+#[test]
 fn a_content_mapper_that_cannot_be_initialized_is_reported_with_the_reason() {
     // The help of TS18099 had only its first line, "could not be initialized", so a mapper process that exited
     // looked like a mapper that timed out. The help has the message chain, as `tsc` prints it. A command that is not

@@ -355,11 +355,14 @@ const sortRows = (rows) =>
         return a.length - b.length;
     });
 main(() => {
-    const a = args("Check Send/Sync, atomic comments, reference frees, unsafe site inventories and the test layout.", {
-        update: false,
-        "allow-increase": false,
-        "self-test": false,
-    });
+    const a = args(
+        "Check Send/Sync, atomic comments, reference frees, unsafe site inventories, test layout, and referenced-project mappers.",
+        {
+            update: false,
+            "allow-increase": false,
+            "self-test": false,
+        },
+    );
     const inventory = [],
         atomics = new Map(),
         sites = new Map(),
@@ -600,6 +603,6 @@ main(() => {
         process.exitCode = 1;
     } else
         console.log(
-            `source checks: ok (${files} files, ${inventory.length} Send/Sync impls, ${[...atomics.values()].reduce((s, a) => s + a.length, 0)} uncommented orderings, ${sites.size} unsafe sites, no arena free of a reference parameter, tests only in integration binaries)`,
+            `source checks: ok (${files} files, ${inventory.length} Send/Sync impls, ${[...atomics.values()].reduce((s, a) => s + a.length, 0)} uncommented orderings, ${sites.size} unsafe sites, no arena free of a reference parameter, tests only in integration binaries, no single-config mappers with project-reference sources)`,
         );
 });

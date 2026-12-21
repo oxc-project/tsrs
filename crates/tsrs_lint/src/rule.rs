@@ -76,9 +76,17 @@ impl RuleContext<'_> {
 pub trait Rule {
     fn initialize(&mut self, _context: &mut RuleContext<'_>) {}
 
+    /// Return `false` after `initialize` to skip AST traversal for this file.
+    fn wants_visit(&self) -> bool {
+        true
+    }
+
     /// Listener membership must remain stable after initialization for this file.
     fn listens_to(&self, listener: Listener) -> bool;
     fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>);
+
+    /// Called once after visiting all nodes in the file.
+    fn finalize(&mut self, _context: &mut RuleContext<'_>) {}
 }
 
 pub fn trim_node_range(file: P<SourceFile>, node: P<Node>) -> Range {

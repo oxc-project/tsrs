@@ -86,9 +86,12 @@ fn main() -> std::process::ExitCode {
     // `--lint` is the type-aware linter that oxlint runs (`tsrs-lint`, tools/tsgolint/README.md). It returns before
     // any compiler command-line setup, so it runs exactly as the `tsrs-lint` binary does.
     if args.first().map(String::as_str) == Some("--lint") {
+        let lint_args = args[1..].to_vec();
         #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
-        tsrs_core::allocator::restart_lint_with_huge_heap_pages();
-        return std::process::ExitCode::from(tsrs_lint::cli::main(args[1..].to_vec()) as u8);
+        if !tsrs_lint::cli::is_list_rules_request(&lint_args) {
+            tsrs_core::allocator::restart_lint_with_huge_heap_pages();
+        }
+        return std::process::ExitCode::from(tsrs_lint::cli::main(lint_args) as u8);
     }
     #[cfg(not(feature = "system-alloc"))]
     tsrs_core::memsplit::set_heap_hooks(mimalloc_heap_stats, mimalloc_collect);

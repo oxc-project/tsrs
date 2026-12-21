@@ -3,8 +3,8 @@
 All benchmark tools run through `node bench/bench.mjs` from the repository root. Node 24 is required. `projects.json` pins public repositories, commits, type-check paths and dependency installation commands; `overlays/` supplies TypeScript 7 configuration adjustments. The benchmark never changes these inputs during a measurement.
 
 The compiler benchmarks explicitly enable **tsrs fast mode**: external CLI runs use `TSRS_FAST=1`, and the
-in-process Seabed benchmark passes `--fast` during both capture and measurement. This covers compile, comparison,
-watch, PR baseline/candidate runs, and Seabed's instruction counts and estimated cycles. Compiler experiment variables are
+in-process CodSpeed benchmarks pass `--fast` during both capture and measurement. This covers compile, comparison,
+watch, PR baseline/candidate runs, and CodSpeed simulation/memory/walltime. Compiler experiment variables are
 cleared before external benchmark runs, then the preset is enabled. Explicit benchmark checker counts still apply;
 default-count runs use the fast preset's adaptive count. See [fast-mode side effects](../docs/USAGE.md#side-effects).
 The `release` comparison is the exception: it measures published tsrs both in its default mode and with `--fast`.
@@ -151,23 +151,21 @@ node bench/bench.mjs regressions --results-dir bench/results
 
 `history` orders results by the first-parent commits on `origin/main`, reports changes against the previous compatible machine and settings, and marks instruction or memory regressions with `!`. Use `--all` to include results from other branches, `--branch` to select another history, or `--tsv` for tab-separated output. `regressions` compares with the nearest compatible ancestor when Git history is available and falls back to the preceding run by date. It prints a table and GitHub Actions warnings; `--comment --repo owner/name --issue N` is an explicit option for posting a comment.
 
-## Seabed
+## CodSpeed simulation
 
-`.github/workflows/benchmark.yml` runs a separate single-threaded compiler benchmark on `Compiler-Unions`, `xstate-main`, `webpack`, and `drizzle-orm`. `tsrs_bench` first captures the project's filesystem responses, then measures fresh parses, binds, checks, and diagnostic formatting from that immutable snapshot. Both invocations use `--fast`. Capture and output verification are outside the measured region; an unrecorded file request or changed result fails the benchmark. [Seabed](https://github.com/oxc-project/seabed) counts the measured region's instructions with `inscount` and estimates its cycles from Valgrind's cache simulation, uploads both, and compares each PR with its base in a PR comment. These are separate baselines from the CLI wall-time measurements above.
+`.github/workflows/benchmark.yml` runs a separate single-threaded compiler benchmark on `Compiler-Unions`, `xstate-main`, `webpack`, and `drizzle-orm`. `tsrs_bench` first captures the project's filesystem responses, then measures fresh parses, binds, checks, and diagnostic formatting from that immutable snapshot. Both invocations use `--fast`. Capture and output verification are outside the measured region; an unrecorded file request or changed result fails the benchmark. The `compiler_default` benchmark also uses `--fast`, with its adaptive checker count, for peak memory and optional walltime. These are separate baselines from the CLI wall-time measurements above.
 
-The benchmark runs only in criterion's test mode, as Seabed runs it: a compilation keeps its arenas until exit, so
-ordinary calibration would run out of memory. Test mode compiles once unmarked, then once inside the marked region. To
-exercise capture, replay, and output verification locally:
+From the repository root, install `cargo-codspeed` and prepare one project before running the simulation locally:
 
 ```bash
+cargo install cargo-codspeed --version 5.0.3 --locked
 node bench/bench.mjs prepare --projects Compiler-Unions
+cargo codspeed build -p tsrs_bench --bench compiler --features codspeed --profile release --locked -m simulation
 RAYON_NUM_THREADS=1 TSRS_BENCH_PROJECT=Compiler-Unions \
-  cargo bench -p tsrs_bench --bench compiler --features seabed --locked -- --test
+  cargo codspeed run -p tsrs_bench --bench compiler -m simulation
 ```
 
-On Linux, Seabed's [`seabed-inscount`](https://github.com/oxc-project/seabed/tree/main/tools/inscount) and
-[`seabed-valgrind`](https://github.com/oxc-project/seabed/tree/main/tools/valgrind) can run the built benchmark
-with `--test --exact compiler/Compiler-Unions` to reproduce CI's counts. Use `--profile dev` for local correctness builds. CI uses the release profile without PGO and keeps debug symbols for flame graphs.
+Outside CodSpeed's Linux instrumentation, the last command exercises capture, replay, and output verification without reporting performance measurements. Use `--profile dev` for local correctness builds. CI uses the release profile without PGO and keeps debug symbols for flame graphs.
 
 ## Lint and type check
 

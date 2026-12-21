@@ -37,6 +37,11 @@ regress = "0.12.0"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 mimalloc-safe.workspace = true
 
+# mimalloc builds with -march=armv8.1-a on arm64 by default, whose LSE atomics crash with SIGILL on ARMv8.0 CPUs such as
+# the Raspberry Pi 4 (issue #1457). tsrs_cli depends on this crate, so the feature also applies to the `tsrs` binary.
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+mimalloc-safe = { workspace = true, features = ["no_opt_arch"] }
+
 [[bin]]
 name = "tsrs-lint"
 path = "src/main.rs"

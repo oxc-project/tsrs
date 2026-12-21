@@ -255,7 +255,22 @@ impl Symbol {
             // `set_declarations_static`).
             return Some(unsafe { *declarations.get_unchecked(0) });
         }
-        data.tables()?.value_declaration.get()
+        data.own_tables()?.value_declaration.get()
+    }
+    #[inline]
+    pub fn declarations_and_value_declaration(&self) -> (&'static [P<Node>], Option<P<Node>>) {
+        let data = self.data_owner();
+        let own = data.own_data();
+        let declarations = own.declarations.get().get();
+        let tags = own.name.tags();
+        let value_declaration = if tags & TAG_VALUE_FIRST != 0 {
+            declarations.first().copied()
+        } else if tags & TAG_TABLES != 0 {
+            data.own_tables().and_then(|t| t.value_declaration.get())
+        } else {
+            None
+        };
+        (declarations, value_declaration)
     }
     pub fn set_value_declaration(&self, value_declaration: Option<P<Node>>) {
         let data = self.data_owner();
@@ -264,27 +279,31 @@ impl Symbol {
             && data.own_data().declarations.get().get().first().copied() == value_declaration
         {
             data.own_data().name.set_tags(tags | TAG_VALUE_FIRST);
-            if let Some(tables) = data.tables() {
+            if let Some(tables) = data.own_tables() {
                 tables.value_declaration.set(None);
             }
             return;
         }
         data.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
-        if value_declaration.is_some() || data.tables().is_some() {
+        if value_declaration.is_some() || data.own_tables().is_some() {
             data.tables_for_write().value_declaration.set(value_declaration);
         }
     }
     #[inline]
-    pub fn tables(&self) -> Option<P<SymbolTables>> {
-        let data = self.data_owner();
+    fn own_tables(&self) -> Option<P<SymbolTables>> {
+        debug_assert!(!self.shares_data());
         // SAFETY: with the tag, the field holds the key of the tail made by `tables_for_write` (never freed).
-        (data.own_data().name.tags() & TAG_TABLES != 0)
-            .then(|| unsafe { P::from_key(data.parent_or_tables.get()) })
+        (self.own_data().name.tags() & TAG_TABLES != 0)
+            .then(|| unsafe { P::from_key(self.parent_or_tables.get()) })
+    }
+    #[inline]
+    pub fn tables(&self) -> Option<P<SymbolTables>> {
+        self.data_owner().own_tables()
     }
     #[inline]
     fn tables_for_write(&self) -> P<SymbolTables> {
         let data = self.data_owner();
-        if let Some(tables) = data.tables() {
+        if let Some(tables) = data.own_tables() {
             tables
         } else {
             let tables = P::new(SymbolTables {

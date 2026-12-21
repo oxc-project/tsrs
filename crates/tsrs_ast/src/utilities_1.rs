@@ -381,10 +381,38 @@ pub fn is_assignment_target(node: P<Node>) -> bool {
 
 // Returns the BinaryExpression, PrefixUnaryExpression, PostfixUnaryExpression, or ForInOrOfStatement that references
 // the given node as an assignment target
-pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
+#[inline]
+pub fn get_assignment_target(node: P<Node>) -> Option<P<Node>> {
+    let parent = node.parent()?;
+    let parent_kind = parent.kind();
+    if !matches!(
+        parent_kind,
+        Kind::BinaryExpression
+            | Kind::PrefixUnaryExpression
+            | Kind::PostfixUnaryExpression
+            | Kind::ForInStatement
+            | Kind::ForOfStatement
+            | Kind::ParenthesizedExpression
+            | Kind::ArrayLiteralExpression
+            | Kind::SpreadElement
+            | Kind::NonNullExpression
+            | Kind::SpreadAssignment
+            | Kind::ShorthandPropertyAssignment
+            | Kind::PropertyAssignment
+    ) {
+        return None;
+    }
+    get_assignment_target_slow(node, parent, parent_kind)
+}
+
+#[inline(never)]
+fn get_assignment_target_slow(
+    mut node: P<Node>,
+    mut parent: P<Node>,
+    mut parent_kind: Kind,
+) -> Option<P<Node>> {
     loop {
-        let parent = node.parent().unwrap();
-        match parent.kind() {
+        match parent_kind {
             Kind::BinaryExpression => {
                 if is_assignment_operator(parent.as_binary_expression().operator_token.kind())
                     && parent.as_binary_expression().left == node
@@ -408,7 +436,7 @@ pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
                 return None;
             }
             Kind::ForInStatement | Kind::ForOfStatement => {
-                if parent.initializer() == Some(node) {
+                if parent.as_for_in_or_of_statement().initializer == node {
                     return Some(parent);
                 }
                 return None;
@@ -436,6 +464,8 @@ pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
             }
             _ => return None,
         }
+        parent = node.parent().unwrap();
+        parent_kind = parent.kind();
     }
 }
 

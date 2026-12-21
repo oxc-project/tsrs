@@ -66,6 +66,7 @@ pub(crate) fn is_static_private_identifier_property(s: P<Symbol>) -> bool {
 }
 
 // utilities.go:89
+#[inline]
 pub(crate) fn get_assignment_target_kind(node: P<Node>) -> AssignmentKind {
     let Some(target) = ast::get_assignment_target(node) else {
         return AssignmentKind::None;

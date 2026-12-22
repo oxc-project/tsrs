@@ -1167,6 +1167,90 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ndeclare const foo: number & { __BRAND: 'Foo' };\nif (foo) {\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const foo: string & { __BRAND: 'Foo' };\nif (foo) {\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const foo: bigint & { __BRAND: 'Foo' };\nif (foo) {\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const foo: 'a' | 'b' | (string & {});\nif (foo) {\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const foo: (number & { __BRAND: 'Foo' }) | null;\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowAny": false,
+            "allowNullableBoolean": false,
+            "allowNullableEnum": false,
+            "allowNullableNumber": true,
+            "allowNullableObject": true,
+            "allowNullableString": false,
+            "allowNumber": true,
+            "allowString": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const foo: (string & { __BRAND: 'Foo' }) | null;\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowAny": false,
+            "allowNullableBoolean": false,
+            "allowNullableEnum": false,
+            "allowNullableNumber": false,
+            "allowNullableObject": true,
+            "allowNullableString": true,
+            "allowNumber": true,
+            "allowString": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\ndeclare function assert(a: number, b: unknown): asserts a;\ndeclare const nullableString: string | null;\ndeclare const boo: boolean;\nassert(boo, nullableString);\n    ",
           "Only": false,
           "Skip": false,
@@ -6930,6 +7014,206 @@
               },
               "kind": 0,
               "rule": "strict-boolean-expressions"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const foo: number & { __BRAND: 'Foo' };\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditionErrorNumber",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowAny": false,
+            "allowNullableBoolean": false,
+            "allowNullableEnum": false,
+            "allowNullableNumber": false,
+            "allowNullableObject": true,
+            "allowNullableString": false,
+            "allowNumber": false,
+            "allowString": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "strict-boolean-expressions",
+              "message": {
+                "id": "conditionErrorNumber",
+                "description": "Unexpected number value in conditional. A number can be falsy (0, NaN) or truthy."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 56
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const foo: (number & { __BRAND: 'Foo' }) | null;\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditionErrorNullableNumber",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "strict-boolean-expressions",
+              "message": {
+                "id": "conditionErrorNullableNumber",
+                "description": "Unexpected nullable number value in conditional.",
+                "help": "Handle the nullish and zero cases explicitly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 62,
+                "end": 65
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const foo: string & { __BRAND: 'Foo' };\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditionErrorString",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowAny": false,
+            "allowNullableBoolean": false,
+            "allowNullableEnum": false,
+            "allowNullableNumber": false,
+            "allowNullableObject": true,
+            "allowNullableString": false,
+            "allowNumber": true,
+            "allowString": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "strict-boolean-expressions",
+              "message": {
+                "id": "conditionErrorString",
+                "description": "Unexpected string value in conditional. A string can be falsy (empty string) or truthy."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 56
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const foo: (string & { __BRAND: 'Foo' }) | null;\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditionErrorNullableString",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "strict-boolean-expressions",
+              "message": {
+                "id": "conditionErrorNullableString",
+                "description": "Unexpected nullable string value in conditional.",
+                "help": "Handle the nullish and empty string cases explicitly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 62,
+                "end": 65
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const foo: { a: string } & { b: number };\nif (foo) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditionErrorObject",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "strict-boolean-expressions",
+              "message": {
+                "id": "conditionErrorObject",
+                "description": "Unexpected object value in conditional. An object is always truthy."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 58
+              }
             }
           ]
         }

@@ -420,16 +420,22 @@ fn analyze_type_parts(types: &[P<Type>]) -> TypeInfo {
 fn analyze_type_part(t: P<Type>) -> TypeInfo {
     let mut info = TypeInfo::default();
     let flags = t.flags();
+    // A primitive intersected with an object type, such as a branded primitive
+    // (`number & { __brand: 'Foo' }`) or `string & {}`, is truthy as the primitive is.
     if flags.intersects(TypeFlags::Intersection) {
-        info.variant = if t
-            .types()
-            .iter()
-            .any(|&part| analyze_type_part(part).variant == TypeVariant::Boolean)
-        {
-            TypeVariant::Boolean
-        } else {
-            TypeVariant::Object
-        };
+        for &part in t.types() {
+            let part_info = analyze_type_part(part);
+            if matches!(
+                part_info.variant,
+                TypeVariant::Boolean
+                    | TypeVariant::String
+                    | TypeVariant::Number
+                    | TypeVariant::BigInt
+            ) {
+                return part_info;
+            }
+        }
+        info.variant = TypeVariant::Object;
         return info;
     }
     info.variant = if flags.intersects(TypeFlags::TypeParameter) {

@@ -66,8 +66,9 @@ wall improvement is not a supported claim. The instruction and peak-RSS changes 
 
 mimalloc's default `-march=armv8.1-a` on arm64 crashes on ARMv8.0 CPUs (issue #1457), so Linux arm64 builds enable
 `no_opt_arch`. GCC then emits outline atomics: helper calls that check for LSE at run time. Instructions and peak RSS
-don't change. Wall time is about 0.3% higher in the geometric mean (17 of 22 projects slower with one thread), within
-the per-round range of every single project. Diagnostics are identical.
+don't change. The wall-time cost is small but consistent: about 0.3% in the geometric mean, with 135 of 220
+single-threaded pairs and 125 of 220 default-checker pairs slower. vscode with default checkers was slower in all 10
+pairs (median +0.92%). That is accepted because the default build crashes on ARMv8.0. Diagnostics are identical.
 
 Method: `main` `a204d545` against the change, both `cargo build --release -p tsrs_cli` (no PGO or BOLT) on
 `ubuntu-22.04-arm` with GCC 11.4, measured on `ubuntu-24.04-arm` GitHub runners (these CPUs have LSE) by

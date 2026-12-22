@@ -1143,6 +1143,9 @@ pub struct Checker {
     /// Calls of `add_diagnostic` and `add_suggestion_diagnostic`, duplicates included (wrapping): the inference memo
     /// stores only walks that added none.
     pub(crate) diagnostic_adds: u32,
+    /// How many of `diagnostic_adds` were suggestions, which a command-line compilation never prints
+    /// (sharedresults.rs).
+    pub(crate) suggestion_adds: u32,
     /// tsrs-only: TS2590 reports so far (wrapping; `Checker::too_complex_since`).
     pub(crate) too_complex_reports: u32,
     /// tsrs-only: the TS2590 sites recorded since the last flush, reported when the file being checked is done
@@ -1511,7 +1514,8 @@ pub struct Checker {
     pub(crate) antecedent_types: Vec<P<Type>>,
     pub(crate) flow_analysis_disabled: bool,
     pub(crate) flow_invocation_count: u32,
-    pub(crate) flow_type_cache: Option<FxHashMap<P<Node>, P<Type>>>, // Go nil map, saved/restored as a whole
+    /// Go nil map, saved/restored as a whole. The second value is the flow memo serial at which the entry was made.
+    pub(crate) flow_type_cache: Option<FxHashMap<P<Node>, (P<Type>, u32)>>,
     /// The flow memo (flowmemo.rs). Boxed: the checker's hot fields keep their offsets.
     pub(crate) flow_memo: Box<crate::flowmemo::FlowMemo>,
     pub(crate) last_flow_node: Option<P<FlowNode>>,
@@ -1731,6 +1735,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         shared_results,
         shared_track,
         diagnostic_adds: 0,
+        suggestion_adds: 0,
         too_complex_reports: 0,
         too_complex_nodes: Vec::new(),
         too_complex_reported: rustc_hash::FxHashSet::default(),
@@ -2305,6 +2310,7 @@ impl Checker {
             too_complex_reported: base.too_complex_reported.clone(),
             tuple_elements: base.tuple_elements.clone(),
             diagnostic_adds: base.diagnostic_adds,
+            suggestion_adds: base.suggestion_adds,
             expression_checks: base.expression_checks,
             instantiation_stack: Vec::new(),
             conditional_constraint_depth: base.conditional_constraint_depth,

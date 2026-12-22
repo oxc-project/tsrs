@@ -82,8 +82,9 @@ struct Slot {
 
 /// What `Checker::take_flow_type_cache` saved.
 pub(crate) struct SavedFlowTypeCache {
-    cache: Option<FxHashMap<P<Node>, P<Type>>>,
+    cache: Option<FxHashMap<P<Node>, (P<Type>, u32)>>,
     epoch: u32,
+    born: u32,
 }
 
 /// Shadow mode: a memo answer as found, with the full key and origin its slot held then.
@@ -170,6 +171,8 @@ pub struct FlowMemo {
     /// Identifies the current `Checker::flow_type_cache` (a new one per reset, and when an entry changes); saved and
     /// restored with it. Within one, an expression's cached type never changes. Starts at a value serials never take.
     pub(crate) type_cache_epoch: u32,
+    /// The serial at which the current `flowTypeCache` was begun: none of its entries is older.
+    pub(crate) type_cache_born: u32,
     /// Checkpoints that the active frames of keyed walks iterated past.
     pub(crate) checkpoints: Vec<P<FlowNode>>,
     /// Shadow mode: memo answers waiting for the frame that found them to end.
@@ -189,6 +192,7 @@ impl FlowMemo {
             serial: 1,
             regs: FRESH_REGS,
             type_cache_epoch: UNTAINTED,
+            type_cache_born: 0,
             checkpoints: Vec::new(),
             shadow_hits: Vec::new(),
             key_buf: Vec::new(),
@@ -630,13 +634,16 @@ impl Checker {
         let saved = SavedFlowTypeCache {
             cache: self.flow_type_cache.take(),
             epoch: self.flow_memo.type_cache_epoch,
+            born: self.flow_memo.type_cache_born,
         };
         self.flow_memo.type_cache_epoch = self.flow_memo.next_serial();
+        self.flow_memo.type_cache_born = self.flow_memo.type_cache_epoch;
         saved
     }
 
     pub(crate) fn restore_flow_type_cache(&mut self, saved: SavedFlowTypeCache) {
         self.flow_type_cache = saved.cache;
         self.flow_memo.type_cache_epoch = saved.epoch;
+        self.flow_memo.type_cache_born = saved.born;
     }
 }

@@ -11,11 +11,13 @@
 //! context sensitive. The type must be made only of declaration-anchored types: intrinsic and string, number and
 //! bigint literal types, references to declared classes and interfaces and to tuple targets (not deferred) with such
 //! arguments, instantiations of type aliases, the types of classes, enums, enum members, namespaces, functions and
-//! variables (`typeof`), and unions without an origin and intersections of those.
+//! variables (`typeof`), type parameters and `this` types, the types of type nodes (type literals, function,
+//! constructor and mapped types, deferred references) and their instantiations, and unions and intersections of those.
+//! The types of object literals are left out: nothing interns them, so a rebuilt one would be a different type.
 //!
 //! - **Publish.** A checker that computes such a type wraps the computation in a transparent flow memo frame
 //!   (flowmemo.rs). If the frame saw no transient state older than itself (an in-progress or circular resolution, a
-//!   resolving signature, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic, met no
+//!   signature being resolved or put off, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic other than a suggestion, met no
 //!   circularity and reported no TS2590, the result is a function of the program, not of this checker's history. It
 //!   is described in post order (`Desc`) and put in a process-wide store keyed by the program and the declaration.
 //!   Even a diagnostic in the declaration's own file prevents sharing. An importer could cache a
@@ -104,8 +106,17 @@ pub struct Track {
     pub(crate) resolving_calls: Vec<P<Node>>,
     /// The lowest `resolving_calls` index re-entered (`usize::MAX`: none).
     pub(crate) reentry_min: usize,
+    /// The calls whose resolution was put off (`CheckMode::SkipGenericFunctions`), by when. Their links keep
+    /// `resolvingSignature` although nothing resolves them any more, as in Go.
+    deferred_calls: FxHashMap<P<Node>, u32>,
+    /// Counts deferrals and computations of eligible declarations, to order one against the other.
+    clock: u32,
+    /// The earliest `deferred_calls` time whose leftover marker was read (`u32::MAX`: none).
+    deferred_min: u32,
     /// The oldest flow loop stack serial whose in-process types were read (`u32::MAX`: none).
     pub(crate) loop_serial: u32,
+    /// The oldest `flowTypeCache` entry read, by the flow memo serial at which it was made (`u32::MAX`: none).
+    pub(crate) type_cache_min: u32,
     /// The diagnostics this checker added to a later file than the one it was checking (sharing on;
     /// `Checker::add_diagnostic_while_sharing`).
     cross_file: Vec<P<Diagnostic>>,
@@ -121,7 +132,11 @@ impl Track {
             events: 0,
             resolving_calls: Vec::new(),
             reentry_min: usize::MAX,
+            deferred_calls: FxHashMap::default(),
+            clock: 0,
+            deferred_min: u32::MAX,
             loop_serial: u32::MAX,
+            type_cache_min: u32::MAX,
             cross_file: Vec::new(),
             earlier_files: Vec::new(),
             _guard: guard,
@@ -209,6 +224,21 @@ enum Desc {
         infos: Box<[TupleElementInfo]>,
         readonly: bool,
         args: Box<[u32]>,
+    },
+    /// The type of the type node `node` (a type literal, function, constructor or mapped type, or a deferred array, tuple
+    /// or type reference), instantiated with `targets` for the type parameters `sources` when there are any.
+    TypeNode {
+        node: P<Node>,
+        sources: Box<[u32]>,
+        targets: Box<[u32]>,
+    },
+    /// The type parameter declared at `declaration`.
+    TypeParameter {
+        declaration: P<Node>,
+    },
+    /// The `this` type of the class or interface declared at `declaration`.
+    ThisType {
+        declaration: P<Node>,
     },
     Union {
         members: Box<[u32]>,
@@ -298,7 +328,11 @@ pub struct Pending {
     before: Effects,
     events_before: u8,
     reentry_before: usize,
+    deferred_before: u32,
+    /// `Track::clock` when the computation began.
+    began: u32,
     loop_before: u32,
+    type_cache_before: u32,
     calls_before: usize,
     inline_before: u32,
     serial_before: u32,
@@ -316,7 +350,7 @@ struct Effects {
 impl Checker {
     fn shared_results_effects(&self) -> Effects {
         Effects {
-            diagnostics: self.diagnostic_adds,
+            diagnostics: self.diagnostic_adds.wrapping_sub(self.suggestion_adds),
             cycles: self.resolution_cycles,
             too_complex: self.too_complex_reports,
         }
@@ -422,7 +456,11 @@ impl Checker {
         let before = self.shared_results_effects();
         let events_before = std::mem::take(&mut self.shared_track.events);
         let reentry_before = std::mem::replace(&mut self.shared_track.reentry_min, usize::MAX);
+        let deferred_before = std::mem::replace(&mut self.shared_track.deferred_min, u32::MAX);
+        self.shared_track.clock += 1;
+        let began = self.shared_track.clock;
         let loop_before = std::mem::replace(&mut self.shared_track.loop_serial, u32::MAX);
+        let type_cache_before = std::mem::replace(&mut self.shared_track.type_cache_min, u32::MAX);
         let calls_before = self.shared_track.resolving_calls.len();
         let inline_before = self.inline_level;
         let serial_before = self.flow_memo.source_now();
@@ -435,7 +473,10 @@ impl Checker {
             before,
             events_before,
             reentry_before,
+            deferred_before,
+            began,
             loop_before,
+            type_cache_before,
             calls_before,
             inline_before,
             serial_before,
@@ -545,33 +586,42 @@ impl Checker {
             before,
             events_before,
             reentry_before,
+            deferred_before,
+            began,
             loop_before,
+            type_cache_before,
             calls_before,
             inline_before,
             serial_before,
             frame,
         } = pending;
         // Transparent: what the computation did reaches the enclosing frames as if this frame had not been begun.
-        let (_transient, _height, flags) = self.flow_memo.end_transparent(frame);
+        self.flow_memo.end_transparent(frame);
         let after = self.shared_results_effects();
         let track = &mut *self.shared_track;
         let events = track.events;
         track.events |= events_before;
         let reentry = track.reentry_min;
         track.reentry_min = reentry_before.min(reentry);
+        let deferred = track.deferred_min;
+        track.deferred_min = deferred_before.min(deferred);
         let loop_serial = track.loop_serial;
         track.loop_serial = loop_before.min(loop_serial);
+        let type_cache = track.type_cache_min;
+        track.type_cache_min = type_cache_before.min(type_cache);
         // The flow memo's transient taint is stricter than this needs: it also counts state that began inside this
         // computation. Only what began before it makes the result depend on this checker's history.
         let unclean = if reentry < calls_before {
             Some("not clean: re-entered an outer call")
+        } else if deferred < began {
+            Some("not clean: read a call deferred earlier")
         } else if loop_serial < serial_before {
             Some("not clean: outer flow loop")
         } else if events & HISTORY_FLOW_LIMITS != 0
             && (inline_before > 0 || events & HISTORY_FLOW_DEPTH != 0)
         {
             Some("not clean: flow depth or inlining limit")
-        } else if flags & crate::flowmemo::FLAG_TYPE_CACHE != 0 {
+        } else if type_cache <= serial_before {
             Some("not clean: flow type cache")
         } else if after.diagnostics != before.diagnostics {
             Some("not clean: diagnostics")
@@ -702,20 +752,31 @@ impl Checker {
         self.shared_track.resolving_calls.push(node);
     }
 
+    /// `getResolvedSignature` finished `node`; `deferred` when it left `resolvingSignature` in the links.
     #[inline(never)]
-    pub(crate) fn shared_results_call_exit(&mut self) {
-        self.shared_track.resolving_calls.pop();
+    pub(crate) fn shared_results_call_exit(&mut self, node: P<Node>, deferred: bool) {
+        let track = &mut *self.shared_track;
+        track.resolving_calls.pop();
+        if deferred && !track.resolving_calls.contains(&node) {
+            track.clock += 1;
+            track.deferred_calls.insert(node, track.clock);
+        }
     }
 
     /// A call whose signature is being resolved was asked for again (`getResolvedSignature`,
-    /// `getContextualTypeForArgumentAtIndex`): remember how far out it is.
+    /// `getContextualTypeForArgumentAtIndex`): remember how far out it is, or when it was deferred if no resolution of
+    /// it is under way. A computation that deferred the call itself reads the same marker in every checker.
     #[cold]
     #[inline(never)]
     pub(crate) fn note_call_reentry(&mut self, node: P<Node>) {
         if self.shared_results != SharedResultsMode::Off {
             let track = &mut *self.shared_track;
-            let at = track.resolving_calls.iter().rposition(|&n| n == node).unwrap_or(0);
-            track.reentry_min = track.reentry_min.min(at);
+            if let Some(at) = track.resolving_calls.iter().rposition(|&n| n == node) {
+                track.reentry_min = track.reentry_min.min(at);
+            } else {
+                let at = track.deferred_calls.get(&node).copied().unwrap_or(0);
+                track.deferred_min = track.deferred_min.min(at);
+            }
         }
     }
 
@@ -737,14 +798,18 @@ impl Checker {
         let mut index: FxHashMap<P<Type>, u32> = FxHashMap::default();
         let mut visiting: FxHashSet<P<Type>> = FxHashSet::default();
         let intrinsics = self.shared_results_intrinsics();
-        self.shared_results_describe_into(
+        // Checking that instantiations lead back to the same types must not count towards TS2589.
+        let counts = (self.instantiation_count, self.total_instantiation_count);
+        let described = self.shared_results_describe_into(
             t,
             root_decl,
             &intrinsics,
             &mut out,
             &mut index,
             &mut visiting,
-        )?;
+        );
+        (self.instantiation_count, self.total_instantiation_count) = counts;
+        described?;
         Ok(out)
     }
 
@@ -839,6 +904,91 @@ impl Checker {
         if rebuilt == t { Some((declaration, raw_args)) } else { None }
     }
 
+    /// The type node that `t` is the type of (`Desc::TypeNode`), with the type parameters in scope there and what `t`
+    /// has for them, if they lead back to `t` in this checker.
+    fn shared_results_type_node_anchor(
+        &mut self,
+        t: P<Type>,
+    ) -> Option<(P<Node>, &'static [P<Type>], &'static [P<Type>])> {
+        let of = t.object_flags();
+        if of
+            .intersects(ObjectFlags::SingleSignatureType | ObjectFlags::InstantiationExpressionType)
+        {
+            return None;
+        }
+        let (node, mapper) = if of.intersects(ObjectFlags::Reference) {
+            (t.as_type_reference().node.get()?, t.mapper())
+        } else {
+            let mapper = if of.intersects(ObjectFlags::Instantiated) { t.mapper() } else { None };
+            (*t.symbol()?.declarations().first()?, mapper)
+        };
+        if !matches!(
+            node.kind(),
+            Kind::TypeLiteral
+                | Kind::FunctionType
+                | Kind::ConstructorType
+                | Kind::MappedType
+                | Kind::ArrayType
+                | Kind::TupleType
+                | Kind::TypeReference
+        ) || node_in_leaf_file(node)
+        {
+            return None;
+        }
+        let declared = self.get_type_from_type_node(node);
+        let Some(mapper) = mapper else {
+            return (declared == t).then_some((node, &[], &[]));
+        };
+        let sources = self.type_node_links.get(node).outer_type_parameters()?;
+        let targets: Vec<P<Type>> = sources
+            .iter()
+            .map(|&tp| self.map_type_with_composite_mapper(tp, None, mapper))
+            .collect();
+        let targets = alloc_slice(&targets);
+        let rebuilt = self.instantiate_type(declared, Some(new_type_mapper(sources, targets)));
+        (rebuilt == t).then_some((node, sources, targets))
+    }
+
+    /// The description of a type parameter that its declaration leads back to in this checker.
+    fn shared_results_type_parameter(&mut self, t: P<Type>) -> Option<Desc> {
+        let symbol = t.symbol()?;
+        let declaration = *symbol.declarations().first()?;
+        if node_in_leaf_file(declaration)
+            || self.get_symbol_of_declaration(declaration) != Some(symbol)
+        {
+            return None;
+        }
+        if t.as_type_parameter().is_this_type() {
+            return (self.shared_results_this_type(declaration) == Some(t))
+                .then_some(Desc::ThisType { declaration });
+        }
+        (ast::is_type_parameter_declaration(declaration)
+            && self.get_declared_type_of_type_parameter(symbol) == t)
+            .then_some(Desc::TypeParameter { declaration })
+    }
+
+    fn shared_results_this_type(&mut self, declaration: P<Node>) -> Option<P<Type>> {
+        self.shared_results_declared(declaration)?.as_interface_type().this_type()
+    }
+
+    /// Describes `types` in order and returns their indexes in `out`.
+    fn shared_results_describe_list(
+        &mut self,
+        types: &[P<Type>],
+        root_decl: P<Node>,
+        intrinsics: &[P<Type>; 20],
+        out: &mut Vec<Desc>,
+        index: &mut FxHashMap<P<Type>, u32>,
+        visiting: &mut FxHashSet<P<Type>>,
+    ) -> Result<Box<[u32]>, &'static str> {
+        types
+            .iter()
+            .map(|&t| {
+                self.shared_results_describe_into(t, root_decl, intrinsics, out, index, visiting)
+            })
+            .collect()
+    }
+
     /// Describes `t` once, after its arguments and members, and returns its index in `out`.
     fn shared_results_describe_into(
         &mut self,
@@ -918,16 +1068,22 @@ impl Checker {
             };
         }
         if flags.intersects(TypeFlags::Union) {
-            if t.as_union_type().origin().is_some() {
-                return Err("union origin");
-            }
-            let mut members = Vec::with_capacity(t.types().len());
-            for &m in t.types() {
-                members.push(self.shared_results_describe_into(
-                    m, root_decl, intrinsics, out, index, visiting,
-                )?);
-            }
-            return Ok(Desc::Union { members: members.into() });
+            // A union of named unions remembers them in its origin. Building it from them gives it the same one.
+            let members = match t.as_union_type().origin() {
+                None => t.types(),
+                Some(origin) if origin.flags().intersects(TypeFlags::Union) => {
+                    let members = origin.types();
+                    if self.get_union_type(members) != t {
+                        return Err("union origin");
+                    }
+                    members
+                }
+                Some(_) => return Err("union origin"),
+            };
+            let members = self.shared_results_describe_list(
+                members, root_decl, intrinsics, out, index, visiting,
+            )?;
+            return Ok(Desc::Union { members });
         }
         if flags.intersects(TypeFlags::Intersection) {
             let mut members = Vec::with_capacity(t.types().len());
@@ -938,8 +1094,20 @@ impl Checker {
             }
             return Ok(Desc::Intersection { members: members.into() });
         }
+        if flags.intersects(TypeFlags::TypeParameter) {
+            return self.shared_results_type_parameter(t).ok_or("type parameter");
+        }
         if flags.intersects(TypeFlags::Object) {
             let of = t.object_flags();
+            if let Some((node, sources, targets)) = self.shared_results_type_node_anchor(t) {
+                let sources = self.shared_results_describe_list(
+                    sources, root_decl, intrinsics, out, index, visiting,
+                )?;
+                let targets = self.shared_results_describe_list(
+                    targets, root_decl, intrinsics, out, index, visiting,
+                )?;
+                return Ok(Desc::TypeNode { node, sources, targets });
+            }
             if of.intersects(ObjectFlags::ClassOrInterface) {
                 if !t.as_interface_type().type_parameters().is_empty() {
                     return Err("generic declared type");
@@ -1053,6 +1221,24 @@ impl Checker {
                     let args: Vec<P<Type>> = args.iter().map(|&i| built[i as usize]).collect();
                     self.create_type_reference(target, &args)
                 }
+                Desc::TypeNode { node, sources, targets } => {
+                    let declared = self.get_type_from_type_node(*node);
+                    if sources.is_empty() {
+                        declared
+                    } else {
+                        let sources: Vec<P<Type>> =
+                            sources.iter().map(|&i| built[i as usize]).collect();
+                        let targets: Vec<P<Type>> =
+                            targets.iter().map(|&i| built[i as usize]).collect();
+                        let mapper = new_type_mapper(alloc_slice(&sources), alloc_slice(&targets));
+                        self.instantiate_type(declared, Some(mapper))
+                    }
+                }
+                Desc::TypeParameter { declaration } => {
+                    let s = self.get_symbol_of_declaration(*declaration)?;
+                    self.get_declared_type_of_type_parameter(s)
+                }
+                Desc::ThisType { declaration } => self.shared_results_this_type(*declaration)?,
                 Desc::Union { members } => {
                     let members: Vec<P<Type>> =
                         members.iter().map(|&i| built[i as usize]).collect();

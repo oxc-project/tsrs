@@ -1658,18 +1658,23 @@ impl Checker {
             return quick_type;
         }
         // If a type has been cached for the node, return it.
-        if let Some(cached_type) = self.flow_type_cache.as_ref().and_then(|m| m.get(&node).copied())
+        if let Some((cached_type, serial)) =
+            self.flow_type_cache.as_ref().and_then(|m| m.get(&node).copied())
         {
             // A later flow walk reads this answer only while the same cache is current (flow memo).
             self.flow_memo.add_flags(crate::flowmemo::FLAG_TYPE_CACHE);
+            self.shared_track.type_cache_min = self.shared_track.type_cache_min.min(serial);
             return cached_type;
         }
         let start_invocation_count = self.flow_invocation_count;
         let t = self.check_expression_ex(node, CheckMode::TypeOnly);
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
-            let previous =
-                self.flow_type_cache.get_or_insert_with(FxHashMap::default).insert(node, t);
+            let serial = self.flow_memo.source_now();
+            let previous = self
+                .flow_type_cache
+                .get_or_insert_with(FxHashMap::default)
+                .insert(node, (t, serial));
             if previous.is_some() {
                 // A nested evaluation of this node cached it first, so a cached type changed: memo answers that read
                 // this cache no longer describe it.
@@ -3391,9 +3396,6 @@ impl Checker {
             self.shared_results_call_enter(node);
         }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
-        if track {
-            self.shared_results_call_exit();
-        }
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
         // resolution should be deferred.
@@ -3414,6 +3416,10 @@ impl Checker {
             } else {
                 links.resolved_signature.set(cached);
             }
+        }
+        if track {
+            let deferred = links.resolved_signature.get() == Some(self.resolving_signature);
+            self.shared_results_call_exit(node, deferred);
         }
         result
     }

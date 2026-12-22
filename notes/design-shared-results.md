@@ -60,11 +60,12 @@ open flow frames. The prototype wraps the computation in a transparent flow fram
 | source of history dependence | where | detection | treatment |
 | --- | --- | --- | --- |
 | an outer call's signature is being resolved and is asked for again (re-entry returns `resolvingSignature` or a non-final contextual type) | `getResolvedSignature`, `getContextualTypeForArgumentAtIndex` | a stack of calls being resolved; re-entry records the stack index | unclean only if the index is below the stack height at entry (the outer call began before the computation) |
+| a call whose resolution was put off (`CheckMode::SkipGenericFunctions`) and left `resolvingSignature` in its links | `getResolvedSignature` | the time each call was put off | unclean only if that was before the computation began (section 6.3) |
 | a flow loop's in-process (incomplete) types | `getTypeAtFlowLoopLabel` | the loop's stack serial, compared with the flow memo serial at entry | unclean only if the loop began before the computation |
 | the flow depth limit (2000) or the inlining level limit | flow.rs | event bits | unclean if the depth limit fired, or the inline limit fired with inlining already in progress at entry |
-| a `flowTypeCache` read | flow memo | `FLAG_TYPE_CACHE` from the frame | unclean |
+| a `flowTypeCache` read | flow memo | the flow memo serial at which the entry was made | unclean only if the entry is older than the computation (section 6.3) |
 | a circular or in-progress type resolution | `pushTypeResolution` | `resolution_cycles` counter | unclean |
-| a diagnostic, or TS2590 | `add_diagnostic`, the too-complex report | counters | unclean (the importer would not report it) |
+| a diagnostic other than a suggestion, or TS2590 | `add_diagnostic`, the too-complex report | counters | unclean (the importer would not report it) |
 | an emptiness answer for an object type whose members were not resolved yet | `isEmptyAnonymousObjectType` | event bit | accepted; shadow mode checks it |
 
 The flow memo itself is stricter: it treats any re-entry and any loop read as tainting, including those that began
@@ -212,7 +213,55 @@ This does not change the order in which one checker visits its files. When a sin
 visits a caller and a declaration in reverse program order, a lazy query can still report too
 early or too late, even with sharing disabled.
 
+### 6.3 Fewer rejected results, and types of type nodes
+
+The clean test rejected results that depended on nothing older than themselves:
+
+- Inference puts off a generic function argument's call and leaves `resolvingSignature` in its links. A later read of
+  that marker found no such call on the stack and counted as re-entering the outermost one. On t3code-server all 2,057
+  "re-entered an outer call" rejections were of this kind. The checker now records when each call was put off.
+- `flowTypeCache` entries now carry the flow memo serial at which they were made, so entries made by the computation
+  itself no longer count.
+- Suggestion diagnostics no longer count.
+
+The description also covers the types of type nodes (type literals, function, constructor and mapped types, deferred
+arrays, tuples and references), their instantiations, type parameters, `this` types and unions with a union origin. The
+publisher rebuilds each one first and publishes only if it gets the identical type.
+
+Per run at 16 checkers, before and after:
+
+| | published | not clean | not describable |
+| --- | --- | --- | --- |
+| t3code-server | 4,133 → 4,850 | 2,171 → 5 | 5,715 → 5,515 |
+| opencode-core | 3,051 → 3,661 | 8,896 → 2,135 | 4,663 → 4,768 |
+| supabase-studio | 5,713 → 6,293 | 2,151 → 1,247 | 6,996 → 6,496 |
+| lobehub | 22,267 → 23,595 | 6,060 → 351 | 34,724 → 34,171 |
+
+Cost against the commit before, `--fast` at 16 checkers on a shared 36 vCPU Linux machine, 10 interleaved rounds,
+medians of per-round ratios (rounds that improved):
+
+| | instructions | CPU | wall | peak RSS |
+| --- | --- | --- | --- | --- |
+| opencode-core | -27.8% (10) | -30.3% (10) | -25.8% (10) | -22.3% (10) |
+| t3code-server | -3.7% (10) | -4.1% (10) | -7.4% (9) | -3.4% (10) |
+| supabase-studio | -3.9% (10) | -3.1% (9) | -0.4% (5) | -1.3% (10) |
+| sentry | -0.6% (8) | -2.9% (9) | -7.8% (8) | -0.2% (7) |
+
+The other 16 projects show no repeatable change: other work on the machine and work stealing move their instructions
+by up to ±2.1% and wall by up to 7%, in both directions. On an M1 Pro with 10 checkers, 9 rounds, t3code-server went from
+1,265 ms to 1,096 ms (-13.0%, all 9 rounds) and vscode did not change. Single-threaded default mode retires the same
+instructions on all 20 projects (-0.03% to 0.00%).
+
+Output: 20 catalog projects at `--fast`, three runs each before, after and in shadow mode, all the same, with no shadow
+panic. The suite with all baselines: no failures. `tsrs_determinism conformance` with `TSRS_SHARED_RESULTS=1` and
+`=shadow`: 38 runs each, none failed.
+
+The largest group left is object literal types. Nothing interns them, so a rebuilt one has its own identity, and a union
+could then hold two copies of what is one type today.
+
 ## 7. What blocks the rest
+
+The counts in this section are from before section 6.3.
 
 Publishing decisions on one logged t3code-server `--fast` run (the same publishing logic as this branch; counts over
 all 16 checkers; a declaration can appear once per checker that computed it before anyone published it; totals on

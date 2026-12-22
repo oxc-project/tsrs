@@ -425,6 +425,11 @@ impl Checker {
             f.memo_used.set(true);
             self.flow_memo.raise_height(hit.height);
             self.flow_memo.add_flags(hit.flags());
+            if hit.epoch != 0 {
+                // The memo does not say which entries of the current `flowTypeCache` its walk read (sharedresults.rs).
+                self.shared_track.type_cache_min =
+                    self.shared_track.type_cache_min.min(self.flow_memo.type_cache_born);
+            }
         }
         let (mut taint, height) = self.flow_frame_end(frame);
         if let Some(shared_flow) = shared_flow {

@@ -2104,6 +2104,7 @@ impl Checker {
     // checker.go:14229
     pub(crate) fn add_suggestion_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
+        self.suggestion_adds = self.suggestion_adds.wrapping_add(1);
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
             return self.suggestion_diagnostics.add(diagnostic);

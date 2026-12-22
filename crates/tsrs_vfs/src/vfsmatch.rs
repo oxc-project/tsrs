@@ -4,4 +4,6 @@
 )]
 pub mod vfsmatch;
 
+pub mod readlimit;
+
 pub use self::vfsmatch::*;

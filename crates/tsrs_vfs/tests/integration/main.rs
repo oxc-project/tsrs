@@ -15,6 +15,7 @@ mod osvfs {
 }
 mod vfsmatch {
     mod prefetch_test;
+    mod readlimit_test;
     mod vfsmatch_test;
 }
 mod vfstest {

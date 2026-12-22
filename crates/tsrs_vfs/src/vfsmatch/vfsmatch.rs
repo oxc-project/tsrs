@@ -826,9 +826,10 @@ impl GlobVisitor {
     //
     // tsrs differs in how the reads are scheduled and in what is stored, not in what is read: Go runs every read on up
     // to GOMAXPROCS workers, tsrs reads the first INLINE_PREFETCH_LISTINGS listings on the calling thread and the
-    // rest on rayon. Each listing is also matched here, against the same matchers and with the same prefix as in the
-    // visit, which then only collects the results in its order. A name with a root or a `\` is not followed either:
-    // the visit resolves it with Go's `ResolveDirectory`, which can leave the tree (vfsmatch.go:634).
+    // rest on rayon, with at most `readlimit::ReadLimit::limit` reads at once. Each listing is also matched here,
+    // against the same matchers and with the same prefix as in the visit, which then only collects the results in its
+    // order. A name with a root or a `\` is not followed either: the visit resolves it with Go's `ResolveDirectory`,
+    // which can leave the tree (vfsmatch.go:634).
     fn prefetch_listings(
         &mut self,
         host: &dyn FS,
@@ -939,24 +940,69 @@ impl GlobVisitor {
             children.retain(|child| scheduled.insert(child.path.clone()));
             children
         }
-        // prefetch.go:91 `run`
-        fn walk<'s>(s: &rayon::Scope<'s>, w: &'s Walk<'s>, pending: Pending) {
-            if w.panicked.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-            let children =
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(w, pending))) {
+        // prefetch.go:91 `run`: one of the readers. Each takes a queued directory while fewer than the limit are being
+        // read, reads it and queues the subdirectories it found, until the queue is empty and nothing is being read.
+        fn work(w: &Walk<'_>, queue: &PrefetchQueue) {
+            loop {
+                let pending = {
+                    let mut state = queue.state.lock().unwrap();
+                    loop {
+                        // Relaxed: the flag only lets the readers stop early; the panic itself reaches the caller
+                        // through the rayon scope.
+                        if w.panicked.load(std::sync::atomic::Ordering::Relaxed) {
+                            return;
+                        }
+                        if state.reading < state.limit.limit() {
+                            if let Some(pending) = state.pending.pop() {
+                                state.reading += 1;
+                                break pending;
+                            }
+                            if state.reading == 0 {
+                                return;
+                            }
+                            state.limit.starved();
+                        }
+                        state = queue.changed.wait(state).unwrap();
+                    }
+                };
+                let children =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(w, pending)));
+                let mut state = queue.state.lock().unwrap();
+                state.reading -= 1;
+                let children = match children {
                     Ok(children) => children,
                     Err(payload) => {
-                        // Relaxed: the flag only lets later reads stop early; the panic itself reaches the caller
-                        // through the rayon scope.
+                        // Relaxed: see above.
                         w.panicked.store(true, std::sync::atomic::Ordering::Relaxed);
+                        queue.changed.notify_all();
+                        drop(state);
                         std::panic::resume_unwind(payload)
                     }
                 };
-            for child in children {
-                s.spawn(move |s| walk(s, w, child));
+                if !state.limit.is_settled() {
+                    state.limit.read_done(std::time::Instant::now());
+                }
+                state.pending.extend(children);
+                if state.pending.is_empty() && state.reading == 0 {
+                    queue.changed.notify_all();
+                    continue;
+                }
+                // Wake one waiting reader per read that may start now, beyond this one, which takes the next itself.
+                let free = state.limit.limit().saturating_sub(state.reading + 1);
+                for _ in 0..free.min(state.pending.len().saturating_sub(1)) {
+                    queue.changed.notify_one();
+                }
             }
+        }
+        struct PrefetchQueueState {
+            pending: Vec<Pending>,
+            // Readers between taking a directory and queuing its subdirectories.
+            reading: usize,
+            limit: super::readlimit::ReadLimit,
+        }
+        struct PrefetchQueue {
+            state: std::sync::Mutex<PrefetchQueueState>,
+            changed: std::sync::Condvar,
         }
         let mut scheduled: FxHashSet<String> = FxHashSet::default();
         let mut queue: std::collections::VecDeque<Pending> = base_paths
@@ -984,11 +1030,21 @@ impl GlobVisitor {
             read_inline += 1;
         }
         if !queue.is_empty() {
+            let readers = rayon::current_num_threads();
+            let queue = PrefetchQueue {
+                state: std::sync::Mutex::new(PrefetchQueueState {
+                    pending: queue.into_iter().rev().collect(),
+                    reading: 0,
+                    limit: super::readlimit::ReadLimit::new(readers, std::time::Instant::now()),
+                }),
+                changed: std::sync::Condvar::new(),
+            };
             rayon::scope(|s| {
-                for pending in queue {
-                    let w = &w;
-                    s.spawn(move |s| walk(s, w, pending));
+                for _ in 1..readers {
+                    let (w, queue) = (&w, &queue);
+                    s.spawn(move |_| work(w, queue));
                 }
+                work(&w, &queue);
             });
         }
         self.listings = w.listings.into_inner().unwrap();

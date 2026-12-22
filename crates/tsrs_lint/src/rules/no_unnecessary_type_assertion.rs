@@ -502,18 +502,21 @@ fn in_narrowing_assignment(
             }
         }
         if !in_literal
-            && parent.kind() == Kind::BinaryExpression
+            && ast::is_logical_or_coalescing_binary_expression(parent)
             && parent.as_binary_expression().left == current
-            && matches!(
-                parent.as_binary_expression().operator_token.kind(),
-                Kind::BarBarToken | Kind::QuestionQuestionToken
-            )
         {
-            let uncast_nonnullable = context.checker.get_non_nullable_type(uncast);
-            let cast_nonnullable = context.checker.get_non_nullable_type(cast);
-            if context.checker.is_type_identical_to(uncast_nonnullable, cast_nonnullable) {
-                return false;
+            let binary = parent.as_binary_expression();
+            let operator = binary.operator_token.kind();
+            if matches!(operator, Kind::BarBarToken | Kind::QuestionQuestionToken) {
+                let uncast_nonnullable = context.checker.get_non_nullable_type(uncast);
+                let cast_nonnullable = context.checker.get_non_nullable_type(cast);
+                if context.checker.is_type_identical_to(uncast_nonnullable, cast_nonnullable) {
+                    return false;
+                }
             }
+            let right = context.checker.get_type_at_location(binary.right());
+            uncast = logical_result_type(context, operator, uncast, right);
+            cast = logical_result_type(context, operator, cast, right);
         }
         if parent.kind() == Kind::ParenthesizedExpression
             || ast::is_logical_or_coalescing_binary_expression(parent)
@@ -840,6 +843,12 @@ fn in_generic_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
         if current.kind() == Kind::FunctionDeclaration {
             return false;
         }
+        if (matches!(current.kind(), Kind::MethodDeclaration | Kind::Constructor)
+            || ast::is_accessor(current))
+            && current.body().is_some()
+        {
+            return false;
+        }
         if matches!(current.kind(), Kind::FunctionExpression | Kind::ArrowFunction) {
             if current.body().is_some_and(|body| body.kind() == Kind::Block) || seen_function {
                 return false;
@@ -888,6 +897,24 @@ fn skip_parent_contextual_any(node: P<Node>) -> bool {
         )
     })
 }
+fn property_type_shared_by_every_member(
+    context: &mut RuleContext<'_>,
+    object: P<Type>,
+    property: P<Node>,
+) -> Option<P<Type>> {
+    let name = property.name().and_then(ast::try_get_text_of_property_name)?;
+    let object = context.checker.get_non_nullable_type(object);
+    let mut shared = None;
+    for &member in utils::union_type_parts(&object) {
+        let symbol = context.checker.get_property_of_type(member, &name)?;
+        let ty = context.checker.get_type_of_symbol_exported(symbol);
+        if shared.is_some_and(|shared| !context.checker.is_type_identical_to(shared, ty)) {
+            return None;
+        }
+        shared = Some(ty);
+    }
+    shared
+}
 fn problematic_property_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     let Some(parent) = parent_through_parens(node).filter(|parent| {
         parent.kind() == Kind::PropertyAssignment
@@ -900,11 +927,15 @@ fn problematic_property_context(context: &mut RuleContext<'_>, node: P<Node>) ->
     else {
         return false;
     };
-    if context
+    if let Some(object_type) = context
         .checker
         .get_contextual_type(object, ContextFlags::None)
-        .is_some_and(|ty| ty.flags().intersects(TypeFlags::Union))
+        .filter(|ty| ty.flags().intersects(TypeFlags::Union))
     {
+        if let Some(shared) = property_type_shared_by_every_member(context, object_type, parent) {
+            let uncast = context.checker.get_type_at_location(node.expression().unwrap());
+            return !context.checker.is_type_assignable_to(uncast, shared);
+        }
         let Some(contextual) = context.checker.get_contextual_type(node, ContextFlags::None) else {
             return true;
         };

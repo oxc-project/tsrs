@@ -546,6 +546,11 @@ impl MapperCell {
 
 impl Checker {
     /// Go free function `getMappedType(t, mapper)`; a method because mapping may need the checker.
+    #[expect(
+        clippy::inline_always,
+        reason = "LLVM stopped inlining it into the instantiation code after an unrelated edit, which with get_member_hashed cost up to 0.55% of single-threaded instructions (supabase-studio)"
+    )]
+    #[inline(always)]
     pub(crate) fn get_mapped_type(&mut self, t: P<Type>, mapper: P<TypeMapper>) -> P<Type> {
         mapper.map(self, get_non_distributed_type_parameter(t).unwrap())
     }

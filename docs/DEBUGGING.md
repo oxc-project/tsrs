@@ -448,7 +448,8 @@ module-level `const`/`let`/`var` without a type annotation and the computation w
 than itself: no outer call resolution re-entered, no call put off earlier, no outer flow loop, no flow depth or
 inlining limit, no older flow type cache entry, no diagnostic other than a suggestion, no circularity or TS2590), it
 stores a description of the result: intrinsic and literal types, references to declared interfaces and classes,
-tuples, the types of type nodes, unions and intersections of those, but no object literal types. Another checker that needs the same
+tuples, the types of type nodes, unions and intersections of those, and object literal types only as parts
+of another such variable's type. Another checker that needs the same
 declaration's type rebuilds it from the description with its own constructors instead of computing it
 (`crates/tsrs_checker/src/sharedresults.rs`, notes/design-shared-results.md).
 

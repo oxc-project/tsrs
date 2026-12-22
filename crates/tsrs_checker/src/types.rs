@@ -2249,7 +2249,7 @@ impl StructuredType {
 impl Checker {
     // types.go:1146
     pub(crate) fn get_member(&mut self, t: P<Type>, name: &str) -> Option<P<Symbol>> {
-        self.get_member_hashed(t, ast::HashedName::new(name))
+        self.get_member_hashed_inlined(t, ast::HashedName::new(name))
     }
 
     /// `get_member` of a name hashed beforehand.
@@ -2261,9 +2261,10 @@ impl Checker {
         self.get_member_hashed_inlined(t, key)
     }
 
-    /// `get_member_hashed`, always inlined, for `get_property_of_object_type_hashed`, its hottest caller. It is part of
-    /// the recursive member lookups (`get_property_at` calls back into it through base types), and whether LLVM inlined
-    /// it there changed with unrelated edits to them (`#[inline]` did not bring it back).
+    /// `get_member_hashed`, always inlined, for its hottest callers: `get_property_of_object_type_hashed`,
+    /// `get_property_of_type_ex` and `get_member`. It is part of the recursive member lookups (`get_property_at` calls
+    /// back into it through base types), and whether LLVM inlined it there changed with unrelated edits (`#[inline]`
+    /// did not bring it back).
     #[expect(
         clippy::inline_always,
         reason = "out of line it cost freeCodeCamp's e2e config 1.2% of its instructions; inlined into every caller of get_member_hashed instead, others lost up to 2.6%"

@@ -2888,7 +2888,7 @@ impl Checker {
         if t.flags().intersects(TypeFlags::Object) {
             let key = HashedName::new(name);
             let symbol = if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-                self.get_member_hashed(t, key)
+                self.get_member_hashed_inlined(t, key)
             } else {
                 if !self.resolving_object_type_stack.is_empty()
                     && let Some(symbol) = self.get_declared_property_of_resolving_type(t, name)

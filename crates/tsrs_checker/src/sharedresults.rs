@@ -13,7 +13,8 @@
 //! arguments, instantiations of type aliases, the types of classes, enums, enum members, namespaces, functions and
 //! variables (`typeof`), type parameters and `this` types, the types of type nodes (type literals, function,
 //! constructor and mapped types, deferred references) and their instantiations, and unions and intersections of those.
-//! The types of object literals are left out: nothing interns them, so a rebuilt one would be a different type.
+//! Nothing interns the type of an object literal, so a rebuilt one would be a different type. One inside the type of
+//! another top-level variable is described by its place there (`Desc::Within`), and any other is left out.
 //!
 //! - **Publish.** A checker that computes such a type wraps the computation in a transparent flow memo frame
 //!   (flowmemo.rs). If the frame saw no transient state older than itself (an in-progress or circular resolution, a
@@ -185,6 +186,18 @@ fn stats_on() -> bool {
     })
 }
 
+/// One step of `Desc::Within`. None depends on type ids, so it leads to the same place in every checker.
+#[derive(Clone, Debug)]
+enum Step {
+    TypeArgument(u32),
+    AliasArgument(u32),
+    /// What the type of a type node has for an outer type parameter.
+    Target(u32),
+    Property(&'static str),
+    /// A member of an intersection, which keeps its object types in source order.
+    Member(u32),
+}
+
 /// One node of a description, in post order: arguments and members index earlier nodes.
 enum Desc {
     Intrinsic(u8),
@@ -231,6 +244,11 @@ enum Desc {
         node: P<Node>,
         sources: Box<[u32]>,
         targets: Box<[u32]>,
+    },
+    /// A type found inside the type of the variable declared at `declaration`, by following `path`.
+    Within {
+        declaration: P<Node>,
+        path: Box<[Step]>,
     },
     /// The type parameter declared at `declaration`.
     TypeParameter {
@@ -1159,6 +1177,9 @@ impl Checker {
                 if let Some(declaration) = self.shared_results_symbol_type_anchor(t, root_decl) {
                     return Ok(Desc::SymbolType { declaration });
                 }
+                if let Some((declaration, path)) = self.shared_results_within(t, root_decl) {
+                    return Ok(Desc::Within { declaration, path });
+                }
                 return Err("anonymous object");
             }
             if of.intersects(ObjectFlags::Mapped) {
@@ -1167,6 +1188,95 @@ impl Checker {
             return Err("other object");
         }
         Err("other type")
+    }
+
+    /// Where `t`, which nothing interns, sits inside the type of the top-level variable whose declaration has its
+    /// node. Every checker keeps one type for that variable, so the same place holds the one type to use there.
+    #[cold]
+    #[inline(never)]
+    fn shared_results_within(
+        &mut self,
+        t: P<Type>,
+        root_decl: P<Node>,
+    ) -> Option<(P<Node>, Box<[Step]>)> {
+        let mut node = *t.symbol()?.declarations().first()?;
+        while !(ast::is_variable_declaration(node) && Self::shared_results_eligible(node).is_some())
+        {
+            node = node.parent()?;
+        }
+        if node == root_decl {
+            return None;
+        }
+        let s = self.get_symbol_of_declaration(node)?;
+        // Only a type this checker already has: computing one here would add to the history of the computation.
+        let start = self.value_symbol_links.get(s).resolved_type.get()?;
+        let mut queue: Vec<(P<Type>, Vec<Step>)> = vec![(start, Vec::new())];
+        let mut seen: FxHashSet<P<Type>> = FxHashSet::default();
+        let mut at = 0;
+        while at < queue.len() && at < 256 {
+            let (x, path) = queue[at].clone();
+            at += 1;
+            if x == t {
+                return Some((node, path.into()));
+            }
+            if path.len() >= 8 || !seen.insert(x) {
+                continue;
+            }
+            let mut next: Vec<Step> = Vec::new();
+            if let Some(alias) = x.alias() {
+                next.extend((0..alias.type_arguments().len() as u32).map(Step::AliasArgument));
+            }
+            if x.flags().intersects(TypeFlags::Intersection) {
+                next.extend((0..x.types().len() as u32).map(Step::Member));
+            }
+            if x.flags().intersects(TypeFlags::Object) {
+                let of = x.object_flags();
+                if let Some((_, _, targets)) = self.shared_results_type_node_anchor(x) {
+                    next.extend((0..targets.len() as u32).map(Step::Target));
+                } else if of.intersects(ObjectFlags::Reference) {
+                    next.extend(
+                        (0..self.get_type_arguments(x).len() as u32).map(Step::TypeArgument),
+                    );
+                } else if x.symbol().is_some_and(|s| {
+                    s.declarations()
+                        .first()
+                        .is_some_and(|d| d.kind() == Kind::ObjectLiteralExpression)
+                }) {
+                    next.extend(
+                        self.get_properties_of_type(x).iter().map(|p| Step::Property(p.name())),
+                    );
+                }
+            }
+            for step in next {
+                if let Some(y) = self.shared_results_step(x, &step) {
+                    let mut path = path.clone();
+                    path.push(step);
+                    queue.push((y, path));
+                }
+            }
+        }
+        None
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn shared_results_step(&mut self, t: P<Type>, step: &Step) -> Option<P<Type>> {
+        match step {
+            Step::TypeArgument(i) => {
+                t.object_flags().intersects(ObjectFlags::Reference).then_some(())?;
+                self.get_type_arguments(t).get(*i as usize).copied()
+            }
+            Step::Member(i) => {
+                t.flags().intersects(TypeFlags::Intersection).then_some(())?;
+                t.types().get(*i as usize).copied()
+            }
+            Step::AliasArgument(i) => t.alias()?.type_arguments().get(*i as usize).copied(),
+            Step::Target(i) => self.shared_results_type_node_anchor(t)?.2.get(*i as usize).copied(),
+            Step::Property(name) => {
+                let p = self.get_property_of_type(t, name)?;
+                Some(self.get_type_of_symbol(p))
+            }
+        }
     }
 
     fn shared_results_declared(&mut self, declaration: P<Node>) -> Option<P<Type>> {
@@ -1233,6 +1343,17 @@ impl Checker {
                         let mapper = new_type_mapper(alloc_slice(&sources), alloc_slice(&targets));
                         self.instantiate_type(declared, Some(mapper))
                     }
+                }
+                Desc::Within { declaration, path } => {
+                    let s = self.get_symbol_of_declaration(*declaration)?;
+                    if self.shared_results_resolving(s) {
+                        return None;
+                    }
+                    let mut t = self.get_type_of_symbol(s);
+                    for step in path {
+                        t = self.shared_results_step(t, step)?;
+                    }
+                    t
                 }
                 Desc::TypeParameter { declaration } => {
                     let s = self.get_symbol_of_declaration(*declaration)?;

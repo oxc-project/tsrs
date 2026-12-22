@@ -259,6 +259,37 @@ panic. The suite with all baselines: no failures. `tsrs_determinism conformance`
 The largest group left is object literal types. Nothing interns them, so a rebuilt one has its own identity, and a union
 could then hold two copies of what is one type today.
 
+### 6.4 Object literal types inside another variable's type
+
+On t3code-server most results blocked by an object literal contain one that belongs to another top-level variable. The
+type of `WsRpcGroup`, which 5 to 6 checkers computed at 45 to 75 ms each, holds the object literals of variables such as
+`const Input = Schema.Struct({ ... })`. Such a literal is checked during inference, so its node does not identify
+its type. Every checker keeps one type for `Input`, though, and the literal's type sits at the same place inside it.
+
+`Desc::Within` records the variable and that place: a path of type arguments, alias arguments, type node targets,
+literal properties and intersection members. None of these steps depends on type ids. The publisher searches the type it
+already has for the variable, breadth first, and gives up after 256 types. The importer follows the path from its own type
+of the variable, and computes the declaration itself if the variable is being resolved or the path does not lead
+anywhere.
+
+Cost against section 6.3, measured the same way (10 rounds, 16 checkers):
+
+| | instructions | CPU | wall | peak RSS |
+| --- | --- | --- | --- | --- |
+| t3code-server | -2.7% (10) | -2.3% (10) | -5.2% (10) | -1.5% (9) |
+| opencode-core | -5.8% (10) | -5.0% (10) | -3.4% (9) | -4.7% (10) |
+| supabase-studio | -1.0% (10) | -0.5% (9) | -0.4% (5) | -0.8% (10) |
+
+webpack retires about 1% more instructions (1 or 2 of 10 rounds improved, in two separate measurements) with no wall change.
+The other 16 projects show no repeatable change. Output is the same on all 20, also in shadow mode.
+
+The first version cost single-threaded default mode, which never runs this code, 0.05% to 0.55% more instructions on
+every project: LLVM had stopped inlining `get_member_hashed` and `get_mapped_type` into hot callers. Both are now
+inlined there explicitly, and default mode is between -0.18% and +0.09%.
+
+A literal in the initializer of the described variable itself still blocks sharing, since there is no other type to
+point into.
+
 ## 7. What blocks the rest
 
 The counts in this section are from before section 6.3.

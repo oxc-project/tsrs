@@ -1,0 +1,390 @@
+[
+  {
+    "name": "issue-1449-typeof-function-with-initializer",
+    "source": "const read = (id: string, action: 'a' | 'b' = 'a') => `${id}:${action}`;\ntype Repo = { read: typeof read };\nexport const fake: Repo = { read: (id, action = 'a') => `${id}:${action}` };\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "upstream-initializer",
+    "source": "export {};\nconst measure = (text: string, letterSpacing = 0): number => text.length + letterSpacing;\nconst byInitializer: { readonly measure: typeof measure } = {\n  measure: (text, letterSpacing = 0) => text.length + letterSpacing,\n};\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "upstream-leading-initializer",
+    "source": "export {};\nconst measure = (letterSpacing = 0, text: string): number => text.length + letterSpacing;\nconst byInitializer: typeof measure = (letterSpacing = 0, text) => text.length + letterSpacing;\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "method-with-initializer",
+    "source": "class C { m(a = 'x') { return a; } }\nexport const m: C['m'] = function (a = 'y') { return a; };\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "instantiated-class-member-with-initializer",
+    "source": "class G<T> { constructor(public v: T) {} f = (a: T = this.v) => a; }\nexport const f: G<string>['f'] = (a = 'x') => a;\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "destructured-parameter-with-initializer",
+    "source": "function d({ a = 1 }: { a?: number } = {}) { return a; }\nexport const e: typeof d = ({ a = 2 } = {}) => a;\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "required-neighbour-still-reports",
+    "source": "const mix = (a: string, b = 0) => a + b;\nexport const f: typeof mix = (a = 'x', b = 1) => a + b;\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 75,
+            "end": 78
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `string` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 75,
+                "end": 78
+              }
+            },
+            {
+              "label": "parameter type `string` is not nullish",
+              "range": {
+                "pos": 71,
+                "end": 72
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 75,
+            "end": 78
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `string` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 75,
+                "end": 78
+              }
+            },
+            {
+              "label": "parameter type `string` is not nullish",
+              "range": {
+                "pos": 71,
+                "end": 72
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 75,
+            "end": 78
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `string` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 75,
+                "end": 78
+              }
+            },
+            {
+              "label": "parameter type `string` is not nullish",
+              "range": {
+                "pos": 71,
+                "end": 72
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment",
+          "suggestions": [
+            {
+              "message": {
+                "id": "removeDefaultAssignment",
+                "description": "Remove the default value."
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 72,
+                    "end": 78
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 75,
+            "end": 78
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `string` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 75,
+                "end": 78
+              }
+            },
+            {
+              "label": "parameter type `string` is not nullish",
+              "range": {
+                "pos": 71,
+                "end": 72
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment",
+          "suggestions": [
+            {
+              "message": {
+                "id": "removeDefaultAssignment",
+                "description": "Remove the default value."
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 72,
+                    "end": 78
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "destructured-parameter-without-initializer-still-reports",
+    "source": "function d({ a }: { a: number }) { return a; }\nexport const e: typeof d = ({ a } = { a: 1 }) => a;\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 83,
+            "end": 91
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `{ a: number; }` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 83,
+                "end": 91
+              }
+            },
+            {
+              "label": "parameter type `{ a: number; }` is not nullish",
+              "range": {
+                "pos": 75,
+                "end": 80
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 83,
+            "end": 91
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `{ a: number; }` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 83,
+                "end": 91
+              }
+            },
+            {
+              "label": "parameter type `{ a: number; }` is not nullish",
+              "range": {
+                "pos": 75,
+                "end": 80
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 83,
+            "end": 91
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `{ a: number; }` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 83,
+                "end": 91
+              }
+            },
+            {
+              "label": "parameter type `{ a: number; }` is not nullish",
+              "range": {
+                "pos": 75,
+                "end": 80
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment",
+          "suggestions": [
+            {
+              "message": {
+                "id": "removeDefaultAssignment",
+                "description": "Remove the default value."
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 80,
+                    "end": 91
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 83,
+            "end": 91
+          },
+          "message": {
+            "id": "uselessDefaultAssignment",
+            "description": "Default value is useless because the parameter has type `{ a: number; }` (not nullish). This default assignment will never be used.",
+            "help": "Remove the default assignment"
+          },
+          "labeled_ranges": [
+            {
+              "label": "Default value",
+              "range": {
+                "pos": 83,
+                "end": 91
+              }
+            },
+            {
+              "label": "parameter type `{ a: number; }` is not nullish",
+              "range": {
+                "pos": 75,
+                "end": 80
+              }
+            }
+          ],
+          "rule": "no-useless-default-assignment",
+          "suggestions": [
+            {
+              "message": {
+                "id": "removeDefaultAssignment",
+                "description": "Remove the default value."
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 80,
+                    "end": 91
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ]
+  }
+]

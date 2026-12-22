@@ -1,0 +1,7 @@
+Rule change and the two `upstream-` cases (made modules with an export): tsgolint
+ef357f5665 (tsgolint#1550). The other cases are local: the reproduction of issue #1449, other contextual
+parameters with initializers, and controls whose contextual parameter has no initializer.
+All 32 mode-specific snapshots: oxlint-tsgolint 7.1.2000 (tsgolint 545e1071bf41a1204741a4d0ebff9cf170c82a0d),
+darwin-arm64.
+Binary SHA-256: bf1dba253b56a9aba4d1ce60f5841174b92c496ba0df0d40373b00f44066131b
+The pinned rule cases and diagnostics (tsgolint 32380555) are unchanged.

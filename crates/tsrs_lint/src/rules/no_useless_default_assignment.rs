@@ -274,7 +274,8 @@ fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
         };
         if symbol.value_declaration().is_some_and(|declaration| {
             declaration.kind() == Kind::Parameter
-                && declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
+                && (declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
+                    || declaration.initializer().is_some())
         }) || symbol.flags().intersects(SymbolFlags::Optional)
         {
             return true;

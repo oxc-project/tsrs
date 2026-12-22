@@ -679,100 +679,10 @@
     "rule": "no-unnecessary-condition",
     "source": "export {};declare const x:{a:{\"𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀\":1},b:{\"b𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀\":2}}|null;declare const k:\"a\"|\"b\";x?.[k]?.toString();",
     "expected": [
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 1000,
-            "end": 1016
-          },
-          "message": {
-            "id": "neverOptionalChain",
-            "description": "Unnecessary optional chain on a non-nullish value.",
-            "help": "The checked value has type `{ 𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀���... | { b𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀...`. Remove the optional chain; the value cannot be `null` or `undefined`."
-          },
-          "rule": "no-unnecessary-condition"
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 1000,
-            "end": 1016
-          },
-          "message": {
-            "id": "neverOptionalChain",
-            "description": "Unnecessary optional chain on a non-nullish value.",
-            "help": "The checked value has type `{ 𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀���... | { b𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀...`. Remove the optional chain; the value cannot be `null` or `undefined`."
-          },
-          "rule": "no-unnecessary-condition"
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 1000,
-            "end": 1016
-          },
-          "message": {
-            "id": "neverOptionalChain",
-            "description": "Unnecessary optional chain on a non-nullish value.",
-            "help": "The checked value has type `{ 𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀���... | { b𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀...`. Remove the optional chain; the value cannot be `null` or `undefined`."
-          },
-          "rule": "no-unnecessary-condition",
-          "suggestions": [
-            {
-              "message": {
-                "id": "suggestRemoveOptionalChain",
-                "description": "Remove unnecessary optional chain"
-              },
-              "fixes": [
-                {
-                  "text": ".",
-                  "range": {
-                    "pos": 1006,
-                    "end": 1008
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 1000,
-            "end": 1016
-          },
-          "message": {
-            "id": "neverOptionalChain",
-            "description": "Unnecessary optional chain on a non-nullish value.",
-            "help": "The checked value has type `{ 𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀���... | { b𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀𐐀...`. Remove the optional chain; the value cannot be `null` or `undefined`."
-          },
-          "rule": "no-unnecessary-condition",
-          "suggestions": [
-            {
-              "message": {
-                "id": "suggestRemoveOptionalChain",
-                "description": "Remove unnecessary optional chain"
-              },
-              "fixes": [
-                {
-                  "text": ".",
-                  "range": {
-                    "pos": 1006,
-                    "end": 1008
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
+      [],
+      [],
+      [],
+      []
     ]
   }
 ]

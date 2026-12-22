@@ -1458,5 +1458,109 @@
       [],
       []
     ]
+  },
+  {
+    "source": "export {}; declare const foo: any; declare const 値: any; !(foo + 値)!.a || !(foo + 値)!?.a.b; foo && foo.ok;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 59,
+            "end": 96
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "foo?.ok",
+              "range": {
+                "pos": 98,
+                "end": 111
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 59,
+            "end": 96
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "foo?.ok",
+              "range": {
+                "pos": 98,
+                "end": 111
+              }
+            }
+          ]
+        }
+      ]
+    ]
   }
 ]

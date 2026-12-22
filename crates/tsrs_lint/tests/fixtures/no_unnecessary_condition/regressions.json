@@ -1,0 +1,1112 @@
+[
+  {
+    "name": "issue #1441",
+    "source": "const M = { a: { img: 'x' }, b: { img: 'y' } }\ndeclare const k: 'a' | 'b'\nexport const v1 = M[k]?.img\ndeclare const k1: 'a'\nexport const v2 = M[k1]?.img\nexport const v3 = M.a?.img\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 92,
+          "end": 101
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; } | { img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 96,
+                  "end": 98
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 142,
+          "end": 152
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 147,
+                  "end": 149
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 171,
+          "end": 179
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 174,
+                  "end": 176
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "issue #1441",
+    "source": "const M = { a: { img: 'x' }, b: { img: 'y' } }\ndeclare const k: 'a' | 'b'\nexport const v1 = M[k]?.img\ndeclare const k1: 'a'\nexport const v2 = M[k1]?.img\nexport const v3 = M.a?.img\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 92,
+          "end": 101
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; } | { img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 96,
+                  "end": 98
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 142,
+          "end": 152
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 147,
+                  "end": 149
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 171,
+          "end": 179
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ img: string; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 174,
+                  "end": 176
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "tsgolint #1499 invalid case",
+    "source": "\ndeclare const known: { item: { n: number } };\nknown['item']?.n;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 47,
+          "end": 63
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ n: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 60,
+                  "end": 62
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "tsgolint #1499 invalid case",
+    "source": "\ndeclare const known: { item: { n: number } };\nknown['item']?.n;\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 47,
+          "end": 63
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ n: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 60,
+                  "end": 62
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "tsgolint #1499 valid case",
+    "source": "\ndeclare const rows: { x: { y: { z: number } } }[];\nrows[0]?.x.y?.z;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": []
+  },
+  {
+    "name": "arrays and tuples",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const arr: V[], tup: [V, V], i: 0 | 1, num: number, rows: V[][], fns: (() => V)[];\narr[0]?.n;\n(arr[num])?.n;\ntup[0]?.n;\ntup[i]?.n;\nrows[0]?.[0]?.n;\nfns[0]?.();\narr[0]?.n?.m?.z;\narr[0].n?.m;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 214,
+          "end": 223
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 220,
+                  "end": 222
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 282,
+          "end": 293
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 290,
+                  "end": 292
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "arrays and tuples",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const arr: V[], tup: [V, V], i: 0 | 1, num: number, rows: V[][], fns: (() => V)[];\narr[0]?.n;\n(arr[num])?.n;\ntup[0]?.n;\ntup[i]?.n;\nrows[0]?.[0]?.n;\nfns[0]?.();\narr[0]?.n?.m?.z;\narr[0].n?.m;\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 214,
+          "end": 223
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 220,
+                  "end": 222
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 225,
+          "end": 234
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 231,
+                  "end": 233
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 265,
+          "end": 280
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ z: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 277,
+                  "end": 279
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 265,
+          "end": 277
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 274,
+                  "end": 276
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 282,
+          "end": 293
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 290,
+                  "end": 292
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "index signatures",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const rec: Record<string, V>, both: { [key: string]: V; a: V }, lists: Record<string, V[]>, s: string;\nrec[s]?.n;\nrec['x']?.n;\nboth['a']?.n;\nlists[s]?.[0]?.n;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 208,
+          "end": 217
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 214,
+                  "end": 216
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 219,
+          "end": 230
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 227,
+                  "end": 229
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 232,
+          "end": 244
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 241,
+                  "end": 243
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 246,
+          "end": 259
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V[]`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": "",
+                "range": {
+                  "pos": 254,
+                  "end": 256
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "index signatures",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const rec: Record<string, V>, both: { [key: string]: V; a: V }, lists: Record<string, V[]>, s: string;\nrec[s]?.n;\nrec['x']?.n;\nboth['a']?.n;\nlists[s]?.[0]?.n;\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 232,
+          "end": 244
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 241,
+                  "end": 243
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nested chains",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const M: { a: V; b: V }, k: 'a' | 'b';\nM[k]?.n?.m;\n(M[k])?.['n'];\nM[k]['n']?.m;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 144,
+          "end": 154
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 151,
+                  "end": 153
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 144,
+          "end": 151
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 148,
+                  "end": 150
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 156,
+          "end": 169
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": "",
+                "range": {
+                  "pos": 162,
+                  "end": 164
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 171,
+          "end": 183
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 180,
+                  "end": 182
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nested chains",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const M: { a: V; b: V }, k: 'a' | 'b';\nM[k]?.n?.m;\n(M[k])?.['n'];\nM[k]['n']?.m;\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 144,
+          "end": 154
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 151,
+                  "end": 153
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 144,
+          "end": 151
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 148,
+                  "end": 150
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 156,
+          "end": 169
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": "",
+                "range": {
+                  "pos": 162,
+                  "end": 164
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 171,
+          "end": 183
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `{ m: { z: number; }; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 180,
+                  "end": 182
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nullish-valued properties",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const o: { a: V; b: V | undefined; c?: V }, k: 'a' | 'b', c: 'c', M: { a: V };\ndeclare const u: Record<string, V | undefined>, s: string;\no['a']?.n;\no[k]?.n;\no[c]?.n;\nu[s]?.n;\nM['a']['opt']?.q;\nM['a']?.nul?.q;\nif (o[c]) o[c]?.n;\n",
+    "noUncheckedIndexedAccess": false,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 243,
+          "end": 252
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 249,
+                  "end": 251
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 299,
+          "end": 310
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 305,
+                  "end": 307
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 325,
+          "end": 332
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 329,
+                  "end": 331
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "nullish-valued properties",
+    "source": "export {}; type V = { n: { m: { z: number } }; opt?: { q: number }; nul: { q: number } | null };\ndeclare const o: { a: V; b: V | undefined; c?: V }, k: 'a' | 'b', c: 'c', M: { a: V };\ndeclare const u: Record<string, V | undefined>, s: string;\no['a']?.n;\no[k]?.n;\no[c]?.n;\nu[s]?.n;\nM['a']['opt']?.q;\nM['a']?.nul?.q;\nif (o[c]) o[c]?.n;\n",
+    "noUncheckedIndexedAccess": true,
+    "expected": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 243,
+          "end": 252
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 249,
+                  "end": 251
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 299,
+          "end": 310
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 305,
+                  "end": 307
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 325,
+          "end": 332
+        },
+        "message": {
+          "id": "neverOptionalChain",
+          "description": "Unnecessary optional chain on a non-nullish value.",
+          "help": "The checked value has type `V`. Remove the optional chain; the value cannot be `null` or `undefined`."
+        },
+        "rule": "no-unnecessary-condition",
+        "suggestions": [
+          {
+            "message": {
+              "id": "suggestRemoveOptionalChain",
+              "description": "Remove unnecessary optional chain"
+            },
+            "fixes": [
+              {
+                "text": ".",
+                "range": {
+                  "pos": 329,
+                  "end": 331
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -301,6 +301,19 @@ jobs:
             [ "$status" = 2 ] || { echo "expected exit 2 for a type error, got $status"; exit 1; }
           fi
 
+      # The runner's CPU has the LSE atomics that ARMv8.0 lacks, so the smoke test above cannot catch a binary that needs
+      # them (issue #1457). QEMU's Cortex-A72 (Raspberry Pi 4) raises SIGILL on them.
+      - name: Run on an emulated ARMv8.0 CPU
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        env:
+          TSRS_LIB_PATH: ${{ github.workspace }}/crates/tsrs_vfs/libs
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends qemu-user
+          printf 'const x: number = "no";\n' > bad.ts
+          set +e; qemu-aarch64 -cpu cortex-a72 out/${{ matrix.target }}/tsrs bad.ts; status=$?; set -e
+          [ "$status" = 2 ] || { echo "::error::expected exit 2 for a type error on ARMv8.0, got $status"; exit 1; }
+
       - name: Installed-package smoke (CLI, SDK LSP and Node API)
         shell: bash
         run: |

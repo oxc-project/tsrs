@@ -3364,6 +3364,74 @@ fn type_parameter_suggestions_replace_unicode_signature_and_body_references() {
 }
 
 #[test]
+fn no_unnecessary_type_assertion_matches_regression_records() {
+    let Value::Array(cases) =
+        json::unmarshal(include_str!("../fixtures/no_unnecessary_type_assertion/regressions.json"))
+            .unwrap()
+    else {
+        panic!()
+    };
+    let base = std::env::current_dir().unwrap().join("target/lint-type-assertion-regressions");
+    let config = base.join("tsconfig.json").to_string_lossy().into_owned();
+    let file = base.join("a.ts").to_string_lossy().into_owned();
+    for case in cases {
+        let Value::Object(case) = case else { panic!() };
+        let name = &case["name"];
+        let payload = protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-unnecessary-type-assertion".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    [
+                        (file.clone(), case["source"].clone()),
+                        (
+                            config.clone(),
+                            Value::String(
+                                r#"{"compilerOptions":{"strict":true,"target":"esnext","types":[]},"files":["a.ts"]}"#
+                                    .into(),
+                            ),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+            ),
+        ]);
+        let Value::Array(expected) = &case["expected"] else { panic!() };
+        let modes: [&[&str]; 4] =
+            [&[], &["-fix"], &["-fix-suggestions"], &["-fix", "-fix-suggestions"]];
+        assert_eq!(expected.len(), modes.len(), "{name:?}");
+        for (flags, expected) in modes.into_iter().zip(expected) {
+            let Value::Array(expected) = expected else { panic!() };
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|value| {
+                    let Value::Object(mut diagnostic) = value.clone() else { panic!() };
+                    diagnostic.insert("file_path", Value::String(file.clone()));
+                    (protocol::MessageType::Diagnostic as u8, Value::Object(diagnostic))
+                })
+                .collect();
+            let (status, frames) = run(&payload, flags);
+            assert_eq!(status, 0, "{flags:?}: {name:?}: {frames:?}");
+            assert_eq!(frames, expected, "{flags:?}: {name:?}");
+        }
+    }
+}
+
+#[test]
 fn type_assertion_fixes_match_go_comment_removal_and_unicode_and_skip_unassigned_variables() {
     let file = std::env::current_dir()
         .unwrap()

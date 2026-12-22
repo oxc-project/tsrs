@@ -545,7 +545,7 @@ fn is_member_expression_nullable_origin_from_object(
     let node = ast::skip_parentheses(node);
     let (object, property_type, property_name) = match node.kind() {
         Kind::PropertyAccessExpression => {
-            let Some(name) = node.name() else {
+            let Some(name) = node.name().filter(|name| name.kind() == Kind::Identifier) else {
                 return false;
             };
             (
@@ -557,6 +557,9 @@ fn is_member_expression_nullable_origin_from_object(
         Kind::ElementAccessExpression => {
             let access = node.as_element_access_expression();
             let argument = access.argument_expression();
+            if ast::skip_parentheses(argument).kind() != Kind::Identifier {
+                return false;
+            }
             (access.expression, get_resolved_type(context, argument), String::new())
         }
         _ => return false,

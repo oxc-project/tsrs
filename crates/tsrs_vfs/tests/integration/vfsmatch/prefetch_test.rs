@@ -274,3 +274,60 @@ fn prefetch_rethrows_host_panic() {
     .expect_err("the host panic must reach the caller");
     assert_eq!(recovered.downcast_ref::<&str>(), Some(&"host failure"));
 }
+
+// tsrs-only: a tree large enough that the listing prefetch's readers measure and change their limit mid-walk
+// (vfsmatch/readlimit.rs) and settle on one. Every directory is still read once and the result is the serial walk's.
+// The settled limit is remembered for the process, so the walk runs alone in a child process.
+#[test]
+fn prefetch_reads_each_directory_once_while_measuring_its_limit() {
+    if !crate::isolated::in_child(
+        "vfsmatch::prefetch_test::prefetch_reads_each_directory_once_while_measuring_its_limit",
+    ) {
+        return;
+    }
+    let mut files = Vec::new();
+    for i in 0..750 {
+        files.push((format!("/root/d{i:03}/a.ts"), file()));
+        files.push((format!("/root/d{i:03}/e/b.ts"), file()));
+    }
+    let files: Vec<(&str, MapFile)> =
+        files.iter().map(|(path, file)| (path.as_str(), file.clone())).collect();
+    let serial = match_ts_files(
+        &CountingFS::new(&files, true),
+        "/root",
+        &[],
+        &["**/*"],
+        UNLIMITED_DEPTH,
+        false,
+    );
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().unwrap();
+    for _ in 0..3 {
+        let fs = CountingFS::new(&files, true);
+        let prefetched =
+            pool.install(|| match_ts_files(&fs, "/root", &[], &["**/*"], UNLIMITED_DEPTH, true));
+        assert_eq!(prefetched, serial);
+        let counts = fs.read_counts();
+        assert_eq!(counts.len(), 1 + 750 * 2);
+        assert!(counts.values().all(|&reads| reads == 1), "a directory was read twice");
+    }
+}
+
+// tsrs-only: a host panic in a directory that the pool's readers read (past the INLINE_PREFETCH_LISTINGS read on the
+// calling thread) reaches the caller, and the other readers stop.
+#[test]
+fn prefetch_rethrows_host_panic_from_a_pool_reader() {
+    let mut files = Vec::new();
+    for i in 0..600 {
+        files.push((format!("/root/d{i:03}/e/a.ts"), file()));
+    }
+    let files: Vec<(&str, MapFile)> =
+        files.iter().map(|(path, file)| (path.as_str(), file.clone())).collect();
+    let mut fs = CountingFS::new(&files, true);
+    fs.panic_on = Some(("/root/d500/e", AtomicBool::new(false)));
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().unwrap();
+    let recovered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.install(|| match_ts_files(&fs, "/root", &[], &["**/*"], UNLIMITED_DEPTH, true))
+    }))
+    .expect_err("the host panic must reach the caller");
+    assert_eq!(recovered.downcast_ref::<&str>(), Some(&"host failure"));
+}

@@ -4,6 +4,7 @@ mod bundled {
 mod cachedvfs {
     mod cachedvfs_test;
 }
+mod isolated;
 mod internal {
     mod internal_test;
 }

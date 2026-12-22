@@ -235,6 +235,14 @@ or a changed constraint before revisiting the approach.
   The requested math/big library cleanup ([rust-stdlib-bigint.md](rust-stdlib-bigint.md)) keeps Go's parsing and
   256-bit intermediate rounding around num-bigint. Five-pair Mac screening on Compiler/Compiler-Unions is
   -0.001% to +0.007% single instructions and -0.188% to -0.139% default RSS; retained for maintenance, no speedup claim.
+- Parsing the include glob's matched files while the walk still runs (`notes/perf-dir-read-concurrency.md`, a
+  prototype behind a switch): identical output on all 22 catalog projects, but on macOS the files' reads queue
+  behind the walk's directory opens, so the parse saved little and the reads lengthened the walk: next-root -0.6%,
+  typeorm +5.8%, sentry +2.5% wall, peak RSS up to +4%. Only the parse CPU can hide behind the walk; revisit only
+  where opens of files and directories do overlap.
+- A fixed limit on the include glob's concurrent directory reads (`notes/perf-dir-read-concurrency.md`): the
+  performance-core count or a fixed 4 on macOS. Rejected because the number encodes the machine; the walk measures
+  its own limit instead.
 - Oxc-style lightweight VFS metadata (`notes/perf-vfs-lightweight-metadata.md`): existence probes avoid constructing
   full `FileInfo`, and Linux requests only `STATX_TYPE`. Public macOS screening was -0.27% single-threaded
   instructions and -0.49% default peak RSS, below the landing bars; the Linux-only path still needs a pinned

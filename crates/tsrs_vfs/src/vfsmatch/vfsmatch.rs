@@ -940,46 +940,61 @@ impl GlobVisitor {
             children.retain(|child| scheduled.insert(child.path.clone()));
             children
         }
-        // prefetch.go:91 `run`: one of the readers. Each takes a queued directory while fewer than the limit are being
-        // read, reads it and queues the subdirectories it found, until the queue is empty and nothing is being read.
+        // One reader of the walk; the readers together stand in for Go's `core.WorkGroup` (workgroup.go:21), whose
+        // semaphore bounds the `run` (prefetch.go:91) calls in flight. Each reader takes a queued directory while fewer
+        // than the limit are being read, reads it and queues the subdirectories it found, until the queue is empty and
+        // nothing is being read. Readers wait on the pool thread they run on; once the limit has settled, those beyond
+        // it give their thread back.
         fn work(w: &Walk<'_>, queue: &PrefetchQueue) {
+            let mut state = queue.state.lock().unwrap();
+            state.running += 1;
             loop {
-                let pending = {
-                    let mut state = queue.state.lock().unwrap();
-                    loop {
-                        // Relaxed: the flag only lets the readers stop early; the panic itself reaches the caller
-                        // through the rayon scope.
-                        if w.panicked.load(std::sync::atomic::Ordering::Relaxed) {
+                let pending = loop {
+                    // Relaxed: the flag only lets the readers stop early; the panic itself reaches the caller through
+                    // the rayon scope.
+                    if w.panicked.load(std::sync::atomic::Ordering::Relaxed) {
+                        state.running -= 1;
+                        return;
+                    }
+                    let limit = state.limit.limit();
+                    if state.reading < limit {
+                        if let Some(pending) = state.pending.pop() {
+                            state.reading += 1;
+                            break pending;
+                        }
+                        if state.reading == 0 {
+                            state.running -= 1;
                             return;
                         }
-                        if state.reading < state.limit.limit() {
-                            if let Some(pending) = state.pending.pop() {
-                                state.reading += 1;
-                                break pending;
-                            }
-                            if state.reading == 0 {
-                                return;
-                            }
-                            state.limit.starved();
-                        }
-                        state = queue.changed.wait(state).unwrap();
+                        state.limit.invalidate_window();
+                    } else if state.limit.is_settled() && state.running > limit {
+                        state.running -= 1;
+                        return;
                     }
+                    state = queue.changed.wait(state).unwrap();
                 };
+                drop(state);
                 let children =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(w, pending)));
-                let mut state = queue.state.lock().unwrap();
+                state = queue.state.lock().unwrap();
                 state.reading -= 1;
                 let children = match children {
                     Ok(children) => children,
                     Err(payload) => {
                         // Relaxed: see above.
                         w.panicked.store(true, std::sync::atomic::Ordering::Relaxed);
+                        state.running -= 1;
                         queue.changed.notify_all();
                         drop(state);
                         std::panic::resume_unwind(payload)
                     }
                 };
+                // `Instant::now` only while the limit is still being measured.
                 if !state.limit.is_settled() {
+                    if state.running < state.limit.limit() {
+                        // The pool has not given the walk as many readers as the limit allows.
+                        state.limit.invalidate_window();
+                    }
                     state.limit.read_done(std::time::Instant::now());
                 }
                 state.pending.extend(children);
@@ -987,7 +1002,12 @@ impl GlobVisitor {
                     queue.changed.notify_all();
                     continue;
                 }
-                // Wake one waiting reader per read that may start now, beyond this one, which takes the next itself.
+                // Wake one waiting reader per read that may start now, beyond this one, which takes the next itself;
+                // once settled, wake all so that the surplus readers return.
+                if state.limit.is_settled() && state.running > state.limit.limit() {
+                    queue.changed.notify_all();
+                    continue;
+                }
                 let free = state.limit.limit().saturating_sub(state.reading + 1);
                 for _ in 0..free.min(state.pending.len().saturating_sub(1)) {
                     queue.changed.notify_one();
@@ -998,6 +1018,8 @@ impl GlobVisitor {
             pending: Vec<Pending>,
             // Readers between taking a directory and queuing its subdirectories.
             reading: usize,
+            // Readers that have started and not returned.
+            running: usize,
             limit: super::readlimit::ReadLimit,
         }
         struct PrefetchQueue {
@@ -1035,7 +1057,8 @@ impl GlobVisitor {
                 state: std::sync::Mutex::new(PrefetchQueueState {
                     pending: queue.into_iter().rev().collect(),
                     reading: 0,
-                    limit: super::readlimit::ReadLimit::new(readers, std::time::Instant::now()),
+                    running: 0,
+                    limit: super::readlimit::ReadLimit::new(readers),
                 }),
                 changed: std::sync::Condvar::new(),
             };
@@ -1046,6 +1069,7 @@ impl GlobVisitor {
                 }
                 work(&w, &queue);
             });
+            queue.state.into_inner().unwrap().limit.remember();
         }
         self.listings = w.listings.into_inner().unwrap();
     }

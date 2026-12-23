@@ -768,8 +768,9 @@ impl Checker {
         let replaced = self.subtype_reduction_cache.insert(key, alloc_slice(&types));
         if replaced.is_some_and(|replaced| *replaced != *types) {
             // A re-entrant subtype reduction for the same key cached a different result; as in Go, the outer result
-            // wins, so drop memo entries that may depend on the inner one.
+            // wins, so drop memo entries and cached unions (unioncache.rs) that may depend on the inner one.
             self.forget_answers();
+            self.union_front_cache.clear();
         }
         Some(types)
     }

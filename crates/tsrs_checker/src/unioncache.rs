@@ -164,6 +164,13 @@ impl UnionFrontCache {
             long: LongKeys::default(),
         }
     }
+
+    /// Clears all entries while keeping `slots.len()`: an active `get_union_type_front_cached` holds an index into it.
+    #[cold]
+    pub(crate) fn clear(&mut self) {
+        self.slots.fill(Slot::default());
+        self.long = LongKeys::default();
+    }
 }
 
 static BYPASS_ORIGIN: AtomicU64 = AtomicU64::new(0);

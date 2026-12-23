@@ -54,6 +54,11 @@ Peak memory unchanged (2.42-2.48 GB for `--noCheck`); the text copy removal save
    arena. 18.95 -> 17.77 G, heap allocations 11.4 M -> 1.2 M.
 3. `findImportOrRequire` (collectExternalModuleReferences, every file) with two memmem searches instead of a
    stop at every `i` / `r`. 17.77 -> 17.33 G.
+   Fixed 2026-12-23: the `import` search ran to the end of the file again for every `require`, quadratic in a large
+   CommonJS file. Each word now has one forward search, and the node lookup skips statements it has passed (Go
+   searches them from the first one each time). `mui-icons-material/lib/index.js` (2.4 MB): 7.91 -> 0.17 G. A
+   program importing it, `--singleThreaded`: 13.29 -> 5.52 G, 0.64 -> 0.35 s; webpack -0.41% instructions;
+   Compiler, mikro-orm and vscode unchanged; peak RSS unchanged.
 4. `parse_source_file_owned`: the compiler host hands the file's `String` over (leaked as the text, as Go shares
    the string) instead of copying 216 MB into the arena. Instructions within noise; peak -50 MB in most runs.
 5. Scanner: keywords through a compile-time perfect hash (the 85-arm string `match` compiled to length switches

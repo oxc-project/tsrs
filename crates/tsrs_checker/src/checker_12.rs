@@ -2322,8 +2322,10 @@ impl Checker {
                     result,
                     instantiations,
                     epoch,
+                    depth,
                 }) = persistent
                     && epoch == self.members_reset_epoch
+                    && self.instantiation_stack.len() <= depth as usize
                     && self.instantiation_count.saturating_add(instantiations) < 5_000_000
                 {
                     self.instantiation_count += instantiations;
@@ -2342,8 +2344,10 @@ impl Checker {
                         result,
                         instantiations,
                         epoch,
+                        depth,
                     }) = scoped
                         && epoch == self.members_reset_epoch
+                        && self.instantiation_stack.len() <= depth as usize
                         && self.instantiation_count.saturating_add(instantiations) < 5_000_000
                     {
                         self.instantiation_count += instantiations;
@@ -2369,22 +2373,17 @@ impl Checker {
                 let instantiations =
                     self.total_instantiation_count.saturating_sub(mark.total_instantiation_count);
                 let epoch = self.members_reset_epoch;
-                let no_new_members = self.members_resolving_gen == start_gen;
-                let entry = if let Some(crate::checker_13::SteadyMemoEntry::SeenOnce {
-                    result: prev_res,
-                    instantiations: prev_insts,
-                    epoch: prev_epoch,
-                }) = prev
-                    && prev_res == result
-                    && prev_epoch == epoch
-                    && no_new_members
-                    && (self.type_count == mark.type_count || instantiated.id.0 <= mark.type_count)
-                    && instantiations == prev_insts
-                {
-                    crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }
-                } else {
-                    crate::checker_13::SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
-                };
+                let repeatable = self.members_resolving_gen == start_gen
+                    && (self.type_count == mark.type_count || instantiated.id.0 <= mark.type_count);
+                let depth = self.instantiation_stack.len() as u32;
+                let entry = crate::checker_13::SteadyMemoEntry::after(
+                    prev,
+                    result,
+                    instantiations,
+                    epoch,
+                    depth,
+                    repeatable,
+                );
                 if start_resolving == 0 && self.members_resolving == 0 {
                     self.generic_mapped_memo.insert(t, entry);
                 } else if start_resolving > 0 && self.members_resolving == start_resolving {

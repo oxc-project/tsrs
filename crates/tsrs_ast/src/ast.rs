@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
@@ -2810,11 +2809,7 @@ impl SourceFile {
 // carries no state that tokens observe, so each call uses a fresh default factory.
 fn create_token(kind: Kind, file: &SourceFile, pos: u32, end: u32, flags: TokenFlags) -> P<Node> {
     let token_factory = NodeFactory::default();
-    let text: &'static str =
-        match tsrs_core::stringutil::slice_go_text(file.text, pos as usize, end as usize) {
-            Cow::Borrowed(text) => text,
-            Cow::Owned(text) => alloc_str(&text),
-        };
+    let text = tsrs_core::stringutil::slice_go_text_static(file.text, pos as usize, end as usize);
     match kind {
         Kind::NumericLiteral => token_factory.new_numeric_literal(text, flags),
         Kind::BigIntLiteral => token_factory.new_big_int_literal(text, flags),

@@ -873,11 +873,7 @@ impl Scanner {
 
     #[inline]
     pub(crate) fn slice(&self, start: u32, end: u32) -> &'static str {
-        match stringutil::slice_go_text(self.text, start as usize, end as usize) {
-            Cow::Borrowed(text) => text,
-            // The text ends inside a character (`set_text_with_end`).
-            Cow::Owned(text) => alloc_str(&text),
-        }
+        stringutil::slice_go_text_static(self.text, start as usize, end as usize)
     }
 
     /// Go `a + b` for two token-value fragments: when `b` directly follows `a` in the source

@@ -301,6 +301,22 @@ pub fn slice_go_text(text: &str, start: usize, end: usize) -> Cow<'_, str> {
     }
 }
 
+/// `slice_go_text` for text that lives as long as the arena. The hot callers (every token's text) get one branch to a
+/// cold function, without the `String` and its drop.
+#[inline]
+pub fn slice_go_text_static(text: &'static str, start: usize, end: usize) -> &'static str {
+    match text.get(start..end) {
+        Some(slice) => slice,
+        None => alloc_slice_inside_character(text, start, end),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn alloc_slice_inside_character(text: &str, start: usize, end: usize) -> &'static str {
+    crate::alloc_str(&slice_inside_character(&text.as_bytes()[start..end]))
+}
+
 #[cold]
 #[inline(never)]
 fn slice_inside_character(mut bytes: &[u8]) -> String {

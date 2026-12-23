@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
@@ -914,10 +913,7 @@ fn get_directory_fragment_range_of_literal(
     // A literal in an unclosed JSDoc comment can end inside a character. The U+FFFD that stand for the bytes left of it
     // are longer than those bytes, so measure the end in the source.
     let raw_text =
-        match stringutil::slice_go_text(file.text(), start as usize + 1, raw_end as usize) {
-            Cow::Borrowed(raw_text) => raw_text,
-            Cow::Owned(raw_text) => tsrs_core::alloc_str(&raw_text),
-        };
+        stringutil::slice_go_text_static(file.text(), start as usize + 1, raw_end as usize);
     let text = node.text();
     if raw_text == text {
         return get_directory_fragment_range(text, start + 1).map(|range| {

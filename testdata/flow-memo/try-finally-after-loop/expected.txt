@@ -1,0 +1,2 @@
+a.ts(11,17): error TS2351: This expression is not constructable.
+  Type 'never' has no construct signatures.

@@ -723,7 +723,10 @@ impl Checker {
     #[inline]
     pub(crate) fn start_never_intersection_reduction(&mut self, t: P<Type>) -> bool {
         t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersectionComputed);
-        self.is_mapping_of_same_object_type(t.types())
+        self.early_marked += 1;
+        let mapping_of_same_object_type = self.is_mapping_of_same_object_type(t.types());
+        self.early_marked -= 1;
+        mapping_of_same_object_type
     }
 
     #[inline]
@@ -732,9 +735,11 @@ impl Checker {
         t: P<Type>,
         mapping_of_same_object_type: bool,
     ) {
+        self.early_marked += 1;
         if !mapping_of_same_object_type && self.some_property_reduces_to_never(t) {
             t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsNeverIntersection);
         }
+        self.early_marked -= 1;
     }
 
     // checker.go:22206
@@ -3652,7 +3657,7 @@ impl Checker {
                 Some(node),
                 potential_alias.into(),
             );
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -3666,7 +3671,7 @@ impl Checker {
                 Kind::KeyOfKeyword => {
                     let t = self.get_type_from_type_node(arg_type);
                     let index_type = self.get_index_type(t);
-                    links.resolved_type.set(Some(index_type));
+                    self.remember_type(&links.resolved_type, index_type);
                 }
                 Kind::UniqueKeyword => {
                     if arg_type.kind() == Kind::SymbolKeyword {
@@ -3680,7 +3685,7 @@ impl Checker {
                 }
                 Kind::ReadonlyKeyword => {
                     let t = self.get_type_from_type_node(arg_type);
-                    links.resolved_type.set(Some(t));
+                    self.remember_type(&links.resolved_type, t);
                 }
                 _ => panic!("Unhandled case in getTypeFromTypeOperatorNode"),
             }
@@ -3724,14 +3729,14 @@ impl Checker {
                 && is_assertion_expression(node.parent().unwrap())
             {
                 let t = self.check_expression_cached(node.parent().unwrap().expression().unwrap());
-                links.resolved_type.set(Some(t));
+                self.remember_type(&links.resolved_type, t);
             } else if let Some(t) = self.get_intended_type_from_jsdoc_type_reference(node) {
                 links.resolved_type.set(Some(t));
             } else {
                 let symbol = self.get_symbol_from_type_reference(node);
                 let t = self.get_type_reference_type(node, symbol);
                 let t = self.get_distributed_type_parameter(node, t);
-                links.resolved_type.set(Some(t));
+                self.remember_type(&links.resolved_type, t);
             }
         }
         links.resolved_type.get().unwrap()

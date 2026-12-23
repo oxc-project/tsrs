@@ -1,0 +1,9 @@
+a.ts(2,16): error TS2300: Duplicate identifier 'a'.
+a.ts(2,16): error TS2687: All declarations of '[k1]' must have identical modifiers.
+a.ts(2,16): error TS2717: Subsequent property declarations must have the same type.  Property '[k1]' must be of type '"x"', but here has type '"y" | undefined'.
+a.ts(2,28): error TS2300: Duplicate identifier 'a'.
+a.ts(2,28): error TS2687: All declarations of 'a' must have identical modifiers.
+a.ts(12,11): error TS2322: Type 'T1' is not assignable to type 'number'.
+a.ts(12,31): error TS2559: Type 'A1' has no properties in common with type 'T1'.
+a.ts(19,13): error TS2339: Property 'a' does not exist on type 'A1 | T1'.
+  Property 'a' does not exist on type 'A1'.

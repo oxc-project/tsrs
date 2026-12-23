@@ -1665,16 +1665,16 @@ impl Checker {
             return cached_type;
         }
         let start_invocation_count = self.flow_invocation_count;
+        let taint_around = self.flow_memo.begin_expression(node);
         let t = self.check_expression_ex(node, CheckMode::TypeOnly);
         // If control flow analysis was required to determine the type, it is worth caching.
-        if self.flow_invocation_count != start_invocation_count {
+        let is_cached = self.flow_invocation_count != start_invocation_count;
+        self.taint_unfinished_members();
+        self.flow_memo.end_expression(taint_around, node, is_cached);
+        if is_cached {
             let previous =
                 self.flow_type_cache.get_or_insert_with(FxHashMap::default).insert(node, t);
-            if previous.is_some() {
-                // A nested evaluation of this node cached it first, so a cached type changed: memo answers that read
-                // this cache no longer describe it.
-                self.flow_memo.type_cache_epoch = self.flow_memo.next_serial();
-            }
+            self.note_replaced_type(previous, t);
         }
         t
     }
@@ -1990,7 +1990,7 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = self.take_flow_type_cache();
             let t = self.check_expression_ex(node, check_mode);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
             self.restore_flow_type_cache(save_flow_type_cache);
             self.flow_loop_stack = save_flow_loop_stack;
         }
@@ -2010,7 +2010,8 @@ impl Checker {
         let any_type = self.any_type;
         self.push_contextual_type(node, Some(any_type), false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SkipContextSensitive);
-        self.context_free_types.insert(node, t);
+        let previous = self.context_free_types.insert(node, t);
+        self.note_replaced_type(previous, t);
         self.pop_contextual_type();
         t
     }
@@ -3366,6 +3367,10 @@ impl Checker {
         let cached = links.resolved_signature.get();
         if let Some(cached) = cached {
             if cached != self.resolving_signature && candidates_out_array.is_none() {
+                if cached == self.any_signature && self.flow_memo.untyped_iife_parameters != 0 {
+                    // `any_signature` is a temporary placeholder while typing an IIFE's parameters (flow memo).
+                    self.flow_memo.taint(0);
+                }
                 return cached;
             }
             if cached == self.resolving_signature {

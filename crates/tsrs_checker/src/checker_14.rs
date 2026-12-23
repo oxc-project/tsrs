@@ -2591,6 +2591,7 @@ impl Checker {
             let links = self.signature_links.get(iife);
             let cached = links.resolved_signature.get();
             links.resolved_signature.set(Some(self.any_signature));
+            self.flow_memo.untyped_iife_parameters += 1;
 
             let t: Option<P<Type>> = if index_of_parameter < args.len() {
                 let arg_type = self.check_expression(args[index_of_parameter]);
@@ -2600,6 +2601,7 @@ impl Checker {
             } else {
                 Some(self.undefined_widening_type)
             };
+            self.flow_memo.untyped_iife_parameters -= 1;
             links.resolved_signature.set(cached);
             return t;
         }

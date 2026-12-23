@@ -2876,7 +2876,7 @@ impl Checker {
             } else {
                 self.get_intersection_type(deferred.constituents.get())
             };
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -3098,7 +3098,7 @@ impl Checker {
             }
             let target_type = self.get_type_of_symbol(links.target().unwrap());
             let t = self.instantiate_type(target_type, links.mapper());
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -3143,6 +3143,10 @@ impl Checker {
                 && !self.is_parameter_of_context_sensitive_signature(symbol)
             {
                 links.resolved_type.set(Some(t));
+            }
+            if links.resolved_type.get() != Some(t) {
+                // `t` was not cached as `resolved_type`, so a later lookup may get a different type (flow memo).
+                self.flow_memo.taint(0);
             }
             return t;
         }
@@ -3657,7 +3661,7 @@ impl Checker {
         let links = self.value_symbol_links.get(symbol);
         if links.resolved_type.get().is_none() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }

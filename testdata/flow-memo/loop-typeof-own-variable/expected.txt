@@ -1,0 +1,1 @@
+a.ts(8,25): error TS2322: Type 'never[]' is not assignable to type 'never'.

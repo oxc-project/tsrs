@@ -1639,7 +1639,10 @@ impl Checker {
                         || ast::is_parameter_declaration(root_declaration)
                     {
                         let links = self.node_links.get(parent);
-                        if !links.flags.get().intersects(NodeCheckFlags::InCheckIdentifier) {
+                        if links.flags.get().intersects(NodeCheckFlags::InCheckIdentifier) {
+                            // Narrowing is skipped only while the parent type is still being resolved (flow memo).
+                            self.flow_memo.taint(0);
+                        } else {
                             links.flags.set(links.flags.get() | NodeCheckFlags::InCheckIdentifier);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::Normal);

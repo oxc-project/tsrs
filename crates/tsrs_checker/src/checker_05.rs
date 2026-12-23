@@ -2763,7 +2763,8 @@ impl Checker {
                             return_only_type.object_flags.get_lazy()
                                 | ObjectFlags::NonInferrableType,
                         );
-                        self.context_free_types.insert(node, return_only_type);
+                        let previous = self.context_free_types.insert(node, return_only_type);
+                        self.note_replaced_type(previous, return_only_type);
                         return return_only_type;
                     }
                 }

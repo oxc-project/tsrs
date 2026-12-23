@@ -2292,7 +2292,7 @@ impl Checker {
         let links = self.value_symbol_links.get(symbol);
         if links.resolved_type.get().is_none() {
             let t = self.get_declared_type_of_enum_member(symbol);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -2445,7 +2445,7 @@ impl Checker {
             if links.resolved_type.get().is_none() {
                 if self.get_symbol_flags(target_symbol).intersects(SymbolFlags::Value) {
                     let t = self.get_type_of_symbol(target_symbol);
-                    links.resolved_type.set(Some(t));
+                    self.remember_type(&links.resolved_type, t);
                 } else {
                     links.resolved_type.set(Some(self.error_type));
                 }

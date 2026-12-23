@@ -765,7 +765,12 @@ impl Checker {
         if trace {
             crate::uniontrace::report(self, input, &types, "reduced", Some(count), checkpoint);
         }
-        self.subtype_reduction_cache.insert(key, alloc_slice(&types));
+        let replaced = self.subtype_reduction_cache.insert(key, alloc_slice(&types));
+        if replaced.is_some_and(|replaced| *replaced != *types) {
+            // A re-entrant subtype reduction for the same key cached a different result; as in Go, the outer result
+            // wins, so drop memo entries that may depend on the inner one.
+            self.forget_answers();
+        }
         Some(types)
     }
 
@@ -2395,7 +2400,12 @@ impl Checker {
                 self.error(Some(node), &diagnostics::A_COMPUTED_PROPERTY_NAME_MUST_BE_OF_TYPE_STRING_NUMBER_SYMBOL_OR_ANY, &[]);
             }
         }
-        links.resolved_type.get().unwrap()
+        let t = links.resolved_type.get().unwrap();
+        if t == self.circular_constraint_type {
+            // Placeholder while the computed property name is still being resolved (flow memo).
+            self.flow_memo.taint(0);
+        }
+        t
     }
 
     // checker.go:27292
@@ -2833,7 +2843,7 @@ impl Checker {
         access_flags: AccessFlags,
     ) -> Option<P<Type>> {
         let mode = crate::unioncache::indexed_access_memo_mode();
-        if mode == crate::unioncache::UnionCacheMode::Off || self.members_resolving != 0 {
+        if mode == crate::unioncache::UnionCacheMode::Off || self.has_unfinished_members() {
             return self.get_indexed_access_type_or_undefined_inner(
                 object_type,
                 index_type,
@@ -2924,7 +2934,7 @@ impl Checker {
             && !(self.type_count == mark.type_count + 1
                 && result.is_some_and(|r| r.id.0 == self.type_count));
         !created
-            && self.members_resolving == 0
+            && !self.has_unfinished_members()
             && mark == EffectMark { type_count: mark.type_count, ..self.effect_mark() }
     }
 
@@ -4526,6 +4536,7 @@ impl Checker {
         debug_assert!(self.strict_null_checks && t.flags().intersects(TypeFlags::Union));
         debug_assert!(!t.object_flags_lazy().intersects(ObjectFlags::IsUnknownLikeUnionComputed));
         t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnionComputed);
+        self.early_marked += 1;
         let types = t.types();
         if types.len() >= 3
             && types[0].flags().intersects(TypeFlags::Undefined)
@@ -4534,6 +4545,7 @@ impl Checker {
         {
             t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnion);
         }
+        self.early_marked -= 1;
         t.object_flags_lazy().intersects(ObjectFlags::IsUnknownLikeUnion)
     }
 

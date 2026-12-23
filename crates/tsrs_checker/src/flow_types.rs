@@ -40,8 +40,8 @@ pub struct FlowState {
     pub(crate) memo_key_state: Cell<u8>,
     /// Taint source of everything read from the reference node beyond its key.
     pub(crate) walk_floor: Cell<u32>,
-    /// The walk returned a memo result instead of walking a sub-graph.
-    pub(crate) memo_used: Cell<bool>,
+    /// Flow nodes and depths where the walk used a memo hit instead of walking a sub-graph.
+    pub(crate) memo_used: RefCell<Vec<(P<FlowNode>, u32)>>,
     /// The walk reached the depth limit after using the memo and unwinds to walk again without it.
     pub(crate) memo_aborted: Cell<bool>,
     /// The walk is that second walk: it fills the memo but does not consult it.

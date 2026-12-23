@@ -1,0 +1,6 @@
+a.ts(7,19): error TS2352: Conversion of type 'boolean' to type '{ a: 1; }' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.
+a.ts(7,37): error TS2345: Argument of type '{ a: 1; } | undefined' is not assignable to parameter of type 'undefined'.
+  Type '{ a: 1; }' is not assignable to type 'undefined'.
+a.ts(9,15): error TS2322: Type 'undefined' is not assignable to type 'never'.
+a.ts(10,9): error TS2322: Type 'never[] | { a: 1; } | undefined' is not assignable to type '{ a: 1; } | undefined'.
+  Property 'a' is missing in type 'never[]' but required in type '{ a: 1; }'.

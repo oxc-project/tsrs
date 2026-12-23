@@ -1,0 +1,4 @@
+a.ts(13,11): error TS2322: Type 'A | I' is not assignable to type 'A'.
+  Type 'I' is not assignable to type 'A'.
+    Types of property 'a' are incompatible.
+      Type '"t"' is not assignable to type '"u"'.

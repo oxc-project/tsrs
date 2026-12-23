@@ -231,37 +231,30 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
 
 #[test]
 fn test_conflict_marker_line_start() {
-    // Go's "invalid UTF-8 byte" (prefix "\xff") and "invalid UTF-8 after line feed" (prefix "\n\xff\xfe")
-    // cases put raw invalid bytes before the marker, which sends isConflictMarkerTrivia down the
-    // utf8.DecodeLastRuneInString error path (RuneError with size 1). tsrs cannot reach that path:
-    // is_conflict_marker_trivia takes a &str, which cannot hold invalid UTF-8, and tsrs decodes a source
-    // file's invalid bytes to U+FFFD before scanning. These two cases pass that U+FFFD text instead.
-    let invalid_byte = String::from_utf8_lossy(b"\xff").into_owned();
-    let invalid_after_line_feed = String::from_utf8_lossy(b"\n\xff\xfe").into_owned();
-    let tests: [(&str, &str, bool); 18] = [
-        ("start of file", "", true),
-        ("line feed", "\n", true),
-        ("carriage return", "\r", true),
-        ("CRLF", "\r\n", true),
-        ("line separator", "\u{2028}", true),
-        ("paragraph separator", "\u{2029}", true),
-        ("text then line separator", "a\u{2028}", true),
-        ("one ASCII byte", "a", false),
-        ("two ASCII bytes", "ab", false),
-        ("ASCII after line feed", "\nab", false),
-        ("spaces after line feed", "\n  ", false),
-        ("two byte rune after line feed", "\né", false),
-        ("three byte rune after line feed", "\n€", false),
-        ("four byte rune after line feed", "\n🦀", false),
-        ("ASCII after line separator", "\u{2028}ab", false),
-        ("ASCII after paragraph separator", "\u{2029}ab", false),
-        ("invalid UTF-8 byte", &invalid_byte, false),
-        ("invalid UTF-8 after line feed", &invalid_after_line_feed, false),
+    let tests: [(&str, &[u8], bool); 18] = [
+        ("start of file", b"", true),
+        ("line feed", b"\n", true),
+        ("carriage return", b"\r", true),
+        ("CRLF", b"\r\n", true),
+        ("line separator", "\u{2028}".as_bytes(), true),
+        ("paragraph separator", "\u{2029}".as_bytes(), true),
+        ("text then line separator", "a\u{2028}".as_bytes(), true),
+        ("one ASCII byte", b"a", false),
+        ("two ASCII bytes", b"ab", false),
+        ("ASCII after line feed", b"\nab", false),
+        ("spaces after line feed", b"\n  ", false),
+        ("two byte rune after line feed", "\né".as_bytes(), false),
+        ("three byte rune after line feed", "\n€".as_bytes(), false),
+        ("four byte rune after line feed", "\n🦀".as_bytes(), false),
+        ("ASCII after line separator", "\u{2028}ab".as_bytes(), false),
+        ("ASCII after paragraph separator", "\u{2029}ab".as_bytes(), false),
+        ("invalid UTF-8 byte", b"\xff", false),
+        ("invalid UTF-8 after line feed", b"\n\xff\xfe", false),
     ];
 
     for (name, prefix, expected) in tests {
         for marker in ["<<<<<<< x", "======= x", ">>>>>>> x", "||||||| x"] {
-            let text = format!("{prefix}{marker}");
+            let text = [prefix, marker.as_bytes()].concat();
             let pos = u32::try_from(prefix.len()).unwrap();
             assert_eq!(
                 tsrs_scanner::is_conflict_marker_trivia(&text, pos),

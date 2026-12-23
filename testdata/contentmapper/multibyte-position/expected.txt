@@ -1,0 +1,3 @@
+src/a.vue(2,4): error TS1121: Octal literals are not allowed. Use the syntax '-0o1'.
+src/a.vue(3,3): error TS1121: Octal literals are not allowed. Use the syntax '-0o1'.
+src/index.ts(3,4): error TS1121: Octal literals are not allowed. Use the syntax '-0o1'.

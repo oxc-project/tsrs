@@ -17,17 +17,19 @@ function respond(message) {
 function transform(params) {
   const content = params.content
   const text = HEADER + content
+  // The mapper answers in the utf-8 position encoding, so offsets are bytes.
+  const length = Buffer.byteLength(content)
   const diagnostics = []
   const marker = '//!mapper-error'
   const index = content.indexOf(marker)
   if (index !== -1) {
-    diagnostics.push({ messageText: 'The mapper rejected this line.', start: index, length: marker.length, code: 7 })
+    diagnostics.push({ messageText: 'The mapper rejected this line.', start: Buffer.byteLength(content.slice(0, index)), length: marker.length, code: 7 })
   }
   return {
     text,
     extension: '.ts',
     // [virtualStart, virtualLength, originalStart, originalLength, kind] with kind 0 = verbatim
-    mappings: content.length ? [[HEADER.length, content.length, 0, content.length, 0]] : [],
+    mappings: length ? [[HEADER.length, length, 0, length, 0]] : [],
     diagnostics,
   }
 }

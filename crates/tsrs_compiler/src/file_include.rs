@@ -123,7 +123,7 @@ impl ReferenceFileLocation {
                     node.pos().expect_source("parsed nodes have source positions"),
                 ) as usize;
                 let end = node.end().expect_source("parsed nodes have source positions") as usize;
-                text[start..end].to_string()
+                tsrs_core::stringutil::slice_go_text(text, start, end).into_owned()
             }
         } else {
             let r = self.ref_.unwrap();

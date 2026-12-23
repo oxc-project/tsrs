@@ -256,10 +256,11 @@ fn get_all_module_paths_worker(
     let mut sorted_paths: Vec<ModulePath> = Vec::with_capacity(paths.len());
     let mut directory = info.source_directory.clone();
     while !all_file_names.is_empty() {
-        let directory_start = tspath::ensure_trailing_directory_separator(&directory);
         let keys_in_directory: Vec<String> = all_file_names
             .keys()
-            .filter(|file_name| file_name.starts_with(&directory_start))
+            .filter(|file_name| {
+                tspath::starts_with_directory(file_name, &directory, use_case_sensitive_file_names)
+            })
             .cloned()
             .collect();
         let mut paths_in_directory: Vec<ModulePath> = Vec::new();

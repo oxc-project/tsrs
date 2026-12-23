@@ -223,6 +223,17 @@ impl Checker {
             return false;
         }
         if relation != self.identity_relation {
+            // tsrs: `is_related_to_ex` starts with the same test. Making it here saves the setup: a property name is
+            // compared with every template key of a type, and Sequelize's `where` types have hundreds of them.
+            if target.flags().intersects(TypeFlags::TemplateLiteral)
+                && self.is_definitely_not_related_to_template_literal(
+                    source,
+                    target.as_template_literal_type(),
+                    relation,
+                )
+            {
+                return false;
+            }
             if relation == self.comparable_relation
                 && !target.flags().intersects(TypeFlags::Never)
                 && self.is_simple_type_related_to(target, source, relation, None)

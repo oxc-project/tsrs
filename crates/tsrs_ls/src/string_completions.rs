@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 
@@ -909,10 +910,20 @@ fn get_directory_fragment_range_of_literal(
     if !ast::is_unterminated_literal(node) {
         end -= 1;
     }
-    let raw_text = &file.text()[start as usize + 1..(start + 1).max(end) as usize];
+    let raw_end = (start + 1).max(end);
+    // A literal in an unclosed JSDoc comment can end inside a character. The U+FFFD that stand for the bytes left of it
+    // are longer than those bytes, so measure the end in the source.
+    let raw_text =
+        match stringutil::slice_go_text(file.text(), start as usize + 1, raw_end as usize) {
+            Cow::Borrowed(raw_text) => raw_text,
+            Cow::Owned(raw_text) => tsrs_core::alloc_str(&raw_text),
+        };
     let text = node.text();
     if raw_text == text {
-        return get_directory_fragment_range(text, start + 1);
+        return get_directory_fragment_range(text, start + 1).map(|range| {
+            let pos = range.pos().expect_source("path fragments have source positions");
+            TextRange::new(pos, raw_end)
+        });
     }
     let index = text.as_bytes().iter().rposition(|&b| is_any_directory_separator(char::from(b)));
     let mut offset = 0;
@@ -927,8 +938,7 @@ fn get_directory_fragment_range_of_literal(
         return None;
     }
     let offset = u32::try_from(offset).expect("path fragment offset exceeds u32");
-    let raw_len = u32::try_from(raw_text.len()).expect("path fragment length exceeds u32");
-    Some(TextRange::new(start + 1 + offset, start + 1 + raw_len))
+    Some(TextRange::new(start + 1 + offset, raw_end))
 }
 
 impl LanguageService {

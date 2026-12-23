@@ -222,13 +222,8 @@ impl RegExpParser {
     }
 
     #[inline]
-    fn text(&self) -> &'static str {
-        self.scanner.text
-    }
-
-    #[inline]
     fn text_byte(&self, i: u32) -> u8 {
-        self.scanner.text.as_bytes()[i as usize]
+        self.scanner.bytes[i as usize]
     }
 
     // Disjunction ::= Alternative ('|' Alternative)*
@@ -486,7 +481,7 @@ impl RegExpParser {
     ) -> RegularExpressionFlags {
         let mut curr_flags = curr_flags;
         while self.pos() < self.end {
-            let (ch, size) = decode_rune(&self.text().as_bytes()[self.pos() as usize..]);
+            let (ch, size) = decode_rune(&self.scanner.bytes[self.pos() as usize..]);
             let size = size as u32;
             if ch == RUNE_ERROR || !is_identifier_part(ch) {
                 break;
@@ -779,7 +774,7 @@ impl RegExpParser {
         let mut operand: Cow<'static, str> = Cow::Borrowed("");
         let mut two_chars: &[u8] = b"";
         if self.pos() + 1 < self.end {
-            two_chars = &self.text().as_bytes()[self.pos() as usize..(self.pos() + 2) as usize];
+            two_chars = &self.scanner.bytes[self.pos() as usize..(self.pos() + 2) as usize];
         }
         match two_chars {
             b"--" | b"&&" => {
@@ -854,7 +849,7 @@ impl RegExpParser {
                         &[],
                     );
                     start = self.pos() - 2;
-                    operand = Cow::Borrowed(&self.text()[start as usize..self.pos() as usize]);
+                    operand = Cow::Borrowed(self.scanner.slice(start, self.pos()));
                     continue;
                 }
                 if operand.is_empty() {
@@ -923,7 +918,7 @@ impl RegExpParser {
                     );
                     self.inc_pos(1);
                 }
-                operand = Cow::Borrowed(&self.text()[start as usize..self.pos() as usize]);
+                operand = Cow::Borrowed(self.scanner.slice(start, self.pos()));
                 continue;
             }
             if self.is_class_content_exit(self.char()) {
@@ -932,7 +927,7 @@ impl RegExpParser {
             start = self.pos();
             two_chars = b"";
             if self.pos() + 1 < self.end {
-                two_chars = &self.text().as_bytes()[self.pos() as usize..(self.pos() + 2) as usize];
+                two_chars = &self.scanner.bytes[self.pos() as usize..(self.pos() + 2) as usize];
             }
             match two_chars {
                 b"--" | b"&&" => {
@@ -943,7 +938,7 @@ impl RegExpParser {
                         &[],
                     );
                     self.inc_pos(2);
-                    operand = Cow::Borrowed(&self.text()[start as usize..self.pos() as usize]);
+                    operand = Cow::Borrowed(self.scanner.slice(start, self.pos()));
                 }
                 _ => {
                     operand = self.scan_class_set_operand();
@@ -1136,7 +1131,7 @@ impl RegExpParser {
                     &[],
                 );
             self.inc_pos(2);
-            return Cow::Borrowed(&self.text()[(self.pos() - 2) as usize..self.pos() as usize]);
+            return Cow::Borrowed(self.scanner.slice(self.pos() - 2, self.pos()));
         }
         if let Some(ch @ (0x2F | 0x28 | 0x29 | 0x5B | 0x5D | 0x7B | 0x7D | 0x2D | 0x7C)) = ch {
             let s = rune_string(u32::from(ch));
@@ -1362,23 +1357,23 @@ impl RegExpParser {
             }
             self.inc_pos(1);
         }
-        &self.text()[start as usize..self.pos() as usize]
+        self.scanner.slice(start, self.pos())
     }
 
     fn scan_source_character(&mut self) -> Cow<'static, str> {
         if self.pos() >= self.end {
             return Cow::Borrowed("");
         }
-        let text = self.text();
+        let text = self.scanner.bytes;
         if !self.any_unicode_mode {
             if let Some(low) = self.pending_low_surrogate.take() {
                 // Second of two surrogate code units for the same non-BMP character.
                 // Now advance past the full UTF-8 sequence (the high surrogate call did not advance).
-                let (_, size) = decode_rune(&text.as_bytes()[self.pos() as usize..]);
+                let (_, size) = decode_rune(&text[self.pos() as usize..]);
                 self.inc_pos(size as u32);
                 return Cow::Owned(stringutil::encode_js_string_rune(low));
             }
-            let (ch, size) = decode_rune(&text.as_bytes()[self.pos() as usize..]);
+            let (ch, size) = decode_rune(&text[self.pos() as usize..]);
             // utf8.RuneError is U+FFFD. A real U+FFFD decodes with size 3; only size 1
             // means the input byte was not valid UTF-8 (see utf8.DecodeRune).
             if size == 0 {
@@ -1387,8 +1382,8 @@ impl RegExpParser {
             if ch == RUNE_ERROR && size == 1 {
                 // Not a valid rune; consume one raw byte.
                 self.inc_pos(1);
-                // Go `string(byte)`. Unreachable in tsrs: source text is valid UTF-8 (invalid
-                // bytes are read as U+FFFD), so `decode_rune` never reports size 1 here.
+                // Go `string(byte)`. Source text is valid UTF-8 (invalid bytes are read as U+FFFD), so this
+                // needs a text that ends inside a character (`Scanner::set_text_with_end`).
                 return Cow::Owned(rune_string(u32::from(self.text_byte(self.pos() - 1))));
             }
             if ch >= 0x10000 {
@@ -1399,9 +1394,9 @@ impl RegExpParser {
                 return Cow::Owned(stringutil::encode_js_string_rune(high));
             }
             self.inc_pos(size as u32);
-            return Cow::Borrowed(&text[(self.pos() - size as u32) as usize..self.pos() as usize]);
+            return Cow::Borrowed(self.scanner.slice(self.pos() - size as u32, self.pos()));
         }
-        let (ch, size) = decode_rune(&text.as_bytes()[self.pos() as usize..]);
+        let (ch, size) = decode_rune(&text[self.pos() as usize..]);
         if size == 0 {
             return Cow::Borrowed("");
         }
@@ -1411,7 +1406,7 @@ impl RegExpParser {
             return Cow::Borrowed("");
         }
         self.inc_pos(size as u32);
-        Cow::Borrowed(&text[(self.pos() - size as u32) as usize..self.pos() as usize])
+        Cow::Borrowed(self.scanner.slice(self.pos() - size as u32, self.pos()))
     }
 
     fn scan_expected_char(&mut self, ch: u8) {
@@ -1430,7 +1425,7 @@ impl RegExpParser {
         {
             self.inc_pos(1);
         }
-        self.scanner.state.token_value = &self.text()[start as usize..self.pos() as usize];
+        self.scanner.state.token_value = self.scanner.slice(start, self.pos());
     }
 
     pub(crate) fn run(&mut self) {

@@ -92,7 +92,7 @@ pub fn get_text_of_node_from_source_text(
         pos = skip_trivia(source_text, pos);
     }
     let end = node.end().expect_source("parsed nodes have source positions");
-    let mut text = source_text[pos as usize..end as usize].to_string();
+    let mut text = stringutil::slice_go_text(source_text, pos as usize, end as usize).into_owned();
     if is_jsdoc_type_expression_or_child(node) {
         text = normalize_jsdoc_type_source_text(&text);
     }

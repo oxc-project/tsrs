@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 
 use bitflags::bitflags;
@@ -176,6 +177,8 @@ impl Parser {
         }
 
         let save_source_text = self.source_text;
+        let save_scanner_text = self.scanner.text();
+        let save_scanner_end = self.scanner.text_end();
         let save_token = self.token;
         let save_context_flags = self.context_flags;
         let save_parsing_contexts = self.parsing_contexts;
@@ -188,8 +191,12 @@ impl Parser {
         let line_start = self.source_text[..start as usize].rfind('\n').map_or(0, |i| i + 1) as u32;
         let initial_indent = start + 4 - line_start;
         // -2 for trailing `*/`
-        self.source_text = &self.source_text[..(end - 2) as usize];
-        self.scanner.set_text(self.source_text);
+        // An unclosed comment has no `*/`, so this can end inside a character. The scanner reads the bytes left of it,
+        // as in Go; `source_text` leaves them out, which skips the same trivia because they decode as RuneError.
+        let text_end = end - 2;
+        self.scanner.set_text_with_end(self.source_text, text_end);
+        self.source_text =
+            &self.source_text[..self.source_text.floor_char_boundary(text_end as usize)];
         // +3 for leading `/**`
         self.scanner.reset_pos(start + 3);
         self.set_context_flags(NodeFlags::JSDoc, true);
@@ -204,7 +211,7 @@ impl Parser {
         }
 
         self.source_text = save_source_text;
-        self.scanner.set_text(self.source_text);
+        self.scanner.set_text_with_end(save_scanner_text, save_scanner_end);
         self.parsing_contexts = save_parsing_contexts;
         self.context_flags = save_context_flags;
         self.scanner.restore_state(save_scanner_state);
@@ -1685,14 +1692,10 @@ impl Parser {
 }
 
 fn slice_jsdoc_indentation(text: &str, start: usize) -> &str {
-    if let Some(suffix) = text.get(start..) {
-        return suffix;
+    match stringutil::slice_go_text(text, start, text.len()) {
+        Cow::Borrowed(suffix) => suffix,
+        Cow::Owned(suffix) => alloc_str(&suffix),
     }
-    // Go slices indentation by bytes; decode each orphaned continuation byte as RuneError.
-    let end = text.ceil_char_boundary(start);
-    let mut suffix = "\u{fffd}".repeat(end - start);
-    suffix.push_str(&text[end..]);
-    alloc_str(&suffix)
 }
 
 fn remove_leading_newlines(comments: &mut Vec<&'static str>) {

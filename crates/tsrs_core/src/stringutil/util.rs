@@ -291,6 +291,28 @@ pub fn code_point_to_surrogate_pair(r: Rune) -> (Rune, Rune) {
     (0xD800 + ((r >> 10) & 0x3FF), 0xDC00 + (r & 0x3FF))
 }
 
+/// Go `text[start:end]`, where a bound may fall inside a character. Go keeps the bytes left of that character and
+/// decodes each as `RuneError`; a Rust `str` cannot hold them, so each becomes U+FFFD.
+#[inline]
+pub fn slice_go_text(text: &str, start: usize, end: usize) -> Cow<'_, str> {
+    match text.get(start..end) {
+        Some(slice) => Cow::Borrowed(slice),
+        None => Cow::Owned(slice_inside_character(&text.as_bytes()[start..end])),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn slice_inside_character(mut bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len());
+    while !bytes.is_empty() {
+        let (ch, size) = decode_rune(bytes);
+        push_rune(&mut s, ch);
+        bytes = &bytes[size..];
+    }
+    s
+}
+
 // Cooked JavaScript strings must distinguish all UTF-16 code units, including
 // lone surrogates. Go uses WTF-8 for those, but its bytes cannot inhabit Rust
 // str. Reserve the 32 BMP noncharacters U+FDD0..FDEF in cooked text only.

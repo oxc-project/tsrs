@@ -346,7 +346,8 @@ pub struct SavedScannerState {
 
 #[derive(Default)]
 pub struct Scanner {
-    pub(crate) text: &'static str,
+    text: &'static str, // Token text and values are slices of this; see `set_text_with_end`
+    pub(crate) bytes: &'static [u8], // Go `text`: the bytes to scan, a prefix of `text` that may end inside a character
     end: u32,
     language_variant: LanguageVariant,
     script_target: ScriptTarget,
@@ -558,6 +559,11 @@ impl Scanner {
         self.text
     }
 
+    /// Go `len(s.text)`: the end of the scanned bytes in `text`.
+    pub fn text_end(&self) -> u32 {
+        self.bytes.len() as u32
+    }
+
     pub fn token(&self) -> Kind {
         self.state.token
     }
@@ -579,7 +585,7 @@ impl Scanner {
     }
 
     pub fn token_text(&self) -> &'static str {
-        &self.text[self.state.token_start as usize..self.state.pos as usize]
+        self.slice(self.state.token_start, self.state.pos)
     }
 
     /// Returns the token value as valid UTF-8. Cooked strings and template parts
@@ -724,8 +730,15 @@ impl Scanner {
     }
 
     pub fn set_text(&mut self, text: &'static str) {
+        self.set_text_with_end(text, text.len() as u32);
+    }
+
+    /// Go `s.SetText(text[:end])`, where `end` may fall inside a character as in Go. The bytes left of that character
+    /// scan as one `RuneError` each, and become U+FFFD in token text and values.
+    pub fn set_text_with_end(&mut self, text: &'static str, end: u32) {
         self.text = text;
-        self.end = text.len() as u32;
+        self.bytes = &text.as_bytes()[..end as usize];
+        self.end = end;
         self.state = ScannerState::default();
         self.comment_directives.clear();
     }
@@ -770,30 +783,25 @@ impl Scanner {
     // utf8.RuneSelf to verify that a call to charAndSize is not needed.
     #[inline]
     pub(crate) fn char(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.state.pos as usize).copied()
+        self.bytes.get(self.state.pos as usize).copied()
     }
 
     // NOTE: this only returns the byte at the offset.
     #[inline]
     pub(crate) fn char_at(&self, offset: u32) -> Option<u8> {
-        self.state
-            .pos
-            .checked_add(offset)
-            .and_then(|p| self.text.as_bytes().get(p as usize))
-            .copied()
+        self.state.pos.checked_add(offset).and_then(|p| self.bytes.get(p as usize)).copied()
     }
 
     #[inline]
     fn char_and_size(&self) -> (Rune, u32) {
         // Fast path: a single ASCII byte.
         if self.state.pos < self.end {
-            let b = self.text.as_bytes()[self.state.pos as usize];
+            let b = self.bytes[self.state.pos as usize];
             if b < 0x80 {
                 return (u32::from(b), 1);
             }
         }
-        let (r, size) =
-            decode_rune(&self.text.as_bytes()[(self.state.pos as usize).min(self.text.len())..]);
+        let (r, size) = decode_rune(&self.bytes[(self.state.pos as usize).min(self.bytes.len())..]);
         (r, size as u32)
     }
 
@@ -802,7 +810,7 @@ impl Scanner {
     // first byte where pred is false.
     #[inline]
     fn scan_ascii_while(&mut self, pred: impl Fn(u8) -> bool) {
-        let text = &self.text.as_bytes()[self.state.pos as usize..self.end as usize];
+        let text = &self.bytes[self.state.pos as usize..self.end as usize];
         let mut i = 0;
         while i < text.len() {
             let b = text[i];
@@ -818,7 +826,7 @@ impl Scanner {
     /// false for every byte from 0x80, so no byte needs a separate ASCII test, and a full batch needs no end test.
     #[inline]
     fn scan_ascii_identifier_parts(&mut self) {
-        let text = &self.text.as_bytes()[self.state.pos as usize..self.end as usize];
+        let text = &self.bytes[self.state.pos as usize..self.end as usize];
         let (batches, tail) = text.as_chunks::<32>();
         let mut scanned = 0;
         for batch in batches {
@@ -841,7 +849,7 @@ impl Scanner {
 
     #[inline]
     fn scan_ascii_jsdoc_comment_text(&mut self, in_backticks: bool) {
-        let text = &self.text.as_bytes()[self.state.pos as usize..];
+        let text = &self.bytes[self.state.pos as usize..];
         let table = &ASCII_JSDOC_COMMENT_TEXT[in_backticks as usize];
         let (batches, tail) = text.as_chunks::<32>();
         let mut scanned = 0;
@@ -864,8 +872,12 @@ impl Scanner {
     }
 
     #[inline]
-    fn slice(&self, start: u32, end: u32) -> &'static str {
-        &self.text[start as usize..end as usize]
+    pub(crate) fn slice(&self, start: u32, end: u32) -> &'static str {
+        match stringutil::slice_go_text(self.text, start as usize, end as usize) {
+            Cow::Borrowed(text) => text,
+            // The text ends inside a character (`set_text_with_end`).
+            Cow::Owned(text) => alloc_str(&text),
+        }
     }
 
     /// Go `a + b` for two token-value fragments: when `b` directly follows `a` in the source
@@ -907,7 +919,7 @@ impl Scanner {
         self.state.token_flags = TokenFlags::None;
         loop {
             let mut pos = self.state.pos;
-            let bytes = self.text.as_bytes();
+            let bytes = self.bytes;
             let byte = loop {
                 if pos >= self.end {
                     self.state.pos = pos;
@@ -1252,7 +1264,7 @@ impl Scanner {
                 .next_back()
                 .is_some_and(|ch| stringutil::is_line_break(ch as Rune))
         );
-        let remaining = &self.text.as_bytes()[start..self.end as usize];
+        let remaining = &self.bytes[start..self.end as usize];
         let closing = memchr::memmem::find(remaining, b"*/");
         let comment_closed = closing.is_some();
         let body = &remaining[..closing.unwrap_or(remaining.len())];
@@ -1346,7 +1358,7 @@ impl Scanner {
     }
 
     fn scan_byte_less_than(&mut self) -> Option<Kind> {
-        if self.char_at(1) == Some(b'<') && is_conflict_marker_trivia(self.text, self.state.pos) {
+        if self.char_at(1) == Some(b'<') && is_conflict_marker_trivia(self.bytes, self.state.pos) {
             self.state.pos = self.scan_conflict_marker_trivia_reporting(self.state.pos);
             if self.skip_trivia {
                 return None;
@@ -1378,7 +1390,7 @@ impl Scanner {
     }
 
     fn scan_byte_equals(&mut self) -> Option<Kind> {
-        if self.char_at(1) == Some(b'=') && is_conflict_marker_trivia(self.text, self.state.pos) {
+        if self.char_at(1) == Some(b'=') && is_conflict_marker_trivia(self.bytes, self.state.pos) {
             self.state.pos = self.scan_conflict_marker_trivia_reporting(self.state.pos);
             if self.skip_trivia {
                 return None;
@@ -1404,7 +1416,7 @@ impl Scanner {
     }
 
     fn scan_byte_greater_than(&mut self) -> Option<Kind> {
-        if self.char_at(1) == Some(b'>') && is_conflict_marker_trivia(self.text, self.state.pos) {
+        if self.char_at(1) == Some(b'>') && is_conflict_marker_trivia(self.bytes, self.state.pos) {
             self.state.pos = self.scan_conflict_marker_trivia_reporting(self.state.pos);
             if self.skip_trivia {
                 return None;
@@ -1483,7 +1495,7 @@ impl Scanner {
     }
 
     fn scan_byte_bar(&mut self) -> Option<Kind> {
-        if self.char_at(1) == Some(b'|') && is_conflict_marker_trivia(self.text, self.state.pos) {
+        if self.char_at(1) == Some(b'|') && is_conflict_marker_trivia(self.bytes, self.state.pos) {
             self.state.pos = self.scan_conflict_marker_trivia_reporting(self.state.pos);
             if self.skip_trivia {
                 return None;
@@ -1604,7 +1616,7 @@ impl Scanner {
             let (mut ch, mut size) = self.char_and_size();
             if ch == RUNE_ERROR {
                 self.error_at(&diagnostics::FILE_APPEARS_TO_BE_BINARY, 0, 0, &[]);
-                self.state.pos = self.text.len() as u32;
+                self.state.pos = self.bytes.len() as u32;
                 break 'default Kind::NonTextFileMarkerTrivia;
             }
             if stringutil::is_white_space_single_line(ch) {
@@ -1637,7 +1649,7 @@ impl Scanner {
     }
 
     fn scan_conflict_marker_trivia_reporting(&mut self, pos: u32) -> u32 {
-        let text = self.text;
+        let text = self.bytes;
         scan_conflict_marker_trivia(
             text,
             pos,
@@ -1646,7 +1658,7 @@ impl Scanner {
     }
 
     fn process_comment_directive(&mut self, start: u32, end: u32, multiline: bool) {
-        let text = self.text.as_bytes();
+        let text = self.bytes;
         let end_u = end as usize;
         // Skip starting slashes and whitespace
         let mut pos = start as usize;
@@ -1747,7 +1759,7 @@ impl Scanner {
     pub fn re_scan_slash_token(&mut self, report_errors: bool) -> Kind {
         let should_report_errors = report_errors;
         if self.state.token == Kind::SlashToken || self.state.token == Kind::SlashEqualsToken {
-            let text = self.text.as_bytes();
+            let text = self.bytes;
             let end = self.end;
             // Quickly get to the end of regex such that we know the flags
             let start_of_reg_exp_body = self.state.token_start + 1;
@@ -1991,7 +2003,7 @@ impl Scanner {
                     break;
                 }
                 if ch == '<' as Rune {
-                    if is_conflict_marker_trivia(self.text, self.state.pos) {
+                    if is_conflict_marker_trivia(self.bytes, self.state.pos) {
                         self.state.pos = self.scan_conflict_marker_trivia_reporting(self.state.pos);
                         self.state.token = Kind::ConflictMarkerTrivia;
                         return self.state.token;
@@ -2092,15 +2104,15 @@ impl Scanner {
     pub fn scan_jsdoc_comment_text_token(&mut self, in_backticks: bool) -> Kind {
         self.state.full_start_pos = self.state.pos;
         self.state.token_flags = TokenFlags::None;
-        if self.state.pos as usize >= self.text.len() {
+        if self.state.pos as usize >= self.bytes.len() {
             self.state.token = Kind::EndOfFile;
             return self.state.token;
         }
         self.state.token_start = self.state.pos;
-        let text = self.text.as_bytes();
-        while (self.state.pos as usize) < self.text.len() {
+        let text = self.bytes;
+        while (self.state.pos as usize) < self.bytes.len() {
             self.scan_ascii_jsdoc_comment_text(in_backticks);
-            if self.state.pos as usize == self.text.len() {
+            if self.state.pos as usize == self.bytes.len() {
                 break;
             }
             let (ch, size) = self.char_and_size();
@@ -2135,10 +2147,10 @@ impl Scanner {
     // and return true if a JSDoc tag can follow. Identifier starts indicate a tag name.
     // Whitespace, newlines, and EOF are also accepted to support incomplete tags for code completion.
     pub fn can_follow_jsdoc_at(&self) -> bool {
-        if self.state.pos as usize >= self.text.len() {
+        if self.state.pos as usize >= self.bytes.len() {
             return true;
         }
-        let (ch, _) = decode_rune(&self.text.as_bytes()[self.state.pos as usize..]);
+        let (ch, _) = decode_rune(&self.bytes[self.state.pos as usize..]);
         is_identifier_start(ch)
             || stringutil::is_white_space_single_line(ch)
             || stringutil::is_line_break(ch)
@@ -2147,7 +2159,7 @@ impl Scanner {
     pub fn scan_jsdoc_token(&mut self) -> Kind {
         self.state.full_start_pos = self.state.pos;
         self.state.token_flags = TokenFlags::None;
-        if self.state.pos as usize >= self.text.len() {
+        if self.state.pos as usize >= self.bytes.len() {
             self.state.token = Kind::EndOfFile;
             return self.state.token;
         }
@@ -2356,11 +2368,11 @@ impl Scanner {
         let start = self.state.pos;
         let table = &STRING_LITERAL_END[usize::from(quote == b'"')];
         if jsx_attribute_string {
-            let rest = &self.text.as_bytes()[start as usize..];
+            let rest = &self.bytes[start as usize..];
             if let Some(str_len) = memchr::memchr(quote, rest) {
                 self.state.pos += str_len as u32;
             } else {
-                self.state.pos = self.text.len() as u32;
+                self.state.pos = self.bytes.len() as u32;
             }
         } else {
             self.scan_string_text(table);
@@ -2375,7 +2387,7 @@ impl Scanner {
 
     #[inline]
     fn scan_string_text(&mut self, table: &[bool; 256]) {
-        let text = &self.text.as_bytes()[self.state.pos as usize..];
+        let text = &self.bytes[self.state.pos as usize..];
         let (batches, tail) = text.as_chunks::<32>();
         let mut scanned = 0;
         for batch in batches {
@@ -2400,7 +2412,7 @@ impl Scanner {
     #[inline(never)]
     fn scan_string_slow(&mut self, quote: u8, mut start: u32, table: &[bool; 256]) -> &'static str {
         // Keep the original first-quote capacity estimate on the allocating path.
-        let rest = &self.text.as_bytes()[self.state.pos as usize..];
+        let rest = &self.bytes[self.state.pos as usize..];
         let capacity = memchr::memchr(quote, rest)
             .map_or(16, |offset| (self.state.pos - start) as usize + offset);
         let mut sb = ArenaStringBuilder::with_capacity(capacity);
@@ -2692,7 +2704,7 @@ impl Scanner {
                 // we need to decode the full rune and advance past all its bytes.
                 if ch >= RUNE_SELF {
                     self.state.pos -= 1; // back up past the single-byte advance
-                    let (r, size) = decode_rune(&self.text.as_bytes()[self.state.pos as usize..]);
+                    let (r, size) = decode_rune(&self.bytes[self.state.pos as usize..]);
                     ch = r;
                     self.state.pos += size as u32;
                 }
@@ -2924,7 +2936,7 @@ impl Scanner {
             let id = self.scan_identifier_parts(IdentifierVariant::Standard);
             if result != Kind::BigIntLiteral
                 && id.len() == 1
-                && self.text.as_bytes()[id_start as usize] == b'n'
+                && self.bytes[id_start as usize] == b'n'
             {
                 if self.state.token_flags.intersects(TokenFlags::Scientific) {
                     self.error_at(
@@ -3390,8 +3402,8 @@ pub fn skip_trivia_ex(text: &str, pos: u32, options: Option<&SkipTriviaOptions>)
                 }
             }
             0x3C | 0x7C | 0x3D | 0x3E /* < | = > */ => {
-                if is_conflict_marker_trivia(text, pos) {
-                    pos = scan_conflict_marker_trivia(text, pos, None);
+                if is_conflict_marker_trivia(bytes, pos) {
+                    pos = scan_conflict_marker_trivia(bytes, pos, None);
                     can_consume_star = false;
                     continue;
                 }
@@ -3426,8 +3438,7 @@ pub fn skip_trivia_ex(text: &str, pos: u32, options: Option<&SkipTriviaOptions>)
 const MERGE_CONFLICT_MARKER_LENGTH: u32 = "<<<<<<<".len() as u32;
 const MAX_ASCII_CHARACTER: u8 = 127;
 
-pub fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
-    let bytes = text.as_bytes();
+pub fn is_conflict_marker_trivia(bytes: &[u8], pos: u32) -> bool {
     let len = bytes.len() as u32;
 
     // Fast reject: a conflict marker is the same byte repeated seven times. If the
@@ -3460,7 +3471,7 @@ pub fn is_conflict_marker_trivia(text: &str, pos: u32) -> bool {
 }
 
 fn scan_conflict_marker_trivia(
-    text: &str,
+    bytes: &[u8],
     pos: u32,
     report_error: Option<&mut dyn FnMut(&'static Message, u32, u32)>,
 ) -> u32 {
@@ -3471,7 +3482,6 @@ fn scan_conflict_marker_trivia(
             MERGE_CONFLICT_MARKER_LENGTH,
         );
     }
-    let bytes = text.as_bytes();
     let mut pos = pos;
     let (mut ch, mut size) = decode_rune(&bytes[pos as usize..]);
     let length = bytes.len() as u32;
@@ -3492,7 +3502,7 @@ fn scan_conflict_marker_trivia(
             let current_char = bytes[pos as usize];
             if (current_char == b'=' || current_char == b'>')
                 && u32::from(current_char) != ch
-                && is_conflict_marker_trivia(text, pos)
+                && is_conflict_marker_trivia(bytes, pos)
             {
                 break;
             }
@@ -3579,9 +3589,8 @@ pub fn get_string_literal_source_offset(
 
 pub fn get_scanner_for_source_file(source_file: P<SourceFile>, pos: u32) -> Scanner {
     let mut s = Scanner::new();
-    s.text = source_file.text();
+    s.set_text(source_file.text());
     s.state.pos = pos;
-    s.end = s.text.len() as u32;
     s.language_variant = source_file.language_variant();
     s.scan();
     s
@@ -3852,8 +3861,8 @@ pub fn get_ecma_line_and_utf16_character_of_position(
 ) -> (usize, UTF16Offset) {
     let line_map = get_ecma_line_starts(source_file);
     let line = compute_line_of_position(line_map, pos);
-    // A diagnostic position can be inside a multi-byte character (scan_number moves one byte back over a `-`), so
-    // slice bytes as Go does.
+    // A position can fall inside a multi-byte character (scan_number moves one byte back over a `-`, and an unclosed
+    // JSDoc comment can be cut there), so slice bytes as Go does.
     let character = tsrs_core::utf16_len_bytes(
         &source_file.text().as_bytes()[line_map[line] as usize..pos as usize],
     );

@@ -1907,6 +1907,9 @@ pub struct SourceFile {
     pub symbol_count: OwnedCell<usize>,
     pub pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
     pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
+    // tsrs-only: whether the binder gave an assignment such as `f.x = 1` a symbol. Without one, the declaration
+    // transformer skips its search for them, except in a CommonJS file.
+    pub has_expando_assignments: OwnedCell<bool>,
 
     // tsrs-only: set before the type-check pass when the CLI frees this file's tree once it is checked
     // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
@@ -2000,6 +2003,7 @@ impl NodeFactory {
                 symbol_count: OwnedCell::new(0),
                 pattern_ambient_modules: OwnedCell::new(&[]),
                 global_exports: OwnedCell::new(None),
+                has_expando_assignments: OwnedCell::new(false),
                 check_leaf: AtomicU8::new(0),
                 ecma_line_map: OnceLock::new(),
                 position_map: OnceLock::new(),

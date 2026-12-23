@@ -169,7 +169,8 @@ impl Symbol {
     fn data_owner(&self) -> &Symbol {
         if self.shares_data() {
             let key = self.parent_or_tables.get();
-            assert_ne!(key, 0, "instantiated symbol has no shared data");
+            // `assert_ne!` would store both sides in memory, and every read of a name comes through here.
+            assert!(key != 0, "instantiated symbol has no shared data");
             // SAFETY: `new_shared_data` stores the key of the live data owner, flattening
             // nested instances. The arena object outlives this instance.
             unsafe { P::<Symbol>::from_key(key) }.get()
@@ -913,6 +914,38 @@ impl SymbolMap {
         self.search(name, hash)
     }
 
+    /// The symbol stored for a name hashed beforehand (`hash` = `hash_name(name)`).
+    #[inline]
+    fn symbol_hashed(&self, name: &str, hash: u32) -> Option<P<Symbol>> {
+        if !self.extra.may_contain(hash) {
+            return None;
+        }
+        self.search_symbol(name, hash)
+    }
+
+    /// Like `search`, but returns the symbol, which nearly all callers want. Going through the position would read the
+    /// entry twice.
+    #[inline(never)]
+    fn search_symbol(&self, name: &str, hash: u32) -> Option<P<Symbol>> {
+        let print = KeyPrint::of(name, hash);
+        let entries: &[SymbolMapEntry] = &self.entries;
+        let entry = match self.index() {
+            None => *entries.iter().find(|entry| entry.print() == print)?,
+            Some(index) => {
+                entries[*index.find(index_hash(hash), |&i| entries[i as usize].print() == print)?
+                    as usize]
+            }
+        };
+        let key = entry.key();
+        if key.len() == name.len()
+            && (std::ptr::eq(key.as_ptr(), name.as_ptr())
+                || name.len() <= 16 && short_text_eq(key.as_bytes(), name.as_bytes()))
+        {
+            return Some(entry.symbol());
+        }
+        self.search(name, hash).map(|i| self.entries[i].symbol())
+    }
+
     /// `position` past the filter (`hash` = `hash_name(name)`): the first entry with the key's fingerprint, returned
     /// at once when its key has the looked-up text and at most 16 bytes; anything else goes to `search_text`. Nearly
     /// every search ends here (a miss, or a hit on a short name), and without a call on this path the function saves
@@ -1134,7 +1167,7 @@ impl SymbolTable {
     #[inline]
     pub fn lookup_hashed(&self, key: HashedName<'_>) -> Option<P<Symbol>> {
         let m = self.0.borrow();
-        m.position_hashed(key.name, key.hash).map(|i| m.entries[i].symbol())
+        m.symbol_hashed(key.name, key.hash)
     }
 
     /// The position of `key`'s entry, the index `entry` takes (entries keep their insertion order).
@@ -1210,7 +1243,7 @@ impl SymbolTable {
     #[inline]
     pub fn lookup(&self, name: &str) -> Option<P<Symbol>> {
         let m = self.0.borrow();
-        m.position(name).map(|i| m.entries[i].symbol())
+        m.symbol_hashed(name, hash_name(name))
     }
 
     /// `lookup` that also returns the stored key.

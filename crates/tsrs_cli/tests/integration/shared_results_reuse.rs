@@ -67,7 +67,7 @@ fn assert_reused(shared_results: Option<&str>, counter: &str) {
 
 #[test]
 fn imported_results_print_the_same_diagnostics() {
-    assert_reused(None, "imported");
+    assert_reused(Some("1"), "imported");
 }
 
 #[test]

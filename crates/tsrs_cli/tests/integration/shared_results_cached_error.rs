@@ -47,6 +47,7 @@ fn check(dir: &Path, assignment: &str, mode: Mode) -> String {
         assert!(!out_dir.exists());
     }
     let output = cmd
+        .env("TSRS_SHARED_RESULTS", "1")
         .env("TSRS_SHARED_RESULTS_STATS", "1")
         .env("TSRS_SHARED_RESULTS_LOG", "1")
         .output()

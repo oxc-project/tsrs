@@ -2799,6 +2799,8 @@ impl Checker {
         }
         let links = self.assertion_links.get(node);
         links.expr_type.set(Some(expr_type));
+        // Deferred checking reads `expr_type` from the last evaluation, so the flow memo must not skip it.
+        self.flow_memo.taint(0);
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
     }

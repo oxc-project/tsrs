@@ -1387,8 +1387,8 @@ impl Relater {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             if record {
-                Relation::set(
-                    &self.rel(),
+                c.remember_relation(
+                    self.rel(),
                     id,
                     RelationComparisonResult::Failed | propagating_variance_flags,
                 );
@@ -1412,7 +1412,7 @@ impl Relater {
     // relater.go:3201
     fn reset_maybe_stack(
         &self,
-        _c: &mut Checker,
+        c: &mut Checker,
         maybe_start: usize,
         propagating_variance_flags: RelationComparisonResult,
         mark_all_as_succeeded: bool,
@@ -1421,8 +1421,8 @@ impl Relater {
         if mark_all_as_succeeded {
             for i in maybe_start..len {
                 let key = self.maybe_keys.borrow()[i];
-                Relation::set(
-                    &self.rel(),
+                c.remember_relation(
+                    self.rel(),
                     key,
                     RelationComparisonResult::Succeeded | propagating_variance_flags,
                 );

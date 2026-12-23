@@ -26,6 +26,7 @@
 //!   already cached for good, so neither does the walk it stands for;
 //! - it read no transient state: the flow memo's taint frame (flowmemo.rs) around it saw no in-progress or circular
 //!   resolution older than the walk, no `resolvingSignature` and no `flowTypeCache` entry;
+//! - no member table or `early_marked` check is in progress (`has_unfinished_members`);
 //! - the language service is not blocking inference from some nodes (`skipDirectInferenceNodes` is empty);
 //! - it took at least `MIN_STEPS` `inferFromTypes` steps (shorter walks cost about as much as the memo), and an
 //!   earlier walk to the same target did too: the first long walk to a target only marks the target
@@ -153,6 +154,10 @@ impl InferMemo {
             stats: mode != InferMemoMode::Off && (stats_on() || mode == InferMemoMode::Shadow),
         }
     }
+
+    pub(crate) fn forget(&mut self) {
+        self.entries.clear();
+    }
 }
 
 #[inline]
@@ -216,7 +221,7 @@ impl Checker {
         source: P<Type>,
         target: P<Type>,
     ) {
-        if self.infer_memo.mode == InferMemoMode::Off {
+        if self.infer_memo.mode == InferMemoMode::Off || self.has_unfinished_members() {
             self.infer_from_types(n, source, target);
             return;
         }

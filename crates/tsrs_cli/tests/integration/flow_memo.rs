@@ -3,7 +3,9 @@
 // pinned commit); tsrs must print exactly that with the memo on, off, and in shadow mode (which walks every memo hit
 // again and panics on a different answer). The cases cover the memo's hazards: the depth limit (TS2563) reached past
 // memo entries and after a walk used one, loops and their in-process types, try/finally, inlined condition aliases,
-// answers that depend on the reference's position or its property symbol, fresh types and circularities.
+// answers that depend on the reference's position or its property symbol, fresh types, circularities, provisional
+// or overwritten types, types queried while their member tables are still being built, and relations whose pass/fail
+// result flips when re-run for diagnostics.
 
 use std::path::Path;
 use std::process::Command;
@@ -33,7 +35,7 @@ fn flow_memo_cases_match_tsgo() {
         .filter(|p| p.is_dir())
         .collect();
     cases.sort();
-    assert!(cases.len() >= 9, "testdata/flow-memo has {} cases", cases.len());
+    assert!(cases.len() >= 26, "testdata/flow-memo has {} cases", cases.len());
     cases.push(
         root.parent()
             .unwrap()

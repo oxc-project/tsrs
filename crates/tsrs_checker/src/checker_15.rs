@@ -934,7 +934,7 @@ impl Checker {
         let relevant = match cached {
             Some((e, relevant)) if e == epoch => relevant,
             _ => {
-                if self.members_resolving != 0 {
+                if self.has_unfinished_members() {
                     return None;
                 }
                 let relevant: std::rc::Rc<[u32]> = (0..types.len() as u32)
@@ -1972,6 +1972,8 @@ impl Checker {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::Union) {
             if self.awaited_type_stack.contains(&t) {
+                // Provisional None while awaiting this union; the outer call may still resolve it (flow memo).
+                self.flow_memo.taint(0);
                 if error_node.is_some() {
                     self.error(error_node, &diagnostics::TYPE_IS_REFERENCED_DIRECTLY_OR_INDIRECTLY_IN_THE_FULFILLMENT_CALLBACK_OF_ITS_OWN_THEN_METHOD, &[]);
                 }
@@ -2006,6 +2008,8 @@ impl Checker {
         );
         if let Some(promised_type) = promised_type {
             if t == promised_type || self.awaited_type_stack.contains(&promised_type) {
+                // Returning None may be provisional while `promised_type` is on `awaited_type_stack` (flow memo).
+                self.flow_memo.taint(0);
                 // Verify that we don't have a bad actor in the form of a promise whose
                 // promised type is the same as the promise type, or a mutually recursive
                 // promise. If so, we return undefined as we cannot guess the shape. If this

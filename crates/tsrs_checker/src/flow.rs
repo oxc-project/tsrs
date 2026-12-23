@@ -89,7 +89,7 @@ impl Checker {
         f.shared_flow_start.set(0);
         f.reduce_labels.borrow_mut().clear();
         f.memo_key_state.set(0);
-        f.memo_used.set(false);
+        f.memo_used.borrow_mut().clear();
         f.memo_aborted.set(false);
         f.memo_faithful.set(false);
         f.impure_shared.set(0);
@@ -221,7 +221,7 @@ impl Checker {
             // keeps their shared nodes in sharedFlows, so it may not be this deep here: walk again without the memo.
             self.shared_flows.truncate(f.shared_flow_start.get());
             f.memo_aborted.set(false);
-            f.memo_used.set(false);
+            f.memo_used.borrow_mut().clear();
             f.memo_faithful.set(true);
             f.impure_shared.set(0);
             f.depth.set(0);
@@ -293,7 +293,7 @@ impl Checker {
         let entry_flow = flow;
         let mut flow = flow;
         if f.depth.get() == FLOW_DEPTH_LIMIT {
-            if f.memo_used.get() {
+            if !f.memo_used.borrow().is_empty() {
                 // Go, which walked the sub-graphs this walk took from the memo, may not be this deep here:
                 // get_flow_type_of_reference_ex walks again without the memo.
                 f.memo_aborted.set(true);
@@ -371,24 +371,16 @@ impl Checker {
                         return shared.flow_type;
                     }
                 }
-                if f.reduce_depth.get() != 0 && f.memo_used.get() {
-                    // Go may have visited this node before the reduce label, inside a sub-graph that this walk took
-                    // from the memo. Go then reuses the type it got without the reduced antecedents, so walk again
-                    // without the memo, as at the depth limit.
-                    f.memo_aborted.set(true);
-                    break flow_type_of(self.error_type);
-                }
                 shared_flow = Some(flow);
             }
             if let Some(memo) = memo
-                && let Some((memo_hit, ends_iteration)) =
+                && let Some(memo_hit) =
                     self.flow_memo_at_node(f, entry_flow, flow, flags, memo.key, entry_depth)
             {
-                if !ends_iteration {
-                    // Go walks on from here and records the last shared node of the whole iteration, which this
-                    // frame does not know; leave the record out (a later visit walks or hits the memo again).
-                    shared_flow = None;
-                }
+                // Go records the last shared node of the whole iteration, which this frame does not know; leave the
+                // record out (a later visit walks or hits the memo again).
+                shared_flow = None;
+                f.memo_used.borrow_mut().push((entry_flow, entry_depth));
                 hit = Some(memo_hit);
                 break flow_type_of(memo_hit.t);
             }
@@ -422,7 +414,6 @@ impl Checker {
         }
         if let Some(hit) = hit {
             // This frame's answer came from the memo: its height is that sub-walk's (iteration adds no depth).
-            f.memo_used.set(true);
             self.flow_memo.raise_height(hit.height);
             self.flow_memo.add_flags(hit.flags());
         }
@@ -508,6 +499,7 @@ impl Checker {
             // memo key does not have; and Go's sharedFlows keep what a shared node got under a reduce label for the
             // rest of the walk.
             self.flow_memo.taint(0);
+            self.flow_memo_catch_up(f);
             self.shared_track.events |= 16; // sharedresults.rs
             f.reduce_labels.borrow_mut().push(flow.node().unwrap().as_flow_reduce_label_data_p());
             f.reduce_depth.set(f.reduce_depth.get() + 1);
@@ -538,11 +530,29 @@ impl Checker {
         FlowStep::Done(t)
     }
 
-    /// Whether to ask the memo before the handler of this node, and its answer (with whether the node ends the
-    /// iteration). A frame asks at its first node, at a node that ends its iteration (a condition, a switch clause,
-    /// a label with more than one antecedent), and at checkpoints: about one in four of the nodes it iterates past,
-    /// chosen by the node itself so that walks starting at different places agree on them. The answer at any of them
-    /// is the frame's answer (the nodes iterated past pass the type on).
+    /// Replays sub-walks that hit the memo so far before descending past a reduce label: Go populates `sharedFlows`
+    /// for those shared nodes without the label and reuses them below. Loop types along the way are already cached,
+    /// so this is short; restarting the whole walk would miss nodes inside loops where Go recorded incomplete types.
+    fn flow_memo_catch_up(&mut self, f: P<FlowState>) {
+        let answered = f.memo_used.take();
+        if answered.is_empty() {
+            return;
+        }
+        let depth = f.depth.get();
+        let was_faithful = f.memo_faithful.replace(true);
+        for (flow, depth) in answered {
+            f.depth.set(depth);
+            self.get_type_at_flow_node(f, flow);
+        }
+        f.depth.set(depth);
+        f.memo_faithful.set(was_faithful);
+    }
+
+    /// Whether to ask the memo before the handler of this node, and its answer. A frame asks at its first node, at a
+    /// node that ends its iteration (a condition, a switch clause, a label with more than one antecedent), and at
+    /// checkpoints: about one in four of the nodes it iterates past, chosen by the node itself so that walks starting
+    /// at different places agree on them. The answer at any of them is the frame's answer (the nodes iterated past
+    /// pass the type on).
     fn flow_memo_at_node(
         &mut self,
         f: P<FlowState>,
@@ -551,7 +561,7 @@ impl Checker {
         flags: FlowFlags,
         key: u128,
         entry_depth: u32,
-    ) -> Option<(MemoHit, bool)> {
+    ) -> Option<MemoHit> {
         let ends_iteration = flags.intersects(FlowFlags::Condition | FlowFlags::SwitchClause)
             || flags.intersects(FlowFlags::BranchLabel | FlowFlags::LoopLabel)
                 && flow.antecedents().is_some_and(|a| a.next.get().is_some());
@@ -567,7 +577,7 @@ impl Checker {
             self.flow_memo.shadow_hits.push(shadow_hit);
             return None;
         }
-        Some((hit, ends_iteration))
+        Some(hit)
     }
 
     fn flow_memo_lookup(
@@ -734,6 +744,8 @@ fn new_flow_state() -> P<FlowState> {
 /// nodes are worth keeping.
 #[derive(Default)]
 struct ReachabilityWalk {
+    /// Result may differ on a later walk (`FlowMemo::last_reachable_by_chance`).
+    by_chance: bool,
     shared_visits: u32,
     /// By node and the reduce labels that still apply there.
     unreachable: FxHashSet<(P<FlowNode>, Vec<P<FlowReduceLabelData>>)>,
@@ -2637,7 +2649,9 @@ impl Checker {
         if first_antecedent_type.incomplete {
             return self.new_flow_type(result, true /*incomplete*/);
         }
-        self.flow_loop_cache.insert(key, result);
+        // Evaluating the loop can cache this key re-entrantly: `for (;;) { p = p; while (u) {} p = has(p) && p; }`.
+        let previous = self.flow_loop_cache.insert(key, result);
+        self.note_replaced_type(previous, result);
         flow_type_of(result)
     }
 
@@ -4499,6 +4513,10 @@ impl Checker {
             self.is_reachable_flow_node_worker(&mut walk, flow, false /*noCacheCheck*/, None);
         self.last_flow_node = Some(flow);
         self.last_flow_node_reachable = result;
+        self.flow_memo.last_reachable_by_chance = walk.by_chance;
+        if walk.by_chance {
+            self.flow_memo.taint(0);
+        }
         result
     }
 
@@ -4516,6 +4534,8 @@ impl Checker {
         let mut no_cache_check = no_cache_check;
         loop {
             if Some(flow) == self.last_flow_node {
+                walk.by_chance |=
+                    reduce_labels.is_some() || self.flow_memo.last_reachable_by_chance;
                 return self.last_flow_node_reachable;
             }
             let flags = flow.flags();
@@ -4623,14 +4643,18 @@ impl Checker {
             } else if flags.intersects(FlowFlags::ReduceLabel) {
                 // Cache is unreliable once we start adjusting labels
                 self.last_flow_node = None;
+                self.flow_memo.last_reachable_by_chance = false;
                 let mut labels = reduce_labels.unwrap_or_default().to_vec();
                 labels.push(flow.node().unwrap().as_flow_reduce_label_data_p());
-                return self.is_reachable_flow_node_worker(
+                self.flow_memo.below_reduce_labels += 1;
+                let result = self.is_reachable_flow_node_worker(
                     walk,
                     flow.antecedent().unwrap(),
                     false, /*noCacheCheck*/
                     Some(&labels),
                 );
+                self.flow_memo.below_reduce_labels -= 1;
+                return result;
             } else {
                 return !flags.intersects(FlowFlags::Unreachable);
             }

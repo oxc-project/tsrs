@@ -723,6 +723,7 @@ impl Checker {
         let node_links = self.node_links.get(node);
         if !node_links.flags.get().intersects(NodeCheckFlags::EnumValuesComputed) {
             node_links.flags.set(node_links.flags.get() | NodeCheckFlags::EnumValuesComputed);
+            self.early_marked += 1;
             let mut auto_value: Option<Number> = Some(Number(0.0));
             let mut previous: Option<P<Node>> = None;
             for &member in node.members() {
@@ -736,6 +737,7 @@ impl Checker {
                 }
                 previous = Some(member);
             }
+            self.early_marked -= 1;
         }
     }
 
@@ -1013,7 +1015,8 @@ impl Checker {
             // the widened type(section 3.9) of which becomes the result.
             let t = self.check_expression_with_type_arguments(node);
             let widened = self.get_widened_type(t);
-            links.resolved_type.set(Some(self.get_regular_type_of_literal_type(widened)));
+            let t = self.get_regular_type_of_literal_type(widened);
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1044,17 +1047,19 @@ impl Checker {
                     node.elements().iter().map(|&e| self.get_type_from_type_node(e)).collect()
                 };
                 if target.object_flags().intersects(ObjectFlags::Tuple) {
-                    links.resolved_type.set(Some(self.create_normalized_tuple_type_ex(
+                    let t = self.create_normalized_tuple_type_ex(
                         target,
                         &element_types,
                         ObjectFlags::FromTypeNode,
-                    )));
+                    );
+                    self.remember_type(&links.resolved_type, t);
                 } else {
-                    links.resolved_type.set(Some(self.create_type_reference_ex(
+                    let t = self.create_type_reference_ex(
                         target,
                         &element_types,
                         ObjectFlags::FromTypeNode,
-                    )));
+                    );
+                    self.remember_type(&links.resolved_type, t);
                 }
             }
         }
@@ -1092,14 +1097,16 @@ impl Checker {
         let links = self.type_node_links.get(node);
         if links.resolved_type.get().is_none() {
             if node.as_named_tuple_member().dot_dot_dot_token.is_some() {
-                links.resolved_type.set(Some(self.get_type_from_rest_type_node(node)));
+                let t = self.get_type_from_rest_type_node(node);
+                self.remember_type(&links.resolved_type, t);
             } else {
                 let t = self.get_type_from_type_node(node.type_node().unwrap());
-                links.resolved_type.set(Some(self.add_optionality_ex(
+                let t = self.add_optionality_ex(
                     t,
                     true, /*isProperty*/
                     node.question_token().is_some(),
-                )));
+                );
+                self.remember_type(&links.resolved_type, t);
             }
         }
         links.resolved_type.get().unwrap()
@@ -1161,12 +1168,13 @@ impl Checker {
                 .iter()
                 .map(|&n| self.get_type_from_type_node(n))
                 .collect();
-            links.resolved_type.set(Some(self.get_union_type_ex(
+            let t = self.get_union_type_ex(
                 &types,
                 UnionReduction::Literal,
                 alias.into(),
                 None, /*origin*/
-            )));
+            );
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1203,11 +1211,8 @@ impl Checker {
             } else {
                 IntersectionFlags::None
             };
-            links.resolved_type.set(Some(self.get_intersection_type_ex(
-                &types,
-                flags,
-                alias.into(),
-            )));
+            let t = self.get_intersection_type_ex(&types, flags, alias.into());
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1224,7 +1229,8 @@ impl Checker {
                 texts[i + 1] = span.as_template_literal_type_span().literal.text();
                 types.push(self.get_type_from_type_node(span.type_node().unwrap()));
             }
-            links.resolved_type.set(Some(self.get_template_literal_type(&texts, &types)));
+            let t = self.get_template_literal_type(&texts, &types);
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1276,11 +1282,12 @@ impl Checker {
                 instantiations: GoPackedMap::default(),
                 alias: Cell::new(alias),
             });
-            links.resolved_type.set(Some(self.get_conditional_type(
+            let t = self.get_conditional_type(
                 root, None,  /*mapper*/
                 false, /*forConstraint*/
                 None,
-            )));
+            );
+            self.remember_type(&links.resolved_type, t);
             if !outer_type_parameters.is_empty() {
                 root.instantiations.make();
                 // The identity instantiation isn't the declared type itself when the type is declared in a
@@ -1866,17 +1873,11 @@ impl Checker {
                         .set(Some(next));
                     current_namespace = next;
                 }
-                links.resolved_type.set(Some(self.resolve_import_symbol_type(
-                    node,
-                    current_namespace,
-                    target_meaning,
-                )));
+                let t = self.resolve_import_symbol_type(node, current_namespace, target_meaning);
+                self.remember_type(&links.resolved_type, t);
             } else if self.get_symbol_flags(module_symbol).intersects(target_meaning) {
-                links.resolved_type.set(Some(self.resolve_import_symbol_type(
-                    node,
-                    module_symbol,
-                    target_meaning,
-                )));
+                let t = self.resolve_import_symbol_type(node, module_symbol, target_meaning);
+                self.remember_type(&links.resolved_type, t);
             } else {
                 let message = if target_meaning == SymbolFlags::Value {
                     &diagnostics::MODULE_0_DOES_NOT_REFER_TO_A_VALUE_BUT_IS_USED_AS_A_VALUE_HERE

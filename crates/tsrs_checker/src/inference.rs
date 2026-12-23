@@ -1997,7 +1997,7 @@ impl Checker {
                     reverse_links.constraint_type.get().unwrap(),
                 )
                 .unwrap_or(self.unknown_type);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }

@@ -58,27 +58,37 @@ impl Relation {
     }
 
     // relater.go:106
-    pub(crate) fn set(&self, key: RelationKey, result: RelationComparisonResult) {
+    /// tsrs: returns the result that `result` replaces, if any.
+    pub(crate) fn set(
+        &self,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) -> RelationComparisonResult {
         let bits = result.bits() as u64;
         assert!(bits <= RELATION_RESULT_MASK, "relation result bits above {RELATION_RESULT_BITS}");
-        match key {
+        let replaced = match key {
             RelationKey::Pair(k) => {
                 let slot = (k << RELATION_RESULT_BITS) | bits;
                 let mut pairs = self.pairs.borrow_mut();
                 let hash = pair_slot_hash(k);
-                match pairs.find_mut(hash, |&slot| slot >> RELATION_RESULT_BITS == k) {
-                    Some(existing) => *existing = slot,
-                    None => {
-                        pairs.insert_unique(hash, slot, |&slot| {
-                            pair_slot_hash(slot >> RELATION_RESULT_BITS)
-                        });
-                    }
+                if let Some(existing) =
+                    pairs.find_mut(hash, |&slot| slot >> RELATION_RESULT_BITS == k)
+                {
+                    Some(std::mem::replace(existing, slot) & RELATION_RESULT_MASK)
+                } else {
+                    pairs.insert_unique(hash, slot, |&slot| {
+                        pair_slot_hash(slot >> RELATION_RESULT_BITS)
+                    });
+                    None
                 }
             }
             RelationKey::Hashed(k) => {
-                self.hashed.borrow_mut().insert(PackedHashKey::from(k), bits as u8);
+                self.hashed.borrow_mut().insert(PackedHashKey::from(k), bits as u8).map(u64::from)
             }
-        }
+        };
+        replaced.map_or(RelationComparisonResult::None, |bits| {
+            RelationComparisonResult::from_bits_retain(bits as u32)
+        })
     }
 
     // tsrs-only (`--maxMemory`, notes/mem-recycle-checkers.md): drops every cached result and frees the tables.
@@ -286,6 +296,23 @@ impl Checker {
             return self.check_type_related_to(source, target, relation, None /*errorNode*/);
         }
         false
+    }
+
+    /// Stores a relation result and invalidates memos if its pass/fail outcome flips (a failed check is re-run for
+    /// error reporting and can succeed once previously unfinished members are resolved).
+    #[inline]
+    pub(crate) fn remember_relation(
+        &mut self,
+        relation: P<Relation>,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        let replaced = relation.set(key, result);
+        if replaced != RelationComparisonResult::None
+            && (replaced ^ result).intersects(RelationComparisonResult::Succeeded)
+        {
+            self.forget_answers();
+        }
     }
 
     // relater.go:205
@@ -708,7 +735,8 @@ impl Checker {
                 is_identity,
                 false, /*ignoreConstraints*/
             );
-            relation.set(
+            self.remember_relation(
+                relation,
                 id,
                 RelationComparisonResult::Failed | RelationComparisonResult::ComplexityOverflow,
             );
@@ -3009,7 +3037,12 @@ impl Checker {
             }
         }
         // The immutable arena slice remains valid if a later resolution replaces the link descriptor.
-        links.variances.get().unwrap()
+        let variances = links.variances.get().unwrap();
+        if variances.is_empty() && !type_parameters.is_empty() {
+            // Empty slice is a circularity placeholder until the outer variance computation finishes (flow memo).
+            self.flow_memo.taint(0);
+        }
+        variances
     }
 
     // relater.go:1437
@@ -3983,7 +4016,9 @@ impl Checker {
                         Some(self.no_type_predicate),
                         self.no_type_predicate,
                     ); // avoid infinite loop
+                    self.flow_memo.open_type_predicates.push(sig);
                     let predicate = self.get_type_predicate_from_body(declaration);
+                    self.flow_memo.open_type_predicates.pop();
                     sig.set_resolved_type_predicate(predicate, self.no_type_predicate);
                 }
             }
@@ -3995,6 +4030,9 @@ impl Checker {
             }
         }
         if sig.resolved_type_predicate(self.no_type_predicate) == Some(self.no_type_predicate) {
+            if self.flow_memo.open_type_predicates.contains(&sig) {
+                self.flow_memo.taint(0);
+            }
             return None;
         }
         sig.resolved_type_predicate(self.no_type_predicate)

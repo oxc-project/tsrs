@@ -912,14 +912,14 @@ impl WatcherImpl for KqueueBackend {
         for path in paths {
             let entry = entries.get_mut(&path).unwrap();
             if let Err(err) = self.open_entry_locked(&mut st.fd_to_entry, map_id, entry) {
-                if path == w.dir {
-                    st.cleanup_entries_locked(&mut entries);
-                    return Err(Error::wrap(format!("error watching {}: {}", w.dir, err), &err));
-                }
                 if is_out_of_descriptors(&err) {
                     let watch_path = entries[&path].watch_path.clone();
                     st.cleanup_entries_locked(&mut entries);
                     return Err(err_out_of_descriptors(&watch_path, &err));
+                }
+                if path == w.dir {
+                    st.cleanup_entries_locked(&mut entries);
+                    return Err(Error::wrap(format!("error watching {}: {}", w.dir, err), &err));
                 }
                 entries.remove(&path);
             }

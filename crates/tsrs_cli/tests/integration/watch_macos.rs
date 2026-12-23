@@ -372,7 +372,8 @@ fn an_idle_watch_does_not_wake_up() {
     let dir =
         project("idle", &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")]);
     let mut watch = Watch::start(&dir);
-    watch.assert_idle(Duration::from_millis(500));
+    // Each idle checker thread wakes once, to exit, a second after the build.
+    watch.assert_idle(Duration::from_secs(2));
     let before = wakeups(watch.child.id());
     watch.assert_idle(Duration::from_secs(3));
     let woke = wakeups(watch.child.id()) - before;

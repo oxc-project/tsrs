@@ -269,7 +269,7 @@ jobs:
         run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler"
 
       - name: Measure with Seabed
-        uses: oxc-project/seabed/actions/criterion@1b60bad543c6e7d7444fe32c72e3a0d5240662ae
+        uses: oxc-project/seabed/actions/criterion@258b0aee122f44f0d97852f1ec0f580a87e4bf91
         env:
           MIMALLOC_ARENA_PURGE_MULT: "-1"
           RAYON_NUM_THREADS: "1"

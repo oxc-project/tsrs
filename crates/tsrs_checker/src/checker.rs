@@ -1124,6 +1124,8 @@ pub struct Checker {
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
     /// `source_file_and_index_of_node` (utilities.rs): (node key, file key, file index); key 0 is an empty slot.
     pub(crate) node_file_cache: Vec<(tsrs_core::ptr::PKey, tsrs_core::ptr::PKey, usize)>,
+    /// Reused buffer of `sort_symbols_by_place`.
+    pub(crate) placed_symbols: Vec<(u64, P<Symbol>)>,
     pub type_count: u32,
     pub symbol_count: u32,
     pub(crate) signature_count: u32,
@@ -1722,6 +1724,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         files,
         file_index_map: create_file_index_map(files),
         node_file_cache: Vec::new(),
+        placed_symbols: Vec::new(),
         type_count: 0,
         symbol_count: 0,
         signature_count: 0,
@@ -2349,6 +2352,7 @@ impl Checker {
             enum_nan_literal_types: base.enum_nan_literal_types.clone(),
             indexed_access_types: crate::basedmap::Based::over(&base.indexed_access_types),
             node_file_cache: Vec::new(),
+            placed_symbols: Vec::new(),
             last_emit_module_format: None,
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),

@@ -3852,8 +3852,11 @@ pub fn get_ecma_line_and_utf16_character_of_position(
 ) -> (usize, UTF16Offset) {
     let line_map = get_ecma_line_starts(source_file);
     let line = compute_line_of_position(line_map, pos);
-    let character =
-        tsrs_core::utf16_len(&source_file.text()[line_map[line] as usize..pos as usize]);
+    // A diagnostic position can be inside a multi-byte character (scan_number moves one byte back over a `-`), so
+    // slice bytes as Go does.
+    let character = tsrs_core::utf16_len_bytes(
+        &source_file.text().as_bytes()[line_map[line] as usize..pos as usize],
+    );
     (line, character)
 }
 

@@ -211,7 +211,9 @@ fn byte_slice(text: &str, start: usize, end: usize) -> &str {
 fn get_ecma_line_and_utf16_character_of_position(file: &FileLike, pos: u32) -> (usize, u32) {
     let line = compute_line_of_position(&file.line_map, pos);
     let start = file.line_map[line] as usize;
-    let character = utf16_len(byte_slice(&file.text, start, pos as usize));
+    // Bytes, as Go slices them: `pos` can be inside a multi-byte character.
+    let end = (pos as usize).min(file.text.len()).max(start);
+    let character = tsrs_core::utf16_len_bytes(&file.text.as_bytes()[start..end]);
     (line, character)
 }
 

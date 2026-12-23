@@ -92,8 +92,8 @@ pub(crate) fn diagnostic_response(d: P<Diagnostic>) -> Value {
                 o.set("pos", n(map.utf8_to_utf16(pos))).set("end", n(map.utf8_to_utf16(end)))
             }
             _ => o
-                .set("pos", n(tsrs_core::utf16_len(&file.text()[..pos as usize])))
-                .set("end", n(tsrs_core::utf16_len(&file.text()[..end as usize]))),
+                .set("pos", n(tsrs_core::utf16_len_bytes(&file.text().as_bytes()[..pos as usize])))
+                .set("end", n(tsrs_core::utf16_len_bytes(&file.text().as_bytes()[..end as usize]))),
         };
     } else {
         o = o

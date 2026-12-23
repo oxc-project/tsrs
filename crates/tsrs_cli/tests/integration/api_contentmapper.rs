@@ -1,7 +1,8 @@
 // Runs tests/node/contentmapper.test.mjs: the pinned async Node API client from ts-ref drives this crate's `tsrs` with
-// `--api --runExternalCode` over testdata/contentmapper/types and its Node mapper (issue #877), and compares the
-// diagnostics with tsgo's (expected.txt). Like tsrs_api_transport's node_roundtrip, it fails when `node` (>= 22.6,
-// type stripping) or the pinned client (`<workspace>/ts-ref` or `$TSRS_TS_REF`) is missing.
+// `--api --runExternalCode` over the testdata/contentmapper projects `types` and `multibyte-position` and their Node
+// mapper (issue #877), and compares the diagnostics with tsgo's (expected.txt). Like tsrs_api_transport's
+// node_roundtrip, it fails when `node` (>= 22.6, type stripping) or the pinned client
+// (`<workspace>/ts-ref` or `$TSRS_TS_REF`) is missing.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -40,7 +41,7 @@ fn node_api_transforms_content_mapped_files() {
             .and_then(|v| v.trim().parse::<u32>().ok())
     };
     assert!(
-        output.status.success() && count("fail") == Some(0) && count("pass") == Some(1),
+        output.status.success() && count("fail") == Some(0) && count("pass") == Some(2),
         "node API content-mapper test failed\n{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );

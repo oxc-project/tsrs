@@ -147,6 +147,7 @@ struct Host {
     host: Arc<dyn CompilerHost>,
     shared: Arc<Shared>,
     config: P<ParsedCommandLine>,
+    content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
 }
 
 impl CompilerHost for Host {
@@ -212,16 +213,30 @@ impl CompilerHost for Host {
         parse_options: SourceFileParseOptions,
         mapper: &contentmapper::Mapper,
     ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
-        self.host.get_content_mapped_source_files(parse_options, mapper)
+        tsrs_compiler::get_content_mapped_source_files_with(
+            self.fs(),
+            self.content_mapper_project.as_deref(),
+            parse_options,
+            mapper,
+        )
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn contentmapper::Project>> {
-        self.host.content_mapper_project()
+        self.content_mapper_project.clone()
     }
     fn get_resolved_project_reference(
         &self,
         file_name: &str,
         path: tspath::Path,
     ) -> Option<P<ParsedCommandLine>> {
+        // A reference cycle back to the root config must return the root's own command line so project-reference
+        // bookkeeping and address-keyed content mappers agree on its identity, as the language server's registry does.
+        if self
+            .config
+            .config_file
+            .is_some_and(|config_file| config_file.source_file.path() == &path)
+        {
+            return Some(self.config);
+        }
         if let Some(config) = self.shared.references.load(file_name) {
             return config;
         }
@@ -372,17 +387,19 @@ impl Drop for ProgramOwner {
 // that is still open keeps its mapper processes running.
 struct ContentMappers {
     host: Arc<dyn contentmapper::Host>,
-    project: Option<Arc<dyn contentmapper::Project>>,
+    project: Arc<dyn contentmapper::Project>,
 }
 
 impl ContentMappers {
-    // The CLI's `new_content_mapper_host` and `get_content_mapper_project` (tsc.go:394), without a host for a
-    // program that has no mappers.
-    fn open(config: P<ParsedCommandLine>) -> Option<Self> {
+    // The CLI's `new_content_mapper_host`, and the language server's project for a program that loads referenced
+    // projects' sources: one for the root and every config it references that declares content mappers, as a
+    // referenced project's files are mapped by its own mappers. No host is kept when none of them declares one.
+    fn open(
+        config: P<ParsedCommandLine>,
+        get_reference: impl Fn(&str) -> Option<P<ParsedCommandLine>>,
+    ) -> Option<Self> {
         let options = config.compiler_options()?;
-        // References into the command line's own list: the host keys the project by their addresses.
-        let config: &'static ParsedCommandLine = config.get();
-        if !options.run_external_code.is_true() || config.content_mappers().is_empty() {
+        if !options.run_external_code.is_true() {
             return None;
         }
         let host = contentmapper::new_host_with_options(
@@ -391,20 +408,19 @@ impl ContentMappers {
             Locale(options.locale.clone()),
             contentmapper::HostOptions::default(),
         );
-        let project = host.project(contentmapper::ProjectSpec {
-            config_file_name: config.config_name().to_string(),
-            mappers: config.content_mappers().iter().collect(),
-            compiler_options: Some(options),
-        });
+        let Some(project) =
+            tsrs_compiler::new_content_mapper_projects(&*host, config, get_reference)
+        else {
+            let _ = host.close();
+            return None;
+        };
         Some(Self { host, project })
     }
 }
 
 impl Drop for ContentMappers {
     fn drop(&mut self) {
-        if let Some(project) = &self.project {
-            let _ = project.close();
-        }
+        let _ = self.project.close();
         let _ = self.host.close();
     }
 }
@@ -804,7 +820,6 @@ fn create_program(
         }));
     }
     let config = P::new(config);
-    let content_mappers = ContentMappers::open(config);
     let package_json_cache = shared.package_json_cache(request_cwd, &*fs);
     // As in the CLI, `TSRS_LIB_PATH` overrides where the default libraries are read from.
     let host = tsrs_compiler::new_compiler_host(
@@ -813,11 +828,23 @@ fn create_program(
         &bundled::default_lib_path(),
         Some(Arc::clone(shared) as Arc<dyn ExtendedConfigCache + Send>),
         None,
-        content_mappers.as_ref().and_then(|mappers| mappers.project.clone()),
+        None,
     );
     // Built here, not lazily inside a shared file's region.
     config.file_names_by_path();
-    let host = Arc::new(Host { host, shared: Arc::clone(shared), config });
+    let mut host = Host { host, shared: Arc::clone(shared), config, content_mapper_project: None };
+    // Through the program's own host: its referenced command lines are the ones whose mappers the program looks up.
+    let content_mappers = ContentMappers::open(config, |name| {
+        let path = tspath::to_path(
+            name,
+            host.get_current_directory(),
+            host.fs().use_case_sensitive_file_names(),
+        );
+        host.get_resolved_project_reference(name, path)
+    });
+    host.content_mapper_project =
+        content_mappers.as_ref().map(|mappers| Arc::clone(&mappers.project));
+    let host = Arc::new(host);
     let mut options = ProgramOptions::new(config, host);
     options.single_threaded = single_threaded;
     options.min_parallel_round_files = concurrency.min_parallel_round_files;

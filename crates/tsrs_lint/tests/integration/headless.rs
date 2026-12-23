@@ -7804,6 +7804,219 @@ fn run_external_code_lints_content_mapped_projects() {
     }
 }
 
+// Writes `files` under `target/<name>`, with testdata/contentmapper/header-mapper installed beside them.
+fn write_header_mapper_project(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let mapper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/contentmapper/header-mapper");
+    let base = std::env::current_dir().unwrap().join("target").join(name);
+    let _ = std::fs::remove_dir_all(&base);
+    for file in ["package.json", "mapper.mjs"] {
+        let to = base.join("node_modules/header-mapper").join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(mapper.join(file), to).unwrap();
+    }
+    for (to, text) in files {
+        let to = base.join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text).unwrap();
+    }
+    base
+}
+
+// The semantic diagnostics of `files` as (file under `base`, id, the text of the range, or a tsconfig error's help).
+fn semantic_diagnostics_under(
+    base: &std::path::Path,
+    files: &[&str],
+    flags: &[&str],
+    env: &[(&str, &str)],
+) -> Vec<(String, String, String)> {
+    let base = tsrs_core::tspath::normalize_slashes(&base.to_string_lossy());
+    let input = json::marshal(&protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                (
+                    "file_paths",
+                    Value::Array(
+                        files.iter().map(|file| Value::String(format!("{base}/{file}"))).collect(),
+                    ),
+                ),
+                ("rules", Value::Array(Vec::new())),
+            ])]),
+        ),
+        ("report_semantic", Value::Bool(true)),
+    ]))
+    .unwrap();
+    let (status, frames) = run_raw_with_env(&input, flags, env);
+    assert_eq!(status, 0, "{frames:?}");
+    frames
+        .into_iter()
+        .map(|(_, value)| {
+            let Value::Object(diagnostic) = value else { panic!("{value:?}") };
+            let Value::String(path) = &diagnostic["file_path"] else { panic!("{diagnostic:?}") };
+            let Value::Object(message) = &diagnostic["message"] else { panic!("{diagnostic:?}") };
+            let Value::String(id) = &message["id"] else { panic!("{diagnostic:?}") };
+            let detail = if let Some(Value::String(help)) = message.get("help") {
+                help.clone()
+            } else {
+                let Value::Object(range) = &diagnostic["range"] else { panic!("{diagnostic:?}") };
+                let [Value::Number(pos), Value::Number(end)] = [&range["pos"], &range["end"]]
+                else {
+                    panic!("{diagnostic:?}")
+                };
+                std::fs::read_to_string(path).unwrap()[*pos as usize..*end as usize].to_owned()
+            };
+            let file = path.strip_prefix(&format!("{base}/")).unwrap_or(path).to_owned();
+            (file, id.clone(), detail)
+        })
+        .collect()
+}
+
+#[test]
+fn run_external_code_maps_a_referenced_projects_files_with_its_own_content_mappers() {
+    // #1429: the root tsconfig has no content mappers of its own and includes app/main.ts, which imports a file that
+    // `app`'s mappers map. Linting a root file reported `app`'s mappers as needing `--runExternalCode` even with the
+    // flag, as only the root's mappers were opened. uses.ts needs the types the mapped App.vue exports.
+    let base = write_header_mapper_project(
+        "lint-referenced-content-mappers",
+        &[
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "strict": true, "types": [] }, "references": [{ "path": "./app" }] }"#,
+            ),
+            (
+                "app/tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".vue"] }]
+}"#,
+            ),
+            ("app/main.ts", "import './App.vue'\n"),
+            ("app/App.vue", "export const count = 3\n"),
+            ("test.ts", "export const x = 1\n"),
+            (
+                "uses.ts",
+                "import { count } from './app/App.vue'\nexport const total: string = count\n",
+            ),
+        ],
+    );
+    let files = ["test.ts", "uses.ts"];
+    let flag_required = [(
+        "app/tsconfig.json".into(),
+        "tsconfig-error".into(),
+        "Content mappers require the '--runExternalCode' command line flag to be enabled.".into(),
+    )];
+
+    assert_eq!(semantic_diagnostics_under(&base, &["test.ts"], &[], &[]), flag_required);
+    assert_eq!(semantic_diagnostics_under(&base, &files, &[], &[]), flag_required);
+    for (flags, env) in
+        [(&["--runExternalCode"][..], &[][..]), (&[], &[("TSRS_LINT_RUN_EXTERNAL_CODE", "1")])]
+    {
+        assert_eq!(
+            semantic_diagnostics_under(&base, &["test.ts"], flags, env),
+            [],
+            "test.ts only {flags:?} {env:?}"
+        );
+        assert_eq!(
+            semantic_diagnostics_under(&base, &files, flags, env),
+            [("uses.ts".into(), "TS2322".into(), "total".into())],
+            "{flags:?} {env:?}"
+        );
+    }
+}
+
+#[test]
+fn run_external_code_maps_files_with_the_mappers_of_the_root_and_its_transitive_references() {
+    // The root maps `.bar` files with its own mapper and reaches `app`, whose mapper maps `.vue`, through `mid`,
+    // which `app` references back. Disjoint extensions ensure `app/App.vue` is routed to `app`'s mapper project.
+    let base = write_header_mapper_project(
+        "lint-transitive-referenced-content-mappers",
+        &[
+            (
+                "tsconfig.json",
+                r#"{
+  "compilerOptions": { "strict": true, "types": [] },
+  "files": ["uses.ts"],
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".bar"] }],
+  "references": [{ "path": "./mid" }]
+}"#,
+            ),
+            (
+                "mid/tsconfig.json",
+                r#"{ "compilerOptions": { "composite": true, "types": [] }, "files": ["mid.ts"], "references": [{ "path": "../app" }] }"#,
+            ),
+            ("mid/mid.ts", "export const m = 1\n"),
+            (
+                "app/tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".vue"] }],
+  "references": [{ "path": "../mid" }]
+}"#,
+            ),
+            ("app/App.vue", "export const count = 3\n"),
+            ("root.bar", "export const label = 'items'\n"),
+            (
+                "uses.ts",
+                "import { count } from './app/App.vue'\nimport { label } from './root.bar'\n\
+                 export const a: string = count\nexport const b: number = label\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        semantic_diagnostics_under(&base, &["uses.ts"], &["--runExternalCode"], &[]),
+        [
+            ("uses.ts".into(), "TS2322".into(), "a".into()),
+            ("uses.ts".into(), "TS2322".into(), "b".into())
+        ]
+    );
+}
+
+#[test]
+fn run_external_code_maps_root_files_when_a_reference_cycles_back_to_root() {
+    // A referenced project cycling back to the root config must reuse the root's own command line rather than
+    // parsing a second copy whose mappers are skipped by `new_content_mapper_projects`.
+    let base = write_header_mapper_project(
+        "lint-root-cycle-content-mappers",
+        &[
+            (
+                "tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".bar"] }],
+  "include": ["uses.ts", "root.bar"],
+  "references": [{ "path": "./app" }]
+}"#,
+            ),
+            (
+                "app/tsconfig.json",
+                r#"{
+  "compilerOptions": { "composite": true, "strict": true, "types": [] },
+  "contentMappers": [{ "package": "header-mapper", "extensions": [".vue"] }],
+  "references": [{ "path": ".." }]
+}"#,
+            ),
+            ("app/App.vue", "export const count = 3\n"),
+            ("root.bar", "export const label = 'items'\n"),
+            (
+                "uses.ts",
+                "import { count } from './app/App.vue'\nimport { label } from './root.bar'\n\
+                 export const a: string = count\nexport const b: number = label\n",
+            ),
+        ],
+    );
+
+    assert_eq!(
+        semantic_diagnostics_under(&base, &["uses.ts"], &["--runExternalCode"], &[]),
+        [
+            ("uses.ts".into(), "TS2322".into(), "a".into()),
+            ("uses.ts".into(), "TS2322".into(), "b".into())
+        ]
+    );
+}
+
 #[test]
 fn a_content_mapper_that_cannot_be_initialized_is_reported_with_the_reason() {
     // The help of TS18099 had only its first line, "could not be initialized", so a mapper process that exited

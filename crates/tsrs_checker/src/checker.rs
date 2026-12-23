@@ -1364,6 +1364,9 @@ pub struct Checker {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     pub(crate) unmatched_found_pool: Vec<Vec<Option<Option<P<Symbol>>>>>,
+    /// tsrs-only: the tables of `Checker::pick_properties` (`relater_1.rs`), by layout id or type id. Cleared with each
+    /// new `augment_filter`, which is dropped whenever a type's members are reset.
+    pub(crate) long_property_lists: FxHashMap<(bool, u32), crate::relater_types::LongPropertyList>,
     /// Reused buffers for `some_property_reduces_to_never` (`checker_11.rs`), one per nested call.
     pub(crate) name_counts_pool: Vec<crate::checker_11::NameCounts>,
     /// `contextual_property_type_of_large_union` (`checker_15.rs`): per (union, name hash), the name, the
@@ -1890,6 +1893,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         lazy_member_stats: tsrs_core::lazymembers::LazyMemberStats::default(),
         augment_filter: None,
         unmatched_found_pool: Vec::new(),
+        long_property_lists: FxHashMap::default(),
         name_counts_pool: Vec::new(),
         contextual_relevant: FxHashMap::default(),
         discriminant_property_types: FxHashMap::default(),
@@ -2460,6 +2464,7 @@ impl Checker {
             lazy_member_stats: base.lazy_member_stats,
             augment_filter: base.augment_filter,
             unmatched_found_pool: Vec::new(),
+            long_property_lists: FxHashMap::default(),
             name_counts_pool: Vec::new(),
             contextual_relevant: FxHashMap::default(),
             discriminant_property_types: FxHashMap::default(),

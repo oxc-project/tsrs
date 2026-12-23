@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "esnext",
+    "module": "esnext",
+    "jsx": "preserve",
+    "types": []
+  },
+  "files": ["a.tsx"]
+}

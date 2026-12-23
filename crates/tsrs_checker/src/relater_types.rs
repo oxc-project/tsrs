@@ -108,6 +108,59 @@ pub struct Relation {
     pub(crate) hashed: RefCell<FxHashMap<PackedHashKey, u8>>,
 }
 
+/// The places in a list of properties that a walk visits, in order (`Checker::pick_properties`).
+pub(crate) struct PropertyWalk {
+    /// `members_reset_epoch` when they were picked. Once it is another one, the source can have other members, and all
+    /// further places are visited.
+    pub(crate) epoch: u32,
+    pub(crate) places: Vec<u16>,
+    pub(crate) next: usize,
+    pub(crate) visits_all: bool,
+}
+
+impl PropertyWalk {
+    pub(crate) fn next_place(&mut self, c: &Checker, count: usize) -> Option<usize> {
+        if !self.visits_all && self.epoch != c.members_reset_epoch {
+            self.visits_all = true;
+            self.next = self.next.checked_sub(1).map_or(0, |last| self.places[last] as usize + 1);
+        }
+        let place = if self.visits_all { self.next } else { *self.places.get(self.next)? as usize };
+        self.next += 1;
+        (place < count).then_some(place)
+    }
+}
+
+/// What `Checker::pick_properties` keeps of a long list of properties.
+pub(crate) struct LongPropertyList {
+    pub(crate) properties: &'static [P<Symbol>],
+    pub(crate) names: Option<PropertyNames>,
+}
+
+/// The names in a `LongPropertyList`.
+pub(crate) struct PropertyNames {
+    /// The place of each property, by its name.
+    pub(crate) places: hashbrown::HashTable<u16>,
+    /// The places of properties whose names `Object` or `Function` may have too: any source can have those.
+    pub(crate) augmented: Vec<u16>,
+}
+
+impl PropertyNames {
+    pub(crate) fn new(properties: &[P<Symbol>], augment_filter: &tsrs_ast::NameFilter) -> Self {
+        let mut names = PropertyNames {
+            places: hashbrown::HashTable::with_capacity(properties.len()),
+            augmented: Vec::new(),
+        };
+        for (place, property) in (0..).zip(properties) {
+            let name = tsrs_ast::HashedName::new(property.name());
+            names.places.insert_unique(name.index_hash(), place, |_| unreachable!());
+            if augment_filter.may_contain(name) {
+                names.augmented.push(place);
+            }
+        }
+        names
+    }
+}
+
 /// `RelationComparisonResult` uses bits 0-5.
 pub(crate) const RELATION_RESULT_BITS: u32 = 6;
 

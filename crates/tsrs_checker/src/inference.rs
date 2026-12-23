@@ -1400,26 +1400,67 @@ impl Checker {
     // inference.go:828
     fn infer_from_properties(&mut self, n: P<InferenceState>, source: P<Type>, target: P<Type>) {
         let properties = self.get_properties_of_object_type(target);
+        if properties.len() >= MANY_PROPERTIES
+            && self.infer_from_picked_properties(n, source, target, properties)
+        {
+            return;
+        }
         for &target_prop in properties {
             if n.out_of_steps.get() {
                 return;
             }
-            let source_prop = self.get_property_of_type(source, target_prop.name());
-            if let Some(source_prop) = source_prop {
-                let declarations = source_prop.declarations();
-                if !declarations.iter().any(|&d| self.is_skip_direct_inference_node(d)) {
-                    let source_prop_type = self.get_type_of_symbol(source_prop);
-                    let s = self.remove_missing_type(
-                        source_prop_type,
-                        source_prop.flags.get().intersects(SymbolFlags::Optional),
-                    );
-                    let target_prop_type = self.get_type_of_symbol(target_prop);
-                    let t = self.remove_missing_type(
-                        target_prop_type,
-                        target_prop.flags.get().intersects(SymbolFlags::Optional),
-                    );
-                    self.infer_from_types(n, s, t);
-                }
+            self.infer_from_property(n, source, target_prop);
+        }
+    }
+
+    /// tsrs-only: `infer_from_properties` for a long list and a source with few members (`pick_properties`), else false.
+    #[cold]
+    #[inline(never)]
+    fn infer_from_picked_properties(
+        &mut self,
+        n: P<InferenceState>,
+        source: P<Type>,
+        target: P<Type>,
+        properties: &'static [P<Symbol>],
+    ) -> bool {
+        let Some(resolved_source) = self.resolved_property_source(source) else { return false };
+        let Some(mut walk) = self.pick_properties(&resolved_source, target, properties) else {
+            return false;
+        };
+        while !n.out_of_steps.get()
+            && let Some(i) = walk.next_place(self, properties.len())
+        {
+            self.infer_from_property(n, source, properties[i]);
+        }
+        true
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "the body of a loop over properties, most of which are few"
+    )]
+    #[inline(always)]
+    fn infer_from_property(
+        &mut self,
+        n: P<InferenceState>,
+        source: P<Type>,
+        target_prop: P<Symbol>,
+    ) {
+        let source_prop = self.get_property_of_type(source, target_prop.name());
+        if let Some(source_prop) = source_prop {
+            let declarations = source_prop.declarations();
+            if !declarations.iter().any(|&d| self.is_skip_direct_inference_node(d)) {
+                let source_prop_type = self.get_type_of_symbol(source_prop);
+                let s = self.remove_missing_type(
+                    source_prop_type,
+                    source_prop.flags.get().intersects(SymbolFlags::Optional),
+                );
+                let target_prop_type = self.get_type_of_symbol(target_prop);
+                let t = self.remove_missing_type(
+                    target_prop_type,
+                    target_prop.flags.get().intersects(SymbolFlags::Optional),
+                );
+                self.infer_from_types(n, s, t);
             }
         }
     }

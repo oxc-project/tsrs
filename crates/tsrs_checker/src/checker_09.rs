@@ -3251,6 +3251,7 @@ impl Checker {
             }
         }
         self.augment_filter = Some(filter);
+        self.long_property_lists.clear();
         filter.may_contain(key)
     }
 
@@ -4510,6 +4511,6 @@ impl Checker {
 
 /// See `Checker::resolved_property_source`.
 pub(crate) struct ResolvedPropertySource {
-    t: P<Type>,
-    epoch: u32,
+    pub(crate) t: P<Type>,
+    pub(crate) epoch: u32,
 }

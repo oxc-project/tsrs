@@ -446,11 +446,13 @@ pub(crate) fn create_symbol_table(symbols: &[P<Symbol>]) -> Option<P<SymbolTable
 impl Checker {
     // utilities.go:361
     pub(crate) fn sort_symbols(&mut self, symbols: &mut [P<Symbol>]) {
+        if symbols.len() < 2 {
+            return;
+        }
         if self.program.source_files_complete() {
-            if symbols.len() > 2 && self.sort_symbols_by_key(symbols) {
-                return;
+            if !self.sort_symbols_by_place(symbols) {
+                symbols.sort_by(|&a, &b| self.compare_symbols(Some(a), Some(b)));
             }
-            symbols.sort_by(|&a, &b| self.compare_symbols(Some(a), Some(b)));
         } else {
             // Not a total order (see `Program::source_files_complete`): Rust's sort would panic, Go's pdqsort sorts
             // anyway; its port gives Go's order.
@@ -460,45 +462,54 @@ impl Checker {
         }
     }
 
-    /// tsrs-only: `sort_symbols` with each symbol's place computed once instead of in every comparison. With every
-    /// file of the program indexed, `compare_symbols` orders by (a first declaration, its file's index, its position,
-    /// name, id), lexicographically. False (nothing sorted) when a declaration's file has no index.
-    fn sort_symbols_by_key(&mut self, symbols: &mut [P<Symbol>]) -> bool {
-        let mut keyed: Vec<(bool, usize, tsrs_core::TextPos, &'static str, P<Symbol>)> =
-            Vec::with_capacity(symbols.len());
-        for &symbol in symbols.iter() {
-            let key = match symbol.declarations().first() {
-                Some(&d) => {
-                    let (file, index) = self.source_file_and_index_of_node(d);
-                    // Index 0 is also what a file without one gets.
-                    if file == 0
-                        || index == 0
-                            && ast::get_source_file_of_node(d)
-                                .is_none_or(|s| !self.file_index_map.contains_key(&s))
-                    {
-                        return false;
-                    }
-                    (false, index, d.pos())
-                }
-                None => (true, 0, tsrs_core::TextPos::Synthetic),
+    /// tsrs-only: `sort_symbols` with one number per symbol. When every file of the program has an index,
+    /// `compare_symbols` orders by the first declaration's file and position (symbols without one come last), then by
+    /// name.
+    ///
+    /// Returns false and sorts nothing when a declaration's file has no index or when two symbols differ only in
+    /// their ids.
+    fn sort_symbols_by_place(&mut self, symbols: &mut [P<Symbol>]) -> bool {
+        let mut placed = std::mem::take(&mut self.placed_symbols);
+        placed.clear();
+        let mut all_indexed = true;
+        let mut parent: Option<P<Node>> = None;
+        let mut file_bits = 0;
+        placed.extend(symbols.iter().map(|&symbol| {
+            let Some(&declaration) = symbol.declarations().first() else {
+                return (1 << 63, symbol);
             };
-            keyed.push((key.0, key.1, key.2, symbol.name(), symbol));
+            // Neighbors are mostly members of the same declaration, so they are in the same file.
+            let own_parent = declaration.parent();
+            if own_parent.is_none() || own_parent != parent {
+                let node = own_parent.unwrap_or(declaration);
+                let (file, index) = self.source_file_and_index_of_node(node);
+                // Index 0 is also what a file without one gets.
+                all_indexed &= file != 0
+                    && (index != 0
+                        || ast::get_source_file_of_node(node)
+                            .is_some_and(|s| self.file_index_map.contains_key(&s)));
+                parent = own_parent;
+                file_bits = (index as u64) << 32;
+            }
+            (file_bits | u64::from(declaration.pos().order_key()), symbol)
+        }));
+        let compare = |a: &(u64, P<Symbol>), b: &(u64, P<Symbol>)| {
+            a.0.cmp(&b.0).then_with(|| compare_names(a.1.name(), b.1.name()))
+        };
+        let mut is_sorted = all_indexed;
+        // Most lists are already in order.
+        if all_indexed && !placed.is_sorted_by(|a, b| compare(a, b).is_lt()) {
+            // A stable sort is fast on two sorted runs, which is what the members of a spread type are.
+            placed.sort_by(compare);
+            is_sorted = placed.windows(2).all(|pair| compare(&pair[0], &pair[1]).is_lt());
+            if is_sorted {
+                for (slot, &(_, symbol)) in symbols.iter_mut().zip(&placed) {
+                    *slot = symbol;
+                }
+            }
         }
-        // The id last, and only for a tie (getting it assigns one, as in `compare_symbols_worker`).
-        keyed.sort_by(|a, b| {
-            (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)).then_with(|| compare_names(a.3, b.3)).then_with(
-                || {
-                    if a.4 == b.4 {
-                        return Ordering::Equal;
-                    }
-                    ast::get_symbol_id(a.4).0.cmp(&ast::get_symbol_id(b.4).0)
-                },
-            )
-        });
-        for (slot, k) in symbols.iter_mut().zip(keyed) {
-            *slot = k.4;
-        }
-        true
+        self.placed_symbols = placed;
+        is_sorted
     }
 
     // utilities.go:365

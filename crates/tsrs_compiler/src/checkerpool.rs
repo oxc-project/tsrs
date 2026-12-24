@@ -2286,7 +2286,7 @@ pub fn use_go_default_checker_count() {
 fn default_checker_count(program: &Program) -> i64 {
     let by_machine = default_checker_count_by_machine();
     if by_machine <= GO_DEFAULT_CHECKERS {
-        return GO_DEFAULT_CHECKERS;
+        return by_machine;
     }
     by_machine
         .min(checked_file_count(program) / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
@@ -2348,13 +2348,22 @@ pub fn fast_build_checkers(parallelism: i64, checked_files: i64) -> i64 {
 }
 
 // `default_checker_count` before the program's files are known: what the machine allows (the file count only lowers it).
+// Fast mode takes RAYON_NUM_THREADS as the core count and never starts more checkers than that, so a tool that runs
+// many tsrs processes can limit each one.
 fn default_checker_count_by_machine() -> i64 {
+    // Relaxed: set once, before the build creates its programs.
     if !tsrs_core::fast::enabled()
         || GO_DEFAULT_CHECKER_COUNT.load(std::sync::atomic::Ordering::Relaxed)
     {
         return GO_DEFAULT_CHECKERS;
     }
-    default_checkers_for_parallelism(available_parallelism())
+    crate::program::rayon_num_threads().map_or_else(
+        || default_checkers_for_parallelism(available_parallelism()),
+        |threads| {
+            let threads = i64::try_from(threads).unwrap_or(i64::MAX);
+            default_checkers_for_parallelism(threads).min(threads)
+        },
+    )
 }
 
 // The machine rule of `default_checker_count_by_machine` for a core count. Benchmark comparisons at default settings

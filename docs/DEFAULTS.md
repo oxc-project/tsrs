@@ -34,7 +34,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 
 | setting | tsgo | tsrs |
 | --- | --- | --- |
-| Checker count without `--checkers` | 4 | 4. `--fast` uses every core up to 16, then the greater of 16 and half the cores, capped at 32 and one checker per 32 checked files (floor 4). `--build --fast` gives each project one checker per 32 checked files, at least one per 8 cores (1–4) and at most the count above, and starts a project only when the checkers estimated for the projects being built stay within twice the core count; `--build` without `--fast`, or with `--builders`, keeps 4 per project. Both compilers finally clamp to 1–256 and the file count |
+| Checker count without `--checkers` | 4 | 4. `--fast` uses every core up to 16, then the greater of 16 and half the cores, capped at 32 and one checker per 32 checked files (floor 4). A positive `RAYON_NUM_THREADS` replaces the core count there, and is also the most checkers it starts. `--build --fast` gives each project one checker per 32 checked files, at least one per 8 cores (1–4) and at most the count above, and starts a project only when the checkers estimated for the projects being built stay within twice the core count; `--build` without `--fast`, or with `--builders`, keeps 4 per project. Both compilers finally clamp to 1–256 and the file count |
 | Builder count without `--builders` (`--build`) | 4 | 4. `--fast` uses the greater of the core count up to 8 and a quarter of the cores, from 4 to 16 (8 on 8–35 cores); with `--checkers` it keeps 4. `--singleThreaded` uses 1 in both compilers |
 | How files are split across checkers | FENNEL association | The same by default. `--fast` uses directory-subtree groups with work stealing, file splitting and module affinity when eligible. Explicit `--checkerAssignment` / `TSRS_CHECKER_ASSIGNMENT` overrides the preset and disables stealing |
 | Checker history | tsgo's: which file reports some diagnostics depends on check order | The same by default. `--fast` enables canonical history, tsrs-only checker caches (union-front and indexed-access; the inference-walk cache is on in every mode) and three shortcuts that skip instantiations tsgo makes, which count toward the TS2589 limit (subtype reduction's key-property search, a repeated contextual-type lookup, the const type-parameter check of a contextual type without type variables). `go` assignment restores tsgo's history ([details](../notes/fix-history-dependent-diagnostics.md)) |
@@ -188,7 +188,7 @@ tsrs-only variables that change behavior:
 | `TSRS_LINT_RUN_EXTERNAL_CODE` | off | Only `1` gives `tsrs --lint` / `tsrs-lint` `--runExternalCode`, so tsconfig `contentMappers` run under oxlint |
 | `TSRS_WATCH_BACKEND` | unset | `kqueue` uses the macOS fallback watcher |
 | `TSRS_BINARY` | unset | Path of the binary the npm launcher runs |
-| `RAYON_NUM_THREADS` | `min(available parallelism, 32)` | Parse thread count |
+| `RAYON_NUM_THREADS` | `min(available parallelism, 32)` | Parse thread count. With `--fast` it also limits the default checker count, for tools that run many tsrs processes at once: `2` gives 2 checkers. `--build --fast` ignores it for the checker count, and `--checkers` wins over it |
 | `MIMALLOC_*` | Build-dependent; mimalloc heap THP is off except in lint runs | Allocator settings; an explicit `MIMALLOC_ALLOW_THP` also controls whether tsrs restores process-wide THP for its arenas |
 
 The remaining `TSRS_*` variables tune or report on checker internals; [debugging](DEBUGGING.md) describes them.

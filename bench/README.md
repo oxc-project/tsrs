@@ -153,7 +153,7 @@ node bench/bench.mjs regressions --results-dir bench/results
 
 ## Seabed
 
-`.github/workflows/benchmark.yml` runs a separate single-threaded compiler benchmark on `Compiler-Unions`, `xstate-main`, `webpack`, and `drizzle-orm`. `tsrs_bench` first captures the project's filesystem responses, then measures fresh parses, binds, checks, and diagnostic formatting from that immutable snapshot. Both invocations use `--fast`. Capture and output verification are outside the measured region; an unrecorded file request or changed result fails the benchmark. [Seabed](https://github.com/oxc-project/seabed) counts the measured region's instructions with `inscount` and estimates its cycles from Valgrind's cache simulation, uploads both, and compares each PR with its base in a PR comment. These are separate baselines from the CLI wall-time measurements above.
+`.github/workflows/benchmark.yml` runs a separate single-threaded compiler benchmark on `Compiler-Unions`, `xstate-main`, `webpack`, and `drizzle-orm`. `tsrs_bench` first captures the project's filesystem responses, then measures fresh parses, binds, checks, and diagnostic formatting from that immutable snapshot. Both invocations use `--fast`. Capture and output verification are outside the measured region; an unrecorded file request or changed result fails the benchmark. [Seabed](https://github.com/oxc-project/seabed) counts the measured region's instructions with `inscount` and estimates its cycles from Valgrind's cache simulation, uploads both, and compares each PR with its base in a PR comment. A second build, `--features seabed,system-alloc,tsrs_core/plain-ptrs`, gives Seabed's `memory` tool (Valgrind DHAT) the region's peak live heap bytes and its allocation count: DHAT sees only `malloc`, so that build keeps the system allocator instead of mimalloc and takes arena chunks from it instead of the compressed pointers' `mmap` reservation, which makes its peaks larger than the shipped build's (8-byte pointers). These are separate baselines from the CLI wall-time measurements above.
 
 The benchmark runs only in criterion's test mode, as Seabed runs it: a compilation keeps its arenas until exit, so
 ordinary calibration would run out of memory. Test mode compiles once unmarked, then once inside the marked region. To
@@ -167,7 +167,7 @@ RAYON_NUM_THREADS=1 TSRS_BENCH_PROJECT=Compiler-Unions \
 
 On Linux, Seabed's [`seabed-inscount`](https://github.com/oxc-project/seabed/tree/main/tools/inscount) and
 [`seabed-valgrind`](https://github.com/oxc-project/seabed/tree/main/tools/valgrind) can run the built benchmark
-with `--test --exact compiler/Compiler-Unions` to reproduce CI's counts. Use `--profile dev` for local correctness builds. CI uses the release profile without PGO and keeps debug symbols for flame graphs.
+with `--test --exact compiler/Compiler-Unions` to reproduce CI's counts, and `seabed-memory` the memory build. Use `--profile dev` for local correctness builds. CI uses the release profile without PGO and keeps debug symbols for flame graphs.
 
 ## Lint and type check
 

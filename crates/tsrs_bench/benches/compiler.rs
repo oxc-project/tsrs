@@ -3,6 +3,8 @@ use std::sync::OnceLock;
 use criterion::Criterion;
 use tsrs_bench::PreparedProject;
 
+// `system-alloc` builds keep the system allocator, whose blocks Seabed's memory tool (Valgrind DHAT) sees.
+#[cfg(not(feature = "system-alloc"))]
 #[global_allocator]
 static ALLOCATOR: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
@@ -29,7 +31,7 @@ fn main() {
         std::env::args().any(|arg| arg == "--test" || arg == "--list"),
         "run with --test (as Seabed does) or --list"
     );
-    #[cfg(all(target_os = "linux", not(miri)))]
+    #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
     tsrs_core::allocator::init_mimalloc();
     // Compiler profiling switches can write files directly, bypassing the FS interface.
     for (name, _) in std::env::vars_os() {

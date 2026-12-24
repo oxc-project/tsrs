@@ -1,0 +1,68 @@
+# Binary sizes of tsrs (as published to npm) and tsrs-lint (as installed from crates.io), uploaded to Seabed
+# (https://github.com/oxc-project/seabed/tree/main/actions/size). Both are built with the release profile (fat LTO,
+# one codegen unit, stripped) and the features they ship with. Release binaries are also PGO + BOLT optimized
+# (release.yml), which this skips: it would cost a training run per commit, and sizes are compared commit to commit.
+name: Size
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/size.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/size.yml"
+  # Manual dispatch also lets Seabed backfill main.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  size:
+    name: Binary size
+    if: github.repository == 'oxc-project/tsrs'
+    # The release builds Linux binaries on ubuntu-22.04.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    # Fork PRs run too: the Seabed action saves their sizes as an artifact that Seabed reads from GitHub.
+    permissions:
+      contents: read
+      id-token: write # Authenticates the Seabed upload.
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+
+      - uses: oxc-project/setup-rust@3d6fb132fbe7cdcb66bf8ec193911c2945369d12 # v1.0.17
+        with:
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          cache-key: size-release
+
+      # The npm package ships the TypeScript libraries next to the binary, so release.yml builds tsrs with `noembed`.
+      - name: Build tsrs
+        run: cargo build --release --locked -p tsrs_cli --features tsrs_cli/noembed
+
+      # A separate build: `noembed` would otherwise unify into tsrs-lint, which embeds the libraries.
+      - name: Build tsrs-lint
+        run: cargo build --release --locked -p tsrs_lint --bin tsrs-lint
+
+      - uses: oxc-project/seabed/actions/size@e5cf7b2bdb10e717f4cffdea0cbfbd07fd138fa8
+        with:
+          files: |
+            tsrs=target/release/tsrs
+            tsrs-lint=target/release/tsrs-lint

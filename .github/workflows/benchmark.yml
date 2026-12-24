@@ -290,6 +290,8 @@ jobs:
       # Peak heap bytes and allocations, on the system-allocator build. A second run uploads its metrics on its own;
       # on fork PRs it saves them to an artifact of its own.
       - name: Measure memory with Seabed
+        # webpack's memory run takes about 13 minutes under DHAT, more than the rest of the stage, so it's left out.
+        if: matrix.project != 'webpack'
         uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
         env:
           RAYON_NUM_THREADS: "1"

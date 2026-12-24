@@ -1715,6 +1715,7 @@ impl Binder {
             symbol = self.lookup_entity(parent, self.container());
         }
         if let Some(symbol) = get_initializer_symbol(symbol) {
+            self.file.has_expando_assignments.set(true);
             if ast::has_dynamic_name(node) {
                 self.bind_anonymous_declaration(
                     node,

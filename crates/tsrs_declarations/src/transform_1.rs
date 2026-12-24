@@ -377,8 +377,17 @@ impl DeclarationTransformer {
         self.cjs_export_assignment.set(None);
         self.cjs_export_assignment_name.set(None);
         *self.cjs_export_members.borrow_mut() = Vec::new();
-        self.cjs_export_assignment_visitor().visit_node(Some(node.as_node())); // collect nested module.exports= assignments
-        self.expression_visitor().visit_node(Some(node.as_node())); // collect expando members (requires any export assignment be located in advance)
+        // tsrs: the walks only act on CommonJS exports and on assignments that the binder gave a symbol
+        // (`transform_expando_assignment` ignores all others). A bound file with neither has nothing to find.
+        let is_common_js = node.common_js_module_indicator().is_some() || !node.is_bound();
+        if is_common_js {
+            // collect nested module.exports= assignments
+            self.cjs_export_assignment_visitor().visit_node(Some(node.as_node()));
+        }
+        if is_common_js || node.has_expando_assignments.get() {
+            // collect expando members (requires any export assignment be located in advance)
+            self.expression_visitor().visit_node(Some(node.as_node()));
+        }
         let statements = self.visitor().visit_nodes(Some(node.statements)).unwrap();
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);

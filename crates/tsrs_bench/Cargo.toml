@@ -27,6 +27,8 @@ mimalloc-safe = { workspace = true, features = ["no_opt_arch"] }
 [features]
 # criterion2's `callgrind` feature marks the measured routine, so Seabed counts only the routine.
 seabed = ["criterion2/callgrind"]
+# The system allocator instead of mimalloc, for Seabed's memory tool (Valgrind DHAT), which sees only its blocks.
+system-alloc = []
 
 [[bench]]
 name = "compiler"

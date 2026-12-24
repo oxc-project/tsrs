@@ -207,6 +207,16 @@ jobs:
           mkdir -p seabed-benchmark
           cp "$bench" seabed-benchmark/compiler
 
+      # Seabed's memory tool (Valgrind DHAT) sees only malloc: mimalloc's heap and the compressed pointers' mmap
+      # reservation (tsrs_core::reserve) are invisible to it. This build keeps the system allocator and allocates arena
+      # chunks through it (`plain-ptrs`), as the ThreadSanitizer job in ci.yml does, so its peak covers the arenas.
+      - name: Build Seabed memory benchmark
+        run: |
+          bench=$(cargo build -p tsrs_bench --bench compiler --features seabed,system-alloc,tsrs_core/plain-ptrs --release --locked --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable')
+          [[ -x $bench ]]
+          cp "$bench" seabed-benchmark/compiler-memory
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: seabed-benchmark
@@ -266,7 +276,7 @@ jobs:
           path: ${{ runner.temp }}/seabed-benchmark
 
       - name: Restore executable permission
-        run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler"
+        run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler" "$RUNNER_TEMP/seabed-benchmark/compiler-memory"
 
       - name: Measure with Seabed
         uses: oxc-project/seabed/actions/criterion@e5cf7b2bdb10e717f4cffdea0cbfbd07fd138fa8
@@ -276,6 +286,16 @@ jobs:
         with:
           benchmarks: ${{ runner.temp }}/seabed-benchmark/compiler
           tools: inscount valgrind
+
+      # Peak heap bytes and allocations, on the system-allocator build. A second run uploads its metrics on its own;
+      # on fork PRs it saves them to an artifact of its own.
+      - name: Measure memory with Seabed
+        uses: oxc-project/seabed/actions/criterion@e5cf7b2bdb10e717f4cffdea0cbfbd07fd138fa8
+        env:
+          RAYON_NUM_THREADS: "1"
+        with:
+          benchmarks: ${{ runner.temp }}/seabed-benchmark/compiler-memory
+          tools: memory
 
       - name: Save benchmark project on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.project-cache.outputs.cache-hit != 'true'

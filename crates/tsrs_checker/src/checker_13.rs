@@ -134,8 +134,6 @@ impl Checker {
             if includes.intersects(TypeFlags::StringLiteral)
                 && includes.intersects(TypeFlags::TemplateLiteral | TypeFlags::StringMapping)
             {
-                // tsrs: relations and inference; never stored in the union front cache (unioncache.rs).
-                self.union_front_cache.impure = self.union_front_cache.impure.wrapping_add(1);
                 self.remove_string_literals_matched_by_template_literals(&mut type_set);
             }
             if includes.intersects(TypeFlags::IncludesConstrainedTypeVariable) {
@@ -482,6 +480,10 @@ impl Checker {
                                 return false;
                             }
                         }
+                        // tsrs: the match reads relations and inference, which can still change. Counting it in
+                        // `impure` keeps the caches that check it from storing a result that this union is part of.
+                        self.union_front_cache.impure =
+                            self.union_front_cache.impure.wrapping_add(1);
                         self.is_type_matched_by_template_literal_or_string_mapping(t, template)
                     })
                 {

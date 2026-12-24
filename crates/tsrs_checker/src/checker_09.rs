@@ -3211,8 +3211,9 @@ impl Checker {
     }
 
     /// False if `key` is a member of none of the global types `get_property_of_type_worker` looks up a missing
-    /// property in (most lookups that miss a type's own members). True until all four are resolved: the filter is
-    /// built from their member tables, which do not change after resolution, and asking must not resolve them early.
+    /// property in (most lookups that miss a type's own members). Returns true until all four types are resolved and
+    /// no members are being resolved. From then on their member tables no longer change, so the filter is built from
+    /// them. Asking must not resolve them early.
     /// The base-type cycle resets that make a type resolve its members again drop the filter.
     #[inline]
     pub(crate) fn may_be_augment_member(&mut self, key: HashedName<'_>) -> bool {
@@ -3231,6 +3232,10 @@ impl Checker {
             self.global_newable_function_type,
             self.global_object_type,
         ];
+        // While members are being resolved, one of the four can have a first table without its late-bound members.
+        if self.members_resolving != 0 || self.member_tables_resolving != 0 {
+            return true;
+        }
         // Until all four are resolved every miss comes back here: test that before reading any of their tables.
         if types.iter().any(|t| {
             t.flags().intersects(TypeFlags::Object)

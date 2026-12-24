@@ -1127,6 +1127,17 @@ impl<'a> HashedName<'a> {
     pub fn hash(&self) -> u32 {
         self.hash
     }
+
+    /// The hash for a `HashTable` by name.
+    #[inline]
+    pub fn index_hash(&self) -> u64 {
+        index_hash(self.hash)
+    }
+
+    #[inline]
+    pub fn name(&self) -> &'a str {
+        self.name
+    }
 }
 
 /// Rejects names absent from every table in a group.
@@ -1295,6 +1306,12 @@ impl SymbolTable {
     pub fn entry(&self, i: usize) -> (&'static str, P<Symbol>) {
         let m = self.0.borrow();
         (m.key(i), m.entries[i].symbol())
+    }
+
+    /// The key of the `i`-th entry in insertion order (`entry(i).0`), with its hash.
+    #[inline]
+    pub fn hashed_key_at(&self, i: usize) -> HashedName<'static> {
+        HashedName::new(self.0.borrow().key(i))
     }
 
     /// Go `SymbolMap.SymbolAt`: the symbol of the `i`-th entry in insertion order (`entry(i).1`).

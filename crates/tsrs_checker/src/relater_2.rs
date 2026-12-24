@@ -3555,44 +3555,143 @@ impl Relater {
             &[]
         };
         let resolved_source = c.resolved_property_source(source);
+        if properties.len() >= MANY_PROPERTIES
+            && excluded_properties.is_empty()
+            && let Some(resolved_source) = &resolved_source
+            && let Some(result) = self.picked_properties_related(
+                c,
+                resolved_source,
+                target,
+                properties,
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found,
+            )
+        {
+            return result;
+        }
         for (i, target_prop) in
             exclude_properties(properties, excluded_properties).iter().copied().enumerate()
         {
-            let name = target_prop.name();
-            if !target_prop.flags().intersects(SymbolFlags::Prototype)
-                && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
-                && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
-            {
-                let source_prop = match found.get(i) {
-                    Some(&Some(source_prop)) => source_prop,
-                    _ => match &resolved_source {
-                        Some(resolved_source) => c.get_resolved_property(resolved_source, name),
-                        None => c.get_property_of_type(source, name),
-                    },
-                };
-                if let Some(source_prop) = source_prop
-                    && source_prop != target_prop
-                {
-                    let skip_optional = self.rel() == c.comparable_relation;
-                    let related = self.property_related_to(
-                        c,
-                        source,
-                        target,
-                        source_prop,
-                        target_prop,
-                        super::checker::Checker::get_non_missing_type_of_symbol,
-                        report_errors,
-                        intersection_state,
-                        skip_optional,
-                    );
-                    if related == Ternary::FALSE {
-                        return Ternary::FALSE;
-                    }
-                    result &= related;
-                }
+            let related = self.target_property_related(
+                c,
+                source,
+                resolved_source.as_ref(),
+                target,
+                target_prop,
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found.get(i),
+            );
+            if related == Ternary::FALSE {
+                return Ternary::FALSE;
             }
+            result &= related;
         }
         result
+    }
+
+    /// tsrs-only: the loop of `properties_related_to_rest` for a long list and a source with few members
+    /// (`Checker::pick_properties`).
+    #[cold]
+    #[inline(never)]
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn picked_properties_related(
+        &self,
+        c: &mut Checker,
+        source: &ResolvedPropertySource,
+        target: P<Type>,
+        properties: &'static [P<Symbol>],
+        numeric_names_only: bool,
+        optionals_only: bool,
+        report_errors: bool,
+        intersection_state: IntersectionState,
+        found: &[Option<Option<P<Symbol>>>],
+    ) -> Option<Ternary> {
+        let mut walk = c.pick_properties(source, target, properties)?;
+        let mut result = Ternary::TRUE;
+        while let Some(i) = walk.next_place(c, properties.len()) {
+            let related = self.target_property_related(
+                c,
+                source.t,
+                Some(source),
+                target,
+                properties[i],
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found.get(i),
+            );
+            if related == Ternary::FALSE {
+                return Some(Ternary::FALSE);
+            }
+            result &= related;
+        }
+        Some(result)
+    }
+
+    /// Whether the source's property relates to `target_prop`, if it has one. `found` is the source's property if the
+    /// search for unmatched properties looked for it.
+    #[expect(
+        clippy::inline_always,
+        reason = "the body of a loop over properties, most of which are few"
+    )]
+    #[inline(always)]
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn target_property_related(
+        &self,
+        c: &mut Checker,
+        source: P<Type>,
+        resolved_source: Option<&ResolvedPropertySource>,
+        target: P<Type>,
+        target_prop: P<Symbol>,
+        numeric_names_only: bool,
+        optionals_only: bool,
+        report_errors: bool,
+        intersection_state: IntersectionState,
+        found: Option<&Option<Option<P<Symbol>>>>,
+    ) -> Ternary {
+        let name = target_prop.name();
+        if !target_prop.flags().intersects(SymbolFlags::Prototype)
+            && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
+            && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
+        {
+            let source_prop = match found {
+                Some(&Some(source_prop)) => source_prop,
+                _ => match resolved_source {
+                    Some(resolved_source) => c.get_resolved_property(resolved_source, name),
+                    None => c.get_property_of_type(source, name),
+                },
+            };
+            if let Some(source_prop) = source_prop
+                && source_prop != target_prop
+            {
+                let skip_optional = self.rel() == c.comparable_relation;
+                return self.property_related_to(
+                    c,
+                    source,
+                    target,
+                    source_prop,
+                    target_prop,
+                    super::checker::Checker::get_non_missing_type_of_symbol,
+                    report_errors,
+                    intersection_state,
+                    skip_optional,
+                );
+            }
+        }
+        Ternary::TRUE
     }
 
     // relater.go:4302

@@ -140,6 +140,16 @@ The launcher installs the appropriate optional `@tsrs/<os>-<arch>[-<libc>]` depe
 See the [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do) for platform support and limitations.
 Set `TSRS_BINARY=/path/to/tsrs` to run a locally built binary through the same launcher.
 
+On Linux, the `-gnu` packages need glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9). On an older system, install the
+static `-musl` package next to `tsrs` and point `TSRS_BINARY` at it:
+
+```sh
+pnpm add -D @tsrs/linux-x64-musl
+TSRS_BINARY=$PWD/node_modules/@tsrs/linux-x64-musl/tsrs pnpm exec tsrs --version
+```
+
+npm needs `--force` to install that package on a glibc system, also with `npm ci`.
+
 The package version starts with the TypeScript version it ports: `7.1.0-beta.tsrs3` is the third tsrs release
 following TypeScript `7.1.0-beta` ([versioning](RELEASING_CRATES.md#versioning)). For a source checkout, `Cargo.toml`
 records the exact TypeScript commit. Follow

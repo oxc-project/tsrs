@@ -533,8 +533,14 @@ impl Checker {
             .union(TypeFlags::NonPrimitive)
             .union(TypeFlags::Index)
             .union(TypeFlags::Unknown);
-        if !t.flags().intersects(SLOW) && !t.object_flags().intersects(ObjectFlags::Mapped) {
-            return t;
+        if !t.flags().intersects(SLOW) {
+            if !t.object_flags().intersects(ObjectFlags::Mapped) {
+                return t;
+            }
+            // The answer that `get_apparent_type_of_mapped_type` keeps.
+            if let Some(apparent) = t.as_mapped_type().resolved_apparent_type.get() {
+                return apparent;
+            }
         }
         self.get_apparent_type_worker(t)
     }
@@ -869,7 +875,8 @@ impl Checker {
         // 'T extends A | B', the type 'T & X' becomes 'A & X | B & X' after obtaining the apparent type, and
         // that type may need further reduction to remove empty intersections.
         if t.flags().intersects(TypeFlags::Object)
-            && !t.object_flags().intersects(ObjectFlags::Mapped)
+            && (!t.object_flags().intersects(ObjectFlags::Mapped)
+                || t.as_mapped_type().resolved_apparent_type.get() == Some(t))
         {
             // Neither reduces nor has a different apparent type.
             return t;
@@ -881,6 +888,12 @@ impl Checker {
     #[inline(never)]
     fn get_reduced_apparent_type_worker(&mut self, t: P<Type>) -> P<Type> {
         let reduced = self.get_reduced_type(t);
+        // The answer that `get_apparent_type_of_intersection_type` keeps.
+        if reduced.flags().intersects(TypeFlags::Intersection)
+            && let Some(apparent) = reduced.as_intersection_type().resolved_apparent_type()
+        {
+            return self.get_reduced_type(apparent);
+        }
         let apparent = self.get_apparent_type(reduced);
         self.get_reduced_type(apparent)
     }

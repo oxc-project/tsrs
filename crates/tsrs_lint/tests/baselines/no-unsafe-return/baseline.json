@@ -1854,6 +1854,43 @@
               "rule": "no-unsafe-return"
             }
           ]
+        },
+        {
+          "Code": "\ntype Fn = (() => Set<string>) & (() => Set<number>);\nconst fn: Fn = () => new Set<any>();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeReturnAssignment",
+              "Line": 3,
+              "Column": 22,
+              "EndLine": 0,
+              "EndColumn": 36,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-return",
+              "message": {
+                "id": "unsafeReturnAssignment",
+                "description": "Unsafe return of type `Set<any>` from function with return type `Set<string>`.",
+                "help": "Returned expression has type `Set<any>`; the function return type is `Set<string>`. Return a safely typed value or narrow the value before returning it."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 75,
+                "end": 89
+              }
+            }
+          ]
         }
       ]
     },

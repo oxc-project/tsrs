@@ -519,6 +519,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const source: { row: [any, number] };\nlet kept = 0;\n({ row: [, kept] } = source);\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -642,10 +653,10 @@
           "Errors": [
             {
               "MessageId": "anyAssignment",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
+              "Line": 3,
+              "Column": 23,
+              "EndLine": 3,
+              "EndColumn": 35,
               "Suggestions": []
             }
           ],
@@ -655,18 +666,18 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "range": {
-                "pos": 27,
+                "pos": 35,
                 "end": 47
               },
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
               "message": {
                 "id": "anyAssignment",
                 "description": "Unsafe assignment of an any value.",
                 "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
               },
-              "file_path": "file.ts",
-              "rule": "no-unsafe-assignment"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2626,7 +2637,7 @@
             {
               "MessageId": "anyAssignment",
               "Line": 9,
-              "Column": 5,
+              "Column": 22,
               "EndLine": 0,
               "EndColumn": 54,
               "Suggestions": []
@@ -2639,17 +2650,17 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 89,
-                "end": 138
-              },
+              "rule": "no-unsafe-assignment",
               "message": {
                 "id": "anyAssignment",
                 "description": "Unsafe assignment of an any value.",
                 "help": "Assigned value has type `any`; the target has type `Bar`. Use a safely typed value or `unknown`, and narrow it before use."
               },
               "file_path": "file.ts",
-              "rule": "no-unsafe-assignment"
+              "range": {
+                "pos": 106,
+                "end": 138
+              }
             }
           ]
         },
@@ -3263,6 +3274,117 @@
               },
               "file_path": "file.ts",
               "rule": "no-unsafe-assignment"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nconst { source:\n  alias = input } = {} as { source?: number };\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 16,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 58
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nclass Example {\n  constructor(public value:\n    number = input) {}\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 22,
+              "EndLine": 5,
+              "EndColumn": 19,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `number`. Use a safely typed value or `unknown`, and narrow it before use."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 64,
+                "end": 89
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nlet counter = 0;\nconst output = { first: (counter = 1), second: input };\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 40,
+              "EndLine": 0,
+              "EndColumn": 53,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 83,
+                "end": 96
+              },
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
+              }
             }
           ]
         }

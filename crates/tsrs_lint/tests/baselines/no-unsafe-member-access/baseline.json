@@ -1006,6 +1006,135 @@
               }
             }
           ]
+        },
+        {
+          "Code": "\ndeclare const bases: any;\nclass Derived extends bases.Base {}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeMemberExpression",
+              "Line": 3,
+              "Column": 29,
+              "EndLine": 0,
+              "EndColumn": 33,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 55,
+                "end": 59
+              },
+              "kind": 0,
+              "rule": "no-unsafe-member-access",
+              "message": {
+                "id": "unsafeMemberExpression",
+                "description": "Unsafe member access .Base on an `any` value."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const x: any;\n(x.first)\n  .second;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeMemberExpression",
+              "Line": 3,
+              "Column": 4,
+              "EndLine": 0,
+              "EndColumn": 9,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-member-access",
+              "message": {
+                "id": "unsafeMemberExpression",
+                "description": "Unsafe member access .first on an `any` value."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 26,
+                "end": 31
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const x: any;\n(x?.first)\n  .second;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeMemberExpression",
+              "Line": 4,
+              "Column": 4,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "unsafeMemberExpression",
+              "Line": 3,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unsafe-member-access",
+              "message": {
+                "id": "unsafeMemberExpression",
+                "description": "Unsafe member access .second on an `any` value."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 37,
+                "end": 43
+              },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unsafe-member-access",
+              "message": {
+                "id": "unsafeMemberExpression",
+                "description": "Unsafe member access .first on an `any` value."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 32
+              }
+            }
+          ]
         }
       ]
     }

@@ -35,15 +35,15 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-type-parameters | Updated to fc8c695c (tsgolint #1520) |
 | no-unnecessary-type-assertion | Updated to 376455db (tsgolint #1511, #1514, #1515) |
 | no-useless-default-assignment | Updated to fc8c695c (tsgolint #1535 and #1550) |
-| no-unsafe-argument | Updated to Go HEAD |
-| no-unsafe-assignment | Updated to 0b56f6a8 |
-| no-unsafe-call | Updated to Go HEAD |
+| no-unsafe-argument | Updated to fc8c695c (tsgolint #1521, #1522) |
+| no-unsafe-assignment | Updated to fc8c695c (tsgolint #1526, #1527, #1528) |
+| no-unsafe-call | Updated to fc8c695c (tsgolint #1531, #1532) |
 | no-unsafe-class-instance-assignment | Added from tsgolint #1372 |
-| no-unsafe-enum-assignment | Updated to Go HEAD |
+| no-unsafe-enum-assignment | Updated to fc8c695c (tsgolint #1536, #1537, #1538, #1539, #1552) |
 | no-unsafe-enum-comparison | Updated to a3d65118 |
-| no-unsafe-member-access | Updated to Go HEAD |
-| no-unsafe-return | Updated to Go HEAD |
-| no-unsafe-type-assertion | Updated to Go HEAD |
+| no-unsafe-member-access | Updated to fc8c695c (tsgolint #1542, #1543) |
+| no-unsafe-return | Updated to fc8c695c (tsgolint #1529) |
+| no-unsafe-type-assertion | Updated to fc8c695c (tsgolint #1534) |
 | no-unsafe-unary-minus | Updated to Go HEAD |
 | non-nullable-type-assertion-style | Updated to 020d62f7 |
 | only-throw-error | Updated to Go HEAD |

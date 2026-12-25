@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_call/no_unsafe_call.go`.
 
-use tsrs_ast::{Kind, Node};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{SignatureKind, TypeFlags};
 use tsrs_core::P;
 
@@ -100,8 +100,8 @@ impl Rule for NoUnsafeCall {
     fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
         match listener {
             Listener::Enter(Kind::CallExpression) => {
-                let callee = node.expression().unwrap();
-                if callee.kind() != Kind::ImportKeyword {
+                if !ast::is_import_call(node) {
+                    let callee = ast::skip_parentheses(node.expression().unwrap());
                     check_call(context, callee, callee, MessageId::UnsafeCall, false);
                 }
             }
@@ -109,7 +109,7 @@ impl Rule for NoUnsafeCall {
                 check_call(context, node.expression().unwrap(), node, MessageId::UnsafeNew, true);
             }
             Listener::Enter(Kind::TaggedTemplateExpression) => {
-                let tag = node.as_tagged_template_expression().tag;
+                let tag = ast::skip_parentheses(node.as_tagged_template_expression().tag);
                 check_call(context, tag, tag, MessageId::UnsafeTemplateTag, false);
             }
             _ => unreachable!("no-unsafe-call listener"),

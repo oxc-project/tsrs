@@ -1,12 +1,12 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_assignment/no_unsafe_assignment.go`.
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{self as ast, Kind, Node};
+use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
 use tsrs_checker::{ContextFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 use crate::utils;
 
 pub struct NoUnsafeAssignment;
@@ -275,7 +275,7 @@ fn check_array_destructure(
     for (index, &element) in receiver.elements().iter().enumerate() {
         let value = match receiver.kind() {
             Kind::ArrayLiteralExpression => {
-                if element.kind() == Kind::SpreadElement {
+                if matches!(element.kind(), Kind::SpreadElement | Kind::OmittedExpression) {
                     None
                 } else {
                     Some(element)
@@ -316,6 +316,19 @@ fn receiver_type(
         }
     }
     context.checker.get_type_at_location(receiver)
+}
+
+/// Default values of binding elements and parameter properties are reported from the binding name,
+/// where the `ESTree` `AssignmentPattern` starts.
+fn report_assignment(context: &mut RuleContext<'_>, node: P<Node>, message: RuleMessage) {
+    let mut range = trim_node_range(context.source_file, node);
+    if node.kind() == Kind::BindingElement
+        || node.kind() == Kind::Parameter
+            && ast::has_syntactic_modifier(node, ModifierFlags::ParameterPropertyModifier)
+    {
+        range.pos = trim_node_range(context.source_file, node.name().unwrap()).pos;
+    }
+    context.report_range(range, message);
 }
 
 fn check_assignment(
@@ -369,7 +382,7 @@ fn check_assignment(
                 MessageId::AnyAssignmentThis.message(sender),
             );
             if let Some(message) = message {
-                context.report_node(reporting_node, message);
+                report_assignment(context, reporting_node, message);
             }
             return true;
         }
@@ -381,7 +394,7 @@ fn check_assignment(
             MessageId::AnyAssignment.message(sender),
         );
         if let Some(message) = message {
-            context.report_node(reporting_node, message);
+            report_assignment(context, reporting_node, message);
         }
         return true;
     }
@@ -406,7 +419,7 @@ fn check_assignment(
         },
     );
     if let Some(message) = message {
-        context.report_node(reporting_node, message);
+        report_assignment(context, reporting_node, message);
     }
     true
 }

@@ -584,6 +584,22 @@ impl Scanner {
         self.state.pos
     }
 
+    /// tsrs-only: the source byte directly after the current token.
+    #[inline]
+    pub fn byte_after_token(&self) -> Option<u8> {
+        self.char()
+    }
+
+    /// tsrs-only: the source byte after the current token and at most one space. Lets the parser answer a lookahead
+    /// whose result this byte decides without scanning the next token and rewinding.
+    #[inline]
+    pub fn byte_after_token_and_space(&self) -> Option<u8> {
+        match self.char() {
+            Some(b' ') => self.char_at(1),
+            byte => byte,
+        }
+    }
+
     pub fn token_text(&self) -> &'static str {
         self.slice(self.state.token_start, self.state.pos)
     }

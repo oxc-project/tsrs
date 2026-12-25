@@ -921,7 +921,7 @@ impl Parser {
 
     fn parse_toplevel_statement(&mut self, i: usize) -> P<Node> {
         self.statement_has_await_identifier = false;
-        let statement = self.parse_statement();
+        let statement = self.parse_statement_list_element();
         // Reparsed nodes (e.g. JSDoc @typedef) produced while parsing this statement are inserted
         // into the statement list before this statement, so account for them when recording the
         // statement's index for possibleAwaitSpans.
@@ -1489,13 +1489,13 @@ impl Parser {
             ParsingContext::SwitchClauses => {
                 self.token == Kind::CaseKeyword || self.token == Kind::DefaultKeyword
             }
-            ParsingContext::TypeMembers => self.look_ahead(Parser::scan_type_member_start),
+            ParsingContext::TypeMembers => self.is_type_member_start(),
             ParsingContext::ClassMembers => {
                 // We allow semicolons as class elements (as specified by ES6) as long as we're
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                self.look_ahead(Parser::scan_class_member_start)
+                self.is_class_member_start()
                     || self.token == Kind::SemicolonToken && !in_error_recovery
             }
             ParsingContext::EnumMembers => {
@@ -1771,7 +1771,7 @@ impl Parser {
         let kind = self.token;
         self.next_token();
         let token = self.factory.new_token(kind);
-        self.finish_node(token, pos)
+        self.finish_leaf_node(token, pos)
     }
 
     pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<Node> {
@@ -1815,6 +1815,15 @@ impl Parser {
             return Some(self.parse_token_node());
         }
         None
+    }
+
+    /// `parse_statement` for an element of a statement list. `is_list_element` has just accepted the current token,
+    /// and it accepts `export` only when `is_start_of_declaration` holds, so that lookahead is not repeated.
+    fn parse_statement_list_element(&mut self) -> P<Node> {
+        if self.token == Kind::ExportKeyword {
+            return self.parse_declaration();
+        }
+        self.parse_statement()
     }
 
     fn parse_statement(&mut self) -> P<Node> {
@@ -2023,8 +2032,8 @@ impl Parser {
         let mut multiline = false;
         if open_brace_parsed || ignore_missing_open_brace {
             multiline = self.has_preceding_line_break();
-            let statements =
-                self.parse_list(ParsingContext::BlockStatements, Parser::parse_statement);
+            let statements = self
+                .parse_list(ParsingContext::BlockStatements, Parser::parse_statement_list_element);
             self.parse_expected_matching_brackets(
                 Kind::OpenBraceToken,
                 Kind::CloseBraceToken,
@@ -2271,8 +2280,10 @@ impl Parser {
         self.parse_expected(Kind::CaseKeyword);
         let expression = self.parse_expression_allow_in();
         self.parse_expected(Kind::ColonToken);
-        let statements =
-            self.parse_list(ParsingContext::SwitchClauseStatements, Parser::parse_statement);
+        let statements = self.parse_list(
+            ParsingContext::SwitchClauseStatements,
+            Parser::parse_statement_list_element,
+        );
         let result = self.factory.new_case_clause(expression, statements);
         let result = self.finish_node(result, pos);
         self.with_jsdoc(result, jsdoc);
@@ -2284,8 +2295,10 @@ impl Parser {
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::DefaultKeyword);
         self.parse_expected(Kind::ColonToken);
-        let statements =
-            self.parse_list(ParsingContext::SwitchClauseStatements, Parser::parse_statement);
+        let statements = self.parse_list(
+            ParsingContext::SwitchClauseStatements,
+            Parser::parse_statement_list_element,
+        );
         let result = self.factory.new_default_clause(statements);
         let result = self.finish_node(result, pos);
         self.with_jsdoc(result, jsdoc);
@@ -3508,7 +3521,8 @@ impl Parser {
         let pos = self.node_pos();
         let statements: P<NodeList>;
         if self.parse_expected(Kind::OpenBraceToken) {
-            statements = self.parse_list(ParsingContext::BlockStatements, Parser::parse_statement);
+            statements = self
+                .parse_list(ParsingContext::BlockStatements, Parser::parse_statement_list_element);
             self.parse_expected(Kind::CloseBraceToken);
         } else {
             statements = self.create_missing_list();

@@ -102,6 +102,31 @@ those scans; the busiest sites are `isStartOfDeclaration` (1.17 M rewinds), `isP
 (0.25 M rewinds, 0.55 M scans), list-element lookaheads for type and class members, and `tryParse` of
 parenthesized arrow functions (23 K rewinds, 0.28 M scans). Same structure as Go; not changed.
 
+## Less speculation and no parent pass for leaves (2026-12-25)
+
+A lookahead snapshots the parser and arena, scans and rewinds. Several had an outcome forced by the current token or by
+the next source byte; these now answer without the snapshot and fall back to Go's lookahead otherwise:
+
+- `is_start_of_declaration`: `var`/`let`/`const`/`function`/`class`/`enum`; `import` before a quote, `{` or a name;
+  `interface`/`type` before a name that no keyword can start.
+- `parse_any_contextual_modifier`: `const` before anything that cannot be `enum`.
+- `is_class_member_start`, `is_type_member_start`: non-keyword names, single-token answers, a name directly followed by
+  `:` or `(`.
+- `is_parenthesized_arrow_function_expression`: `(` directly followed by `(`, `!`, a digit or a quote.
+- `parse_statement_list_element`: `export` was accepted by `is_list_element`, so its lookahead is not repeated.
+
+Two passes without effect are gone: `finish_leaf_node` skips `overrideParentInImmediateChildren` for names, tokens and
+literals (no children; asserted in debug builds), and the assignment test looks at the token, which
+`parseBinaryExpressionRest` has already rescanned, before classifying the expression.
+
+`ast_oracle bench`, vscode's 9,600 files under `src`, one thread: 8.20 -> 7.68 G instructions (-6.4%), about -5% cycles.
+Release build without PGO, `--noCheck --singleThreaded`, minimum of five serial runs: instructions fall on all 22
+catalog projects, by 0.6-2.9% (vscode 18.88 -> 18.33 G). Peak RSS is unchanged. Full-check wall time is within noise.
+
+Checked with identical AST hashes on 70,109 files and on 240,000 mutated inputs, old parser against new.
+A single-threaded instruction count includes the kernel's file system work: run projects serially with a warm file
+cache, or the noise exceeds changes of this size.
+
 ## Tried and rejected
 
 - memchr3 for multi-line / single-line comment bodies: -0.56 G instructions but +5% cycles (short comment lines;

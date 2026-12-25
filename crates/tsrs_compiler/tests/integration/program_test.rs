@@ -1176,3 +1176,59 @@ fn file_name_casing_conflict_names_the_already_included_import() {
         assert_eq!(codes, [code], "c.ts imports {import}, files [{roots}]");
     }
 }
+
+// tsrs-only: a parallel load resolves the imports of a file with many of them (`PARALLEL_RESOLVE_IMPORTS`) in chunks on
+// the worker pool. Files, include reasons and resolutions must be those of the single-threaded load, in import order:
+// here with missing modules, a repeated name, a locally declared module and a module augmentation among them.
+#[test]
+fn a_barrel_file_loads_the_same_in_parallel() {
+    use std::fmt::Write;
+
+    const MODULES: usize = 1200;
+    let mut barrel =
+        String::from("import \"local\";\ndeclare module \"./m3\" { interface A {} }\n");
+    for i in 0..MODULES {
+        writeln!(barrel, "export * from \"./m{i}\";").unwrap();
+        if i % 100 == 0 {
+            barrel += "export * from \"./m7\";\n";
+        }
+    }
+    let modules: Vec<(String, String)> = (0..MODULES)
+        .filter(|i| i % 50 != 49)
+        .map(|i| {
+            (format!("/src/m{i}.ts"), format!("import \"./m{}\";\nexport const v{i} = 1;", i / 2))
+        })
+        .collect();
+    let mut files = vec![
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["barrel.ts","ambient.d.ts","b.ts"]}"#,
+        ),
+        ("/src/barrel.ts", barrel.as_str()),
+        ("/src/ambient.d.ts", "declare module \"local\" {}\nimport \"./barrel\";"),
+        ("/src/b.ts", "import \"./m11\";"),
+    ];
+    files.extend(modules.iter().map(|(name, text)| (name.as_str(), text.as_str())));
+    let load = |single_threaded| {
+        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        opts.single_threaded = single_threaded;
+        let program = new_program(&Context::default(), opts).unwrap();
+        let barrel = program.get_source_file("/src/barrel.ts").unwrap();
+        assert!(barrel.imports().len() > MODULES);
+        let resolutions: Vec<(&str, Option<&str>)> = barrel
+            .imports()
+            .iter()
+            .map(|&specifier| {
+                let resolved = program.get_resolved_module_from_module_specifier(barrel, specifier);
+                (specifier.text(), resolved.map(|module| module.get().resolved_file_name))
+            })
+            .collect();
+        let mut explained = Vec::new();
+        program.explain_files(&Context::default(), &mut explained);
+        (resolutions, String::from_utf8(explained).unwrap())
+    };
+    let sequential = load(tsrs_core::Tristate::True);
+    assert!(sequential.0.contains(&("./m48", Some("/src/m48.ts"))));
+    assert!(sequential.0.contains(&("./m49", Some(""))));
+    assert_eq!(load(tsrs_core::Tristate::False), sequential);
+}

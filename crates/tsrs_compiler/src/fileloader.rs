@@ -1,5 +1,6 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
     self as ast, ContentMapperSourceFileInfo, Diagnostic, DiagnosticExt, FileReference, Kind, Node,
@@ -1314,6 +1315,12 @@ fn resolve_import(
     resolver.resolve_module_name(name, file_name, mode, redirect)
 }
 
+/// A file with at least this many imports resolves them on the worker pool, `RESOLVE_CHUNK` at a time. One worker
+/// resolving a barrel file alone held up every file behind it: `mui-icons-material/lib/index.mjs` re-exports 10,750
+/// modules, each a few file system probes (notes/perf-barrel-resolution.md).
+const PARALLEL_RESOLVE_IMPORTS: usize = 512;
+const RESOLVE_CHUNK: usize = 32;
+
 // None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
 // resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
 pub(crate) fn prefetch_resolutions(
@@ -1351,27 +1358,26 @@ pub(crate) fn prefetch_resolutions(
             )
         }));
     }
-    let mut imports = Vec::new();
+    let mut imports: Vec<Option<PrefetchedImport>> = Vec::new();
     let mut resolutions_in_file: ModeAwareCache<P<ResolvedModule>> = ModeAwareCache::default();
-    let mut reason_path: Option<&'static str> = None;
+    let reason_path: OnceLock<&'static str> = OnceLock::new();
     if !opts.skip_module_resolution {
-        let imports_of_file = file.imports();
-        let augmentations = file
-            .module_augmentations
-            .get()
+        let entries: Vec<P<Node>> = file
+            .imports()
             .iter()
             .copied()
-            .filter(|imp| imp.kind() == Kind::StringLiteral);
-        for (import_index, entry) in
-            imports_of_file.iter().copied().chain(augmentations).enumerate()
-        {
-            if cancel.is_canceled() {
-                return None;
-            }
+            .chain(
+                file.module_augmentations
+                    .get()
+                    .iter()
+                    .copied()
+                    .filter(|imp| imp.kind() == Kind::StringLiteral),
+            )
+            .collect();
+        let prefetch_import = |import_index: usize, entry: P<Node>| {
             let module_name = entry.text();
             if module_name.is_empty() || entry.parent().is_some_and(ast::is_source_phase_import) {
-                imports.push(None);
-                continue;
+                return None;
             }
             let mode = get_mode_for_usage_location(
                 get_module_format_file_name(file),
@@ -1381,9 +1387,6 @@ pub(crate) fn prefetch_resolutions(
             );
             // A module declared in this file resolves locally, even if a package with the same name exists.
             if file.ambient_module_names().contains(&module_name) {
-                let resolved_module = P::new(ResolvedModule::default());
-                resolutions_in_file
-                    .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1392,22 +1395,13 @@ pub(crate) fn prefetch_resolutions(
                 } else {
                     Vec::new()
                 };
-                imports.push(Some(PrefetchedImport {
-                    resolution: Ok((resolved_module, trace)),
+                return Some(PrefetchedImport {
+                    resolution: Ok((P::new(ResolvedModule::default()), trace)),
                     mode,
                     prepared: None,
-                }));
-                continue;
+                });
             }
             let resolution = resolve_import(resolver, module_name, &file_name, mode, redirect);
-            // As resolve_imports_and_module_augmentations inserts them, in the same order (a failed resolution gets a
-            // default module).
-            let resolved_module = match &resolution {
-                Ok((resolved, _)) => *resolved,
-                Err(_) => P::new(ResolvedModule::default()),
-            };
-            resolutions_in_file
-                .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1422,8 +1416,8 @@ pub(crate) fn prefetch_resolutions(
                     resolved,
                 );
                 if should_add_file {
-                    let reason_path = *reason_path
-                        .get_or_insert_with(|| tsrs_core::alloc_str(file.path().as_str()));
+                    let reason_path =
+                        *reason_path.get_or_init(|| tsrs_core::alloc_str(file.path().as_str()));
                     let include_reason = FileIncludeReason::new_referenced(
                         ReferenceKind::Import,
                         reason_path,
@@ -1438,14 +1432,53 @@ pub(crate) fn prefetch_resolutions(
                     ));
                 }
             }
-            imports.push(Some(PrefetchedImport { resolution, mode, prepared }));
+            Some(PrefetchedImport { resolution, mode, prepared })
+        };
+        imports.reserve_exact(entries.len());
+        if entries.len() < PARALLEL_RESOLVE_IMPORTS {
+            for (import_index, &entry) in entries.iter().enumerate() {
+                if cancel.is_canceled() {
+                    return None;
+                }
+                imports.push(prefetch_import(import_index, entry));
+            }
+        } else {
+            // The caller runs on the worker pool, so this uses the same threads.
+            let chunks: Option<Vec<Vec<Option<PrefetchedImport>>>> = entries
+                .par_chunks(RESOLVE_CHUNK)
+                .enumerate()
+                .map(|(chunk_index, chunk)| {
+                    let _regions = crate::programregions::enter(opts.regions.as_deref());
+                    let first = chunk_index * RESOLVE_CHUNK;
+                    let mut resolved = Vec::with_capacity(chunk.len());
+                    for (i, &entry) in chunk.iter().enumerate() {
+                        if cancel.is_canceled() {
+                            return None;
+                        }
+                        resolved.push(prefetch_import(first + i, entry));
+                    }
+                    Some(resolved)
+                })
+                .collect();
+            imports.extend(chunks?.into_iter().flatten());
+        }
+        // As resolve_imports_and_module_augmentations inserts them, in the same order (a failed resolution gets a
+        // default module).
+        for (&entry, import) in entries.iter().zip(&imports) {
+            let Some(import) = import else { continue };
+            let resolved_module = match &import.resolution {
+                Ok((resolved, _)) => *resolved,
+                Err(_) => P::new(ResolvedModule::default()),
+            };
+            resolutions_in_file
+                .insert(import_cache_key(opts, file, entry.text(), import.mode), resolved_module);
         }
     }
     Some(PrefetchedResolutions {
         referenced_files,
         imports,
         type_references,
-        reason_path,
+        reason_path: reason_path.into_inner(),
         resolutions_in_file,
     })
 }

@@ -34,7 +34,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-type-arguments | Updated to fc8c695c (tsgolint #1509 and #1510) |
 | no-unnecessary-type-parameters | Updated to fc8c695c (tsgolint #1520) |
 | no-unnecessary-type-assertion | Updated to 376455db (tsgolint #1511, #1514, #1515) |
-| no-useless-default-assignment | Updated to 32380555, plus ef357f56 (tsgolint #1550) |
+| no-useless-default-assignment | Updated to fc8c695c (tsgolint #1535 and #1550) |
 | no-unsafe-argument | Updated to Go HEAD |
 | no-unsafe-assignment | Updated to 0b56f6a8 |
 | no-unsafe-call | Updated to Go HEAD |

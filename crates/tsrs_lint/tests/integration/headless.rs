@@ -2606,6 +2606,56 @@ fn no_misused_promises_decodes_checks_conditionals_flag_unions() {
 }
 
 #[test]
+fn no_misused_promises_reports_async_functions_under_computed_keys() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-misused-computed-keys/virtual.ts")
+        .to_string_lossy()
+        .into_owned();
+    for source in [
+        "export const a: { run: () => void } = { ['run']: async () => {} };",
+        "enum Key { A = 'A' } export const b: { [K in Key]: () => void } = { [Key.A]: async () => {} };",
+        "declare const key: string; export const c: Record<string, () => void> = { [key]: async () => {} };",
+        "declare const run: unique symbol; export const d: { [run]: () => void } = { [run]: async () => {} };",
+    ] {
+        let payload = protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-misused-promises".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ]);
+        let (status, frames) = run(&payload, &[]);
+        assert_eq!(status, 0, "{source}: {frames:?}");
+        assert_eq!(frames.len(), 1, "{source}: {frames:?}");
+        let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
+        let Value::Object(message) = &diagnostic["message"] else { panic!() };
+        assert_eq!(message["id"], Value::String("voidReturnProperty".into()), "{source}");
+        let pos = source.rfind("=> {}").unwrap();
+        assert_eq!(
+            diagnostic["range"],
+            json::unmarshal(&format!(r#"{{"pos":{pos},"end":{}}}"#, pos + 2)).unwrap(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn no_misused_spread_gates_await_suggestions_and_keeps_unicode_byte_ranges() {
     let file = std::env::current_dir()
         .unwrap()

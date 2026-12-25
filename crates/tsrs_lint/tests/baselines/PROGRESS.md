@@ -27,14 +27,14 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-mixed-enums | Updated to fc8c695c (tsgolint #1482, #1483, #1484) |
 | no-redundant-type-constituents | Updated to fc8c695c (tsgolint #1485, #1486, #1489-#1492) |
 | no-unnecessary-boolean-literal-compare | Updated to f34954b2 (tsgolint #1593) |
-| no-unnecessary-condition | Updated to 6753fe58 |
+| no-unnecessary-condition | Updated to fc8c695c (tsgolint #1494 to #1497 and #1499 to #1502) |
 | no-unnecessary-qualifier | Updated to db8a0556 |
-| no-unnecessary-template-expression | Updated to fc051153 |
+| no-unnecessary-template-expression | Updated to fc8c695c (tsgolint #1503 to #1508) |
 | no-unnecessary-type-conversion | Updated to 545623a6 (tsgolint #1596) |
-| no-unnecessary-type-arguments | Updated to c03595f3 |
-| no-unnecessary-type-parameters | Updated to Go HEAD |
+| no-unnecessary-type-arguments | Updated to fc8c695c (tsgolint #1509 and #1510) |
+| no-unnecessary-type-parameters | Updated to fc8c695c (tsgolint #1520) |
 | no-unnecessary-type-assertion | Updated to 376455db (tsgolint #1511, #1514, #1515) |
-| no-useless-default-assignment | Updated to 32380555, plus ef357f56 (tsgolint #1550) |
+| no-useless-default-assignment | Updated to fc8c695c (tsgolint #1535 and #1550) |
 | no-unsafe-argument | Updated to Go HEAD |
 | no-unsafe-assignment | Updated to 0b56f6a8 |
 | no-unsafe-call | Updated to Go HEAD |

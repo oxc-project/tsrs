@@ -3242,7 +3242,7 @@ impl Checker {
     }
 
     // checker.go:23103
-    pub(crate) fn get_constraint_type_from_mapped_type(&mut self, t: P<Type>) -> P<Type> {
+    pub fn get_constraint_type_from_mapped_type(&mut self, t: P<Type>) -> P<Type> {
         let m = t.as_mapped_type();
         if m.constraint_type.get().is_none() {
             let type_parameter = self.get_type_parameter_from_mapped_type(t);
@@ -3254,7 +3254,7 @@ impl Checker {
     }
 
     // checker.go:23111
-    pub(crate) fn get_name_type_from_mapped_type(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_name_type_from_mapped_type(&mut self, t: P<Type>) -> Option<P<Type>> {
         let m = t.as_mapped_type();
         let name_type_node = m.declaration.get().unwrap().as_mapped_type_node().name_type?;
         if m.name_type.get().is_none() {
@@ -3266,7 +3266,7 @@ impl Checker {
     }
 
     // checker.go:23122
-    pub(crate) fn get_template_type_from_mapped_type(&mut self, t: P<Type>) -> P<Type> {
+    pub fn get_template_type_from_mapped_type(&mut self, t: P<Type>) -> P<Type> {
         let m = t.as_mapped_type();
         if m.template_type.get().is_none() {
             if let Some(type_node) = m.declaration.get().unwrap().as_mapped_type_node().type_ {

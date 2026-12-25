@@ -160,6 +160,19 @@ fn removal_range(context: &RuleContext<'_>, parameters: &[P<Node>], target: P<No
     Range { pos: start, end: source_end(target) }
 }
 
+fn declared_constraint_type(
+    context: &mut RuleContext<'_>,
+    type_parameter: Option<P<Type>>,
+) -> Option<P<Type>> {
+    let symbol = type_parameter?.symbol()?;
+    let &declaration = symbol
+        .declarations()
+        .iter()
+        .find(|&&declaration| ast::is_type_parameter_declaration(declaration))?;
+    let constraint = declaration.as_type_parameter_declaration().constraint()?;
+    Some(context.checker.get_type_at_location(constraint))
+}
+
 struct UsageCounts<'a> {
     counts: &'a mut FxHashMap<P<Symbol>, u32>,
     targets: &'a FxHashSet<P<Symbol>>,
@@ -327,16 +340,20 @@ impl UsageCounts<'_> {
             let properties = context.checker.get_properties_of_type(ty);
             self.visit_symbols(context, properties, false);
             if ty.object_flags().intersects(ObjectFlags::Mapped) {
-                let mapped = ty.as_mapped_type();
-                self.visit_type(context, mapped.type_parameter(), false, false);
+                let type_parameter = ty.as_mapped_type().type_parameter();
+                self.visit_type(context, type_parameter, false, false);
                 if properties.is_empty() {
-                    self.visit_type(
-                        context,
-                        mapped.template_type().or_else(|| mapped.constraint_type()),
-                        false,
-                        false,
-                    );
+                    let template_type = context.checker.get_template_type_from_mapped_type(ty);
+                    self.visit_type(context, Some(template_type), false, false);
+
+                    // An instantiated mapped type's constraint isn't reachable from its type parameter's declaration.
+                    let constraint_type = context.checker.get_constraint_type_from_mapped_type(ty);
+                    if Some(constraint_type) != declared_constraint_type(context, type_parameter) {
+                        self.visit_type(context, Some(constraint_type), false, false);
+                    }
                 }
+                let name_type = context.checker.get_name_type_from_mapped_type(ty);
+                self.visit_type(context, name_type, false, false);
             }
             let number_index = context.checker.get_number_index_type(ty);
             self.visit_type(context, number_index, true, false);

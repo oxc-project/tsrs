@@ -148,13 +148,24 @@ fn pattern_source_type(context: &mut RuleContext<'_>, pattern: P<Node>) -> Optio
     }
 }
 
+fn default_initializer(node: P<Node>) -> Option<P<Node>> {
+    match node.kind() {
+        Kind::ShorthandPropertyAssignment => {
+            node.as_shorthand_property_assignment().object_assignment_initializer()
+        }
+        Kind::BinaryExpression => {
+            ast::is_assignment_expression(node, true).then(|| node.as_binary_expression().right())
+        }
+        _ => node.initializer(),
+    }
+}
+
 fn remove_default(node: P<Node>) -> Fix {
-    let target = if node.kind() == Kind::Parameter {
-        node.type_node().or_else(|| node.name())
-    } else if node.kind() == Kind::BindingElement {
-        node.name()
-    } else {
-        None
+    let target = match node.kind() {
+        Kind::Parameter => node.type_node().or_else(|| node.name()),
+        Kind::BindingElement | Kind::ShorthandPropertyAssignment => node.name(),
+        Kind::BinaryExpression => Some(node.as_binary_expression().left),
+        _ => None,
     };
     Fix {
         range: Range {
@@ -219,7 +230,7 @@ fn report_undefined(
     assignment: &str,
     optional: bool,
 ) {
-    let Some(initializer) = node.initializer() else {
+    let Some(initializer) = default_initializer(node) else {
         return;
     };
     let file = context.source_file;
@@ -290,7 +301,7 @@ fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
 }
 
 fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
-    let Some(initializer) = node.initializer() else {
+    let Some(initializer) = default_initializer(node) else {
         return;
     };
     let initializer = ast::skip_parentheses(initializer);
@@ -373,7 +384,13 @@ impl Rule for NoUselessDefaultAssignment {
         }
     }
     fn listens_to(&self, listener: Listener) -> bool {
-        matches!(listener, Listener::Enter(Kind::BindingElement | Kind::Parameter))
+        matches!(
+            listener,
+            Listener::Enter(Kind::BindingElement | Kind::Parameter)
+                | Listener::PatternEnter(
+                    Kind::ShorthandPropertyAssignment | Kind::BinaryExpression
+                )
+        )
     }
     fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
         check_assignment(context, node);

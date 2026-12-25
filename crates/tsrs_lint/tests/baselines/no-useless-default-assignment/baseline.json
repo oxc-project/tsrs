@@ -773,6 +773,39 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const data: { x: number };\nlet x: number | undefined;\nx = undefined;\n({ x = 1 } = data);\n[x = 1] = [2];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst measure = (text: string, letterSpacing = 0): number => text.length + letterSpacing;\nconst byInitializer: { readonly measure: typeof measure } = {\n  measure: (text, letterSpacing = 0) => text.length + letterSpacing,\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst measure = (letterSpacing = 0, text: string): number => text.length + letterSpacing;\nconst byInitializer: typeof measure = (letterSpacing = 0, text) => text.length + letterSpacing;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2527,6 +2560,153 @@
                 "pos": 91,
                 "end": 101
               }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const data: { x?: number; y?: number };\nlet x: number | undefined;\n({ x = undefined } = data);\n({ y: x = undefined } = data);\n[x = undefined] = [undefined];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "uselessUndefined",
+              "Line": 4,
+              "Column": 8,
+              "EndLine": 0,
+              "EndColumn": 17,
+              "Suggestions": [
+                {
+                  "MessageId": "removeDefaultAssignment",
+                  "Output": "\ndeclare const data: { x?: number; y?: number };\nlet x: number | undefined;\n({ x } = data);\n({ y: x = undefined } = data);\n[x = undefined] = [undefined];\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "uselessUndefined",
+              "Line": 5,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 20,
+              "Suggestions": [
+                {
+                  "MessageId": "removeDefaultAssignment",
+                  "Output": "\ndeclare const data: { x?: number; y?: number };\nlet x: number | undefined;\n({ x = undefined } = data);\n({ y: x } = data);\n[x = undefined] = [undefined];\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "uselessUndefined",
+              "Line": 6,
+              "Column": 6,
+              "EndLine": 0,
+              "EndColumn": 15,
+              "Suggestions": [
+                {
+                  "MessageId": "removeDefaultAssignment",
+                  "Output": "\ndeclare const data: { x?: number; y?: number };\nlet x: number | undefined;\n({ x = undefined } = data);\n({ y: x = undefined } = data);\n[x] = [undefined];\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 83,
+                "end": 92
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeDefaultAssignment",
+                    "description": "Remove the default value."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "end": 92,
+                        "pos": 80
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "no-useless-default-assignment",
+              "message": {
+                "id": "uselessUndefined",
+                "description": "Default value is useless because it is undefined. Optional properties are already undefined by default.",
+                "help": "Remove the default assignment"
+              }
+            },
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeDefaultAssignment",
+                    "description": "Remove the default value."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 111,
+                        "end": 123
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "no-useless-default-assignment",
+              "message": {
+                "id": "uselessUndefined",
+                "description": "Default value is useless because it is undefined. Optional properties are already undefined by default.",
+                "help": "Remove the default assignment"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 123,
+                "pos": 114
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-useless-default-assignment",
+              "message": {
+                "id": "uselessUndefined",
+                "description": "Default value is useless because it is undefined. Optional properties are already undefined by default.",
+                "help": "Remove the default assignment"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 140,
+                "end": 149
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeDefaultAssignment",
+                    "description": "Remove the default value."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 137,
+                        "end": 149
+                      }
+                    }
+                  ]
+                }
+              ]
             }
           ]
         }

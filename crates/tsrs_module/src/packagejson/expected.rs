@@ -21,7 +21,7 @@ impl ExpectedValue for String {
                 true
             }
             Json::Null => {
-                *self = String::new();
+                self.clear();
                 true
             }
             _ => false,

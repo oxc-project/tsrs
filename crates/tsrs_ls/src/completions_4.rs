@@ -1181,7 +1181,7 @@ fn js_doc_param_pattern_worker(
                 &mut child_counter,
             );
             if element_tags.is_empty() {
-                child_tags = Vec::new();
+                child_tags.clear();
                 break;
             }
             child_tags.extend(element_tags);

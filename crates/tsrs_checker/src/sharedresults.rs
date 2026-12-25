@@ -383,17 +383,15 @@ impl Checker {
             ast::is_source_file(parent) || ast::is_module_block(parent)
         } else if ast::is_arrow_function(declaration) || ast::is_function_expression(declaration) {
             Self::shared_results_eligible(parent).is_some()
-        } else if ast::is_method_declaration(declaration)
-            || ast::is_get_accessor_declaration(declaration)
-        {
-            ast::is_class_declaration(parent)
+        } else {
+            (ast::is_method_declaration(declaration)
+                || ast::is_get_accessor_declaration(declaration))
+                && ast::is_class_declaration(parent)
                 && parent.type_parameters().is_empty()
                 && parent.as_class_declaration().heritage_clauses().is_none()
                 && parent
                     .parent()
                     .is_some_and(|gp| ast::is_source_file(gp) || ast::is_module_block(gp))
-        } else {
-            false
         };
         if !ok_pos || self.is_context_sensitive(declaration) {
             return None;

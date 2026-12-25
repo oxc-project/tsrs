@@ -272,7 +272,7 @@ impl ProjectLoadingProgress {
                                 );
                             }
                             delay = None;
-                            token = String::new();
+                            token.clear();
                         } else if delay_fired {
                             let first = loading.keys().next().cloned().unwrap_or_default();
                             self.reporter.send_progress(

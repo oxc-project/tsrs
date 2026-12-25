@@ -1620,7 +1620,7 @@ fn get_base_directories_from_root_dirs(
         tspath::contains_path(root_directory, script_directory, &compare_paths_options)
     }) {
         if root_directory.len() > script_directory.len() {
-            relative_directory = String::new();
+            relative_directory.clear();
         } else {
             relative_directory = script_directory[root_directory.len()..].to_string();
         }

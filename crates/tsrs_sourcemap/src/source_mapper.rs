@@ -147,7 +147,7 @@ fn create_document_position_mapper(
         }
     }));
     if decoder.error().is_some() {
-        decoded_mappings = Vec::new();
+        decoded_mappings.clear();
     }
 
     // getSourceMappings()
@@ -304,7 +304,7 @@ pub fn get_document_position_mapper(
                 };
             }
             // Not a data URL we can parse, skip it
-            map_file_name = String::new();
+            map_file_name.clear();
         }
     }
 

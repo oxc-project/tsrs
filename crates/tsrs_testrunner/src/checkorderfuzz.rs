@@ -242,7 +242,7 @@ pub(crate) fn fuzz_check_order(
             b.push('\n');
         }
         if diverges(&[]) {
-            queries = Vec::new();
+            queries.clear();
         } else {
             queries = fuzz_minimize(queries, &diverges);
             b.push_str("after querying:\n");

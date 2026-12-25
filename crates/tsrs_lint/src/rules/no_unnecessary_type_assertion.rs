@@ -1146,15 +1146,13 @@ fn report_double_assertion(
         && original_type.flags().intersects(TypeFlags::TypeParameter)
         && cast_type.flags().intersects(TypeFlags::TypeParameter)
         && !constrained_to(context, original_type, cast_type, &mut FxHashSet::default());
-    let contextual_unnecessary = if !unnecessary && !unrelated_parameters {
-        contextual.is_some_and(|contextual| {
+    let contextual_unnecessary = !unnecessary
+        && !unrelated_parameters
+        && contextual.is_some_and(|contextual| {
             let intermediate = context.checker.get_type_at_location(inner);
             intermediate.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
                 && context.checker.is_type_assignable_to(original_type, contextual)
-        })
-    } else {
-        false
-    };
+        });
     if !unnecessary && !contextual_unnecessary {
         return false;
     }

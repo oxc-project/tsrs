@@ -52,6 +52,9 @@ jobs:
           cache-key: check-windows
       - name: Check workspace
         run: cargo check --locked --all-targets --config 'build.warnings="deny"'
+      # Compares directory-listing answers with the operating system's; the test exists only on Windows.
+      - name: Test directory listings
+        run: cargo test --locked -p tsrs_vfs --test integration listingvfs_test
 
   # Conformance and every determinism shard wait for these binaries, so they build on a larger runner.
   build-correctness:

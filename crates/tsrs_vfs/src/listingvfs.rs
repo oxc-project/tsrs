@@ -1,0 +1,262 @@
+//! Existence probes answered from directory listings (tsrs-only, notes/perf-windows-directory-listings.md).
+//!
+//! On Windows the file system calls of all threads together level off at about 100,000 per second, a rate that a few
+//! threads reach, so program construction is as fast as it makes few calls. Module resolution probes several names per
+//! directory, and the files an include glob found are probed again one by one. This file system reads a directory once
+//! and answers the probes in it from the listing, where the listing decides them.
+//!
+//! For one-shot compilations only: like `cachedvfs`, it assumes that the inputs do not change while the program is
+//! built. The first write through it turns it off.
+
+use std::cmp::Ordering;
+use std::sync::atomic::{self, AtomicBool};
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
+
+use tsrs_core::collections::SyncMap;
+use tsrs_core::tspath;
+
+use crate::FS as VFS;
+use crate::internal::{IoDirEntry, accessible_entries};
+use crate::{Entries, FileInfo, FileMode};
+
+/// A probe does not read a directory with more entries than this; its probes go to the file system.
+pub const MAX_PROBED_ENTRIES: usize = 4096;
+
+/// What `VFS::list_directory` found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DirectoryListing {
+    /// The directory does not exist.
+    Missing,
+    /// Every entry, sorted by name; symbolic links are not followed.
+    Entries(Vec<IoDirEntry>),
+    /// Unreadable, over the limit, or not supported by the file system: it says nothing about any name.
+    Unknown,
+}
+
+enum Listing {
+    Missing,
+    Entries(Names),
+    Unknown,
+}
+
+struct Names {
+    /// Sorted by name without ASCII case.
+    entries: Vec<IoDirEntry>,
+    /// A name outside ASCII may equal an ASCII one under the file system's case folding.
+    ascii: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    File,
+    Directory,
+    Absent,
+    /// Only the file system can tell.
+    Unknown,
+}
+
+fn compare_ignoring_ascii_case(a: &str, b: &str) -> Ordering {
+    a.bytes().map(|b| b.to_ascii_lowercase()).cmp(b.bytes().map(|b| b.to_ascii_lowercase()))
+}
+
+impl Listing {
+    fn new(listing: DirectoryListing) -> Self {
+        match listing {
+            DirectoryListing::Missing => Listing::Missing,
+            DirectoryListing::Unknown => Listing::Unknown,
+            DirectoryListing::Entries(mut entries) => {
+                entries.sort_by(|a, b| compare_ignoring_ascii_case(&a.name, &b.name));
+                let ascii = entries.iter().all(|entry| entry.name.is_ascii());
+                Listing::Entries(Names { entries, ascii })
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Lookup {
+        let listed = match self {
+            Listing::Missing => return Lookup::Absent,
+            Listing::Unknown => return Lookup::Unknown,
+            Listing::Entries(listed) => listed,
+        };
+        match listed
+            .entries
+            .binary_search_by(|entry| compare_ignoring_ascii_case(&entry.name, name))
+        {
+            // A name that differs in case may be another file: Windows has case-sensitive directories.
+            Ok(index) if listed.entries[index].name != name => Lookup::Unknown,
+            Ok(index) => match listed.entries[index].type_ {
+                FileMode::Dir => Lookup::Directory,
+                FileMode::None => Lookup::File,
+                // A link: its target decides.
+                _ => Lookup::Unknown,
+            },
+            Err(_) if listed.ascii && is_plain_name(name) => Lookup::Absent,
+            Err(_) => Lookup::Unknown,
+        }
+    }
+}
+
+/// Reports whether a listing without `name` proves that it does not exist.
+///
+/// Win32 also accepts names that no listing shows: short names (`PROGRA~1`), streams (`a:b`), names with trailing dots
+/// or spaces, and devices (`nul`, with an extension before Windows 11).
+fn is_plain_name(name: &str) -> bool {
+    if !name.is_ascii() || name.contains(['~', ':']) || name.ends_with(['.', ' ']) {
+        return false;
+    }
+    let base = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let is = |device: &str| base.eq_ignore_ascii_case(device);
+    let numbered = base.len() == 4
+        && base.as_bytes()[3].is_ascii_digit()
+        && (base[..3].eq_ignore_ascii_case("com") || base[..3].eq_ignore_ascii_case("lpt"));
+    !(numbered || ["con", "prn", "aux", "nul", "conin$", "conout$"].into_iter().any(is))
+}
+
+/// Reports whether `path` is a normalized path below the root of a drive, without a trailing separator.
+fn is_plain_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && &bytes[1..3] == b":/"
+        && !path.ends_with('/')
+        && !path.contains('\\')
+        && !tspath::has_relative_path_segment(path)
+}
+
+/// Splits a plain path into its directory and its last name; `None` for a name directly in the root of a drive.
+fn split(path: &str) -> Option<(&str, &str)> {
+    let (directory, name) = path.rsplit_once('/')?;
+    (directory.len() > 2 && is_plain_path(path)).then_some((directory, name))
+}
+
+pub struct FS<T: VFS> {
+    fs: T,
+    enabled: AtomicBool,
+    listings: SyncMap<String, Arc<OnceLock<Listing>>>,
+}
+
+pub fn from<T: VFS>(fs: T) -> FS<T> {
+    FS { fs, enabled: AtomicBool::new(true), listings: SyncMap::default() }
+}
+
+impl<T: VFS> FS<T> {
+    /// Sends every later call to the wrapped file system and drops the listings.
+    pub fn disable(&self) {
+        if self.enabled.swap(false, atomic::Ordering::SeqCst) {
+            self.listings.clear();
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.enabled.load(atomic::Ordering::SeqCst)
+    }
+
+    fn slot(&self, directory: &str) -> Arc<OnceLock<Listing>> {
+        self.listings
+            .load(directory)
+            .unwrap_or_else(|| self.listings.load_or_store(directory.to_string(), Arc::default()).0)
+    }
+
+    /// `path` in its directory's listing, which is read on the first probe (other threads wait for it).
+    fn lookup(&self, path: &str) -> Lookup {
+        if !self.enabled() {
+            return Lookup::Unknown;
+        }
+        let Some((directory, name)) = split(path) else { return Lookup::Unknown };
+        self.slot(directory)
+            .get_or_init(|| {
+                if self.is_known_missing(directory) {
+                    return Listing::Missing;
+                }
+                Listing::new(self.fs.list_directory(directory, MAX_PROBED_ENTRIES))
+            })
+            .lookup(name)
+    }
+
+    /// Reports whether a listing that was already read shows that `directory` does not exist.
+    fn is_known_missing(&self, directory: &str) -> bool {
+        split(directory).is_some_and(|(parent, name)| {
+            self.listings
+                .load(parent)
+                .is_some_and(|slot| slot.get().is_some_and(|l| l.lookup(name) == Lookup::Absent))
+        })
+    }
+}
+
+impl<T: VFS> VFS for FS<T> {
+    fn use_case_sensitive_file_names(&self) -> bool {
+        self.fs.use_case_sensitive_file_names()
+    }
+
+    fn file_exists(&self, path: &str) -> bool {
+        match self.lookup(path) {
+            Lookup::File => true,
+            Lookup::Directory | Lookup::Absent => false,
+            Lookup::Unknown => self.fs.file_exists(path),
+        }
+    }
+
+    fn directory_exists(&self, path: &str) -> bool {
+        // A directory that was read exists; its parent need not be read for that.
+        if self.enabled()
+            && let Some(slot) = self.listings.load(path)
+            && let Some(Listing::Entries(_)) = slot.get()
+        {
+            return true;
+        }
+        match self.lookup(path) {
+            Lookup::Directory => true,
+            Lookup::File | Lookup::Absent => false,
+            Lookup::Unknown => self.fs.directory_exists(path),
+        }
+    }
+
+    fn get_accessible_entries(&self, path: &str) -> Entries {
+        if !self.enabled() || !is_plain_path(path) {
+            return self.fs.get_accessible_entries(path);
+        }
+        let DirectoryListing::Entries(entries) = self.fs.list_directory(path, usize::MAX) else {
+            return self.fs.get_accessible_entries(path);
+        };
+        let result = accessible_entries(path, &entries, |path| self.fs.stat(path), None);
+        // Keeps a listing that a probe already read; if another thread is reading one, `set` waits for it.
+        let _ = self.slot(path).set(Listing::new(DirectoryListing::Entries(entries)));
+        result
+    }
+
+    fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+        self.fs.list_directory(path, limit)
+    }
+
+    fn stat(&self, path: &str) -> Option<FileInfo> {
+        self.fs.stat(path)
+    }
+
+    fn realpath(&self, path: &str) -> String {
+        self.fs.realpath(path)
+    }
+
+    fn read_file(&self, path: &str) -> Option<String> {
+        self.fs.read_file(path)
+    }
+
+    fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.disable();
+        self.fs.write_file(path, data)
+    }
+
+    fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.disable();
+        self.fs.append_file(path, data)
+    }
+
+    fn remove(&self, path: &str) -> Result<(), String> {
+        self.disable();
+        self.fs.remove(path)
+    }
+
+    fn chtimes(&self, path: &str, a_time: SystemTime, m_time: SystemTime) -> Result<(), String> {
+        self.fs.chtimes(path, a_time, m_time)
+    }
+}

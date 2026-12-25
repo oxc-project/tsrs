@@ -4,6 +4,8 @@ use std::time::SystemTime;
 use bitflags::bitflags;
 use rustc_hash::FxHashSet;
 
+use crate::listingvfs::DirectoryListing;
+
 // FS is a file system abstraction.
 pub trait FS: Send + Sync {
     // UseCaseSensitiveFileNames returns true if the file system is case-sensitive.
@@ -39,6 +41,12 @@ pub trait FS: Send + Sync {
     // Realpath returns the "real path" of the specified path,
     // following symlinks and correcting filename casing.
     fn realpath(&self, path: &str) -> String;
+
+    // Every entry of a directory, for listingvfs (tsrs-only): Unknown when there are more than `limit`, when the
+    // directory cannot be read, and from a file system that does not support it.
+    fn list_directory(&self, _path: &str, _limit: usize) -> DirectoryListing {
+        DirectoryListing::Unknown
+    }
 }
 
 macro_rules! forward_fs {
@@ -80,6 +88,9 @@ macro_rules! forward_fs {
         }
         fn realpath(&self, path: &str) -> String {
             (**self).realpath(path)
+        }
+        fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+            (**self).list_directory(path, limit)
         }
     };
 }

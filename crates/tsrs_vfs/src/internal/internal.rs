@@ -137,60 +137,12 @@ impl<R: RootFor> Common<R> {
     }
 
     pub fn get_accessible_entries(&self, path: &str) -> Entries {
-        let mut result = Entries::default();
-        let mut symlinks = FxHashSet::default();
-
-        let add_to_result = |result: &mut Entries,
-                             symlinks: &mut FxHashSet<String>,
-                             name: &str,
-                             mode: FileMode,
-                             is_link: bool|
-         -> bool {
-            if mode.is_dir() {
-                result.directories.push(name.to_string());
-            } else if mode.is_regular() {
-                result.files.push(name.to_string());
-            } else {
-                return false;
-            }
-
-            if is_link {
-                symlinks.insert(name.to_string());
-            }
-            true
-        };
-
-        for entry in self.get_entries(path) {
-            let entry_type = entry.type_;
-
-            if add_to_result(&mut result, &mut symlinks, &entry.name, entry_type, false) {
-                continue;
-            }
-
-            if entry_type.intersects(FileMode::Symlink) {
-                // Easy case; UNIX-like system will clearly mark symlinks.
-                if let Some(stat) = self.stat(&format!("{}/{}", path, entry.name)) {
-                    add_to_result(&mut result, &mut symlinks, &entry.name, stat.mode, true);
-                }
-                continue;
-            }
-
-            if entry_type.intersects(FileMode::Irregular)
-                && let Some(is_reparse_point) = self.is_reparse_point
-            {
-                // Could be a Windows junction or other reparse point.
-                // Check using the OS-specific helper.
-                let full_path = format!("{}/{}", path, entry.name);
-                if is_reparse_point(&full_path)
-                    && let Some(stat) = self.stat(&full_path)
-                {
-                    add_to_result(&mut result, &mut symlinks, &entry.name, stat.mode, true);
-                }
-            }
-        }
-
-        result.symlinks = Some(symlinks);
-        result
+        accessible_entries(
+            path,
+            &self.get_entries(path),
+            |path| self.stat(path),
+            self.is_reparse_point,
+        )
     }
 
     fn get_entries(&self, path: &str) -> Vec<IoDirEntry> {
@@ -207,6 +159,69 @@ impl<R: RootFor> Common<R> {
 
         Some(decode_bytes(b))
     }
+}
+
+// The files and directories among a directory's entries, with links followed.
+pub fn accessible_entries(
+    path: &str,
+    entries: &[IoDirEntry],
+    stat: impl Fn(&str) -> Option<FileInfo>,
+    is_reparse_point: Option<fn(&str) -> bool>,
+) -> Entries {
+    let mut result = Entries::default();
+    let mut symlinks = FxHashSet::default();
+
+    let add_to_result = |result: &mut Entries,
+                         symlinks: &mut FxHashSet<String>,
+                         name: &str,
+                         mode: FileMode,
+                         is_link: bool|
+     -> bool {
+        if mode.is_dir() {
+            result.directories.push(name.to_string());
+        } else if mode.is_regular() {
+            result.files.push(name.to_string());
+        } else {
+            return false;
+        }
+
+        if is_link {
+            symlinks.insert(name.to_string());
+        }
+        true
+    };
+
+    for entry in entries {
+        let entry_type = entry.type_;
+
+        if add_to_result(&mut result, &mut symlinks, &entry.name, entry_type, false) {
+            continue;
+        }
+
+        if entry_type.intersects(FileMode::Symlink) {
+            // Easy case; UNIX-like system will clearly mark symlinks.
+            if let Some(stat) = stat(&format!("{}/{}", path, entry.name)) {
+                add_to_result(&mut result, &mut symlinks, &entry.name, stat.mode, true);
+            }
+            continue;
+        }
+
+        if entry_type.intersects(FileMode::Irregular)
+            && let Some(is_reparse_point) = is_reparse_point
+        {
+            // Could be a Windows junction or other reparse point.
+            // Check using the OS-specific helper.
+            let full_path = format!("{}/{}", path, entry.name);
+            if is_reparse_point(&full_path)
+                && let Some(stat) = stat(&full_path)
+            {
+                add_to_result(&mut result, &mut symlinks, &entry.name, stat.mode, true);
+            }
+        }
+    }
+
+    result.symlinks = Some(symlinks);
+    result
 }
 
 pub fn decode_bytes(mut s: Vec<u8>) -> String {

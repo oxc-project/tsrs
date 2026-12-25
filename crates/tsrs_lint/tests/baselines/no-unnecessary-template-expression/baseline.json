@@ -379,6 +379,50 @@
           "Diagnostics": []
         },
         {
+          "Code": "`this code has trailing whitespace with a CR new line: ${' '}\r`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "`this code has trailing whitespace with a LF new line: ${' '}\n`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "`this code has trailing whitespace with a LS new line: ${' '} `;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "`this code has trailing whitespace with a PS new line: ${' '} `;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\n`trailing position interpolated empty string also makes whitespace clear    ${''}\n`;\n    ",
           "Only": false,
           "Skip": false,
@@ -544,6 +588,50 @@
           "Diagnostics": []
         },
         {
+          "Code": "type Foo = `this code has trailing whitespace with a CR new line: ${` `}\r`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type Foo = `this code has trailing whitespace with a LF new line: ${` `}\n`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type Foo = `this code has trailing whitespace with a LS new line: ${` `} `;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type Foo = `this code has trailing whitespace with a PS new line: ${` `} `;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "type Foo = `${'foo' | 'bar' | null}`;",
           "Only": false,
           "Skip": false,
@@ -644,6 +732,94 @@
         },
         {
           "Code": "type T<A extends string> = `${A}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const a: string, b: string;\nconst out = `${a + /* keep this spelling */ b}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const b: string;\nconst out = `x${`a${/* comment */ b}`}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "const out = `${String({ /* comment */ })}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type Out = `${'a' | /* comment */ 'b'}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const s: string;\nconst out = `\\\n${s}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const s: string;\nconst out = `${s}\\\n`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "type Out = `\\\n${string}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "const out = `n=${/* comment */ (1)}`;",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -1137,10 +1313,10 @@
           "Errors": [
             {
               "MessageId": "noUnnecessaryTemplateExpression",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
+              "Line": 1,
+              "Column": 2,
+              "EndLine": 1,
+              "EndColumn": 14,
               "Suggestions": []
             }
           ],
@@ -1196,10 +1372,10 @@
           "Errors": [
             {
               "MessageId": "noUnnecessaryTemplateExpression",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
+              "Line": 1,
+              "Column": 6,
+              "EndLine": 1,
+              "EndColumn": 12,
               "Suggestions": [
                 {
                   "MessageId": "suggestRemove",
@@ -1222,7 +1398,7 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 1,
+                "pos": 5,
                 "end": 11
               },
               "suggestions": [
@@ -1254,10 +1430,10 @@
           "Errors": [
             {
               "MessageId": "noUnnecessaryTemplateExpression",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
+              "Line": 1,
+              "Column": 6,
+              "EndLine": 1,
+              "EndColumn": 12,
               "Suggestions": [
                 {
                   "MessageId": "suggestRemove",
@@ -1280,7 +1456,7 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 1,
+                "pos": 5,
                 "end": 11
               },
               "suggestions": [
@@ -1334,7 +1510,7 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 1,
+                "pos": 5,
                 "end": 17
               },
               "fixes": [
@@ -8390,7 +8566,7 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 45,
+                "pos": 48,
                 "end": 57
               },
               "suggestions": [
@@ -9614,6 +9790,511 @@
                   ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "Code": "const out = `x${`\\t`}\n`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "const out = `x\\t\n`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 21,
+                "pos": 14
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 14,
+                    "end": 16
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 21
+                  }
+                },
+                {
+                  "text": "\\t",
+                  "range": {
+                    "pos": 16,
+                    "end": 20
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "type Out = `x${`\\t`}\n`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type Out = `x\\t\n`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 13,
+                "end": 20
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 13,
+                    "end": 15
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 19,
+                    "end": 20
+                  }
+                },
+                {
+                  "text": "\\t",
+                  "range": {
+                    "pos": 15,
+                    "end": 19
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "declare const a: string, b: string;\nconst out = `${a + `//${b}`}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const a: string, b: string;\nconst out = a + `//${b}`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 64
+              },
+              "fixes": [
+                {
+                  "text": "a + `//${b}`",
+                  "range": {
+                    "end": 65,
+                    "pos": 48
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const s: string;\nconst out = `${\n  s\n}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const s: string;\nconst out = s;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 3,
+              "Column": 1,
+              "EndLine": 4,
+              "EndColumn": 1,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 41,
+                "end": 45
+              },
+              "fixes": [
+                {
+                  "text": "s",
+                  "range": {
+                    "pos": 37,
+                    "end": 47
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "const out = `n=${(1)}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "const out = `n=1`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 18
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 19,
+                    "end": 21
+                  }
+                },
+                {
+                  "text": "1",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 15,
+                "end": 21
+              }
+            }
+          ]
+        },
+        {
+          "Code": "const out = `n=${((undefined))}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "const out = `n=undefined`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 31,
+                "pos": 15
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 19
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 31
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "const out = `n=${(`a${'b'}`)}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "const out = `n=a${'b'}`;",
+            "const out = `n=ab`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 15,
+                "end": 29
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 15,
+                    "end": 18
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 27,
+                    "end": 29
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 27,
+                    "pos": 26
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 20,
+                "end": 26
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 22
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 26
+                  }
+                },
+                {
+                  "text": "b",
+                  "range": {
+                    "pos": 22,
+                    "end": 25
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "type Out = `n=${('a' )}`;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "type Out = `n=a`;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "noUnnecessaryTemplateExpression",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 14,
+                    "end": 17
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 20,
+                    "end": 23
+                  }
+                },
+                {
+                  "text": "a",
+                  "range": {
+                    "end": 20,
+                    "pos": 17
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-template-expression",
+              "message": {
+                "id": "noUnnecessaryTemplateExpression",
+                "description": "Template literal expression is unnecessary and can be simplified."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 14,
+                "end": 23
+              }
             }
           ]
         }

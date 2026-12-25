@@ -29,7 +29,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-boolean-literal-compare | Updated to f34954b2 (tsgolint #1593) |
 | no-unnecessary-condition | Updated to fc8c695c (tsgolint #1494 to #1497 and #1499 to #1502) |
 | no-unnecessary-qualifier | Updated to db8a0556 |
-| no-unnecessary-template-expression | Updated to fc051153 |
+| no-unnecessary-template-expression | Updated to fc8c695c (tsgolint #1503 to #1508) |
 | no-unnecessary-type-conversion | Updated to 545623a6 (tsgolint #1596) |
 | no-unnecessary-type-arguments | Updated to c03595f3 |
 | no-unnecessary-type-parameters | Updated to Go HEAD |

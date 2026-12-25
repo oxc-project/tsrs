@@ -229,7 +229,8 @@ fn local_property_expectation(
     node: P<Node>,
     ty: P<Type>,
 ) -> Option<VoidExpectation> {
-    let name = node.name()?;
+    // `name.text()` panics on a computed name.
+    let name = node.name().filter(|&name| !ast::is_computed_property_name(name))?;
     let parent = node.parent().filter(|parent| parent.kind() == Kind::ObjectLiteralExpression)?;
     let object_type = context.checker.get_contextual_type(parent, ContextFlags::None)?;
     let symbol = context.checker.get_property_of_type(object_type, name.text());

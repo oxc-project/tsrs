@@ -24,7 +24,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-meaningless-void-operator | Updated to bcdea900 |
 | no-misused-promises | Updated to 1ae4bbd5 |
 | no-misused-spread | Updated to Go HEAD |
-| no-mixed-enums | Updated to ddba56df |
+| no-mixed-enums | Updated to fc8c695c (tsgolint #1482, #1483, #1484) |
 | no-redundant-type-constituents | Updated to Go HEAD |
 | no-unnecessary-boolean-literal-compare | Updated to f34954b2 (tsgolint #1593) |
 | no-unnecessary-condition | Updated to 6753fe58 |

@@ -220,7 +220,7 @@ impl<T: VFS> VFS for FS<T> {
             return self.fs.get_accessible_entries(path);
         };
         let result = accessible_entries(path, &entries, |path| self.fs.stat(path), None);
-        // Not while another thread reads it for a probe: both read the same directory.
+        // Keeps a listing that a probe already read; if another thread is reading one, `set` waits for it.
         let _ = self.slot(path).set(Listing::new(DirectoryListing::Entries(entries)));
         result
     }

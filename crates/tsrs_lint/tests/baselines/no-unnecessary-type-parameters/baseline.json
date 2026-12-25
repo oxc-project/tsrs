@@ -1017,6 +1017,61 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ndeclare function fill<T, Value>(\n  shape: T,\n  value: Value,\n): { [K in keyof T]: Value };\ndeclare function unfill<U>(mapped: { [K in keyof U]: number }): U;\n\nfunction filled<T>(shape: T, warmed = !unfill(fill(shape, 1))) {\n  return fill(shape, 1);\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function fill<T, Value>(\n  shape: T,\n  value: Value,\n): { [K in keyof T]: Value };\ndeclare function unfill<U>(mapped: { [K in keyof U]: number }): U;\n\nfunction filled<T>(shape: T) {\n  return [!unfill(fill(shape, 1)), fill(shape, 1)] as const;\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function remap<T extends string>(t: T): { [K in 'a' as T]: 0 };\n\nfunction f<P extends string>(p: P) {\n  return remap(p);\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function remap<T extends string, V>(t: T, v: V): { [K in 'a' as T]: V };\n\nfunction f<P extends string, N>(p: P, n: N) {\n  return remap(p, n);\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function prefixKeys<O, T extends string>(\n  obj: O,\n  prefix: T,\n): { [K in keyof O & string as `${T}${K}`]: O[K] };\n\nfunction f<P extends string, N>(p: P, n: N) {\n  return prefixKeys({ a: n }, p);\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\ntype Identity<T> = T;\n\ntype Mapped<T, Value> = Identity<{ [P in keyof T]: Value }>;\n\ndeclare function sillyFoo<Data, Value>(\n  c: Value,\n): (data: Data) => Mapped<Data, Value>;\n    ",
           "Only": false,
           "Skip": false,
@@ -1051,6 +1106,17 @@
         },
         {
           "Code": "\nconst f = <T,>(\n  setValue: (v: T) => NoInfer<T>,\n  getValue: (v: NoInfer<T>) => NoInfer<T>,\n) => {};\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "<T extends string>(t: T) => t as { [K in 'a' as T]: 0 };",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -5484,6 +5550,80 @@
               ],
               "kind": 0,
               "rule": "no-unnecessary-type-parameters"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function remap<T extends string, V>(t: T, v: V): { [K in 'a' as T]: V };\n\nfunction f<P extends string, N>(p: P) {\n  return remap<P, N>(p, null!);\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "sole",
+              "Line": 4,
+              "Column": 30,
+              "EndLine": 4,
+              "EndColumn": 31,
+              "Suggestions": [
+                {
+                  "MessageId": "replaceUsagesWithConstraint",
+                  "Output": "\ndeclare function remap<T extends string, V>(t: T, v: V): { [K in 'a' as T]: V };\n\nfunction f<P extends string>(p: P) {\n  return remap<P, unknown>(p, null!);\n}\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-parameters",
+              "message": {
+                "id": "sole",
+                "description": "Type parameter N is used only once in the function signature."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 112,
+                "end": 113
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "replaceUsagesWithConstraint",
+                    "description": "Replace all usages of type parameter with its constraint."
+                  },
+                  "fixes": [
+                    {
+                      "text": "unknown",
+                      "range": {
+                        "pos": 141,
+                        "end": 142
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 110,
+                        "end": 113
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 141,
+                    "end": 142
+                  },
+                  "label": "This is the only usage of type parameter N in the signature."
+                }
+              ]
             }
           ]
         },

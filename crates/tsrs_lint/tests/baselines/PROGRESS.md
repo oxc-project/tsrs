@@ -32,7 +32,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unnecessary-template-expression | Updated to fc8c695c (tsgolint #1503 to #1508) |
 | no-unnecessary-type-conversion | Updated to 545623a6 (tsgolint #1596) |
 | no-unnecessary-type-arguments | Updated to fc8c695c (tsgolint #1509 and #1510) |
-| no-unnecessary-type-parameters | Updated to Go HEAD |
+| no-unnecessary-type-parameters | Updated to fc8c695c (tsgolint #1520) |
 | no-unnecessary-type-assertion | Updated to 376455db (tsgolint #1511, #1514, #1515) |
 | no-useless-default-assignment | Updated to 32380555, plus ef357f56 (tsgolint #1550) |
 | no-unsafe-argument | Updated to Go HEAD |

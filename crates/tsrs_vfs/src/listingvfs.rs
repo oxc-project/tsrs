@@ -1,7 +1,7 @@
 //! Existence probes answered from directory listings (tsrs-only, notes/perf-windows-directory-listings.md).
 //!
-//! On Windows every file system call takes about the same time and the calls of all threads together run no faster than
-//! those of one, so program construction is as fast as it makes few calls. Module resolution probes several names per
+//! On Windows the file system calls of all threads together level off at about 100,000 per second, a rate that a few
+//! threads reach, so program construction is as fast as it makes few calls. Module resolution probes several names per
 //! directory, and the files an include glob found are probed again one by one. This file system reads a directory once
 //! and answers the probes in it from the listing, where the listing decides them.
 //!

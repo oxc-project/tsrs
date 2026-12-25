@@ -112,8 +112,8 @@ impl FS for OsFS {
         self.common.get_accessible_entries(path)
     }
 
-    // Only on Windows, where calls do not scale with threads: a listing costs more than a probe, but one replaces many
-    // (notes/perf-windows-directory-listings.md).
+    // Only on Windows, where a few threads already reach the most calls per second: a listing costs more than a probe,
+    // but one replaces many (notes/perf-windows-directory-listings.md).
     #[cfg(windows)]
     fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
         if tspath::is_network_path(path) {

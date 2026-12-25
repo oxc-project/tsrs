@@ -168,6 +168,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "const x = import.defer('./foo');",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -947,6 +958,78 @@
                 "description": "Unsafe call of a(n) `Function` typed value."
               },
               "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const run: any;\n(\n  run\n)();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeCall",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 6,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 32
+              },
+              "kind": 0,
+              "rule": "no-unsafe-call",
+              "message": {
+                "id": "unsafeCall",
+                "description": "Unsafe call of a(n) `any` typed value."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const tag: any;\n(\n  tag\n)`template`;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeTemplateTag",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 6,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-call",
+              "message": {
+                "id": "unsafeTemplateTag",
+                "description": "Unsafe use of a(n) `any` typed template tag."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 32,
+                "pos": 29
+              }
             }
           ]
         }

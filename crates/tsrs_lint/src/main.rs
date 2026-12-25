@@ -1,9 +1,9 @@
-#[cfg(not(any(miri, target_family = "wasm")))]
+#[cfg(all(feature = "mimalloc", not(any(miri, target_family = "wasm"))))]
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
 fn main() -> std::process::ExitCode {
-    #[cfg(all(target_os = "linux", not(miri)))]
+    #[cfg(all(feature = "mimalloc", target_os = "linux", not(miri)))]
     {
         tsrs_core::allocator::init_mimalloc();
         tsrs_core::allocator::restart_lint_with_huge_heap_pages();

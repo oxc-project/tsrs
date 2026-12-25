@@ -29,7 +29,7 @@ fn run_raw_with_env(input: &str, flags: &[&str], env: &[(&str, &str)]) -> (i32, 
     (output.status.code().unwrap(), parse_frames(&output.stdout))
 }
 
-fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
+pub fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
     let mut frames = Vec::new();
     while !bytes.is_empty() {
         assert!(bytes.len() >= 5, "truncated header");

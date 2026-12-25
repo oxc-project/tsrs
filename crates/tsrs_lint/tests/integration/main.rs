@@ -4,4 +4,5 @@ mod headless;
 mod isolated;
 mod lifecycle;
 mod protocol;
+mod provider;
 mod shared_leaf_files;

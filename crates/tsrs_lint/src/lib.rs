@@ -4,6 +4,7 @@ pub mod cli;
 mod go_quote;
 pub mod payload;
 pub mod protocol;
+pub mod provider;
 pub mod registry;
 
 pub mod engine;

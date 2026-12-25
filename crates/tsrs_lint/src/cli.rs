@@ -3,13 +3,40 @@
 
 use std::io::{self, Read, Write};
 
+use crate::provider::{NoExtraRules, RuleProvider};
 use crate::{engine, payload, protocol};
+
+/// Returns `true` when `args` asks only for the provider's rule list (`list-rules` or `headless --list-rules`).
+pub fn is_list_rules_request(args: &[String]) -> bool {
+    list_rules_extra_args(args).is_some()
+}
+
+fn list_rules_extra_args(args: &[String]) -> Option<&[String]> {
+    match args.first().map(String::as_str) {
+        Some("list-rules") => Some(&args[1..]),
+        Some("headless" | "--headless")
+            if matches!(args.get(1).map(String::as_str), Some("--list-rules" | "-list-rules")) =>
+        {
+            Some(&args[2..])
+        }
+        _ => None,
+    }
+}
 
 /// Runs [`run`] on stdin and stdout on a thread with a large stack (checking recurses deeply), as both binaries do.
 ///
 /// Enables the fast preset unless `TSRS_FAST=0`.
 /// `args` excludes the program name (and `--lint`). Returns the exit status.
 pub fn main(args: Vec<String>) -> i32 {
+    main_with_provider(args, &NoExtraRules)
+}
+
+/// Like [`main`], with additional embedder-provided lint rules.
+pub fn main_with_provider(args: Vec<String>, provider: &dyn RuleProvider) -> i32 {
+    if let Some(extra) = list_rules_extra_args(&args) {
+        return handle_list_rules(extra, provider, &mut io::stdout().lock());
+    }
+
     tsrs_core::allocator::huge_pages_for_lint();
     tsrs_core::fast::set_enabled(std::env::var_os("TSRS_FAST").is_none_or(|value| value != "0"));
     // Leaf files are freed once linted, as the CLI's `--noEmit` check frees them once checked (`TSRS_FREE_LEAVES`).
@@ -21,36 +48,75 @@ pub fn main(args: Vec<String>) -> i32 {
     {
         tsrs_compiler::enable_file_regions(leaves, &cwd.to_string_lossy());
     }
-    let result = std::thread::Builder::new()
-        .name("tsrs-lint".into())
-        .stack_size(512 * 1024 * 1024)
-        .spawn(move || {
-            run(
-                args,
-                &mut io::stdin().lock(),
-                &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
-            )
-        });
-    match result {
-        Ok(thread) => {
-            if let Ok(code) = thread.join() {
-                if let Some(line) = tsrs_compiler::leaf_stats_report() {
-                    eprint!("{line}");
+    std::thread::scope(|scope| {
+        let result = std::thread::Builder::new()
+            .name("tsrs-lint".into())
+            .stack_size(512 * 1024 * 1024)
+            .spawn_scoped(scope, move || {
+                run_with_provider(
+                    args,
+                    &mut io::stdin().lock(),
+                    &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
+                    provider,
+                )
+            });
+        match result {
+            Ok(thread) => {
+                if let Ok(code) = thread.join() {
+                    if let Some(line) = tsrs_compiler::leaf_stats_report() {
+                        eprint!("{line}");
+                    }
+                    code
+                } else {
+                    eprintln!("tsrs-lint panicked");
+                    1
                 }
-                code
-            } else {
-                eprintln!("tsrs-lint panicked");
+            }
+            Err(error) => {
+                eprintln!("could not start tsrs-lint: {error}");
                 1
             }
         }
-        Err(error) => {
-            eprintln!("could not start tsrs-lint: {error}");
-            1
-        }
-    }
+    })
 }
 
-/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]`.
+fn handle_list_rules(
+    extra_args: &[String],
+    provider: &dyn RuleProvider,
+    output: &mut dyn Write,
+) -> i32 {
+    if let Some(extra) = extra_args.first() {
+        if matches!(extra.as_str(), "--help" | "-h") {
+            print_usage();
+            return 0;
+        }
+        eprintln!("unknown option: {extra}");
+        return 1;
+    }
+    let mut out = String::from(r#"{"version":1,"rules":["#);
+    for (i, name) in provider.list_rules().iter().enumerate() {
+        if i != 0 {
+            out.push(',');
+        }
+        out.push_str(r#"{"name":"#);
+        tsrs_core::json::write_compact_string(&mut out, name);
+        out.push('}');
+    }
+    out.push_str("]}\n");
+    if let Err(error) = output.write_all(out.as_bytes()).and_then(|()| output.flush()) {
+        eprintln!("could not write rule list: {error}");
+        return 1;
+    }
+    0
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings] [--list-rules] | list-rules"
+    );
+}
+
+/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings] [--list-rules]` or `list-rules`.
 ///
 /// Reads the payload from `input`, lints it from the current directory and writes the frames to `output`. Returns
 /// the exit status.
@@ -59,6 +125,21 @@ pub fn run(
     input: &mut dyn Read,
     output: &mut dyn Write,
 ) -> i32 {
+    run_with_provider(args, input, output, &NoExtraRules)
+}
+
+/// Like [`run`], with additional embedder-provided lint rules.
+pub fn run_with_provider(
+    args: impl IntoIterator<Item = String>,
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    provider: &dyn RuleProvider,
+) -> i32 {
+    let args: Vec<String> = args.into_iter().collect();
+    if let Some(extra) = list_rules_extra_args(&args) {
+        return handle_list_rules(extra, provider, output);
+    }
+
     let mut options = engine::Options {
         suppress_program_diagnostics: std::env::var(
             "OXLINT_TSGOLINT_DANGEROUSLY_SUPPRESS_PROGRAM_DIAGNOSTICS",
@@ -86,9 +167,7 @@ pub fn run(
                 }
             }
             "--help" | "-h" => {
-                eprintln!(
-                    "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]"
-                );
+                print_usage();
                 return 0;
             }
             _ => {
@@ -108,7 +187,7 @@ pub fn run(
             .map_err(|e| format!("error parsing config: {e}"))?;
         let cwd =
             std::env::current_dir().map_err(|e| format!("error getting current directory: {e}"))?;
-        engine::run(&payload, options, &cwd.to_string_lossy(), output)
+        engine::run_with_provider(&payload, options, &cwd.to_string_lossy(), output, provider)
             .map_err(|e| format!("error running linter: {e}"))
     })();
     let code = match result {

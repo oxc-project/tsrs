@@ -24,6 +24,7 @@ use tsrs_vfs::{FS, bundled, cachedvfs, osvfs, wrapvfs};
 
 use crate::payload::{ConfiguredRule, Payload};
 use crate::protocol::{self, Diagnostic, MessageType, Range, RuleMessage};
+use crate::provider::{NoExtraRules, RuleProvider};
 use crate::rule::{RuleContext, visit_lint_nodes};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -275,6 +276,16 @@ pub fn run(
     cwd: &str,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
+    run_with_provider(payload, options, cwd, writer, &NoExtraRules)
+}
+
+pub fn run_with_provider(
+    payload: &Payload,
+    options: Options,
+    cwd: &str,
+    writer: &mut dyn Write,
+    provider: &dyn RuleProvider,
+) -> Result<(), String> {
     let overrides = Arc::new(payload.source_overrides.clone());
     let read_overrides = Arc::clone(&overrides);
     let directory_overrides = Arc::clone(&overrides);
@@ -365,7 +376,7 @@ pub fn run(
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
     // The inferred program's loader regions: each tsconfig program has its own.
     let regions = RequestRegions::default();
-    run_in_region(payload, options, cwd, writer, fs, &host, &regions, &region)
+    run_in_region(payload, options, cwd, writer, fs, &host, &regions, &region, provider)
 }
 
 struct ProgramOwner {
@@ -435,6 +446,7 @@ fn run_in_region(
     host: &ConfigHost,
     regions: &RequestRegions,
     request_region: &tsrs_core::arena::Region,
+    provider: &dyn RuleProvider,
 ) -> Result<(), String> {
     let mut programs: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     let mut unmatched = Vec::new();
@@ -445,9 +457,15 @@ fn run_in_region(
             file_configs.insert(tspath::normalize_slashes(path), config.rules.as_slice());
         }
     }
-    for rules in file_configs.values() {
-        for rule in *rules {
-            crate::registry::require_implemented(&rule.name)?;
+    for config in &payload.configs {
+        for rule in &config.rules {
+            if rule.name.contains('/') {
+                if !provider.has_rule(&rule.name) {
+                    return Err(format!("unknown rule: {}", rule.name));
+                }
+            } else {
+                crate::registry::require_implemented(&rule.name)?;
+            }
         }
     }
     let mut config_cache = FxHashMap::default();
@@ -518,6 +536,7 @@ fn run_in_region(
                             &file_configs,
                             &mut program_timings,
                             &mut dropped,
+                            provider,
                         );
                         *linted[index].lock().unwrap() =
                             Some((result, output, program_timings, dropped));
@@ -591,6 +610,7 @@ fn run_in_region(
             writer,
             &file_configs,
             &mut timings,
+            provider,
         )?;
     }
     if options.debug_timings {
@@ -726,6 +746,7 @@ fn lint_program(
     file_configs: &BTreeMap<String, &[ConfiguredRule]>,
     timings: &mut BTreeMap<String, (u64, u64)>,
     unmatched: &mut Vec<String>,
+    provider: &dyn RuleProvider,
 ) -> Result<(), String> {
     // Dropped after the program: nothing that outlives a program points into its loader regions.
     let regions = RequestRegions::default();
@@ -797,7 +818,16 @@ fn lint_program(
         }
         return Ok(());
     }
-    run_program(program_ref, &program_files, payload, options, writer, file_configs, timings)
+    run_program(
+        program_ref,
+        &program_files,
+        payload,
+        options,
+        writer,
+        file_configs,
+        timings,
+        provider,
+    )
 }
 
 #[expect(clippy::too_many_arguments, reason = "program construction parameters")]
@@ -906,6 +936,7 @@ fn rayon_num_threads() -> Option<usize> {
 // Lints the files on the program's checker pool: one thread per checker, each over the files the pool assigned to
 // it (by import-graph locality under the fast preset), so a checker resolves the types of its own corner of the
 // program instead of nearly all of it. Output keeps the order of `files`.
+#[expect(clippy::too_many_arguments, reason = "program execution state")]
 fn run_program(
     program: &'static Program,
     files: &[String],
@@ -914,6 +945,7 @@ fn run_program(
     writer: &mut dyn Write,
     file_configs: &BTreeMap<String, &[ConfiguredRule]>,
     timings: &mut BTreeMap<String, (u64, u64)>,
+    provider: &dyn RuleProvider,
 ) -> Result<(), String> {
     program.bind_source_files();
     let mut work = Vec::with_capacity(files.len());
@@ -1013,7 +1045,8 @@ fn run_program(
         if !(configured.is_empty() || file.is_content_mapped()) {
             // This checker reads the leaf until its rules are done, as the one that checks it does.
             checker.set_readable_leaf(leaf.then_some(file));
-            let linted = lint_file(program, file, configured, options, checker, file_timings);
+            let linted =
+                lint_file(program, file, configured, options, checker, file_timings, provider);
             checker.set_readable_leaf(None);
             for diagnostic in linted? {
                 emit(&diagnostic, output)?;
@@ -1063,12 +1096,17 @@ fn lint_file(
     options: Options,
     checker: &mut tsrs_checker::Checker,
     timings: &mut BTreeMap<String, (u64, u64)>,
+    provider: &dyn RuleProvider,
 ) -> Result<Vec<Diagnostic>, String> {
     let mut diagnostics = Vec::new();
     let mut rules = Vec::with_capacity(configured.len());
     for config in configured {
         let start = options.debug_timings.then(Instant::now);
-        let mut rule = crate::registry::create_rule(config)?;
+        let mut rule = if config.name.contains('/') {
+            provider.create_rule(config)?
+        } else {
+            crate::registry::create_rule(config)?
+        };
         rule.initialize(&mut RuleContext {
             source_file: file,
             program,
@@ -1086,36 +1124,57 @@ fn lint_file(
         }
         rules.push((config.name.as_str(), rule));
     }
-    let mut listeners = FxHashMap::default();
-    visit_lint_nodes(file, &mut |listener, node| {
-        let active: &mut Vec<usize> = listeners.entry(listener).or_insert_with(|| {
-            rules
-                .iter()
-                .enumerate()
-                .filter_map(|(index, (_, rule))| rule.listens_to(listener).then_some(index))
-                .collect()
-        });
-        for &index in active.iter() {
-            let (name, rule) = &mut rules[index];
-            let start = options.debug_timings.then(Instant::now);
-            let mut context = RuleContext {
-                source_file: file,
-                program,
-                checker,
-                rule_name: name,
-                options,
-                diagnostics: &mut diagnostics,
-            };
-            rule.visit(listener, node, &mut context);
-            if let Some(start) = start {
-                let entry = timings.entry((*name).into()).or_default();
-                entry.0 = entry
-                    .0
-                    .saturating_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX));
-                entry.1 += 1;
+    if rules.iter().any(|(_, rule)| rule.wants_visit()) {
+        let mut listeners = FxHashMap::default();
+        visit_lint_nodes(file, &mut |listener, node| {
+            let active: &mut Vec<usize> = listeners.entry(listener).or_insert_with(|| {
+                rules
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (_, rule))| {
+                        (rule.wants_visit() && rule.listens_to(listener)).then_some(index)
+                    })
+                    .collect()
+            });
+            for &index in active.iter() {
+                let (name, rule) = &mut rules[index];
+                let start = options.debug_timings.then(Instant::now);
+                let mut context = RuleContext {
+                    source_file: file,
+                    program,
+                    checker,
+                    rule_name: name,
+                    options,
+                    diagnostics: &mut diagnostics,
+                };
+                rule.visit(listener, node, &mut context);
+                if let Some(start) = start {
+                    let entry = timings.entry((*name).into()).or_default();
+                    entry.0 = entry.0.saturating_add(
+                        u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                    );
+                    entry.1 += 1;
+                }
             }
+        });
+    }
+    for (name, rule) in &mut rules {
+        let start = options.debug_timings.then(Instant::now);
+        rule.finalize(&mut RuleContext {
+            source_file: file,
+            program,
+            checker,
+            rule_name: name,
+            options,
+            diagnostics: &mut diagnostics,
+        });
+        if let Some(start) = start {
+            let entry = timings.entry((*name).into()).or_default();
+            entry.0 = entry
+                .0
+                .saturating_add(u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX));
         }
-    });
+    }
     Ok(diagnostics)
 }
 

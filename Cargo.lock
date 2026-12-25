@@ -979,7 +979,6 @@ name = "tsrs_ast"
 version = "7.1.0"
 dependencies = [
  "bitflags",
- "hashbrown",
  "memchr",
  "rustc-hash",
  "tsrs_core",

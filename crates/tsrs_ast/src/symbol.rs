@@ -1,7 +1,6 @@
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
-use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
 use tsrs_core::{FrozenCell, OwnedCell, OwnedTaggedStrCell, P, PKey, ThinSlice};
 
@@ -631,6 +630,12 @@ impl KeyPrint {
                     << (SymbolMapEntry::HASH_SHIFT - SymbolMapEntry::LEN_SHIFT)),
         )
     }
+
+    /// The key's top `HASH_BITS` hash bits.
+    #[inline]
+    fn hash(self) -> usize {
+        (self.0 >> (SymbolMapEntry::HASH_SHIFT - SymbolMapEntry::LEN_SHIFT)) as usize
+    }
 }
 
 impl SymbolMapEntry {
@@ -713,20 +718,20 @@ impl SymbolMapEntry {
     }
 }
 
-/// `SymbolMap::extra`: one word holding either the boxed hash index of entry positions (an even address; a table gets
-/// one once it has more than `SYMBOL_TABLE_LINEAR_MAX` entries) or, in a linear table (nearly every table), a 64-bit
-/// Bloom filter of its keys' hashes (two bits per key) whose bit 0 is set as the tag. A lookup the filter rejects
-/// returns without reading the entries, which are a second cache line: over half of all lookups are misses in small
-/// tables (a property lookup tries each type on the apparent-type chain, down to `Object`'s members), and the entries
-/// of a table looked up once in a while are rarely in cache. Deleting a key leaves its bits set (a superset is still a
-/// valid filter).
-struct ExtraSlot(*mut HashTable<u32>);
+/// `SymbolMap::extra`: one word holding either the hash index of entry positions (`PositionIndex`, an even address; a
+/// table gets one once it has more than `SYMBOL_TABLE_LINEAR_MAX` entries) or, in a linear table (nearly every table),
+/// a 64-bit Bloom filter of its keys' hashes (two bits per key) whose bit 0 is set as the tag. A lookup the filter
+/// rejects returns without reading the entries, which are a second cache line: over half of all lookups are misses in
+/// small tables (a property lookup tries each type on the apparent-type chain, down to `Object`'s members), and the
+/// entries of a table looked up once in a while are rarely in cache. Deleting a key leaves its bits set (a superset is
+/// still a valid filter).
+struct ExtraSlot(*mut PositionIndex);
 
 impl ExtraSlot {
     const EMPTY_FILTER: usize = 1;
 
     #[inline]
-    fn boxed(index: HashTable<u32>) -> ExtraSlot {
+    fn boxed(index: PositionIndex) -> ExtraSlot {
         ExtraSlot(Box::into_raw(Box::new(index)))
     }
 
@@ -736,13 +741,13 @@ impl ExtraSlot {
     }
 
     #[inline]
-    fn get(&self) -> Option<&HashTable<u32>> {
+    fn get(&self) -> Option<&PositionIndex> {
         // SAFETY: an even word is the pointer `boxed` created, owned by this slot.
         (!self.is_filter()).then(|| unsafe { &*self.0 })
     }
 
     #[inline]
-    fn get_mut(&mut self) -> Option<&mut HashTable<u32>> {
+    fn get_mut(&mut self) -> Option<&mut PositionIndex> {
         // SAFETY: as in `get`, and `&mut self` is unique.
         (!self.is_filter()).then(|| unsafe { &mut *self.0 })
     }
@@ -801,10 +806,115 @@ unsafe impl Send for ExtraSlot {}
 // read.
 unsafe impl Sync for ExtraSlot {}
 
+/// The hash index of a table's entries.
+///
+/// Open addressing over a power-of-two number of slots, at most three quarters full. A slot holds an entry's position
+/// plus one (0: empty), in 16 bits while every slot number fits them.
+///
+/// Probing is triangular (steps of 1, 2, 3, ..., which reach every slot): each probe of a miss reads an entry, and with
+/// linear probing names whose home slots lie close together made runs of hundreds of slots.
+///
+/// A slot keeps nothing of the key: the entry it names has the key's fingerprint. The home slot comes from the
+/// fingerprint's hash bits first (`home`), so an index of up to `2^HASH_BITS` slots is rebuilt from the entries alone,
+/// without reading a symbol or its name.
+#[derive(Clone)]
+pub enum PositionIndex {
+    Narrow(Box<[u16]>),
+    Wide(Box<[u32]>),
+}
+
+impl PositionIndex {
+    /// An empty index with room for `n` entries.
+    pub fn with_capacity(n: usize) -> PositionIndex {
+        let slots = (n * 4).div_ceil(3).next_power_of_two();
+        if slots <= 1 << u16::BITS {
+            PositionIndex::Narrow(vec![0; slots].into_boxed_slice())
+        } else {
+            PositionIndex::Wide(vec![0; slots].into_boxed_slice())
+        }
+    }
+
+    #[inline]
+    fn slots(&self) -> usize {
+        match self {
+            PositionIndex::Narrow(slots) => slots.len(),
+            PositionIndex::Wide(slots) => slots.len(),
+        }
+    }
+
+    /// The number of entries the index has room for.
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.slots() / 4 * 3
+    }
+
+    /// The name hash with the bits an entry's fingerprint keeps moved to the bottom: masked, a key's first slot.
+    #[inline]
+    pub fn home(hash: u32) -> usize {
+        hash.rotate_left(SymbolMapEntry::HASH_BITS) as usize
+    }
+
+    /// The first position `matches` accepts among the entries with `hash`'s probe sequence.
+    #[inline]
+    pub fn find(&self, hash: u32, matches: impl FnMut(usize) -> bool) -> Option<usize> {
+        match self {
+            PositionIndex::Narrow(slots) => Self::find_in(slots, hash, matches),
+            PositionIndex::Wide(slots) => Self::find_in(slots, hash, matches),
+        }
+    }
+
+    #[inline]
+    fn find_in<S: Copy + TryInto<usize>>(
+        slots: &[S],
+        hash: u32,
+        mut matches: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let mask = slots.len() - 1;
+        let mut i = Self::home(hash) & mask;
+        let mut step = 0;
+        loop {
+            let position = slots[i].try_into().ok()?.checked_sub(1)?;
+            if matches(position) {
+                return Some(position);
+            }
+            step += 1;
+            i = (i + step) & mask;
+        }
+    }
+
+    /// Adds `position` under `home`. The index has room for it.
+    #[inline]
+    pub fn add(&mut self, home: usize, position: usize) {
+        match self {
+            PositionIndex::Narrow(slots) => {
+                *Self::empty_slot(slots, home) = (position + 1) as u16;
+            }
+            PositionIndex::Wide(slots) => *Self::empty_slot(slots, home) = (position + 1) as u32,
+        }
+    }
+
+    #[inline]
+    fn empty_slot<S: Copy + Default + PartialEq>(slots: &mut [S], home: usize) -> &mut S {
+        let mask = slots.len() - 1;
+        let mut i = home & mask;
+        let mut step = 0;
+        while slots[i] != S::default() {
+            step += 1;
+            i = (i + step) & mask;
+        }
+        &mut slots[i]
+    }
+}
+
 /// A symbol name's 32-bit hash: one widening multiply over the first and last bytes (names of up to 16 bytes, nearly
 /// all of them), the string hasher beyond that. Every lookup hashes its name, so this is kept to a few instructions.
+///
+/// Every bit range has to be well spread: a table's filter reads the low bits, an entry's fingerprint and the home slot
+/// of `PositionIndex` the top ones. A name of fewer than 8 bytes has too few varying bits to be both factors of the
+/// product ("0", "1", ... of a tuple's members got the same top bits), so it is multiplied by a constant instead.
 #[inline]
 fn hash_name(name: &str) -> u32 {
+    const SHORT_FACTOR: u64 = 0x9E37_79B9_7F4A_7C15;
     let b = name.as_bytes();
     let len = b.len();
     let (x, y) = if len >= 8 {
@@ -817,12 +927,13 @@ fn hash_name(name: &str) -> u32 {
             u64::from_le_bytes(b[len - 8..].try_into().unwrap()),
         )
     } else if len >= 4 {
-        (
-            u32::from_le_bytes(b[..4].try_into().unwrap()) as u64,
-            u32::from_le_bytes(b[len - 4..].try_into().unwrap()) as u64,
-        )
+        let first = u32::from_le_bytes(b[..4].try_into().unwrap()) as u64;
+        let last = u32::from_le_bytes(b[len - 4..].try_into().unwrap()) as u64;
+        // Not 32: the two halves of a four-byte name would be equal, which the folding below cancels out.
+        (first | (last << 28), SHORT_FACTOR)
     } else if len > 0 {
-        (b[0] as u64, ((b[len - 1] as u64) << 8) | b[len / 2] as u64)
+        let bytes = b[0] as u64 | ((b[len / 2] as u64) << 8) | ((b[len - 1] as u64) << 16);
+        (bytes, SHORT_FACTOR)
     } else {
         (0, 0)
     };
@@ -855,19 +966,10 @@ fn short_text_eq(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
-/// The index's hash of an entry: hashbrown takes the bucket from the low bits (the name hash's low bits) and its
-/// 7-bit tag from the top bits, here name hash bits 13-19, which neither the bucket of a table below 8192 buckets
-/// nor the entry fingerprint (bits 20-31) uses. One shifted `orr`, no constant to load.
-#[inline]
-fn index_hash(hash: u32) -> u64 {
-    let h = hash as u64;
-    h | (h << 44)
-}
-
 impl SymbolMap {
     fn with_capacity(n: usize) -> SymbolMap {
         let extra = if n > SYMBOL_TABLE_LINEAR_MAX {
-            ExtraSlot::boxed(HashTable::with_capacity(n))
+            ExtraSlot::boxed(PositionIndex::with_capacity(n))
         } else {
             ExtraSlot::default()
         };
@@ -875,7 +977,7 @@ impl SymbolMap {
     }
 
     #[inline]
-    fn index(&self) -> Option<&HashTable<u32>> {
+    fn index(&self) -> Option<&PositionIndex> {
         self.extra.get()
     }
 
@@ -891,7 +993,7 @@ impl SymbolMap {
         self.entries[i].print() == print && same_text(self.key(i), name)
     }
 
-    /// The hash of entry `i`'s key (rehashing the index, removing from it).
+    /// The hash of entry `i`'s key.
     #[inline]
     fn entry_hash(&self, i: usize) -> u32 {
         hash_name(self.key(i))
@@ -931,10 +1033,7 @@ impl SymbolMap {
         let entries: &[SymbolMapEntry] = &self.entries;
         let entry = match self.index() {
             None => *entries.iter().find(|entry| entry.print() == print)?,
-            Some(index) => {
-                entries[*index.find(index_hash(hash), |&i| entries[i as usize].print() == print)?
-                    as usize]
-            }
+            Some(index) => entries[index.find(hash, |i| entries[i].print() == print)?],
         };
         let key = entry.key();
         if key.len() == name.len()
@@ -955,9 +1054,7 @@ impl SymbolMap {
         let print = KeyPrint::of(name, hash);
         let i = match self.index() {
             None => (0..self.entries.len()).find(|&i| self.entries[i].print() == print)?,
-            Some(index) => *index
-                .find(index_hash(hash), |&i| self.entries[i as usize].print() == print)?
-                as usize,
+            Some(index) => index.find(hash, |i| self.entries[i].print() == print)?,
         };
         let key = self.entries[i].key();
         if key.len() == name.len()
@@ -980,9 +1077,7 @@ impl SymbolMap {
         }
         match self.index() {
             None => (i + 1..self.entries.len()).find(|&j| self.entry_matches(j, name, print)),
-            Some(index) => index
-                .find(index_hash(hash), |&j| self.entry_matches(j as usize, name, print))
-                .map(|&j| j as usize),
+            Some(index) => index.find(hash, |j| self.entry_matches(j, name, print)),
         }
     }
 
@@ -1007,14 +1102,7 @@ impl SymbolMap {
         }
         self.entries.push(SymbolMapEntry::new(name, symbol, KeyPrint::of(name, hash), table));
         self.extra.add_to_filter(hash);
-        if let Some(index) = self.extra.get_mut() {
-            let entries = &self.entries;
-            index.insert_unique(index_hash(hash), i as u32, |&m| {
-                index_hash(hash_name(entries[m as usize].key()))
-            });
-        } else if self.entries.len() > SYMBOL_TABLE_LINEAR_MAX {
-            self.build_index();
-        }
+        self.index_last(hash);
     }
 
     fn reserve(&mut self, additional: usize) {
@@ -1026,13 +1114,10 @@ impl SymbolMap {
             let grown = self.entries.capacity().saturating_mul(2).max(needed);
             self.entries.reserve_exact(grown - self.entries.len());
         }
-        if needed > SYMBOL_TABLE_LINEAR_MAX {
-            if let Some(index) = self.extra.get_mut() {
-                let entries = &self.entries;
-                index.reserve(additional, |&m| index_hash(hash_name(entries[m as usize].key())));
-            } else {
-                self.build_index_with_capacity(needed);
-            }
+        if needed > SYMBOL_TABLE_LINEAR_MAX
+            && self.index().is_none_or(|index| index.capacity() < needed)
+        {
+            self.build_index(needed);
         }
     }
 
@@ -1054,33 +1139,36 @@ impl SymbolMap {
         }
         self.entries.push(SymbolMapEntry::new(name, symbol, KeyPrint::of(name, hash), table));
         self.extra.add_to_filter(hash);
-        if let Some(index) = self.extra.get_mut() {
-            let entries = &self.entries;
-            index.insert_unique(index_hash(hash), i as u32, |&m| {
-                index_hash(hash_name(entries[m as usize].key()))
-            });
-        } else if self.entries.len() > SYMBOL_TABLE_LINEAR_MAX {
-            self.build_index();
-        }
+        self.index_last(hash);
         Ok(i)
     }
 
-    /// The index of a linear table that has grown past `SYMBOL_TABLE_LINEAR_MAX` entries.
-    #[cold]
-    #[inline(never)]
-    fn build_index(&mut self) {
-        self.build_index_with_capacity(self.entries.len());
+    /// Adds the entry just pushed, whose key has `hash`, to the index of a table that has or now needs one.
+    #[inline]
+    fn index_last(&mut self, hash: u32) {
+        let len = self.entries.len();
+        match self.extra.get_mut() {
+            Some(index) if len <= index.capacity() => {
+                index.add(PositionIndex::home(hash), len - 1);
+            }
+            None if len <= SYMBOL_TABLE_LINEAR_MAX => {}
+            _ => self.build_index(len),
+        }
     }
 
+    /// Replaces the index with one of every entry that has room for `capacity` entries.
     #[cold]
     #[inline(never)]
-    fn build_index_with_capacity(&mut self, cap: usize) {
-        let len = self.entries.len();
-        let mut index = HashTable::with_capacity(cap.max(len));
-        for j in 0..len {
-            index.insert_unique(index_hash(self.entry_hash(j)), j as u32, |&m| {
-                index_hash(self.entry_hash(m as usize))
-            });
+    fn build_index(&mut self, capacity: usize) {
+        let mut index = PositionIndex::with_capacity(capacity);
+        let from_prints = index.slots() <= 1 << SymbolMapEntry::HASH_BITS;
+        for (i, entry) in self.entries.iter().enumerate() {
+            let home = if from_prints {
+                entry.print().hash()
+            } else {
+                PositionIndex::home(hash_name(entry.key()))
+            };
+            index.add(home, i);
         }
         self.extra = ExtraSlot::boxed(index);
     }
@@ -1089,18 +1177,10 @@ impl SymbolMap {
         let Some(i) = self.position(name) else {
             return;
         };
-        let hash = self.entry_hash(i);
-        if let Some(index) = self.extra.get_mut() {
-            if let Ok(entry) = index.find_entry(index_hash(hash), |&j| j as usize == i) {
-                entry.remove();
-            }
-            for j in index.iter_mut() {
-                if *j as usize > i {
-                    *j -= 1;
-                }
-            }
-        }
         self.entries.remove(i);
+        if let Some(capacity) = self.index().map(PositionIndex::capacity) {
+            self.build_index(capacity);
+        }
     }
 
     fn pairs(&self) -> Vec<(&'static str, P<Symbol>)> {
@@ -1128,10 +1208,13 @@ impl<'a> HashedName<'a> {
         self.hash
     }
 
-    /// The hash for a `HashTable` by name.
+    /// The hash for a `HashTable` by name: hashbrown takes the bucket from the low bits and its 7-bit tag from the top
+    /// ones, here name hash bits 13-19, which the bucket of a table below 8192 buckets does not use. One shifted `orr`,
+    /// no constant to load.
     #[inline]
     pub fn index_hash(&self) -> u64 {
-        index_hash(self.hash)
+        let hash = self.hash as u64;
+        hash | (hash << 44)
     }
 
     #[inline]

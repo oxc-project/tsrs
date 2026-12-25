@@ -420,7 +420,8 @@ or a changed constraint before revisiting the approach.
   instructions; the 128-id groups save the same at 64 and more at 4-16 for no instructions, and the sparse form is
   removed.
 - A symbol-table position index in 8/16 bits (change 6 of notes/mem-checker-heap.md): -1.4% to -1.5% peak for +0.39%
-  instructions, above the 0.3% bar.
+  instructions, above the 0.3% bar. Superseded: notes/mem-symbol-table-index.md landed 16-bit positions with fewer
+  instructions; its 8-bit variant was dropped.
 - Pre-faulting whole arena chunks on Linux (notes/linux-perf.md): peak RSS +1.2-2.2 GiB (+16% to +36%) and no wall
   gain (the faults it removes were ~25 K 2 MiB faults); with THP off it removes two thirds of the faults, but sys time
   still goes up.

@@ -2,9 +2,9 @@
 
 A symbol table with more than 16 entries keeps a hash index of entry positions. It was a boxed hashbrown
 `HashTable<u32>`: 5 bytes per bucket plus the box, and each growth hashed every key's text again. It is now
-`PositionIndex` (crates/tsrs_ast/src/symbol.rs): linear probing over 16-bit slots (32-bit above 65,536 slots), at most
-three quarters full. A slot holds only a position. The entry already has 12 bits of the key's hash, and the home slot
-comes from those bits first, so an index of up to 4,096 slots is rebuilt without reading a symbol or a name.
+`PositionIndex` (crates/tsrs_ast/src/symbol.rs): triangular probing over 16-bit slots (32-bit above 65,536 slots), at
+most three quarters full. A slot holds only a position. The entry already has 12 bits of the key's hash, and the home
+slot comes from those bits first, so an index of up to 4,096 slots is rebuilt without reading a symbol or a name.
 
 Why now: an allocation profile of mui-docs at the default checker count put about half of the sampled heap in symbol
 tables, most of it in union and intersection property caches (390 entries on average).
@@ -21,7 +21,20 @@ constant top bits (2 distinct 12-bit values for those 385 names, 5 for the 676 t
 buckets from the low bits, which hid it, but the entries' fingerprints were useless for such names. Names of fewer than
 8 bytes are now multiplied by a constant instead of by each other. `name_hash_spreads_similar_names` checks the spread.
 
+## Triangular probing
+
+Names of exactly 8 bytes still cluster: their first and last 8 bytes are the same word, so the hash is close to a
+square. With linear probing, 3,000 names like "node0000" took 27 probes per hit and 160 per miss (22 and 120 ns, against
+4 and 5 ns with hashbrown). Steps of 1, 2, 3, ... bring that to 4 and 11 (9 and 16 ns), and halve the probes of a miss in
+a full index of well-spread names. `index_probes_stay_short` checks it.
+
+Single-threaded instructions, linear -> triangular, against 53c59aae (medians of 3, thin LTO): mui-docs -2.13% -> -2.26%,
+cal-diy -3.81% -> -3.86%, supabase-studio -0.76% -> -0.78%, webpack -0.15% -> -0.17%, storybook -0.43% -> -0.46%,
+playwright -0.35% -> -0.37%. Peak RSS is the same.
+
 ## Result
+
+Measured with linear probing, before the change above.
 
 Apple Silicon, 10 cores, macOS; release builds with debug information; `TSRS_FAST=1`; medians of 7 interleaved pairs
 after a warmup, from `/usr/bin/time -l`. Changes in percent, RSS in MiB. Base 53c59aae.
@@ -60,6 +73,8 @@ on both (-0.34%, -0.42%).
 
 ## Tried and dropped
 
+- Multiplying the second word of 8 to 16 byte names by a constant in `hash_name`, on top of triangular probing: 7 and 9
+  ns for the names above, but +0.03 to +0.4 points of instructions on the six projects.
 - Trimming a union's or intersection's property cache once all its properties are resolved: -0.4% to +0.6% default RSS
   on five projects, noise.
 - One raw heap block for the mask and slots instead of a boxed enum of slices: within 0.1% single-threaded instructions

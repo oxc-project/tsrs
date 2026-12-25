@@ -329,3 +329,43 @@ fn name_hash_spreads_similar_names() {
         }
     }
 }
+
+#[test]
+fn index_probes_stay_short() {
+    // Names of exactly 8 bytes hash to home slots that lie close together, although the hashes are distinct. With
+    // linear probing a miss among them probed over 150 slots.
+    let families: [(&str, fn(usize) -> String); 6] = [
+        ("eight bytes, digits last", |i| format!("node{i:04}")),
+        ("eight bytes, digits inside", |i| format!("ab{i:04}yz")),
+        ("indexes", |i| i.to_string()),
+        ("seven bytes", |i| format!("m{i:04}_x")),
+        ("ten bytes", |i| format!("abc{i:04}xyz")),
+        ("long", |i| format!("aVeryLongPropertyName{i}")),
+    ];
+    for (family, name) in families {
+        let hash = |i: usize| HashedName::new(&name(i)).hash();
+        // The last two fill their index to the limit.
+        for n in [390, 1_536, 3_072] {
+            let mut index = PositionIndex::with_capacity(n);
+            for i in 0..n {
+                index.add(PositionIndex::home(hash(i)), i);
+            }
+            // `find` calls the closure once for each occupied slot it probes.
+            let (mut hit, mut miss) = (0, 0);
+            for i in 0..n {
+                let found = index.find(hash(i), |position| {
+                    hit += 1;
+                    position == i
+                });
+                assert_eq!(found, Some(i), "{family}: {i} of {n}");
+                let absent = index.find(hash(n + i), |_| {
+                    miss += 1;
+                    false
+                });
+                assert_eq!(absent, None);
+            }
+            assert!(hit <= 8 * n, "{family}: {hit} probes for {n} hits");
+            assert!(miss <= 24 * n, "{family}: {miss} probes for {n} misses");
+        }
+    }
+}

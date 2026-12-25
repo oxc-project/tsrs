@@ -806,21 +806,26 @@ unsafe impl Send for ExtraSlot {}
 // read.
 unsafe impl Sync for ExtraSlot {}
 
-/// The hash index of a table's entries: linear probing over a power-of-two number of slots, at most three quarters
-/// full. A slot holds an entry's position plus one (0: empty), in 16 bits while every slot number fits them.
+/// The hash index of a table's entries.
+///
+/// Open addressing over a power-of-two number of slots, at most three quarters full. A slot holds an entry's position
+/// plus one (0: empty), in 16 bits while every slot number fits them.
+///
+/// Probing is triangular (steps of 1, 2, 3, ..., which reach every slot): each probe of a miss reads an entry, and with
+/// linear probing names whose home slots lie close together made runs of hundreds of slots.
 ///
 /// A slot keeps nothing of the key: the entry it names has the key's fingerprint. The home slot comes from the
 /// fingerprint's hash bits first (`home`), so an index of up to `2^HASH_BITS` slots is rebuilt from the entries alone,
 /// without reading a symbol or its name.
 #[derive(Clone)]
-enum PositionIndex {
+pub enum PositionIndex {
     Narrow(Box<[u16]>),
     Wide(Box<[u32]>),
 }
 
 impl PositionIndex {
     /// An empty index with room for `n` entries.
-    fn with_capacity(n: usize) -> PositionIndex {
+    pub fn with_capacity(n: usize) -> PositionIndex {
         let slots = (n * 4).div_ceil(3).next_power_of_two();
         if slots <= 1 << u16::BITS {
             PositionIndex::Narrow(vec![0; slots].into_boxed_slice())
@@ -845,13 +850,13 @@ impl PositionIndex {
 
     /// The name hash with the bits an entry's fingerprint keeps moved to the bottom: masked, a key's first slot.
     #[inline]
-    fn home(hash: u32) -> usize {
+    pub fn home(hash: u32) -> usize {
         hash.rotate_left(SymbolMapEntry::HASH_BITS) as usize
     }
 
     /// The first position `matches` accepts among the entries with `hash`'s probe sequence.
     #[inline]
-    fn find(&self, hash: u32, matches: impl FnMut(usize) -> bool) -> Option<usize> {
+    pub fn find(&self, hash: u32, matches: impl FnMut(usize) -> bool) -> Option<usize> {
         match self {
             PositionIndex::Narrow(slots) => Self::find_in(slots, hash, matches),
             PositionIndex::Wide(slots) => Self::find_in(slots, hash, matches),
@@ -866,18 +871,20 @@ impl PositionIndex {
     ) -> Option<usize> {
         let mask = slots.len() - 1;
         let mut i = Self::home(hash) & mask;
+        let mut step = 0;
         loop {
             let position = slots[i].try_into().ok()?.checked_sub(1)?;
             if matches(position) {
                 return Some(position);
             }
-            i = (i + 1) & mask;
+            step += 1;
+            i = (i + step) & mask;
         }
     }
 
     /// Adds `position` under `home`. The index has room for it.
     #[inline]
-    fn add(&mut self, home: usize, position: usize) {
+    pub fn add(&mut self, home: usize, position: usize) {
         match self {
             PositionIndex::Narrow(slots) => {
                 *Self::empty_slot(slots, home) = (position + 1) as u16;
@@ -890,8 +897,10 @@ impl PositionIndex {
     fn empty_slot<S: Copy + Default + PartialEq>(slots: &mut [S], home: usize) -> &mut S {
         let mask = slots.len() - 1;
         let mut i = home & mask;
+        let mut step = 0;
         while slots[i] != S::default() {
-            i = (i + 1) & mask;
+            step += 1;
+            i = (i + step) & mask;
         }
         &mut slots[i]
     }

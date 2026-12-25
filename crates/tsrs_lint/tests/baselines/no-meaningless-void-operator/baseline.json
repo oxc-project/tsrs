@@ -271,6 +271,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "declare function run(): void; void (run() as unknown);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -298,8 +309,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-meaningless-void-operator",
               "message": {
                 "id": "meaninglessVoidOperator",
                 "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
@@ -313,11 +322,13 @@
                 {
                   "text": "",
                   "range": {
-                    "pos": 0,
-                    "end": 4
+                    "end": 4,
+                    "pos": 0
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator"
             }
           ]
         },
@@ -452,14 +463,9 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "meaninglessVoidOperator",
-                "description": "void operator shouldn't be used on void | undefined; it should convey that a return value is being ignored"
-              },
-              "file_path": "file.ts",
               "range": {
-                "end": 65,
-                "pos": 53
+                "pos": 53,
+                "end": 65
               },
               "fixes": [
                 {
@@ -471,7 +477,12 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-meaningless-void-operator"
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void | undefined; it should convey that a return value is being ignored"
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -499,12 +510,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 83
+              },
               "fixes": [
                 {
                   "text": "",
                   "range": {
-                    "end": 59,
-                    "pos": 55
+                    "pos": 55,
+                    "end": 59
                   }
                 }
               ],
@@ -513,11 +529,6 @@
               "message": {
                 "id": "meaninglessVoidOperator",
                 "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 55,
-                "end": 83
               }
             }
           ]
@@ -546,6 +557,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 28,
@@ -559,13 +576,7 @@
                     "end": 32
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-meaningless-void-operator",
-              "message": {
-                "id": "meaninglessVoidOnNonCall",
-                "description": "void operator is useless here; it should only discard a call's return value"
-              }
+              ]
             }
           ]
         },
@@ -642,16 +653,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 25,
-                    "end": 29
-                  }
-                }
-              ],
-              "kind": 0,
               "rule": "no-meaningless-void-operator",
               "message": {
                 "id": "meaninglessVoidOnNonCall",
@@ -661,7 +662,17 @@
               "range": {
                 "pos": 25,
                 "end": 31
-              }
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 29
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         },
@@ -689,15 +700,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "fixes": [
-                {
-                  "text": "",
-                  "range": {
-                    "pos": 51,
-                    "end": 55
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-meaningless-void-operator",
               "message": {
@@ -706,9 +708,18 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 51,
-                "end": 72
-              }
+                "end": 72,
+                "pos": 51
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 51,
+                    "end": 55
+                  }
+                }
+              ]
             }
           ]
         },
@@ -734,17 +745,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 15,
+                "end": 21
+              },
+              "kind": 0,
               "rule": "no-meaningless-void-operator",
               "message": {
                 "id": "meaninglessVoidOnNonCall",
                 "description": "void operator is useless here; it should only discard a call's return value"
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 15,
-                "end": 21
-              },
-              "kind": 0
+              "file_path": "file.ts"
             }
           ]
         },
@@ -770,16 +781,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "end": 49,
+                "pos": 15
+              },
               "kind": 0,
               "rule": "no-meaningless-void-operator",
               "message": {
                 "id": "meaninglessVoidOnNonCall",
                 "description": "void operator is useless here; it should only discard a call's return value"
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 15,
-                "end": 49
               }
             }
           ]
@@ -808,13 +819,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-meaningless-void-operator",
-              "message": {
-                "id": "meaninglessVoidOnNonCall",
-                "description": "void operator is useless here; it should only discard a call's return value"
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 0,
                 "end": 18
@@ -834,7 +838,14 @@
                     "end": 18
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -978,15 +989,15 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 0,
-                "end": 18
+                "end": 18,
+                "pos": 0
               },
               "fixes": [
                 {
                   "text": "(",
                   "range": {
-                    "pos": 0,
-                    "end": 4
+                    "end": 4,
+                    "pos": 0
                   }
                 },
                 {
@@ -1046,8 +1057,8 @@
                 {
                   "text": ")",
                   "range": {
-                    "pos": 17,
-                    "end": 17
+                    "end": 17,
+                    "pos": 17
                   }
                 }
               ]
@@ -1086,6 +1097,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 6,
                 "end": 19
@@ -1101,22 +1119,13 @@
                 {
                   "text": ")",
                   "range": {
-                    "pos": 19,
-                    "end": 19
+                    "end": 19,
+                    "pos": 19
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-meaningless-void-operator",
-              "message": {
-                "id": "meaninglessVoidOnNonCall",
-                "description": "void operator is useless here; it should only discard a call's return value"
-              },
-              "file_path": "file.ts"
+              ]
             },
             {
-              "kind": 0,
-              "rule": "no-meaningless-void-operator",
               "message": {
                 "id": "meaninglessVoidOnNonCall",
                 "description": "void operator is useless here; it should only discard a call's return value"
@@ -1130,11 +1139,60 @@
                 {
                   "text": ";",
                   "range": {
-                    "pos": 27,
-                    "end": 31
+                    "end": 31,
+                    "pos": 27
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator"
+            }
+          ]
+        },
+        {
+          "Code": "void /** @type {unknown} */ (run());\n/** @returns {void} */\nfunction run() {}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "repro.js",
+          "Output": [
+            " /** @type {unknown} */ (run());\n/** @returns {void} */\nfunction run() {}\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 1,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "./tsconfig.checkJs.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "repro.js",
+              "range": {
+                "pos": 0,
+                "end": 35
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 0,
+                    "end": 4
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
+              }
             }
           ]
         }

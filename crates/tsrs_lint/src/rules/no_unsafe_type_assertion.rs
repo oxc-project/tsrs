@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_type_assertion/no_unsafe_type_assertion.go`.
 
-use tsrs_ast::{Kind, Node};
+use tsrs_ast::{Kind, Node, NodeFlags};
 use tsrs_checker::{ObjectFlags, Type, TypeFlags};
 use tsrs_core::P;
 
@@ -105,8 +105,11 @@ impl Rule for NoUnsafeTypeAssertion {
         matches!(listener, Listener::Enter(Kind::AsExpression | Kind::TypeAssertionExpression))
     }
     fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        let expression = node.expression().unwrap();
         let annotation = node.type_node().unwrap();
+        if annotation.flags().intersects(NodeFlags::Reparsed) {
+            return;
+        }
+        let expression = node.expression().unwrap();
         let expression_type = context.checker.get_type_at_location(expression);
         let asserted_type = context.checker.get_type_at_location(annotation);
         if expression_type == asserted_type {

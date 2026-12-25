@@ -593,6 +593,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\n/** @param {unknown} value */\nfunction f(value) {\n  return /** @type {string} */ (value);\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "repro.js",
+          "Options": null,
+          "TSConfig": "./tsconfig.checkJs.json",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [

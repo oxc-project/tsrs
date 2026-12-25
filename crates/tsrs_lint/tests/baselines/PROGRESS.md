@@ -43,7 +43,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-unsafe-enum-comparison | Updated to a3d65118 |
 | no-unsafe-member-access | Updated to fc8c695c (tsgolint #1542, #1543) |
 | no-unsafe-return | Updated to fc8c695c (tsgolint #1529) |
-| no-unsafe-type-assertion | Updated to Go HEAD |
+| no-unsafe-type-assertion | Updated to fc8c695c (tsgolint #1534) |
 | no-unsafe-unary-minus | Updated to Go HEAD |
 | non-nullable-type-assertion-style | Updated to 020d62f7 |
 | only-throw-error | Updated to Go HEAD |

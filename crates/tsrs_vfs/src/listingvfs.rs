@@ -3,7 +3,8 @@
 //! On Windows the file system calls of all threads together level off at about 100,000 per second, a rate that a few
 //! threads reach, so program construction is as fast as it makes few calls. Module resolution probes several names per
 //! directory, and the files an include glob found are probed again one by one. This file system reads a directory once
-//! and answers the probes in it from the listing, where the listing decides them.
+//! and answers the probes in it from the listing, where the listing decides them. The real path of a listed file is its
+//! directory's real path and its name, so each directory is resolved once.
 //!
 //! For one-shot compilations only: like `cachedvfs`, it assumes that the inputs do not change while the program is
 //! built. The first write through it turns it off.
@@ -134,10 +135,16 @@ pub struct FS<T: VFS> {
     fs: T,
     enabled: AtomicBool,
     listings: SyncMap<String, Arc<OnceLock<Listing>>>,
+    real_directories: SyncMap<String, Arc<OnceLock<String>>>,
 }
 
 pub fn from<T: VFS>(fs: T) -> FS<T> {
-    FS { fs, enabled: AtomicBool::new(true), listings: SyncMap::default() }
+    FS {
+        fs,
+        enabled: AtomicBool::new(true),
+        listings: SyncMap::default(),
+        real_directories: SyncMap::default(),
+    }
 }
 
 impl<T: VFS> FS<T> {
@@ -145,6 +152,7 @@ impl<T: VFS> FS<T> {
     pub fn disable(&self) {
         if self.enabled.swap(false, atomic::Ordering::SeqCst) {
             self.listings.clear();
+            self.real_directories.clear();
         }
     }
 
@@ -174,13 +182,34 @@ impl<T: VFS> FS<T> {
             .lookup(name)
     }
 
+    /// `path` in its directory's listing if that was already read.
+    fn lookup_known(&self, path: &str) -> Lookup {
+        split(path)
+            .and_then(|(directory, name)| {
+                self.listings.load(directory)?.get().map(|listing| listing.lookup(name))
+            })
+            .unwrap_or(Lookup::Unknown)
+    }
+
     /// Reports whether a listing that was already read shows that `directory` does not exist.
     fn is_known_missing(&self, directory: &str) -> bool {
-        split(directory).is_some_and(|(parent, name)| {
-            self.listings
-                .load(parent)
-                .is_some_and(|slot| slot.get().is_some_and(|l| l.lookup(name) == Lookup::Absent))
-        })
+        self.lookup_known(directory) == Lookup::Absent
+    }
+
+    /// The real path of `path` from its directory's: a listed name is spelled as on disk and, unless it is a link, is
+    /// where its directory is.
+    fn realpath_in_directory(&self, path: &str) -> Option<String> {
+        if !matches!(self.lookup_known(path), Lookup::File | Lookup::Directory) {
+            return None;
+        }
+        let (directory, name) = split(path)?;
+        let slot = self.real_directories.load(directory).unwrap_or_else(|| {
+            self.real_directories.load_or_store(directory.to_string(), Arc::default()).0
+        });
+        let real = slot.get_or_init(|| {
+            self.realpath_in_directory(directory).unwrap_or_else(|| self.fs.realpath(directory))
+        });
+        Some(tspath::combine_paths(real, &[name]))
     }
 }
 
@@ -234,6 +263,11 @@ impl<T: VFS> VFS for FS<T> {
     }
 
     fn realpath(&self, path: &str) -> String {
+        if self.enabled()
+            && let Some(real) = self.realpath_in_directory(path)
+        {
+            return real;
+        }
         self.fs.realpath(path)
     }
 

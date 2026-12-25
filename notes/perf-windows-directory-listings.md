@@ -117,6 +117,49 @@ On typeorm, 79 existence probes still reach the system, and probes read 265 dire
 
 Not measured: Defender off, Windows on arm64.
 
+## Follow-up: real paths from their directory's
+
+Measured 2026-12-25 on the same machine. Checking sentry resolved 6,278 real paths in 2,047 directories, one call each.
+
+When a listing that was already read shows a name as a file or directory, spelled exactly like that and not a link, its
+real path is its directory's real path and the name. `listingvfs` resolves each directory once and answers the rest.
+Links, junctions, names in another case and names in directories that were not read still go to the system.
+
+| project | `realpath` calls | sent to the system |
+| --- | ---: | ---: |
+| sentry | 6,278 | 1,262 |
+| nuxt | 1,340 | 1,092 |
+| mui-docs | 323 | 236 |
+| vscode | 132 | 10 |
+| webpack | 129 | 13 |
+| date-fns | 105 | 83 |
+| typeorm | 60 | 57 |
+
+(The counting runs of sentry and mui-docs were stopped after 60 s, while checking.)
+
+Same build settings and method as above, warm file cache:
+
+| project | pairs | wall | change | pairs faster | cycles | peak working set |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sentry | 11 | 1,882 -> 1,801 ms | **-4.5%** | 11 | -3.2% | -0.1% |
+| mui-docs | 12 | 1,799 -> 1,771 ms | -1.5% | 11 | -1.0% | -0.3% |
+| date-fns | 31 | 151 -> 149 ms | -1.3% | 21 | -0.7% | +0.2% |
+| lobehub | 5 | 6,298 -> 6,284 ms | -0.2% | 3 | +0.6% | +0.1% |
+| typeorm | 31 | 202 -> 201 ms | -0.1% | 17 | -0.1% | -0.1% |
+| nuxt | 31 | 346 -> 347 ms | +0.4% | 15 | -1.4% | +0.4% |
+| webpack | 31 | 247 -> 247 ms | +0.4% | 12 | -0.4% | -0.4% |
+| vscode | 14 | 1,511 -> 1,520 ms | +0.5% | 3 | +0.7% | 0.0% |
+
+Only sentry is a clear gain. vscode stayed 0.2 to 0.5% slower in 40 more pairs, but that is the build, not the change:
+switched off and on inside one binary the change measures -0.3% (faster in 33 of 50 pairs), while two builds that both
+run without it differ by 1.2% (40 pairs). Differences of about 1% between two builds say nothing here.
+
+Exactness: diagnostics are byte-identical on all eight projects, and 401,046 real paths in three `node_modules` trees
+are the operating system's. The one deviation: Windows returns the path as given for a file it cannot open, such as a Store
+app alias, and the listing gives its real path.
+
+Not measured: retired instructions, the other catalog projects, a cold file cache.
+
 ## Measured and rejected
 
 - `GetFileAttributesW` instead of `fs::metadata` for probes: no faster (first table).

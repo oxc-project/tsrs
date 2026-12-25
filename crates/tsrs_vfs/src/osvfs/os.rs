@@ -6,6 +6,8 @@ use std::time::SystemTime;
 use tsrs_core::{stringutil, tspath};
 
 use crate::internal::{self, Common, IoDirEntry, IoFS, RootFor};
+#[cfg(windows)]
+use crate::listingvfs::DirectoryListing;
 use crate::{Entries, FS, FileInfo, FileMode, FsError};
 
 // FS creates a new FS from the OS file system.
@@ -108,6 +110,25 @@ impl FS for OsFS {
             return Entries::default();
         }
         self.common.get_accessible_entries(path)
+    }
+
+    // Only on Windows, where a listing costs no more than a probe.
+    #[cfg(windows)]
+    fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+        if tspath::is_network_path(path) {
+            return DirectoryListing::Unknown;
+        }
+        let split = internal::split_path(path);
+        let directory = DirFS { dir: split.root() };
+        let entries = directory.join(split.rest()).and_then(|full| read_dir_entries(&full, limit));
+        match entries {
+            Ok(Some(mut entries)) => {
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                DirectoryListing::Entries(entries)
+            }
+            Err(FsError::NotExist) => DirectoryListing::Missing,
+            Ok(None) | Err(_) => DirectoryListing::Unknown,
+        }
     }
 
     fn stat(&self, path: &str) -> Option<FileInfo> {
@@ -772,6 +793,24 @@ fn base(path: &str) -> String {
     }
 }
 
+// The entries of the directory at an OS path in the system's order; None when there are more than `limit`.
+fn read_dir_entries(full: &str, limit: usize) -> Result<Option<Vec<IoDirEntry>>, FsError> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(full).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let type_ = match entry.file_type() {
+            Ok(ft) => file_type_mode(ft),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_error(e)),
+        };
+        if entries.len() == limit {
+            return Ok(None);
+        }
+        entries.push(IoDirEntry { name: entry.file_name().to_string_lossy().into_owned(), type_ });
+    }
+    Ok(Some(entries))
+}
+
 impl IoFS for DirFS<'_> {
     fn stat(&self, name: &str) -> Result<FileInfo, FsError> {
         let full = self.join(name)?;
@@ -791,17 +830,7 @@ impl IoFS for DirFS<'_> {
 
     fn read_dir(&self, name: &str) -> Result<Vec<IoDirEntry>, FsError> {
         let full = self.join(name)?;
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(&full).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            let type_ = match entry.file_type() {
-                Ok(ft) => file_type_mode(ft),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(io_error(e)),
-            };
-            entries
-                .push(IoDirEntry { name: entry.file_name().to_string_lossy().into_owned(), type_ });
-        }
+        let mut entries = read_dir_entries(&full, usize::MAX)?.unwrap_or_default();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }

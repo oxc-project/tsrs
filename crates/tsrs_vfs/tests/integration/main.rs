@@ -7,6 +7,7 @@ mod cachedvfs {
 mod internal {
     mod internal_test;
 }
+mod listingvfs_test;
 mod osvfs {
     mod os_test;
     mod realpath_test;

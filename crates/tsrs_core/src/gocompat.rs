@@ -203,3 +203,20 @@ fn shortest_digits(f: f64) -> (String, i32) {
     let digits = significant.trim_end_matches('0').to_string();
     (digits, exp + int.len() as i32 - 1 - leading_zeros as i32)
 }
+
+/// The text of Go's syscall.Errno for an OS error: the C library's message, which Go's table holds with a lowercase
+/// first letter ("no such file or directory").
+pub fn errno_text(err: &std::io::Error) -> String {
+    let text = err.to_string();
+    let text = match err.raw_os_error() {
+        Some(code) => {
+            text.strip_suffix(&format!(" (os error {code})")).unwrap_or(&text).to_string()
+        }
+        None => text,
+    };
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => text,
+    }
+}

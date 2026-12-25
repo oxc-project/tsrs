@@ -60,7 +60,7 @@ pub fn spawn_process(
     if !dir.is_empty()
         && let Err(err) = std::fs::metadata(dir)
     {
-        return Err(format!("chdir {dir}: {}", errno_text(&err)));
+        return Err(format!("chdir {dir}: {}", tsrs_core::gocompat::errno_text(&err)));
     }
     // Go's child changes to cmd.Dir before it executes cmd.Path, so a relative path names a file in that directory.
     let mut program = PathBuf::from(&path);
@@ -78,7 +78,9 @@ pub fn spawn_process(
     cmd.stderr(if stderr.is_some() { Stdio::piped() } else { Stdio::null() });
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(err) => return Err(format!("fork/exec {path}: {}", errno_text(&err))),
+        Err(err) => {
+            return Err(format!("fork/exec {path}: {}", tsrs_core::gocompat::errno_text(&err)));
+        }
     };
     let stdin = child.stdin.take().expect("the child's stdin is piped");
     let stdout = child.stdout.take().expect("the child's stdout is piped");
@@ -281,23 +283,6 @@ fn is_executable(file: &Path) -> bool {
     #[cfg(not(unix))]
     {
         true
-    }
-}
-
-// The text of Go's syscall.Errno for an OS error: the C library's message, which Go's table holds with a lowercase
-// first letter ("no such file or directory").
-fn errno_text(err: &io::Error) -> String {
-    let text = err.to_string();
-    let text = match err.raw_os_error() {
-        Some(code) => {
-            text.strip_suffix(&format!(" (os error {code})")).unwrap_or(&text).to_string()
-        }
-        None => text,
-    };
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_lowercase().chain(chars).collect(),
-        None => text,
     }
 }
 

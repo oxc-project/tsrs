@@ -1,6 +1,7 @@
-// The real file system as a HostFileSystem for core.js, matching native tsrs's osvfs: write errors are Rust's
-// `io::Error` texts ("<strerror> (os error N)"), realpath is the kernel's on Linux and a symlink walk elsewhere,
-// writes create missing parent directories, remove is recursive and ignores a missing path.
+// The real file system as a HostFileSystem for core.js, matching native tsrs's osvfs: write errors are Go's
+// `fs.PathError` texts ("mkdir <dir>: not a directory"), other errors are Rust's `io::Error` texts ("<strerror> (os
+// error N)"), realpath is the kernel's on Linux and a symlink walk elsewhere, writes create missing parent
+// directories, remove is recursive and ignores a missing path.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -31,6 +32,31 @@ export function osErrorText(e) {
 
 function rethrow(e) {
     throw new Error(osErrorText(e));
+}
+
+/** Go's `fs.PathError` text for a Node error. */
+function pathError(op, p, e) {
+    const text = STRERROR[e?.code];
+    return new Error(text ? `${op} ${p}: ${text[0].toLowerCase()}${text.slice(1)}` : String(e?.message ?? e));
+}
+
+/** Go's `os.MkdirAll`. Node's recursive `mkdirSync` reports the wrong directory when a parent is a file. */
+function mkdirAll(dir) {
+    let s;
+    try {
+        s = fs.statSync(dir, { throwIfNoEntry: false });
+    } catch {
+        // A parent is a file (ENOTDIR): the call for that parent reports it.
+    }
+    if (s?.isDirectory()) return;
+    if (s) throw new Error(`mkdir ${dir}: not a directory`);
+    const parent = path.dirname(dir);
+    if (parent !== dir) mkdirAll(parent);
+    try {
+        fs.mkdirSync(dir);
+    } catch (e) {
+        if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw pathError("mkdir", dir, e);
+    }
 }
 
 const realpath = process.platform === "linux" ? fs.realpathSync.native : fs.realpathSync;
@@ -87,11 +113,11 @@ export function nodeFileSystem() {
             } catch {
                 // As osvfs: create the directory, then write again; errors come from those two steps.
             }
+            mkdirAll(path.dirname(p));
             try {
-                fs.mkdirSync(path.dirname(p), { recursive: true });
                 write(p, data, append);
             } catch (e) {
-                rethrow(e);
+                throw pathError(e.syscall ?? "open", p, e);
             }
         },
         remove(p) {

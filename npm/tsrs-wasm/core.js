@@ -356,15 +356,15 @@ export function memoryFileSystem(files = {}, { caseInsensitive = false } = {}) {
             const fp = fold(p);
             // A write must not create a file below a regular file or replace an implicit directory.
             for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) {
-                const ancestor = fold(p.slice(0, i));
-                if (map.has(ancestor)) {
-                    throw new Error("File exists (os error 17)");
+                const ancestor = p.slice(0, i);
+                if (map.has(fold(ancestor))) {
+                    throw new Error(`mkdir ${ancestor}: not a directory`);
                 }
             }
             const prefix = fp + "/";
             for (const key of map.keys()) {
                 if (key.startsWith(prefix)) {
-                    throw new Error("Is a directory (os error 21)");
+                    throw new Error(`open ${p}: is a directory`);
                 }
             }
             const prev = append ? map.get(fp)?.data ?? new Uint8Array(0) : new Uint8Array(0);

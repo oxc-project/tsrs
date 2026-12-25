@@ -2744,7 +2744,7 @@ fn no_redundant_type_constituents_quotes_aliased_literals_and_unicode_ranges() {
             (
                 "description",
                 Value::String(
-                    r#""\"x\u00a0\u061c\"" is overridden by string in this union type."#.into()
+                    "\"x\u{a0}\u{61c}\" is overridden by string in this union type.".into()
                 )
             ),
         ])
@@ -2760,16 +2760,16 @@ fn no_redundant_type_constituents_uses_pinned_surrogate_semantics() {
         .join("target/lint-redundant/virtual.ts")
         .to_string_lossy()
         .into_owned();
-    for (literal, alias, inline) in [
-        (r"\uD800", r"\\uD800", "���"),
-        (r"\uFDD0\uFDE0\uFDE0", r"\ufdd0\ufde0\ufde0", "\u{FDD0}\u{FDE0}\u{FDE0}"),
-        (r"\uDC00", r"\\uDC00", "���"),
-        (r"\uD800\uDC00", "𐀀", "𐀀"),
-        (r"\u{D800}", r"\\uD800", "���"),
-        (r"\u{DC00}", r"\\uDC00", "���"),
-        (r"\u{D800}\u{DC00}", "𐀀", "𐀀"),
-        (r"\uD800\u{DC00}", "𐀀", "𐀀"),
-        (r"\u{D800}\uDC00", "𐀀", "𐀀"),
+    for (literal, text) in [
+        (r"\uD800", "���"),
+        (r"\uFDD0\uFDE0\uFDE0", "\u{FDD0}\u{FDE0}\u{FDE0}"),
+        (r"\uDC00", "���"),
+        (r"\uD800\uDC00", "𐀀"),
+        (r"\u{D800}", "���"),
+        (r"\u{DC00}", "���"),
+        (r"\u{D800}\u{DC00}", "𐀀"),
+        (r"\uD800\u{DC00}", "𐀀"),
+        (r"\u{D800}\uDC00", "𐀀"),
     ] {
         for direct in [false, true] {
             let constituent = if direct { format!("\"{literal}\"") } else { "A".into() };
@@ -2800,10 +2800,9 @@ fn no_redundant_type_constituents_uses_pinned_surrogate_semantics() {
             assert_eq!(frames.len(), 1);
             let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
             let Value::Object(message) = &diagnostic["message"] else { panic!() };
-            let text = if direct { inline.into() } else { format!("\"\\\"{alias}\\\"\"") };
             assert_eq!(
                 message["description"],
-                Value::String(format!("{text} is overridden by string in this union type.")),
+                Value::String(format!("\"{text}\" is overridden by string in this union type.")),
                 "{literal}, direct={direct}"
             );
         }

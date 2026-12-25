@@ -91,6 +91,31 @@ pub fn quote_single_string_literal(value: &str) -> String {
     output
 }
 
+pub fn json_stringify_string(value: &str) -> String {
+    use std::fmt::Write;
+
+    let value = tsrs_core::stringutil::js_string_for_json(value);
+    let mut output = String::with_capacity(value.len() + 2);
+    output.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\u{0008}' => output.push_str("\\b"),
+            '\u{000C}' => output.push_str("\\f"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            '\u{0000}'..='\u{001F}' => {
+                write!(output, "\\u{:04x}", u32::from(character)).unwrap();
+            }
+            _ => output.push(character),
+        }
+    }
+    output.push('"');
+    output
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MemberNameType {
     Private,

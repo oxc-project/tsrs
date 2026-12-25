@@ -160,7 +160,7 @@ fn group_children(
         } else {
             if !group.is_empty() {
                 result.push(create_syntax_list(factory, &group));
-                group = Vec::new();
+                group.clear();
             }
             result.push(child);
         }

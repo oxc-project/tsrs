@@ -639,11 +639,7 @@ fn option_chain_contains_option_array_index(context: &mut RuleContext<'_>, node:
     if has_question_dot(node) && is_array_index_expression(context, lhs) {
         return true;
     }
-    if chain_expression(lhs).is_some() {
-        option_chain_contains_option_array_index(context, lhs)
-    } else {
-        false
-    }
+    chain_expression(lhs).is_some() && option_chain_contains_option_array_index(context, lhs)
 }
 
 fn is_assertion_argument(context: &mut RuleContext<'_>, argument: P<Node>, enabled: bool) -> bool {

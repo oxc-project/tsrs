@@ -4,7 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{
-    CheckMode, Checker, ContextFlags, ElementFlags, LiteralValue, ObjectFlags, Type, TypeFlags,
+    CheckMode, Checker, ContextFlags, ElementFlags, ObjectFlags, SignatureKind, Type, TypeFlags,
 };
 use tsrs_core::P;
 
@@ -65,6 +65,7 @@ impl MessageId {
 pub struct NoUnsafeEnumAssignment {
     generic_types: FxHashMap<P<Type>, bool>,
     mismatches: FxHashMap<(P<Type>, P<Type>), bool>,
+    aligned_targets: FxHashMap<(P<Type>, P<Type>), bool>,
     checked: FxHashSet<P<Node>>,
 }
 
@@ -286,8 +287,9 @@ impl FunctionSignature {
 
 fn report(context: &mut RuleContext<'_>, node: P<Node>, id: MessageId, types: &[P<Type>]) {
     let names = describe(context.checker, types);
+    let node = ast::skip_parentheses(node);
     let mut range = trim_node_range(context.source_file, node);
-    if node.kind() == Kind::Parameter {
+    if matches!(node.kind(), Kind::Parameter | Kind::BindingElement) {
         range.pos = trim_node_range(context.source_file, node.name().unwrap()).pos;
     }
     context.report_range(range, id.message(&names));
@@ -312,11 +314,103 @@ fn parent_function(node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-fn literal_member_name(t: P<Type>) -> Option<String> {
-    match t.as_literal_type().value()? {
-        LiteralValue::String(value) => Some(value.to_string()),
-        LiteralValue::Number(value) => Some(value.to_string()),
-        LiteralValue::Boolean(_) | LiteralValue::BigInt(_) => None,
+/// Go `alignmentWalk`.
+struct AlignmentWalk {
+    sender_parameters: &'static [P<Type>],
+    receiver_parameters: &'static [P<Type>],
+    visited: FxHashSet<(P<Type>, P<Type>)>,
+    matched: Vec<bool>,
+    conflict: bool,
+}
+
+impl AlignmentWalk {
+    fn members(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>, depth: u32) {
+        for &receiver_property in checker.get_properties_of_type(receiver) {
+            if let Some(sender_property) =
+                checker.get_property_of_type(sender, receiver_property.name())
+            {
+                let sender_type = checker.get_type_of_symbol(sender_property);
+                let receiver_type = checker.get_type_of_symbol(receiver_property);
+                self.types(checker, sender_type, receiver_type, depth + 1);
+            }
+        }
+        let sender_element = checker.get_number_index_type(sender);
+        let receiver_element = checker.get_number_index_type(receiver);
+        if let (Some(sender_element), Some(receiver_element)) = (sender_element, receiver_element) {
+            self.types(checker, sender_element, receiver_element, depth + 1);
+        }
+    }
+
+    fn types(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>, depth: u32) {
+        if self.conflict || depth > MAXIMUM_TYPE_COMPARISON_DEPTH {
+            return;
+        }
+        let sender_index = self.sender_parameters.iter().position(|&t| t == sender);
+        let receiver_index = self.receiver_parameters.iter().position(|&t| t == receiver);
+        match (sender_index, receiver_index) {
+            (None, None) => {}
+            (Some(sender_index), Some(receiver_index)) if sender_index == receiver_index => {
+                self.matched[receiver_index] = true;
+                return;
+            }
+            _ => {
+                self.conflict = true;
+                return;
+            }
+        }
+        if !self.visited.insert((sender, receiver)) {
+            return;
+        }
+        for parts in [union_type_parts, intersection_type_parts] {
+            let sender_parts = parts(&sender);
+            let receiver_parts = parts(&receiver);
+            if sender_parts.len() > 1 || receiver_parts.len() > 1 {
+                if sender_parts.len() == receiver_parts.len() {
+                    for (&sender_part, &receiver_part) in sender_parts.iter().zip(receiver_parts) {
+                        self.types(checker, sender_part, receiver_part, depth);
+                    }
+                }
+                return;
+            }
+        }
+        if !sender.flags().intersects(TypeFlags::Object)
+            || !receiver.flags().intersects(TypeFlags::Object)
+        {
+            return;
+        }
+        if sender.object_flags().intersects(ObjectFlags::Reference)
+            && receiver.object_flags().intersects(ObjectFlags::Reference)
+        {
+            if sender.target() == receiver.target() {
+                let sender_arguments = checker.get_type_arguments(sender);
+                let receiver_arguments = checker.get_type_arguments(receiver);
+                for (&argument, &receiver_argument) in
+                    sender_arguments.iter().zip(receiver_arguments)
+                {
+                    self.types(checker, argument, receiver_argument, depth + 1);
+                }
+            }
+            return;
+        }
+        let sender_signatures = checker.get_signatures_of_type(sender, SignatureKind::Call);
+        let receiver_signatures = checker.get_signatures_of_type(receiver, SignatureKind::Call);
+        if sender_signatures.len() == receiver_signatures.len() {
+            for (&sender_signature, &receiver_signature) in
+                sender_signatures.iter().zip(receiver_signatures)
+            {
+                for (&sender_parameter, &receiver_parameter) in
+                    sender_signature.parameters().iter().zip(receiver_signature.parameters())
+                {
+                    let sender_type = checker.get_type_of_symbol(sender_parameter);
+                    let receiver_type = checker.get_type_of_symbol(receiver_parameter);
+                    self.types(checker, sender_type, receiver_type, depth + 1);
+                }
+                let sender_type = checker.get_return_type_of_signature(sender_signature);
+                let receiver_type = checker.get_return_type_of_signature(receiver_signature);
+                self.types(checker, sender_type, receiver_type, depth + 1);
+            }
+        }
+        self.members(checker, sender, receiver, depth);
     }
 }
 
@@ -341,6 +435,40 @@ impl NoUnsafeEnumAssignment {
         }
         self.generic_types.insert(t, generic);
         generic
+    }
+
+    /// Whether the type arguments of instances of two generic types can be compared by position.
+    ///
+    /// For different generic types, the declared members are walked side by side: every type
+    /// parameter of the receiver must meet the type parameter at the same position in the sender,
+    /// and no type parameter may meet one at another position or another type.
+    fn type_arguments_aligned(
+        &mut self,
+        checker: &mut Checker,
+        sender_target: P<Type>,
+        receiver_target: P<Type>,
+    ) -> bool {
+        if sender_target == receiver_target {
+            return true;
+        }
+        if let Some(&aligned) = self.aligned_targets.get(&(sender_target, receiver_target)) {
+            return aligned;
+        }
+        let sender_parameters = sender_target.as_interface_type().type_parameters();
+        let receiver_parameters = receiver_target.as_interface_type().type_parameters();
+        let mut walk = AlignmentWalk {
+            sender_parameters,
+            receiver_parameters,
+            visited: FxHashSet::default(),
+            matched: vec![false; receiver_parameters.len()],
+            conflict: false,
+        };
+        walk.members(checker, sender_target, receiver_target, 0);
+        let aligned = !walk.conflict
+            && sender_parameters.len() == receiver_parameters.len()
+            && !walk.matched.contains(&false);
+        self.aligned_targets.insert((sender_target, receiver_target), aligned);
+        aligned
     }
 
     fn mismatch(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>) -> bool {
@@ -396,7 +524,14 @@ impl NoUnsafeEnumAssignment {
         }
         let sender_arguments = type_arguments(checker, sender);
         let receiver_arguments = type_arguments(checker, receiver);
-        if sender_arguments.len() == receiver_arguments.len() {
+        if !sender_arguments.is_empty()
+            && sender_arguments.len() == receiver_arguments.len()
+            && self.type_arguments_aligned(
+                checker,
+                sender.target().expect("reference target"),
+                receiver.target().expect("reference target"),
+            )
+        {
             for (&argument, &receiver_argument) in sender_arguments.iter().zip(receiver_arguments) {
                 if self.deep_mismatch(
                     checker,
@@ -651,12 +786,7 @@ impl NoUnsafeEnumAssignment {
         let name = node.name().unwrap();
         let member_name = match name.kind() {
             Kind::ComputedPropertyName => {
-                let t = context.checker.get_type_at_location(name.expression().unwrap());
-                if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
-                    literal_member_name(t)
-                } else {
-                    None
-                }
+                utils::get_static_string_value(context.checker, name.expression().unwrap())
             }
             Kind::Identifier | Kind::StringLiteral | Kind::NumericLiteral => {
                 Some(name.text().to_string())
@@ -708,7 +838,10 @@ impl NoUnsafeEnumAssignment {
         for &declaration in symbol.declarations() {
             receivers.extend(mapped_key_constraint_types(context.checker, declaration));
         }
-        if receivers.is_empty() {
+        if !receivers
+            .iter()
+            .any(|&receiver| !utils::get_enum_types(context.checker, receiver).is_empty())
+        {
             return;
         }
         let sender = context.checker.get_type_at_location(expression.argument_expression);

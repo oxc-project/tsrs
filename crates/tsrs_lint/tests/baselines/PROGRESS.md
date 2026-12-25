@@ -18,11 +18,11 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-confusing-void-expression | Updated to ebed7309 |
 | no-deprecated | Updated to 451b730e (tsgolint #1595) |
 | no-duplicate-type-constituents | Updated to 3d461129 (tsgolint #1592) |
-| no-floating-promises | Updated to 1696fe03 |
+| no-floating-promises | Updated to fc8c695c (tsgolint #1466, #1467, #1469, #1470, #1471) |
 | no-for-in-array | Updated to Go HEAD |
-| no-implied-eval | Updated to Go HEAD |
-| no-meaningless-void-operator | Updated to bcdea900 |
-| no-misused-promises | Updated to 1ae4bbd5 |
+| no-implied-eval | Updated to fc8c695c (tsgolint #1472, #1473) |
+| no-meaningless-void-operator | Updated to fc8c695c (tsgolint #1475) |
+| no-misused-promises | Updated to fc8c695c (tsgolint #1476, #1477, #1479, #1480, #1481, #1558) |
 | no-misused-spread | Updated to Go HEAD |
 | no-mixed-enums | Updated to fc8c695c (tsgolint #1482, #1483, #1484) |
 | no-redundant-type-constituents | Updated to fc8c695c (tsgolint #1485, #1486, #1489-#1492) |
@@ -58,10 +58,10 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | prefer-reduce-type-parameter | Updated to Go HEAD |
 | prefer-return-this-type | Updated to ad57e7cc |
 | prefer-string-starts-ends-with | Updated to 8f5e7852 |
-| promise-function-async | Updated to b28c8705 |
+| promise-function-async | Updated to fc8c695c (tsgolint #1541) |
 | related-getter-setter-pairs | Updated to Go HEAD |
 | require-array-sort-compare | Updated to Go HEAD |
-| require-await | Updated to Go HEAD |
+| require-await | Updated to fc8c695c (tsgolint #1558) |
 | restrict-plus-operands | Updated to Go HEAD |
 | restrict-template-expressions | Updated to c21e8f5e |
 | return-await | Updated to Go HEAD |

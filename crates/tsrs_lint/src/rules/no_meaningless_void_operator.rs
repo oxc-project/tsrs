@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_meaningless_void_operator/no_meaningless_void_operator.go`.
 
-use tsrs_ast::{self as ast, Kind, Node};
+use tsrs_ast::{self as ast, Kind, Node, NodeFlags};
 use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
@@ -101,6 +101,20 @@ fn previous_statement_lacks_semicolon(context: &RuleContext<'_>, statement: P<No
     }
 }
 
+fn skip_parentheses_and_jsdoc_casts(mut node: P<Node>) -> P<Node> {
+    loop {
+        node = match node.kind() {
+            Kind::ParenthesizedExpression => node.expression().unwrap(),
+            Kind::AsExpression | Kind::SatisfiesExpression
+                if node.type_node().unwrap().flags().intersects(NodeFlags::Reparsed) =>
+            {
+                node.expression().unwrap()
+            }
+            _ => return node,
+        };
+    }
+}
+
 impl Rule for NoMeaninglessVoidOperator {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::VoidExpression)
@@ -117,10 +131,11 @@ impl Rule for NoMeaninglessVoidOperator {
         {
             return;
         }
-        let t = context.checker.get_type_at_location(argument);
+        let typed_argument = skip_parentheses_and_jsdoc_casts(argument);
+        let t = context.checker.get_type_at_location(typed_argument);
 
         if !ast::is_call_expression(inner) || ast::is_import_call(inner) {
-            if is_thenable_type(context.checker, argument, t) {
+            if is_thenable_type(context.checker, typed_argument, t) {
                 return;
             }
             let mut parent = node.parent().expect("void expressions have parents");

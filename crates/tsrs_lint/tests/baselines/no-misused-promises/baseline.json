@@ -102,8 +102,8 @@
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 1023,
-                    "pos": 1021
+                    "pos": 1021,
+                    "end": 1023
                   }
                 },
                 {
@@ -146,16 +146,10 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 1029,
-                "end": 1031
+                "end": 1031,
+                "pos": 1029
               },
               "labeled_ranges": [
                 {
@@ -172,7 +166,13 @@
                     "end": 530
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              }
             }
           ]
         },
@@ -198,15 +198,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 1028,
-                "end": 1030
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -224,7 +215,16 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 1028,
+                "end": 1030
+              }
             }
           ]
         }
@@ -1874,6 +1874,61 @@
           "Diagnostics": []
         },
         {
+          "Code": "\nPromise.reject(3).finally(async () => {});\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst f = 'finally';\nPromise.reject(3)[f](async () => {});\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nusing a = {\n  [Symbol.dispose]() {},\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nasync function test() {\n  await using b = {\n    async [Symbol.asyncDispose]() {},\n  };\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nusing c = {\n  async [Symbol.asyncDispose]() {},\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\ndeclare const f: () => number | Promise<void>;\nif (f()) {\n}\n    ",
           "Only": false,
           "Skip": false,
@@ -2159,6 +2214,45 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nlet pending: Promise<void> | undefined;\npending = Promise.resolve();\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function on(cb: () => void): void;\ndeclare function on(cb: () => void, label: string): void;\ndeclare function on(cb: () => Promise<void>, label: number): void;\non(async () => {});\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst resource = {\n  async [Symbol.dispose]() {},\n};\nusing handle = resource;\nconst typed: Disposable = resource;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checksConditionals": true,
+            "checksSpreads": true,
+            "checksVoidReturn": {
+              "variables": false
+            }
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2184,6 +2278,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 5,
                 "end": 22
@@ -2198,12 +2297,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts"
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -2237,6 +2331,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
@@ -2254,9 +2350,7 @@
                     "end": 22
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             },
             {
               "kind": 0,
@@ -2317,11 +2411,11 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This expression has type `Promise<void>`.",
                   "range": {
                     "pos": 12,
                     "end": 29
-                  },
-                  "label": "This expression has type `Promise<void>`."
+                  }
                 }
               ]
             }
@@ -2349,6 +2443,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 13,
@@ -2358,17 +2457,12 @@
                 {
                   "label": "This expression has type `Promise<void>`.",
                   "range": {
-                    "end": 30,
-                    "pos": 13
+                    "pos": 13,
+                    "end": 30
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              }
+              "kind": 0
             }
           ]
         },
@@ -2439,6 +2533,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 0,
                 "end": 17
@@ -2451,14 +2552,7 @@
                     "end": 17
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -2484,7 +2578,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
@@ -2492,8 +2585,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 23,
-                "pos": 6
+                "pos": 6,
+                "end": 23
               },
               "labeled_ranges": [
                 {
@@ -2503,7 +2596,8 @@
                     "end": 23
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -2529,6 +2623,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "end": 17,
+                "pos": 0
+              },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `Promise<void>`.",
@@ -2543,11 +2642,6 @@
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 17,
-                "pos": 0
               }
             }
           ]
@@ -2574,13 +2668,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 57,
+                "end": 59
+              },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `(val: Promise<void>) => Promise<void>`.",
                   "range": {
-                    "end": 59,
-                    "pos": 57
-                  }
+                    "pos": 57,
+                    "end": 59
+                  },
+                  "label": "This callback has type `(val: Promise<void>) => Promise<void>`."
                 }
               ],
               "kind": 0,
@@ -2589,11 +2687,7 @@
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 57,
-                "end": 59
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2619,15 +2713,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `(resolve: (value: unknown) => void, reject: (reason?: any) => void) => Promise<void>`.",
-                  "range": {
-                    "pos": 37,
-                    "end": 39
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
@@ -2636,9 +2721,18 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 39,
-                "pos": 37
-              }
+                "pos": 37,
+                "end": 39
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `(resolve: (value: unknown) => void, reject: (reason?: any) => void) => Promise<void>`.",
+                  "range": {
+                    "pos": 37,
+                    "end": 39
+                  }
+                }
+              ]
             }
           ]
         },
@@ -2664,6 +2758,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 140,
                 "end": 142
@@ -2683,14 +2784,7 @@
                     "end": 73
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -2738,8 +2832,8 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `(err: any, res: string) => void`.",
                   "range": {
-                    "end": 73,
-                    "pos": 42
+                    "pos": 42,
+                    "end": 73
                   }
                 }
               ]
@@ -2768,10 +2862,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 134,
@@ -2794,7 +2884,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              }
             }
           ]
         },
@@ -2872,7 +2966,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
@@ -2898,7 +2991,8 @@
                     "end": 77
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -2924,16 +3018,9 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts",
               "range": {
-                "pos": 64,
-                "end": 65
+                "end": 65,
+                "pos": 64
               },
               "labeled_ranges": [
                 {
@@ -2943,7 +3030,14 @@
                     "end": 65
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2969,6 +3063,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This expression has type `Promise<void>`.",
+                  "range": {
+                    "end": 65,
+                    "pos": 64
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
@@ -2978,17 +3082,7 @@
               "range": {
                 "pos": 64,
                 "end": 65
-              },
-              "labeled_ranges": [
-                {
-                  "range": {
-                    "pos": 64,
-                    "end": 65
-                  },
-                  "label": "This expression has type `Promise<void>`."
-                }
-              ],
-              "kind": 0
+              }
             }
           ]
         },
@@ -3014,26 +3108,26 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 55,
-                "pos": 54
+                "pos": 54,
+                "end": 55
               },
               "labeled_ranges": [
                 {
+                  "label": "This expression has type `Promise<void>`.",
                   "range": {
                     "pos": 54,
                     "end": 55
-                  },
-                  "label": "This expression has type `Promise<void>`."
+                  }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -3059,6 +3153,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
@@ -3076,9 +3172,7 @@
                     "end": 74
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             }
           ]
         },
@@ -3104,8 +3198,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnVariable",
                 "description": "Promise-returning function provided to variable where a void return was expected."
@@ -3117,11 +3209,11 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<number>`.",
                   "range": {
-                    "end": 35,
-                    "pos": 33
-                  },
-                  "label": "This callback has type `() => Promise<number>`."
+                    "pos": 33,
+                    "end": 35
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -3130,7 +3222,9 @@
                     "end": 18
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -3162,6 +3256,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 33,
+                "end": 35
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<number>`.",
@@ -3177,18 +3282,7 @@
                     "end": 18
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnVariable",
-                "description": "Promise-returning function provided to variable where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 33,
-                "end": 35
-              }
+              ]
             }
           ]
         },
@@ -3222,17 +3316,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnVariable",
-                "description": "Promise-returning function provided to variable where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 32,
-                "end": 34
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<number>`.",
@@ -3244,11 +3327,22 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 20,
-                    "pos": 10
+                    "pos": 10,
+                    "end": 20
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 32,
+                "end": 34
+              }
             },
             {
               "kind": 0,
@@ -3266,16 +3360,16 @@
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 106,
-                    "pos": 104
+                    "pos": 104,
+                    "end": 106
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 82,
                     "end": 92
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ]
             }
@@ -3303,7 +3397,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnVariable",
@@ -3311,8 +3404,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 59,
-                "pos": 57
+                "pos": 57,
+                "end": 59
               },
               "labeled_ranges": [
                 {
@@ -3323,13 +3416,14 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `(() => void) | undefined`.",
                   "range": {
                     "pos": 20,
                     "end": 30
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `(() => void) | undefined`."
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -3355,6 +3449,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnProperty",
@@ -3380,8 +3475,7 @@
                     "end": 25
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -3413,14 +3507,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnProperty",
                 "description": "Promise-returning function provided to property where a void return was expected."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 60,
-                "end": 62
+                "end": 62,
+                "pos": 60
               },
               "labeled_ranges": [
                 {
@@ -3431,15 +3527,13 @@
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 15,
                     "end": 25
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             }
           ]
         },
@@ -3480,8 +3574,8 @@
                 {
                   "label": "This callback has type `() => Promise<number>`.",
                   "range": {
-                    "end": 74,
-                    "pos": 73
+                    "pos": 73,
+                    "end": 74
                   }
                 },
                 {
@@ -3517,15 +3611,10 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnProperty",
-                "description": "Promise-returning function provided to property where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
-                "end": 55,
-                "pos": 48
+                "pos": 48,
+                "end": 55
               },
               "labeled_ranges": [
                 {
@@ -3543,7 +3632,12 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              }
             }
           ]
         },
@@ -3585,6 +3679,24 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<number>`.",
+                  "range": {
+                    "pos": 119,
+                    "end": 126
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "pos": 15,
+                    "end": 25
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnProperty",
                 "description": "Promise-returning function provided to property where a void return was expected."
@@ -3593,25 +3705,7 @@
               "range": {
                 "pos": 119,
                 "end": 126
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<number>`.",
-                  "range": {
-                    "end": 126,
-                    "pos": 119
-                  }
-                },
-                {
-                  "range": {
-                    "pos": 15,
-                    "end": 25
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
-                }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              }
             },
             {
               "kind": 0,
@@ -3634,20 +3728,15 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 30,
                     "end": 40
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ]
             },
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnProperty",
-                "description": "Promise-returning function provided to property where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 182,
@@ -3669,7 +3758,12 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              }
             }
           ]
         },
@@ -3695,9 +3789,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnReturnValue",
+                "description": "Promise-returning function provided to return value where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
-                "end": 48,
-                "pos": 46
+                "pos": 46,
+                "end": 48
               },
               "labeled_ranges": [
                 {
@@ -3715,13 +3815,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnReturnValue",
-                "description": "Promise-returning function provided to return value where a void return was expected."
-              },
-              "file_path": "file.ts"
+              "kind": 0
             }
           ]
         },
@@ -3773,11 +3867,11 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 15,
                     "end": 25
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ]
             }
@@ -3805,6 +3899,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnAttribute",
+                "description": "Promise-returning function provided to attribute where a void return was expected."
+              },
               "file_path": "react.tsx",
               "range": {
                 "pos": 97,
@@ -3812,11 +3912,11 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<number>`.",
                   "range": {
-                    "end": 99,
-                    "pos": 97
-                  },
-                  "label": "This callback has type `() => Promise<number>`."
+                    "pos": 97,
+                    "end": 99
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -3825,13 +3925,7 @@
                     "end": 30
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnAttribute",
-                "description": "Promise-returning function provided to attribute where a void return was expected."
-              }
+              ]
             }
           ]
         },
@@ -3884,24 +3978,13 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnAttribute",
-                "description": "Promise-returning function provided to attribute where a void return was expected."
-              },
-              "file_path": "react.tsx",
-              "range": {
-                "pos": 117,
-                "end": 118
-              },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<string>`.",
                   "range": {
-                    "pos": 117,
-                    "end": 118
-                  },
-                  "label": "This callback has type `() => Promise<string>`."
+                    "end": 118,
+                    "pos": 117
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -3910,7 +3993,18 @@
                     "end": 30
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnAttribute",
+                "description": "Promise-returning function provided to attribute where a void return was expected."
+              },
+              "file_path": "react.tsx",
+              "range": {
+                "end": 118,
+                "pos": 117
+              }
             }
           ]
         },
@@ -3947,8 +4041,8 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 95,
-                    "end": 105
+                    "end": 105,
+                    "pos": 95
                   }
                 }
               ],
@@ -3988,12 +4082,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 181,
@@ -4010,11 +4098,17 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 126,
-                    "pos": 116
+                    "pos": 116,
+                    "end": 126
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              }
             }
           ]
         },
@@ -4040,6 +4134,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 181,
+                "end": 183
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -4057,16 +4160,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 181,
-                "end": 183
-              }
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -4137,8 +4231,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "spread",
                 "description": "Expected a non-Promise value to be spread in an object."
@@ -4152,11 +4244,13 @@
                 {
                   "label": "This expression has type `Promise<{ key: number; }>`.",
                   "range": {
-                    "end": 98,
-                    "pos": 89
+                    "pos": 89,
+                    "end": 98
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -4221,8 +4315,8 @@
                 {
                   "label": "This expression has type `false | Promise<{ key: number; }>`.",
                   "range": {
-                    "pos": 54,
-                    "end": 95
+                    "end": 95,
+                    "pos": 54
                   }
                 }
               ]
@@ -4236,22 +4330,20 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 115,
-                "end": 118
+                "end": 118,
+                "pos": 115
               },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `true | Promise<{ key: number; }>`.",
                   "range": {
-                    "end": 160,
-                    "pos": 119
+                    "pos": 119,
+                    "end": 160
                   }
                 }
               ]
             },
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "spread",
                 "description": "Expected a non-Promise value to be spread in an object."
@@ -4269,7 +4361,9 @@
                     "pos": 184
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             },
             {
               "kind": 0,
@@ -4280,8 +4374,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 252,
-                "pos": 249
+                "pos": 249,
+                "end": 252
               },
               "labeled_ranges": [
                 {
@@ -4340,11 +4434,11 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<boolean>`.",
                   "range": {
                     "pos": 109,
                     "end": 111
-                  }
+                  },
+                  "label": "This callback has type `() => Promise<boolean>`."
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -4362,6 +4456,8 @@
               }
             },
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
@@ -4382,15 +4478,18 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 53,
-                    "end": 70
+                    "end": 70,
+                    "pos": 53
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             },
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 185,
@@ -4398,11 +4497,11 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<string>`.",
                   "range": {
                     "pos": 185,
                     "end": 187
-                  },
-                  "label": "This callback has type `() => Promise<string>`."
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -4412,12 +4511,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              }
+              "kind": 0
             }
           ]
         },
@@ -4443,25 +4537,24 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 145,
                 "end": 147
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<boolean>`.",
                   "range": {
                     "pos": 145,
                     "end": 147
-                  },
-                  "label": "This callback has type `() => Promise<boolean>`."
+                  }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `MyUnion`.",
                   "range": {
                     "pos": 89,
                     "end": 103
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `MyUnion`."
                 }
               ],
               "kind": 0,
@@ -4469,7 +4562,8 @@
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4495,16 +4589,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 104,
-                "end": 106
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<number>`.",
@@ -4516,12 +4600,22 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 64,
-                    "pos": 52
+                    "pos": 52,
+                    "end": 64
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 104,
+                "end": 106
+              }
             }
           ]
         },
@@ -4547,10 +4641,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
               "file_path": "file.ts",
               "range": {
-                "end": 140,
-                "pos": 138
+                "pos": 138,
+                "end": 140
               },
               "labeled_ranges": [
                 {
@@ -4561,19 +4660,14 @@
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 58,
                     "end": 92
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              }
+              "kind": 0
             }
           ]
         },
@@ -4607,6 +4701,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 139,
@@ -4614,38 +4714,30 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<boolean>`.",
                   "range": {
                     "pos": 139,
                     "end": 141
-                  }
+                  },
+                  "label": "This callback has type `() => Promise<boolean>`."
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 58,
-                    "end": 103
+                    "end": 103,
+                    "pos": 58
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              }
+              ]
             },
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 193,
-                "pos": 191
+                "pos": 191,
+                "end": 193
               },
               "labeled_ranges": [
                 {
@@ -4662,7 +4754,9 @@
                     "end": 103
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -4688,8 +4782,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
@@ -4703,8 +4795,8 @@
                 {
                   "label": "This callback has type `() => Promise<boolean>`.",
                   "range": {
-                    "end": 167,
-                    "pos": 165
+                    "pos": 165,
+                    "end": 167
                   }
                 },
                 {
@@ -4714,7 +4806,9 @@
                     "end": 76
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -4792,15 +4886,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "pos": 127,
-                    "end": 129
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
@@ -4811,7 +4896,16 @@
               "range": {
                 "pos": 127,
                 "end": 129
-              }
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 127,
+                    "end": 129
+                  }
+                }
+              ]
             }
           ]
         },
@@ -4837,13 +4931,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnVariable",
-                "description": "Promise-returning function provided to variable where a void return was expected."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 70,
                 "end": 72
@@ -4856,7 +4943,14 @@
                     "end": 72
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -4882,6 +4976,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 138,
+                    "end": 150
+                  }
+                }
+              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
@@ -4892,16 +4995,7 @@
               "range": {
                 "pos": 138,
                 "end": 150
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "pos": 138,
-                    "end": 150
-                  }
-                }
-              ]
+              }
             }
           ]
         },
@@ -4927,33 +5021,33 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 111,
-                "end": 114
+                "end": 114,
+                "pos": 111
               },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `(() => Promise<void>) | undefined`.",
                   "range": {
-                    "end": 114,
-                    "pos": 111
+                    "pos": 111,
+                    "end": 114
                   }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `(() => void) | undefined`.",
                   "range": {
-                    "end": 50,
-                    "pos": 26
+                    "pos": 26,
+                    "end": 50
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             }
           ]
         },
@@ -4979,16 +5073,21 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
-                "pos": 105,
-                "end": 108
+                "end": 108,
+                "pos": 105
               },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `string & (() => Promise<void>)`.",
                   "range": {
-                    "pos": 105,
-                    "end": 108
+                    "end": 108,
+                    "pos": 105
                   }
                 },
                 {
@@ -5000,12 +5099,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -5031,8 +5125,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
@@ -5053,11 +5145,13 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 50,
-                    "pos": 33
+                    "pos": 33,
+                    "end": 50
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -5083,6 +5177,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 148,
                 "end": 154
@@ -5098,18 +5199,11 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 33,
-                    "end": 50
+                    "end": 50,
+                    "pos": 33
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -5135,6 +5229,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
                 "pos": 139,
                 "end": 145
@@ -5143,8 +5238,8 @@
                 {
                   "label": "This callback has type `() => Promise<boolean>`.",
                   "range": {
-                    "pos": 139,
-                    "end": 145
+                    "end": 145,
+                    "pos": 139
                   }
                 },
                 {
@@ -5160,8 +5255,7 @@
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -5187,6 +5281,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 126,
@@ -5207,13 +5307,7 @@
                     "end": 35
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
-              }
+              ]
             }
           ]
         },
@@ -5239,12 +5333,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 143,
                 "end": 156
@@ -5265,7 +5353,13 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -5293,23 +5387,23 @@
             {
               "file_path": "file.ts",
               "range": {
-                "pos": 125,
-                "end": 138
+                "end": 138,
+                "pos": 125
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
                     "pos": 125,
                     "end": 138
-                  },
-                  "label": "This callback has type `() => Promise<void>`."
+                  }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 31,
                     "end": 35
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
               ],
               "kind": 0,
@@ -5343,6 +5437,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyAbstractClass'."
@@ -5367,9 +5463,7 @@
                     "end": 61
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             }
           ]
         },
@@ -5395,7 +5489,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
@@ -5408,20 +5501,21 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
                     "pos": 171,
                     "end": 184
-                  }
+                  },
+                  "label": "This callback has type `() => Promise<void>`."
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 57,
-                    "end": 61
+                    "end": 61,
+                    "pos": 57
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -5447,6 +5541,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyAbstractClass'."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 150,
@@ -5468,12 +5567,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyAbstractClass'."
-              }
+              "kind": 0
             }
           ]
         },
@@ -5499,11 +5593,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 119,
-                "end": 132
-              },
               "labeled_ranges": [
                 {
                   "range": {
@@ -5525,6 +5614,11 @@
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyInterface'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 119,
+                "end": 132
               }
             }
           ]
@@ -5559,8 +5653,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 161,
-                "pos": 148
+                "pos": 148,
+                "end": 161
               },
               "labeled_ranges": [
                 {
@@ -5603,16 +5697,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 124,
-                "end": 206
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -5624,12 +5708,22 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 36,
-                    "pos": 28
+                    "pos": 28,
+                    "end": 36
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 124,
+                "end": 206
+              }
             }
           ]
         },
@@ -5655,6 +5749,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 131,
+                "end": 179
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -5670,18 +5775,7 @@
                   },
                   "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 131,
-                "end": 179
-              }
+              ]
             }
           ]
         },
@@ -5707,6 +5801,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 109,
+                "end": 122
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -5716,11 +5814,11 @@
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 39,
                     "end": 43
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
               ],
               "kind": 0,
@@ -5729,11 +5827,7 @@
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyInterface'."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 109,
-                "end": 122
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -5759,6 +5853,23 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "end": 190,
+                    "pos": 177
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "end": 45,
+                    "pos": 41
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
@@ -5768,24 +5879,7 @@
               "range": {
                 "pos": 177,
                 "end": 190
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "pos": 177,
-                    "end": 190
-                  }
-                },
-                {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
-                  "range": {
-                    "pos": 41,
-                    "end": 45
-                  }
-                }
-              ],
-              "kind": 0
+              }
             }
           ]
         },
@@ -5811,16 +5905,14 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type '{ setThing(): void; }'."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 221,
-                "pos": 208
+                "pos": 208,
+                "end": 221
               },
               "labeled_ranges": [
                 {
@@ -5831,13 +5923,15 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 127,
                     "end": 131
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -5900,13 +5994,6 @@
               ]
             },
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyOtherInterface'."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 181,
                 "end": 194
@@ -5920,13 +6007,20 @@
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 91,
                     "end": 95
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyOtherInterface'."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -5980,11 +6074,11 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 31,
-                    "end": 35
-                  }
+                    "end": 35,
+                    "pos": 31
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ]
             },
@@ -6004,8 +6098,8 @@
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 199,
-                    "pos": 186
+                    "pos": 186,
+                    "end": 199
                   }
                 },
                 {
@@ -6049,16 +6143,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnInheritedMethod",
-                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 269,
-                "end": 282
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -6075,7 +6159,17 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnInheritedMethod",
+                "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyClass'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 269,
+                "end": 282
+              }
             },
             {
               "message": {
@@ -6089,11 +6183,11 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "pos": 269,
-                    "end": 282
-                  }
+                    "end": 282,
+                    "pos": 269
+                  },
+                  "label": "This callback has type `() => Promise<void>`."
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -6130,7 +6224,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 133,
                 "end": 146
@@ -6139,8 +6232,8 @@
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 146,
-                    "pos": 133
+                    "pos": 133,
+                    "end": 146
                   }
                 },
                 {
@@ -6156,7 +6249,8 @@
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyInterface'."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -6182,6 +6276,22 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 162,
+                    "end": 175
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "pos": 49,
+                    "end": 53
+                  }
+                }
+              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
@@ -6192,23 +6302,7 @@
               "range": {
                 "pos": 162,
                 "end": 175
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "pos": 162,
-                    "end": 175
-                  }
-                },
-                {
-                  "range": {
-                    "pos": 49,
-                    "end": 53
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
-                }
-              ]
+              }
             }
           ]
         },
@@ -6234,8 +6328,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'typeof MyClassExpression'."
@@ -6260,7 +6352,9 @@
                     "end": 53
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -6301,15 +6395,15 @@
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 394,
-                    "pos": 381
+                    "pos": 381,
+                    "end": 394
                   }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 156,
-                    "pos": 152
+                    "pos": 152,
+                    "end": 156
                   }
                 }
               ]
@@ -6346,6 +6440,23 @@
           "Files": {},
           "Diagnostics": [
             {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 561,
+                    "end": 574
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "pos": 248,
+                    "end": 252
+                  }
+                }
+              ],
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnInheritedMethod",
@@ -6355,31 +6466,9 @@
               "range": {
                 "pos": 561,
                 "end": 574
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "end": 574,
-                    "pos": 561
-                  }
-                },
-                {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
-                  "range": {
-                    "end": 252,
-                    "pos": 248
-                  }
-                }
-              ],
-              "kind": 0
+              }
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 611,
-                "end": 651
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -6389,11 +6478,11 @@
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 304,
                     "end": 314
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
               ],
               "kind": 0,
@@ -6401,6 +6490,11 @@
               "message": {
                 "id": "voidReturnInheritedMethod",
                 "description": "Promise-returning method provided where a void return was expected by extended/implemented type 'MyMethods'."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 611,
+                "end": 651
               }
             }
           ]
@@ -6427,6 +6521,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "predicate",
@@ -6434,8 +6529,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 87,
-                "pos": 79
+                "pos": 79,
+                "end": 87
               },
               "labeled_ranges": [
                 {
@@ -6445,8 +6540,7 @@
                     "end": 87
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -6472,26 +6566,26 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 44,
-                "end": 46
-              },
-              "labeled_ranges": [
-                {
-                  "range": {
-                    "end": 46,
-                    "pos": 44
-                  },
-                  "label": "This callback has type `() => Promise<boolean>`."
-                }
-              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "predicate",
                 "description": "Expected a non-Promise value to be returned."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 44,
+                "end": 46
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<boolean>`.",
+                  "range": {
+                    "pos": 44,
+                    "end": 46
+                  }
+                }
+              ]
             }
           ]
         },
@@ -6517,10 +6611,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "predicate",
-                "description": "Expected a non-Promise value to be returned."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 93,
@@ -6536,7 +6626,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "predicate",
+                "description": "Expected a non-Promise value to be returned."
+              }
             }
           ]
         },
@@ -6566,16 +6660,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<boolean>`.",
-                  "range": {
-                    "pos": 66,
-                    "end": 68
-                  }
-                }
-              ],
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "predicate",
@@ -6585,7 +6669,17 @@
               "range": {
                 "pos": 66,
                 "end": 68
-              }
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<boolean>`.",
+                  "range": {
+                    "end": 68,
+                    "pos": 66
+                  }
+                }
+              ],
+              "kind": 0
             }
           ]
         },
@@ -6611,22 +6705,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "labeled_ranges": [
-                {
-                  "label": "This callback has type `() => Promise<void>`.",
-                  "range": {
-                    "end": 230,
-                    "pos": 228
-                  }
-                },
-                {
-                  "label": "This context accepts a `void`-returning callback through type `ReturnsVoid`.",
-                  "range": {
-                    "pos": 110,
-                    "end": 111
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "no-misused-promises",
               "message": {
@@ -6637,7 +6715,23 @@
               "range": {
                 "pos": 228,
                 "end": 230
-              }
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 228,
+                    "end": 230
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `ReturnsVoid`.",
+                  "range": {
+                    "pos": 110,
+                    "end": 111
+                  }
+                }
+              ]
             }
           ]
         },
@@ -6663,23 +6757,13 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 155,
-                "end": 157
-              },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
                     "pos": 155,
                     "end": 157
-                  }
+                  },
+                  "label": "This callback has type `() => Promise<void>`."
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `ReturnsVoid`.",
@@ -6689,7 +6773,17 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 155,
+                "end": 157
+              }
             }
           ]
         },
@@ -6715,16 +6809,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 129,
-                "end": 131
-              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
@@ -6741,7 +6825,17 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 129,
+                "end": 131
+              }
             }
           ]
         },
@@ -6775,7 +6869,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
@@ -6788,28 +6881,33 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
                     "pos": 136,
                     "end": 138
-                  },
-                  "label": "This callback has type `() => Promise<void>`."
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "pos": 80,
-                    "end": 94
+                    "end": 94,
+                    "pos": 80
                   }
                 }
-              ]
+              ],
+              "kind": 0
             },
             {
+              "range": {
+                "pos": 163,
+                "end": 165
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<void>`.",
                   "range": {
-                    "end": 165,
-                    "pos": 163
+                    "pos": 163,
+                    "end": 165
                   }
                 },
                 {
@@ -6826,11 +6924,7 @@
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 163,
-                "end": 165
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -6864,14 +6958,10 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 136,
-                "end": 138
+                "end": 138,
+                "pos": 136
               },
               "labeled_ranges": [
                 {
@@ -6890,9 +6980,20 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              }
             },
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 163,
                 "end": 165
@@ -6906,20 +7007,13 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `string | (() => void)`.",
                   "range": {
                     "pos": 80,
                     "end": 94
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `string | (() => void)`."
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -6945,7 +7039,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnProperty",
@@ -6971,7 +7064,8 @@
                     "end": 35
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -7005,23 +7099,23 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 81,
-                "end": 96
+                "end": 96,
+                "pos": 81
               },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<number>`.",
                   "range": {
-                    "pos": 81,
-                    "end": 96
+                    "end": 96,
+                    "pos": 81
                   }
                 },
                 {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 31,
                     "end": 35
-                  },
-                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                  }
                 }
               ]
             }
@@ -7049,6 +7143,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 71,
@@ -7056,26 +7156,20 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This callback has type `() => Promise<string>`.",
                   "range": {
-                    "pos": 71,
-                    "end": 72
-                  }
+                    "end": 72,
+                    "pos": 71
+                  },
+                  "label": "This callback has type `() => Promise<string>`."
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 31,
                     "end": 35
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnProperty",
-                "description": "Promise-returning function provided to property where a void return was expected."
-              }
+              ]
             }
           ]
         },
@@ -7101,8 +7195,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnProperty",
                 "description": "Promise-returning function provided to property where a void return was expected."
@@ -7127,7 +7219,9 @@
                     "end": 35
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -7153,33 +7247,33 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnProperty",
-                "description": "Promise-returning function provided to property where a void return was expected."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 92,
                 "end": 105
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<string>`.",
                   "range": {
                     "pos": 92,
                     "end": 105
-                  },
-                  "label": "This callback has type `() => Promise<string>`."
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 25,
-                    "pos": 15
+                    "pos": 15,
+                    "end": 25
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -7205,12 +7299,64 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 61,
+                "end": 76
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `() => Promise<string>`.",
                   "range": {
                     "pos": 61,
                     "end": 76
+                  }
+                },
+                {
+                  "range": {
+                    "pos": 15,
+                    "end": 25
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ntype A = { f: () => void } | undefined;\nconst a: A = {\n  async f() {},\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnProperty",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 10,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "end": 65,
+                    "pos": 58
                   }
                 },
                 {
@@ -7229,9 +7375,151 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 61,
-                "end": 76
+                "pos": 58,
+                "end": 65
               }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Disposable {\n  [Symbol.dispose](): void;\n}\n\nconst a = {\n  async [Symbol.dispose]() {},\n};\nconst b: Disposable = a;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnVariable",
+              "Line": 9,
+              "Column": 23,
+              "EndLine": 9,
+              "EndColumn": 24,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 124,
+                "pos": 123
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression has type `{ [Symbol.dispose](): Promise<void>; }`.",
+                  "range": {
+                    "pos": 123,
+                    "end": 124
+                  }
+                },
+                {
+                  "range": {
+                    "pos": 110,
+                    "end": 120
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `Disposable`."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nusing c = {\n  async [Symbol.dispose]() {},\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnVariable",
+              "Line": 2,
+              "Column": 11,
+              "EndLine": 4,
+              "EndColumn": 2,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 45,
+                "pos": 11
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression has type `{ [Symbol.dispose](): Promise<void>; }`.",
+                  "range": {
+                    "pos": 11,
+                    "end": 45
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\nconst d = {\n  async [Symbol.dispose]() {},\n};\nusing e = d;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnVariable",
+              "Line": 5,
+              "Column": 11,
+              "EndLine": 5,
+              "EndColumn": 12,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 57,
+                "end": 58
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression has type `{ [Symbol.dispose](): Promise<void>; }`.",
+                  "range": {
+                    "pos": 57,
+                    "end": 58
+                  }
+                }
+              ]
             }
           ]
         },
@@ -7263,9 +7551,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
-                "pos": 54,
-                "end": 57
+                "end": 57,
+                "pos": 54
               },
               "labeled_ranges": [
                 {
@@ -7281,8 +7570,7 @@
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -7314,6 +7602,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 81,
@@ -7323,17 +7615,13 @@
                 {
                   "label": "This expression has type `string | number | Promise<string> | Promise<number>`.",
                   "range": {
-                    "pos": 81,
-                    "end": 84
+                    "end": 84,
+                    "pos": 81
                   }
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              }
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -7365,6 +7653,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 100,
+                "end": 103
+              },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `Promise<MyUnion> | MyUnion`.",
@@ -7379,11 +7672,6 @@
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 100,
-                "end": 103
               }
             }
           ]
@@ -7467,12 +7755,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 74,
@@ -7480,13 +7762,19 @@
               },
               "labeled_ranges": [
                 {
-                  "label": "This expression has type `Promise<[number, string]> | [number, string]`.",
                   "range": {
-                    "end": 77,
-                    "pos": 74
-                  }
+                    "pos": 74,
+                    "end": 77
+                  },
+                  "label": "This expression has type `Promise<[number, string]> | [number, string]`."
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              }
             }
           ]
         },
@@ -7671,8 +7959,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
                 "description": "Expected non-Promise value in a boolean conditional."
@@ -7690,7 +7976,9 @@
                     "end": 85
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -7722,6 +8010,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-misused-promises",
               "message": {
                 "id": "conditional",
@@ -7729,19 +8018,18 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 145,
-                "pos": 142
+                "pos": 142,
+                "end": 145
               },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `MyType<number> | Promise<PromiseType<number>>`.",
                   "range": {
-                    "pos": 142,
-                    "end": 145
+                    "end": 145,
+                    "pos": 142
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -7773,10 +8061,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 53,
@@ -7792,7 +8076,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              }
             }
           ]
         },
@@ -7826,6 +8114,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 85,
                 "end": 87
@@ -7847,33 +8140,27 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              "rule": "no-misused-promises"
             },
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 101,
                 "end": 103
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `() => Promise<void>`.",
                   "range": {
                     "pos": 101,
                     "end": 103
-                  },
-                  "label": "This callback has type `() => Promise<void>`."
+                  }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 47,
                     "end": 64
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ],
               "kind": 0,
@@ -7881,7 +8168,8 @@
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -7907,16 +8195,14 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnReturnValue",
                 "description": "Promise-returning function provided to return value where a void return was expected."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 245,
-                "end": 258
+                "end": 258,
+                "pos": 245
               },
               "labeled_ranges": [
                 {
@@ -7926,7 +8212,9 @@
                     "end": 258
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises"
             }
           ]
         },
@@ -7952,6 +8240,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 109,
                 "end": 117
@@ -7960,8 +8254,8 @@
                 {
                   "label": "This callback has type `T`.",
                   "range": {
-                    "end": 117,
-                    "pos": 109
+                    "pos": 109,
+                    "end": 117
                   }
                 },
                 {
@@ -7972,13 +8266,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts"
+              "kind": 0
             }
           ]
         },
@@ -8004,12 +8292,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnVariable",
-                "description": "Promise-returning function provided to variable where a void return was expected."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 76,
@@ -8017,11 +8299,11 @@
               },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `T`.",
                   "range": {
                     "pos": 76,
                     "end": 84
-                  },
-                  "label": "This callback has type `T`."
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -8030,7 +8312,13 @@
                     "end": 73
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnVariable",
+                "description": "Promise-returning function provided to variable where a void return was expected."
+              }
             }
           ]
         },
@@ -8072,22 +8360,13 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 99,
-                "end": 108
-              },
               "labeled_ranges": [
                 {
+                  "label": "This callback has type `\"literal\"`.",
                   "range": {
                     "pos": 99,
                     "end": 108
-                  },
-                  "label": "This callback has type `\"literal\"`."
+                  }
                 },
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
@@ -8098,7 +8377,16 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 108,
+                "pos": 99
+              }
             },
             {
               "kind": 0,
@@ -8145,8 +8433,8 @@
                 {
                   "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
-                    "end": 152,
-                    "pos": 142
+                    "pos": 142,
+                    "end": 152
                   }
                 }
               ],
@@ -8182,6 +8470,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
               "message": {
                 "id": "voidReturnArgument",
                 "description": "Promise returned in function argument where a void return was expected."
@@ -8195,8 +8485,8 @@
                 {
                   "label": "This callback has type `123`.",
                   "range": {
-                    "end": 102,
-                    "pos": 99
+                    "pos": 99,
+                    "end": 102
                   }
                 },
                 {
@@ -8206,9 +8496,7 @@
                     "end": 82
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises"
+              ]
             }
           ]
         },
@@ -8242,6 +8530,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 107,
+                "pos": 101
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `number[]`.",
@@ -8251,26 +8549,21 @@
                   }
                 },
                 {
-                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
                   "range": {
                     "pos": 74,
                     "end": 84
-                  }
+                  },
+                  "label": "This context accepts a `void`-returning callback through type `() => void`."
                 }
               ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "voidReturnArgument",
-                "description": "Promise returned in function argument where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 101,
-                "end": 107
-              }
+              "kind": 0
             },
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 133,
+                "end": 139
+              },
               "labeled_ranges": [
                 {
                   "label": "This callback has type `number[]`.",
@@ -8292,11 +8585,6 @@
               "message": {
                 "id": "voidReturnVariable",
                 "description": "Promise-returning function provided to variable where a void return was expected."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 133,
-                "end": 139
               }
             }
           ]
@@ -8323,6 +8611,12 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 67,
@@ -8332,17 +8626,11 @@
                 {
                   "label": "This expression has type `Promise<void>`.",
                   "range": {
-                    "pos": 67,
-                    "end": 90
+                    "end": 90,
+                    "pos": 67
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              }
+              ]
             }
           ]
         },
@@ -8368,26 +8656,26 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
               "file_path": "file.ts",
               "range": {
-                "pos": 67,
-                "end": 90
+                "end": 90,
+                "pos": 67
               },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `Promise<void>`.",
                   "range": {
-                    "end": 90,
-                    "pos": 67
+                    "pos": 67,
+                    "end": 90
                   }
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              }
             }
           ]
         },
@@ -8429,10 +8717,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 70,
@@ -8448,7 +8732,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              }
             },
             {
               "file_path": "file.ts",
@@ -8473,15 +8761,6 @@
               }
             },
             {
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 150,
-                "pos": 127
-              },
               "labeled_ranges": [
                 {
                   "label": "This expression has type `Promise<void>`.",
@@ -8492,7 +8771,16 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-misused-promises"
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 127,
+                "end": 150
+              }
             }
           ]
         },
@@ -8524,12 +8812,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-misused-promises",
-              "message": {
-                "id": "conditional",
-                "description": "Expected non-Promise value in a boolean conditional."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 74,
@@ -8539,11 +8821,196 @@
                 {
                   "label": "This expression has type `T | undefined`.",
                   "range": {
-                    "end": 75,
-                    "pos": 74
+                    "pos": 74,
+                    "end": 75
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nlet pending: Promise<void> | undefined;\nif (pending = Promise.resolve()) {}\nwhile ((pending = Promise.resolve())) {}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "conditional",
+              "Line": 3,
+              "Column": 5,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "conditional",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "labeled_ranges": [
+                {
+                  "range": {
+                    "pos": 45,
+                    "end": 72
+                  },
+                  "label": "This expression has type `Promise<void>`."
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 72
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "conditional",
+                "description": "Expected non-Promise value in a boolean conditional."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 85,
+                "end": 112
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression has type `Promise<void>`.",
+                  "range": {
+                    "pos": 85,
+                    "end": 112
                   }
                 }
               ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const x: { finally(cb: () => void): void };\nx.finally(async () => {});\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnArgument",
+              "Line": 3,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 72,
+                "end": 74
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<void>`.",
+                  "range": {
+                    "pos": 72,
+                    "end": 74
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "pos": 32,
+                    "end": 42
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnArgument",
+                "description": "Promise returned in function argument where a void return was expected."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nconst handlers: { run: () => void } = {\n  run:\n    async function () {\n      return 1;\n    },\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "voidReturnProperty",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 20,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 67,
+                "pos": 43
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This callback has type `() => Promise<number>`.",
+                  "range": {
+                    "pos": 43,
+                    "end": 67
+                  }
+                },
+                {
+                  "label": "This context accepts a `void`-returning callback through type `() => void`.",
+                  "range": {
+                    "pos": 24,
+                    "end": 34
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-misused-promises",
+              "message": {
+                "id": "voidReturnProperty",
+                "description": "Promise-returning function provided to property where a void return was expected."
+              }
             }
           ]
         }

@@ -517,16 +517,12 @@ impl Rule for NoUnsafeAssignment {
                         _ => continue,
                     };
                     let Some(initializer) = initializer else {
-                        return;
+                        continue;
                     };
-                    let initializer = ast::skip_parentheses(initializer);
-                    if ast::is_assignment_expression(initializer, false) {
-                        return;
-                    }
                     check_assignment(
                         context,
                         property.name().unwrap(),
-                        initializer,
+                        ast::skip_parentheses(initializer),
                         property,
                         Comparison::Contextual,
                     );

@@ -619,6 +619,11 @@ fn is_reparse_point(path: &str) -> bool {
     }
 }
 
+// The text of Go's *fs.PathError.
+fn path_error(op: &str, path: &str, err: &io::Error) -> String {
+    format!("{op} {path}: {}", tsrs_core::gocompat::errno_text(err))
+}
+
 fn remove_all(path: &str) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -629,7 +634,7 @@ fn remove_all(path: &str) -> io::Result<()> {
 }
 
 impl OsFS {
-    fn write_file_with_flag(path: &str, content: &str, append: bool) -> io::Result<()> {
+    fn write_file_with_flag(path: &str, content: &str, append: bool) -> Result<(), String> {
         use std::io::Write;
         let mut options = fs::File::options();
         options.write(true).create(true);
@@ -638,12 +643,30 @@ impl OsFS {
         } else {
             options.truncate(true);
         }
-        let mut file = options.open(path)?;
-        file.write_all(content.as_bytes())
+        let mut file = options.open(path).map_err(|err| path_error("open", path, &err))?;
+        file.write_all(content.as_bytes()).map_err(|err| path_error("write", path, &err))
     }
 
-    fn ensure_directory_exists(directory_path: &str) -> io::Result<()> {
-        fs::create_dir_all(directory_path)
+    // os.MkdirAll. `fs::create_dir_all` makes the same directories, but its error doesn't say which one failed.
+    fn ensure_directory_exists(directory_path: &str) -> Result<(), String> {
+        if let Ok(info) = fs::metadata(directory_path) {
+            return if info.is_dir() {
+                Ok(())
+            } else {
+                Err(format!("mkdir {directory_path}: not a directory"))
+            };
+        }
+        let parent = tspath::get_directory_path(directory_path);
+        if parent.len() < directory_path.len() {
+            Self::ensure_directory_exists(&parent)?;
+        }
+        match fs::create_dir(directory_path) {
+            // Another thread may have made it since the check above.
+            Err(err) if !fs::symlink_metadata(directory_path).is_ok_and(|info| info.is_dir()) => {
+                Err(path_error("mkdir", directory_path, &err))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn write_file_ensuring_dir(path: &str, content: &str, append: bool) -> Result<(), String> {
@@ -654,9 +677,8 @@ impl OsFS {
         if Self::write_file_with_flag(path, content, append).is_ok() {
             return Ok(());
         }
-        Self::ensure_directory_exists(&tspath::get_directory_path(&tspath::normalize_path(path)))
-            .map_err(|e| e.to_string())?;
-        Self::write_file_with_flag(path, content, append).map_err(|e| e.to_string())
+        Self::ensure_directory_exists(&tspath::get_directory_path(&tspath::normalize_path(path)))?;
+        Self::write_file_with_flag(path, content, append)
     }
 }
 

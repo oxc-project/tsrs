@@ -245,6 +245,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const value: any;\ndeclare function consume(...args: [unknown] | [unknown, unknown]): void;\nconsume(value);\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -1105,6 +1116,114 @@
               "range": {
                 "pos": 82,
                 "end": 97
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const value: any;\ndeclare function consume(...args: [string] | [string, string]): void;\nconsume(value);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArgument",
+              "Line": 4,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 14,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unsafeArgument",
+                "description": "Unsafe argument of type any assigned to a parameter of type string."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 105,
+                "end": 110
+              },
+              "kind": 0,
+              "rule": "no-unsafe-argument"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function take(x: number): void;\ndeclare const input: any;\ntake((\n  input\n));\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArgument",
+              "Line": 5,
+              "Column": 3,
+              "EndLine": 5,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "unsafeArgument",
+                "description": "Unsafe argument of type any assigned to a parameter of type number."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 76,
+                "end": 81
+              },
+              "kind": 0,
+              "rule": "no-unsafe-argument"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function tag(strings: TemplateStringsArray, x: number): void;\ndeclare const input: any;\ntag`${(input)}`;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArgument",
+              "Line": 4,
+              "Column": 8,
+              "EndLine": 0,
+              "EndColumn": 13,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 109,
+                "pos": 104
+              },
+              "kind": 0,
+              "rule": "no-unsafe-argument",
+              "message": {
+                "id": "unsafeArgument",
+                "description": "Unsafe argument of type any assigned to a parameter of type number."
               }
             }
           ]

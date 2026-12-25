@@ -131,7 +131,6 @@ pub struct Session {
     weak_self: std::sync::Weak<Session>,
     pub(crate) build_state: crate::build::BuildState,
     pub(crate) source_files: crate::sourcefiles::SourceFileState,
-    build_backend: Mutex<Option<Arc<dyn crate::build::BuildBackend>>>,
     next_batch_page: AtomicU64,
 }
 
@@ -216,21 +215,11 @@ impl Session {
             weak_self: Weak::clone(weak_self),
             build_state: crate::build::BuildState::default(),
             source_files: crate::sourcefiles::SourceFileState::default(),
-            build_backend: Mutex::new(Some(Arc::new(crate::build::ExecuteBuildBackend))),
         })
     }
 
     pub fn id(&self) -> &str {
         &self.id
-    }
-
-    /// Replaces the default in-process build orchestrator implementation.
-    pub fn set_build_backend(&self, backend: Arc<dyn crate::build::BuildBackend>) {
-        *self.build_backend.lock().unwrap() = Some(backend);
-    }
-
-    pub(crate) fn build_backend(&self) -> Option<Arc<dyn crate::build::BuildBackend>> {
-        self.build_backend.lock().unwrap().clone()
     }
 
     pub(crate) fn default_library_path(&self) -> &str {

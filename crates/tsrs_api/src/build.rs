@@ -2,7 +2,7 @@
 // handleBuildReferences / handleCleanBuild / handleCleanReferences.
 //
 // Every API session installs the in-process tsrs_execute build backend, including sessions attached to the
-// language server. `Session::set_build_backend` can replace it for an embedding host.
+// language server.
 
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +25,7 @@ use crate::wire::{Obj, Params, strings};
 
 /// Go `build.OrchestratorResult` fields the API reports.
 #[derive(Default)]
-pub struct BuildOutcome {
+struct BuildOutcome {
     status: i32,
     diagnostics: Vec<P<Diagnostic>>,
     projects: usize,
@@ -35,7 +35,7 @@ pub struct BuildOutcome {
 }
 
 /// Inputs of Go `handleCreateBuildOrchestrator` (`apiBuildSystem` + `ParseBuildCommandLine`).
-pub struct BuildRequest {
+struct BuildRequest {
     fs: Arc<dyn FS>,
     default_library_path: String,
     current_directory: String,
@@ -44,25 +44,10 @@ pub struct BuildRequest {
     compiler_options: Option<CompilerOptions>,
 }
 
-pub trait BuildOrchestrator: Send {
-    /// Go `Orchestrator.Build` (`only_references = false`) / `BuildReferences`.
-    fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome;
-    /// Go `Orchestrator.Clean` / `CleanReferences`.
-    fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome;
-}
-
-pub trait BuildBackend: Send + Sync {
-    fn create(&self, request: BuildRequest) -> Box<dyn BuildOrchestrator>;
-}
-
 #[derive(Default)]
 pub(crate) struct BuildState {
     next_id: AtomicU64,
-    orchestrators: Mutex<FxHashMap<u64, Orchestrator>>,
-}
-
-struct Orchestrator {
-    backend: Box<dyn BuildOrchestrator>,
+    orchestrators: Mutex<FxHashMap<u64, ExecuteOrchestrator>>,
 }
 
 fn outcome_response(o: BuildOutcome, clean: bool) -> Value {
@@ -89,9 +74,6 @@ fn outcome_response(o: BuildOutcome, clean: bool) -> Value {
 
 impl Session {
     pub(crate) fn handle_create_build_orchestrator(&self, p: Params) -> ApiResult<Value> {
-        let backend = self.build_backend().ok_or_else(|| {
-            ApiError::unsupported("createBuildOrchestrator (no build backend in this session)")
-        })?;
         let root_names = p.strings("rootNames")?;
         let cwd = match p.str("cwd")? {
             "" => self.current_directory().to_string(),
@@ -119,7 +101,7 @@ impl Session {
         if let Some(options) = &mut compiler_options {
             crate::predecode::exact_compiler_options_ints(p.get("compilerOptions"), options);
         }
-        let orchestrator = backend.create(BuildRequest {
+        let orchestrator = ExecuteOrchestrator::new(BuildRequest {
             fs: self.snapshot_host_fs(),
             default_library_path: self.default_library_path().to_string(),
             current_directory: cwd,
@@ -134,7 +116,7 @@ impl Session {
             .orchestrators
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, Orchestrator { backend: orchestrator });
+            .insert(id, orchestrator);
         Ok(Obj::new().set("buildOrchestratorID", Value::Number(id as f64)).build())
     }
 
@@ -185,9 +167,9 @@ impl Session {
         // only where a module is actually resolved, where pinned Go panics; import-free builds succeed as in Go.
         let ctx = crate::session::request_context();
         let outcome = if clean {
-            o.backend.clean(&ctx, project, only_references)
+            o.clean(&ctx, project, only_references)
         } else {
-            o.backend.build(&ctx, project, only_references)
+            o.build(&ctx, project, only_references)
         };
         Ok(outcome_response(outcome, clean))
     }
@@ -245,8 +227,6 @@ impl ParseConfigHost for ApiBuildSystem {
     }
 }
 
-pub(crate) struct ExecuteBuildBackend;
-
 /// One API build orchestrator handle. Go keeps one `build.Orchestrator`: `Build` rechecks every project in the
 /// build order (statuses, configs, mtimes, caches) and regenerates the graph; `Clean` uses the graph of the last
 /// build ("cleans the last built configuration"). Here each build gets a fresh CLI orchestrator (the state Go's
@@ -271,15 +251,7 @@ impl Drop for ApiOrchestratorOwner {
 }
 
 impl ExecuteOrchestrator {
-    fn fresh(&self) -> ApiOrchestratorOwner {
-        let o = new_orchestrator(Options { sys: self.sys, command: self.command, testing: None });
-        o.enable_api_mode();
-        ApiOrchestratorOwner(o)
-    }
-}
-
-impl BuildBackend for ExecuteBuildBackend {
-    fn create(&self, request: BuildRequest) -> Box<dyn BuildOrchestrator> {
+    fn new(request: BuildRequest) -> ExecuteOrchestrator {
         // `&'static` system and command line: the CLI build module requires them (one small leak per orchestrator).
         let sys: &'static ApiBuildSystem = Box::leak(Box::new(ApiBuildSystem {
             fs: request.fs,
@@ -297,7 +269,13 @@ impl BuildBackend for ExecuteBuildBackend {
         // API builds allocate in per-task regions (ExecuteOrchestrator); program construction and checking must stay on
         // the task's thread so their allocations land there, not in the compiler worker pool's thread arenas.
         command.compiler_options.single_threaded = tsrs_core::Tristate::True;
-        Box::new(ExecuteOrchestrator { sys, command: P::new(command), orchestrator: None })
+        ExecuteOrchestrator { sys, command: P::new(command), orchestrator: None }
+    }
+
+    fn fresh(&self) -> ApiOrchestratorOwner {
+        let o = new_orchestrator(Options { sys: self.sys, command: self.command, testing: None });
+        o.enable_api_mode();
+        ApiOrchestratorOwner(o)
     }
 }
 
@@ -312,13 +290,15 @@ fn outcome(result: tsrs_execute::build::OrchestratorResult) -> BuildOutcome {
     }
 }
 
-impl BuildOrchestrator for ExecuteOrchestrator {
+impl ExecuteOrchestrator {
+    /// Go `Orchestrator.Build` (`only_references = false`) / `BuildReferences`.
     fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         let o = self.fresh();
         let result = outcome(o.0.build_for_api(ctx, project, only_references));
         self.orchestrator = Some(o);
         result
     }
+    /// Go `Orchestrator.Clean` / `CleanReferences`.
     fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         if self.orchestrator.is_none() {
             self.orchestrator = Some(self.fresh());

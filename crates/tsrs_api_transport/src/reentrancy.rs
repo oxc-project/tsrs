@@ -31,7 +31,6 @@
 // an unattributed callback (any worker-thread file read on the connection) stays pending that long,
 // because those cannot be told apart from a re-entry deadlock. Go waits forever in both cases.
 
-use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -279,40 +278,6 @@ impl Drop for ContentionWait {
             *me.blocked_on.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
     }
-}
-
-thread_local! {
-    /// (request, start, last check) of the current contended wait on this thread, for the legacy
-    /// `blocking_may_deadlock` (no per-acquisition state).
-    static EPISODE: Cell<Option<(usize, Instant, Instant)>> = const { Cell::new(None) };
-}
-
-const EPISODE_GAP: Duration = Duration::from_millis(200);
-
-/// Legacy predicate without per-acquisition state; prefer `ContentionWait`.
-///
-/// Treats any client call on the connection as the holder's. On async connections the grace period is tracked
-/// per thread and request: a new acquisition by the same request within 200 ms of a previous contended check
-/// inherits that wait's start, so it can fail up to one grace period early. Kept so existing callers compile.
-pub fn blocking_may_deadlock() -> bool {
-    let Some(cx) = current_request() else {
-        return false;
-    };
-    if cx.callbacks.waiting_on_client() == 0 {
-        EPISODE.with(|e| e.set(None));
-        return false;
-    }
-    if cx.callbacks.sync {
-        return true;
-    }
-    let key = Arc::as_ptr(&cx.state) as usize;
-    let now = Instant::now();
-    let start = match EPISODE.with(std::cell::Cell::get) {
-        Some((k, start, last)) if k == key && now.duration_since(last) < EPISODE_GAP => start,
-        _ => now,
-    };
-    EPISODE.with(|e| e.set(Some((key, start, now))));
-    now.duration_since(start) >= cx.callbacks.grace
 }
 
 pub fn reentrancy_error(resource: &str) -> ApiError {

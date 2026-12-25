@@ -100,8 +100,7 @@ What the transport provides (no change to core's `Handler` signature needed):
   a plain lock outside requests.
 - `Holder::current()` / `ContentionWait`: for a non-mutex exclusive resource (the checker lease), record the
   holder on acquisition and create one `ContentionWait` per contended acquisition; when `may_deadlock()` is
-  true, return `reentrancy::reentrancy_error(..)` instead of waiting. `blocking_may_deadlock()` is the legacy
-  predicate, kept for compatibility; it can inherit a previous wait's grace start.
+  true, return `reentrancy::reentrancy_error(..)` instead of waiting.
 
 Core (owns the session and adapter): take session-wide locks and exclusive checker leases through these
 helpers in any path that can reach the callback filesystem, or release them before filesystem access.

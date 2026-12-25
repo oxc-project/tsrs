@@ -25,7 +25,5 @@ pub use conn_sync::{ConnOptions, SyncConn};
 pub use handler::{AfterCancelStop, Caller, CancellationToken, Handler, RequestContext};
 pub use message::{ApiError, Id, Message, Response, ResponseError, TransportError};
 pub use protocol::WireProtocol;
-pub use reentrancy::{
-    ContentionWait, Holder, RequestScope, blocking_may_deadlock, current_request, lock_for_request,
-};
+pub use reentrancy::{ContentionWait, Holder, RequestScope, current_request, lock_for_request};
 pub use transport::{Connection, LateCaller, PipeListener, ServeOptions, Stream, serve};

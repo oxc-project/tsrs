@@ -508,9 +508,8 @@ real files and symlinks. No Cargo feature is needed. Fixtures and their generato
   included, and the exit status are byte-identical to `tsrs -b` on the same graph
   (`api_build_outputs_match_cli_build`), and up-to-date rebuilds build nothing (`api_test`). This is what
   makes per-build memory freeable; it trades build throughput for bounded memory.
-- Build orchestration runs the `tsc -b` orchestrator in-process through `tsrs_api::build::BuildBackend`.
-  Every API session installs this backend by default, including library and LSP-attached sessions; embedding hosts
-  can replace it. Clean uses the last build's graph like Go; clean existence checks use the uncached filesystem.
+- Build orchestration runs the `tsc -b` orchestrator in-process in every API session, including library
+  and LSP-attached sessions. Clean uses the last build's graph like Go; clean existence checks use the uncached filesystem.
 - Profiling (`startCPUProfile`, `stopCPUProfile`, `saveHeapProfile`) is not implemented (no pprof
   equivalent).
 - Node index tables are cached per live source file keyed by the file's address (lookups never assign the

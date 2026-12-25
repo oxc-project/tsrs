@@ -67,8 +67,7 @@ impl Handler for SimSession {
             // Two sequential contended acquisitions of a checker-like gate within one request: the first
             // waits `params` ms and succeeds, the second faces a holder that keeps the gate. Reports how
             // long the second wait lasted before it was rejected.
-            "gateTwice" | "gateTwiceLegacy" => {
-                let legacy = method == "gateTwiceLegacy";
+            "gateTwice" => {
                 let first_hold = ms();
                 let wait_on = |hold_ms: u64| -> Result<Duration, String> {
                     let gate = Arc::new(Mutex::new(()));
@@ -86,12 +85,7 @@ impl Handler for SimSession {
                         if gate.try_lock().is_ok() {
                             break Ok(start.elapsed());
                         }
-                        let stuck = if legacy {
-                            tsrs_api_transport::blocking_may_deadlock()
-                        } else {
-                            wait.may_deadlock()
-                        };
-                        if stuck {
+                        if wait.may_deadlock() {
                             break Err(format!("{}", start.elapsed().as_millis()));
                         }
                         thread::sleep(Duration::from_millis(2));
@@ -483,8 +477,7 @@ fn genuine_reentry_through_a_worker_callback_still_fails_boundedly() {
 fn sequential_acquisitions_do_not_inherit_a_previous_wait() {
     // While an unattributed callback is pending (so every holder is possibly stuck), one request waits
     // 80 ms for a gate and gets it, then immediately waits for another gate held for 1 s. With per-
-    // acquisition state the second wait gets its full 100 ms grace; the legacy thread-local predicate
-    // inherits the first wait's start and rejects the second one ~20 ms in.
+    // acquisition state the second wait gets its full 100 ms grace.
     bounded("sequential acquisitions", || {
         let (mut w, mut r, run) = start_async_with(grace_opts());
         w.write_frame(br#"{"jsonrpc":"2.0","id":1,"method":"callbackFromWorker"}"#).unwrap();
@@ -496,14 +489,6 @@ fn sequential_acquisitions_do_not_inherit_a_previous_wait() {
         assert!(
             second >= 100,
             "ContentionWait: second acquisition rejected after {second} ms (< grace)"
-        );
-        w.write_frame(br#"{"jsonrpc":"2.0","id":3,"method":"gateTwiceLegacy","params":80}"#)
-            .unwrap();
-        let v = json(&mut r);
-        let legacy = v["result"]["secondRejectedAfterMs"].as_u64().unwrap();
-        assert!(
-            legacy < 100,
-            "legacy blocking_may_deadlock inherits the previous wait: {legacy} ms"
         );
         w.write_frame(
             format!(r#"{{"jsonrpc":"2.0","id":{},"result":"late"}}"#, call["id"]).as_bytes(),

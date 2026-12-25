@@ -945,7 +945,6 @@ impl CheckerPoolImpl {
             let create_and_assign = || {
                 let create_start =
                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
-                tsrs_checker::links::set_multiple_checkers(self.checker_count > 1);
                 tsrs_checker::Checker::note_shared_results_checker_count(
                     program,
                     self.checker_count,

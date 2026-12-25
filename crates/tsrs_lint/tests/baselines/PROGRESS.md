@@ -61,7 +61,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | promise-function-async | Updated to fc8c695c (tsgolint #1541) |
 | related-getter-setter-pairs | Updated to Go HEAD |
 | require-array-sort-compare | Updated to Go HEAD |
-| require-await | Updated to Go HEAD |
+| require-await | Updated to fc8c695c (tsgolint #1558) |
 | restrict-plus-operands | Updated to Go HEAD |
 | restrict-template-expressions | Updated to c21e8f5e |
 | return-await | Updated to Go HEAD |

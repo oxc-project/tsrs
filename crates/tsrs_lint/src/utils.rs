@@ -119,30 +119,67 @@ pub fn get_name_from_member(file: P<SourceFile>, member: P<Node>) -> (String, Me
     (file.text()[range.pos as usize..range.end as usize].into(), MemberNameType::Expression)
 }
 
-pub fn get_function_head_loc(source_file: P<SourceFile>, node: P<Node>) -> crate::protocol::Range {
+pub fn get_function_head_loc(source_file: P<SourceFile>, node: P<Node>) -> Range {
+    let mut head = node;
+    if matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression) {
+        let property = ast::walk_up_parenthesized_expressions(node.parent()).filter(|&parent| {
+            (parent.kind() == Kind::PropertyAssignment
+                || parent.kind() == Kind::PropertyDeclaration
+                    && !ast::has_accessor_modifier(parent))
+                && parent
+                    .initializer()
+                    .is_some_and(|initializer| ast::skip_parentheses(initializer) == node)
+        });
+        if let Some(property) = property {
+            head = property;
+        } else if node.kind() == Kind::ArrowFunction
+            && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
+        {
+            return trim_node_range(source_file, arrow);
+        }
+    }
+    if node.parameter_list().is_none() {
+        return trim_node_range(source_file, node);
+    }
+    let end = get_params_start(source_file, node);
+    // ESTree keeps decorators and `export default` outside the function node.
+    let mut start = tsrs_scanner::get_token_pos_of_node(head, source_file, false);
+    if let Some(modifiers) = head.modifiers() {
+        for modifier in modifiers.nodes() {
+            if !matches!(
+                modifier.kind(),
+                Kind::Decorator | Kind::ExportKeyword | Kind::DefaultKeyword
+            ) {
+                break;
+            }
+            start = tsrs_scanner::skip_trivia(
+                source_file.text(),
+                modifier.end().expect_source("parsed modifier"),
+            );
+        }
+    }
+    if end < start { trim_node_range(source_file, node) } else { Range { pos: start, end } }
+}
+
+fn get_params_start(source_file: P<SourceFile>, node: P<Node>) -> u32 {
+    let params = node.parameter_list().unwrap();
     if node.kind() == Kind::ArrowFunction
-        && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
+        && params.nodes().len() == 1
+        && node.type_parameter_list().is_none()
     {
-        return crate::protocol::Range {
-            pos: arrow.pos().expect_source("parsed arrow token"),
-            end: arrow.end().expect_source("parsed arrow token"),
-        };
+        let mut scanner = tsrs_scanner::get_scanner_for_source_file(
+            source_file,
+            node.pos().expect_source("parsed lint node"),
+        );
+        if node.modifiers().is_some() {
+            scanner.scan();
+        }
+        if scanner.token() != Kind::OpenParenToken {
+            return scanner.token_start();
+        }
     }
-    let Some(params) = node.parameter_list() else {
-        return crate::rule::trim_node_range(source_file, node);
-    };
-    let end = params.loc.get().source_pos().unwrap() - 1;
-    let mut start = tsrs_scanner::get_token_pos_of_node(node, source_file, false);
-    if let Some(modifiers) = node.modifiers()
-        && let Some(&modifier) = modifiers.nodes().iter().find(|m| m.kind() != Kind::Decorator)
-    {
-        start = tsrs_scanner::get_token_pos_of_node(modifier, source_file, false);
-    }
-    if end < start {
-        crate::rule::trim_node_range(source_file, node)
-    } else {
-        crate::protocol::Range { pos: start, end }
-    }
+    // The parameter list's range starts right after `(`.
+    params.loc.get().source_pos().unwrap() - 1
 }
 
 pub fn union_type_parts(t: &P<Type>) -> &[P<Type>] {

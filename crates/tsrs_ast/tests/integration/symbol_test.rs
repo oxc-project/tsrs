@@ -267,3 +267,65 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
         table.clear();
     }
 }
+
+#[test]
+fn index_finds_every_key_of_a_large_table() {
+    // Past the slot count an entry's fingerprint covers and past 16-bit positions, grown, reserved and cloned.
+    let names: Vec<&'static str> =
+        (0..70_000).map(|i| &*Box::leak(format!("k{i}").into_boxed_str())).collect();
+    let symbols: Vec<P<Symbol>> =
+        names.iter().map(|name| Symbol::new(SymbolFlags::Property, name)).collect();
+    for reserved in [0, 5_000] {
+        let table = SymbolTable::new();
+        table.reserve(reserved);
+        for (i, (&name, &symbol)) in names.iter().zip(&symbols).enumerate() {
+            table.set(name, symbol);
+            if [3_072, 3_073, 49_152, 49_153, 70_000].contains(&(i + 1)) {
+                let copy = table.clone_table();
+                for (&name, &symbol) in names[..=i].iter().zip(&symbols) {
+                    assert!(table.lookup(name) == Some(symbol), "{name} of {}", i + 1);
+                    assert!(copy.lookup(name) == Some(symbol), "{name} of a copy of {}", i + 1);
+                }
+                assert!(table.lookup("absent").is_none());
+            }
+        }
+        table.delete(names[1]);
+        assert!(table.lookup(names[1]).is_none());
+        assert_eq!(table.lookup(names[69_999]), Some(symbols[69_999]));
+    }
+}
+
+#[test]
+fn name_hash_spreads_similar_names() {
+    // Tuple member names once shared their top hash bits, which made the index of a large tuple's members one long
+    // probe sequence.
+    let letters = || 'a'..='z';
+    let families: [(&str, Vec<String>); 6] = [
+        ("indexes", (0..1_000).map(|i| i.to_string()).collect()),
+        ("four digits", (1_000..2_000).map(|i| i.to_string()).collect()),
+        (
+            "two letters",
+            letters().flat_map(|a| letters().map(move |b| format!("{a}{b}"))).collect(),
+        ),
+        (
+            "three letters",
+            letters().flat_map(|a| letters().map(move |b| format!("{a}x{b}"))).collect(),
+        ),
+        ("seven bytes", (100..1_000).map(|i| format!("node{i}")).collect()),
+        ("longer", (0..1_000).map(|i| format!("property{i}")).collect()),
+    ];
+    for (family, names) in families {
+        for shift in [0, 20] {
+            let mut buckets: Vec<u32> =
+                names.iter().map(|name| (HashedName::new(name).hash() >> shift) & 0xfff).collect();
+            buckets.sort_unstable();
+            buckets.dedup();
+            assert!(
+                buckets.len() * 4 > names.len() * 3,
+                "{family}: {} buckets for {} names at bit {shift}",
+                buckets.len(),
+                names.len()
+            );
+        }
+    }
+}

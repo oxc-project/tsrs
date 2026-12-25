@@ -32,9 +32,35 @@ Single-threaded instructions, linear -> triangular, against 53c59aae (medians of
 cal-diy -3.81% -> -3.86%, supabase-studio -0.76% -> -0.78%, webpack -0.15% -> -0.17%, storybook -0.43% -> -0.46%,
 playwright -0.35% -> -0.37%. Peak RSS is the same.
 
+## Tradeoff: the fingerprint rejects less
+
+The home slot and the entry's fingerprint use the same 12 hash bits, so in a large table the entries on a probe sequence
+often share the fingerprint's hash bits too, and only the length tells them apart. In a simulation of a full index of
+4,096 slots (3,072 entries), about 3% of misses on real identifier names met an entry with the same fingerprint, and
+about half when all names had the same length. Each of those reads a symbol and its name and probes twice more. An index
+of more than 4,096 slots also uses lower hash bits for the home slot. No measured project shows an instruction
+regression from this.
+
 ## Result
 
-Measured with linear probing, before the change above.
+The symbol table is the same with and without `--fast`, and so is the gain. The final version (triangular probing)
+against 53c59aae, release builds, changes in percent; medians of 3 single-threaded and 7 default-checker runs with
+`TSRS_FAST=1`, 2 and 5 without:
+
+| project | mode | single: instructions | RSS | default checkers: instructions | RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mui-docs | fast | -1.55 | -5.68 | -2.31 | -7.75 |
+| cal-diy | fast | -0.68 | -2.82 | -0.73 | -2.79 |
+| supabase-studio | fast | -0.76 | -1.37 | | |
+| storybook | fast | -0.48 | -1.56 | -1.96 | -2.59 |
+| webpack | fast | -0.20 | -0.57 | -0.49 | -1.56 |
+| mui-docs | default | -1.51 | -5.84 | -1.83 | -5.13 |
+| cal-diy | default | -0.69 | -1.68 | -0.89 | -3.41 |
+| storybook | default | -0.45 | -1.78 | -0.64 | -2.09 |
+
+Wall time is flat, and output and exit codes are identical in these runs.
+
+The full catalog was measured with linear probing, before the change above.
 
 Apple Silicon, 10 cores, macOS; release builds with debug information; `TSRS_FAST=1`; medians of 7 interleaved pairs
 after a warmup, from `/usr/bin/time -l`. Changes in percent, RSS in MiB. Base 53c59aae.
@@ -73,6 +99,14 @@ on both (-0.34%, -0.42%).
 
 ## Tried and dropped
 
+The first three are on top of the final version, measured with `TSRS_FAST=1`.
+
+- 8-bit slots for an index of up to 256 slots: no consistent RSS gain (single-threaded within 0.3 points on five
+  projects), and more instructions on all of them, up to supabase-studio at +1.96% against 53c59aae instead of -0.76%.
+- At most 7/8 full instead of three quarters: +0.15% to +0.52% single-threaded instructions on four projects, RSS within
+  0.4% except storybook at the default checker count (-1.1%, within its spread).
+- After a fingerprint collision, continuing in `search_symbol` from the entry found instead of searching again: -0.02% to
+  -0.07% instructions on three projects, +1.72% on cal-diy.
 - Multiplying the second word of 8 to 16 byte names by a constant in `hash_name`, on top of triangular probing: 7 and 9
   ns for the names above, but +0.03 to +0.4 points of instructions on the six projects.
 - Trimming a union's or intersection's property cache once all its properties are resolved: -0.4% to +0.6% default RSS

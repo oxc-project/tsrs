@@ -1,5 +1,5 @@
 use rustc_hash::FxHashSet;
-use tsrs_ast::{Kind, Node};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
@@ -208,22 +208,32 @@ impl Rule for PromiseFunctionAsync {
             Listener::Enter(Kind::ArrowFunction) => self.check_arrow_functions,
             Listener::Enter(Kind::FunctionDeclaration) => self.check_function_declarations,
             Listener::Enter(Kind::FunctionExpression) => self.check_function_expressions,
-            Listener::Enter(Kind::MethodDeclaration) => self.check_method_declarations,
+            Listener::Enter(Kind::MethodDeclaration) => {
+                self.check_function_expressions || self.check_method_declarations
+            }
             _ => false,
         }
     }
 
     fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        if node.kind() == Kind::MethodDeclaration
-            && node.modifiers().is_some_and(|modifiers| {
-                modifiers
-                    .list
-                    .nodes()
-                    .iter()
-                    .any(|modifier| modifier.kind() == Kind::AbstractKeyword)
-            })
-        {
-            return;
+        if node.kind() == Kind::MethodDeclaration {
+            if node.parent().is_some_and(ast::is_object_literal_expression) {
+                if self.check_function_expressions {
+                    self.validate_node(node, context);
+                }
+                return;
+            }
+            if !self.check_method_declarations
+                || node.modifiers().is_some_and(|modifiers| {
+                    modifiers
+                        .list
+                        .nodes()
+                        .iter()
+                        .any(|modifier| modifier.kind() == Kind::AbstractKeyword)
+                })
+            {
+                return;
+            }
         }
         self.validate_node(node, context);
     }

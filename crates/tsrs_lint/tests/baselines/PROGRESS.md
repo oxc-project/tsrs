@@ -18,7 +18,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-confusing-void-expression | Updated to ebed7309 |
 | no-deprecated | Updated to 451b730e (tsgolint #1595) |
 | no-duplicate-type-constituents | Updated to 3d461129 (tsgolint #1592) |
-| no-floating-promises | Updated to 1696fe03 |
+| no-floating-promises | Updated to fc8c695c (tsgolint #1466, #1467, #1469, #1470, #1471) |
 | no-for-in-array | Updated to Go HEAD |
 | no-implied-eval | Updated to Go HEAD |
 | no-meaningless-void-operator | Updated to bcdea900 |

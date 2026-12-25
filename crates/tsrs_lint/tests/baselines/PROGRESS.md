@@ -22,7 +22,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | no-for-in-array | Updated to Go HEAD |
 | no-implied-eval | Updated to fc8c695c (tsgolint #1472, #1473) |
 | no-meaningless-void-operator | Updated to fc8c695c (tsgolint #1475) |
-| no-misused-promises | Updated to 1ae4bbd5 |
+| no-misused-promises | Updated to fc8c695c (tsgolint #1476, #1477, #1479, #1480, #1481, #1558) |
 | no-misused-spread | Updated to Go HEAD |
 | no-mixed-enums | Updated to ddba56df |
 | no-redundant-type-constituents | Updated to Go HEAD |

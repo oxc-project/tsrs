@@ -3796,6 +3796,67 @@ fn unsafe_assignments_keep_unicode_nested_pattern_and_generic_ranges_without_fix
 }
 
 #[test]
+fn unsafe_assignment_checks_object_literal_properties_after_assignment_valued_property() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-unsafe-assignment/object-literal-assignments.ts")
+        .to_string_lossy()
+        .into_owned();
+    let payload = |source: &str| {
+        protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-unsafe-assignment".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ])
+    };
+    for (source, expected) in [
+        (
+            "declare const value: any;\nlet n: number;\nexport const before = { a: value, b: (n = 1) };\nexport const after = { b: (n = 1), a: value };",
+            vec![(65, 73), (124, 132)],
+        ),
+        (
+            "declare const value: any;\nlet n: any;\nexport const obj = { b: (n = value), a: value };",
+            vec![(59, 73), (75, 83), (63, 72)],
+        ),
+    ] {
+        let (status, frames) = run(&payload(source), &[]);
+        assert_eq!(status, 0, "{frames:?}");
+        assert_eq!(frames.len(), expected.len(), "{source}: {frames:?}");
+        for ((_, value), (pos, end)) in frames.iter().zip(expected) {
+            let Value::Object(diagnostic) = value else { panic!() };
+            assert_eq!(
+                diagnostic["range"],
+                json::unmarshal(&format!(r#"{{"pos":{pos},"end":{end}}}"#)).unwrap()
+            );
+            let Value::Object(message) = &diagnostic["message"] else { panic!() };
+            assert_eq!(message["id"], Value::String("anyAssignment".into()));
+            assert_eq!(
+                message["description"],
+                Value::String("Unsafe assignment of an any value.".into())
+            );
+            assert_eq!(diagnostic["rule"], Value::String("no-unsafe-assignment".into()));
+        }
+    }
+}
+
+#[test]
 fn unsafe_calls_keep_unicode_call_new_and_template_ranges_without_fixes() {
     let file = std::env::current_dir()
         .unwrap()

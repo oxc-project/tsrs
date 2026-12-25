@@ -56,7 +56,8 @@ impl FS for &Recorder {
         None
     }
     fn realpath(&self, path: &str) -> String {
-        path.to_string()
+        self.record("realpath", path);
+        path.replace("c:/p", "C:/real")
     }
     fn read_file(&self, _path: &str) -> Option<String> {
         None
@@ -102,6 +103,27 @@ fn test_a_glob_listing_answers_probes() {
     assert_eq!((entries.files, entries.directories), (vec!["a.ts".into()], vec!["src".into()]));
     assert!(fs.file_exists("c:/p/a.ts"));
     assert_eq!(recorder.take(), ["list c:/p", "stat c:/p/link"]);
+}
+
+#[test]
+fn test_a_directory_is_resolved_once() {
+    let recorder = Recorder::default();
+    let fs = listingvfs::from(&recorder);
+    // Nothing is listed for a real path alone.
+    assert_eq!(fs.realpath("c:/p/a.ts"), "C:/real/a.ts");
+    assert_eq!(recorder.take(), ["realpath c:/p/a.ts"]);
+
+    fs.file_exists("c:/p/a.ts");
+    recorder.take();
+    assert_eq!(fs.realpath("c:/p/a.ts"), "C:/real/a.ts");
+    assert_eq!(fs.realpath("c:/p/src"), "C:/real/src");
+    assert_eq!(recorder.take(), ["realpath c:/p"]);
+
+    // Another case, a link and a missing name are the file system's to resolve.
+    for path in ["c:/p/A.ts", "c:/p/link", "c:/p/none.ts"] {
+        fs.realpath(path);
+        assert_eq!(recorder.take(), [format!("realpath {path}")]);
+    }
 }
 
 #[test]
@@ -234,6 +256,7 @@ fn test_answers_match_the_operating_system() {
                 os.directory_exists(&path),
                 "directory_exists {path}"
             );
+            assert_eq!(fs.realpath(&path), os.realpath(&path), "realpath {path}");
         }
     }
     std::fs::remove_dir_all(&root).unwrap();

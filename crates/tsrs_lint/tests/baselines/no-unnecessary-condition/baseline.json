@@ -2048,6 +2048,32 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ndeclare function isStringOrNumber(x: unknown): x is string | number;\ndeclare const s: string | number | bigint;\nif (isStringOrNumber(s)) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Wider {\n  a: string;\n}\ninterface Narrower {\n  a: string;\n  b: number;\n}\ndeclare function isNarrower(x: unknown): x is Narrower;\ndeclare const w: Wider;\nif (isNarrower(w)) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\ntype A = { [name in Lowercase<string>]?: A };\ndeclare const a: A;\na.a?.a?.a;\n    ",
           "Only": false,
           "Skip": false,
@@ -2359,6 +2385,50 @@
           "Options": {
             "checkTypePredicates": true
           },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction test<T>(x: T | { second: number }) {\n  return x ? 1 : 0;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction test(obj: { value: unknown }) {\n  if (typeof obj['value'] === 'string') {\n    return obj['value'] ?? 'fallback';\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const x: { a: { b: number } } | undefined;\nx?.['a']?.b;\nx?.[`a`]?.b;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const rows: { x: { y: { z: number } } }[];\nrows[0]?.x.y?.z;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
           "TSConfig": "",
           "Tsx": false,
           "Files": {},
@@ -5891,8 +5961,8 @@
             {
               "kind": 0,
               "range": {
-                "pos": 31,
-                "end": 49
+                "pos": 32,
+                "end": 48
               },
               "message": {
                 "id": "alwaysTruthy",
@@ -9629,6 +9699,123 @@
           ]
         },
         {
+          "Code": "\ndeclare function isStringOrNumber(x: unknown): x is string | number;\ndeclare const s: string;\nif (isStringOrNumber(s)) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "typeGuardAlreadyIsType",
+              "Line": 4,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 117,
+                "pos": 116
+              },
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "typeGuardAlreadyIsType",
+                "description": "Type predicate is unnecessary as the parameter type already satisfies the predicate.",
+                "help": "Type `string` already satisfies predicate type `string | number`. Remove the redundant type check."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Wider {\n  a: string;\n}\ninterface Narrower {\n  a: string;\n  b?: number;\n}\ndeclare function isWider(x: unknown): x is Wider;\ndeclare const n: Narrower;\nif (isWider(n)) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "typeGuardAlreadyIsType",
+              "Line": 11,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 174,
+                "pos": 173
+              },
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "typeGuardAlreadyIsType",
+                "description": "Type predicate is unnecessary as the parameter type already satisfies the predicate.",
+                "help": "Type `Narrower` already satisfies predicate type `Wider`. Remove the redundant type check."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Wider {\n  a: string;\n}\ninterface Narrower {\n  a: string;\n  b?: number;\n}\ndeclare function isNarrower(x: unknown): x is Narrower;\ndeclare const w: Wider;\nif (isNarrower(w)) {\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "typeGuardAlreadyIsType",
+              "Line": 11,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 179,
+                "end": 180
+              },
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "typeGuardAlreadyIsType",
+                "description": "Type predicate is unnecessary as the parameter type already satisfies the predicate.",
+                "help": "Type `Wider` already satisfies predicate type `Narrower`. Remove the redundant type check."
+              }
+            }
+          ]
+        },
+        {
           "Code": "\ndeclare const b1: \"\" & {};\ndeclare const b2: boolean;\nconst t1 = b1 && b2;\n",
           "Only": false,
           "Skip": false,
@@ -11472,6 +11659,377 @@
               },
               "file_path": "file.ts",
               "rule": "no-unnecessary-condition"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction test<T extends { first: number }>(x: T | { second: number }) {\n  return x ? 1 : 0;\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysTruthy",
+              "Line": 3,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 82,
+                "end": 83
+              },
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "alwaysTruthy",
+                "description": "Unnecessary conditional, value is always truthy.",
+                "help": "The checked value has type `{ first: number; } | { second: number; }`."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction test(box: { item?: { n: number } }) {\n  if (box.item) {\n    return box?.item?.n;\n  }\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "neverOptionalChain",
+              "Line": 4,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemoveOptionalChain",
+                  "Output": "\nfunction test(box: { item?: { n: number } }) {\n  if (box.item) {\n    return box?.item.n;\n  }\n}\n"
+                }
+              ]
+            },
+            {
+              "MessageId": "neverOptionalChain",
+              "Line": 4,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemoveOptionalChain",
+                  "Output": "\nfunction test(box: { item?: { n: number } }) {\n  if (box.item) {\n    return box.item?.n;\n  }\n}\n"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 77,
+                "end": 89
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemoveOptionalChain",
+                    "description": "Remove unnecessary optional chain"
+                  },
+                  "fixes": [
+                    {
+                      "text": ".",
+                      "range": {
+                        "pos": 86,
+                        "end": 88
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "neverOptionalChain",
+                "description": "Unnecessary optional chain on a non-nullish value.",
+                "help": "The checked value has type `{ n: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "neverOptionalChain",
+                "description": "Unnecessary optional chain on a non-nullish value.",
+                "help": "The checked value has type `{ item?: { n: number; } | undefined; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 77,
+                "end": 86
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemoveOptionalChain",
+                    "description": "Remove unnecessary optional chain"
+                  },
+                  "fixes": [
+                    {
+                      "text": ".",
+                      "range": {
+                        "pos": 80,
+                        "end": 82
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction test(o: { 0: { x: number } } | null, k: 0) {\n  return o?.[k]?.x;\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "neverOptionalChain",
+              "Line": 3,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemoveOptionalChain",
+                  "Output": "\nfunction test(o: { 0: { x: number } } | null, k: 0) {\n  return o?.[k].x;\n}\n"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "neverOptionalChain",
+                "description": "Unnecessary optional chain on a non-nullish value.",
+                "help": "The checked value has type `{ x: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 64,
+                "end": 73
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemoveOptionalChain",
+                    "description": "Remove unnecessary optional chain"
+                  },
+                  "fixes": [
+                    {
+                      "text": ".",
+                      "range": {
+                        "pos": 70,
+                        "end": 72
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const known: { item: { n: number } };\nknown['item']?.n;\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "neverOptionalChain",
+              "Line": 3,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "suggestRemoveOptionalChain",
+                  "Output": "\ndeclare const known: { item: { n: number } };\nknown['item'].n;\n"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "suggestRemoveOptionalChain",
+                    "description": "Remove unnecessary optional chain"
+                  },
+                  "fixes": [
+                    {
+                      "text": ".",
+                      "range": {
+                        "pos": 60,
+                        "end": 62
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "neverOptionalChain",
+                "description": "Unnecessary optional chain on a non-nullish value.",
+                "help": "The checked value has type `{ n: number; }`. Remove the optional chain; the value cannot be `null` or `undefined`."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 63,
+                "pos": 47
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const value: true;\nif ((\n  value\n)) {\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysTruthy",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 36,
+                "end": 41
+              },
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "alwaysTruthy",
+                "description": "Unnecessary conditional, value is always truthy.",
+                "help": "The checked value has type `true`."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function assertsStringOrNumber(x: unknown): asserts x is string | number;\ndeclare const s: string;\nassertsStringOrNumber(s);\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "typeGuardAlreadyIsType",
+              "Line": 4,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkTypePredicates": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "typeGuardAlreadyIsType",
+                "description": "Type predicate is unnecessary as the parameter type already satisfies the predicate.",
+                "help": "Type `string` already satisfies predicate type `string | number`. Remove the redundant type check."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 130,
+                "end": 131
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction test(path: `/${string}`) {\n  if (path) {\n  }\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "alwaysTruthy",
+              "Line": 3,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-condition",
+              "message": {
+                "id": "alwaysTruthy",
+                "description": "Unnecessary conditional, value is always truthy.",
+                "help": "The checked value has type ``/${string}``."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 47,
+                "pos": 43
+              }
             }
           ]
         }

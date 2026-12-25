@@ -1444,6 +1444,10 @@ pub(crate) fn prefetch_resolutions(
             }
         } else {
             // The caller runs on the worker pool, so this uses the same threads.
+            // While this thread waits for the chunks, it can run jobs of other programs (`tsc -b` with several builders).
+            // What they allocate outside a region of their own must not land in this program's loader region, which is
+            // freed with it.
+            let _outside = tsrs_core::arena::enter_thread_arena();
             let chunks: Option<Vec<Vec<Option<PrefetchedImport>>>> = entries
                 .par_chunks(RESOLVE_CHUNK)
                 .enumerate()

@@ -699,13 +699,16 @@ impl Snapshot {
 
         // A total invalidation (a replaced file system, or returning to the session host) re-reads
         // the manifest, so a new snapshot never resolves to the locations an edited manifest moved.
-        let mut pnp_api = store.pnp_api.clone();
-        if let Some(pnp_api_value) = &pnp_api
+        let mut pnp_api = self.pnp_api.clone();
+        if let Some(pnp_api_value) = &store.pnp_api
             && change.file_changes.invalidate_all
         {
             match pnp_api_value.refreshed() {
                 Ok(refreshed) => pnp_api = Some(Arc::new(refreshed)),
-                Err(error) => logger.logf(format_args!("Failed to refresh PnP manifest: {error}")),
+                Err(error) => {
+                    pnp_api = None;
+                    logger.logf(format_args!("Failed to refresh PnP manifest: {error}"));
+                }
             }
         }
 

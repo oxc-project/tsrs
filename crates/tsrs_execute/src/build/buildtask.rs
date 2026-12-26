@@ -298,7 +298,7 @@ impl BuildTask {
     // buildtask.go:837
     pub(crate) fn reset_config(&self, orchestrator: &Orchestrator, path: &Path) {
         self.dirty.store(true, Ordering::SeqCst);
-        orchestrator.host().resolved_references.delete(path);
+        orchestrator.host().forget_config(path);
     }
 
     // orchestrator.go createBuildTasks / clean: a dirty task's build info entry carries over to its replacement.
@@ -870,6 +870,7 @@ impl BuildTask {
         let trace_builder = Arc::clone(&builder);
         let compiler_host: Arc<dyn tsrs_compiler::CompilerHost> = Arc::new(CompilerHostImpl {
             host,
+            pnp: host.pnp_project(path),
             trace: tsc::get_trace_with_writer_from_sys(
                 Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
                 false,
@@ -1357,10 +1358,16 @@ impl BuildTask {
             })
         };
         let host = orchestrator.host();
+        let project = host.pnp_project(config_path);
+        let fs = project.as_ref().map_or_else(|| tsrs_compiler::CompilerHost::fs(host), |p| p.compiler.fs());
+        let get_m_time = |file: &str| match &project {
+            Some(p) => tsrs_incremental::get_m_time(&*p.compiler, file),
+            None => host.get_m_time(file),
+        };
         let testing = orchestrator.opts.testing.is_some();
         for input_file in resolved.file_names() {
             cancelled!();
-            let input_time = host.get_m_time(input_file);
+            let input_time = get_m_time(input_file);
             cancelled!();
             if input_time.is_none() {
                 return UpToDateStatus::with(
@@ -1381,7 +1388,7 @@ impl BuildTask {
                     {
                         version = file_info.version().to_string();
                         if let Some(text) =
-                            tsrs_compiler::CompilerHost::fs(host).read_file(&resolved_input_path)
+                            fs.read_file(&resolved_input_path)
                         {
                             cancelled!();
                             current_version = tsrs_incremental::compute_hash(&text, testing);
@@ -1455,11 +1462,11 @@ impl BuildTask {
                 if is_content_mapper_virtual_file_path(
                     &input_path,
                     get_build_info_root_info_reader(),
-                ) && !tsrs_compiler::CompilerHost::fs(host).file_exists(&input_file)
+                ) && !fs.file_exists(&input_file)
                 {
                     continue;
                 }
-                let input_time = host.get_m_time(&input_file);
+                let input_time = get_m_time(&input_file);
                 cancelled!();
                 if input_time.is_none() {
                     // Input file that was part of the program is missing (eg: dependency was removed)
@@ -1474,7 +1481,7 @@ impl BuildTask {
                     let version = build_info_file_info.get_file_info().version().to_string();
                     if !version.is_empty()
                         && let Some(text) =
-                            tsrs_compiler::CompilerHost::fs(host).read_file(&input_file)
+                            fs.read_file(&input_file)
                     {
                         cancelled!();
                         current_version = tsrs_incremental::compute_hash(&text, testing);
@@ -1497,7 +1504,7 @@ impl BuildTask {
             // Check output file stamps
             for output_file in resolved.get_output_file_names() {
                 cancelled!();
-                let output_time = host.get_m_time(&output_file);
+                let output_time = get_m_time(&output_file);
                 if output_time.is_none() {
                     // Output file missing
                     return UpToDateStatus::with(
@@ -1585,7 +1592,7 @@ impl BuildTask {
             if ctx.is_canceled() {
                 return None;
             }
-            let input_time = host.get_m_time(input_file);
+            let input_time = get_m_time(input_file);
             if after(input_time, oldest_output_file_and_time.time) {
                 // Output file is older than input file
                 return Some(UpToDateStatus::with(
@@ -1599,6 +1606,11 @@ impl BuildTask {
             None
         };
 
+        if let Some(project) = &project
+            && let Some(status) = check_input_file_time(&project.api.get_manifest_path())
+        {
+            return status;
+        }
         let config_status = check_input_file_time(&self.config);
         cancelled!();
         if let Some(config_status) = config_status {
@@ -1625,7 +1637,7 @@ impl BuildTask {
             if ctx.is_canceled() {
                 return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
             }
-            let package_json_time = host.get_m_time(package_json);
+            let package_json_time = get_m_time(package_json);
             if package_json_time.is_none() {
                 return Some(UpToDateStatus::with(
                     UpToDateStatusType::InputFileMissing,
@@ -1652,7 +1664,7 @@ impl BuildTask {
             if ctx.is_canceled() {
                 return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
             }
-            if host.get_m_time(package_json).is_some() {
+            if get_m_time(package_json).is_some() {
                 Some(UpToDateStatus::with(
                     UpToDateStatusType::InputFileNewer,
                     StatusData::InputOutputName(InputOutputName {

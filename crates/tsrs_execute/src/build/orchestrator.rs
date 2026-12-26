@@ -1514,7 +1514,11 @@ impl Orchestrator {
         task: &BuildTask,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> bool {
-        if changed.contains_key(&self.to_path(&task.config)) {
+        if changed.contains_key(&self.to_path(&task.config))
+            || self.host().pnp_project(&self.to_path(&task.config)).is_some_and(|project| {
+                project.api.manifest_paths().iter().any(|p| changed.contains_key(&self.to_path(p)))
+            })
+        {
             return true;
         }
         let Some(resolved) = task.resolved_opt() else {
@@ -1619,6 +1623,9 @@ impl Orchestrator {
         for config in order {
             let task = self.get_task(&self.to_path(&config));
             desired_dirs.set(&fs.realpath(&tspath::get_directory_path(&task.config)), false);
+            if let Some(project) = self.host().pnp_project(&self.to_path(&config)) {
+                desired_dirs.set(&fs.realpath(&tspath::get_directory_path(&project.api.get_manifest_path())), false);
+            }
             let Some(resolved) = task.resolved_opt() else {
                 continue;
             };
@@ -1940,20 +1947,12 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         api_clean_exists: Mutex::new(FxHashMap::default()),
         content_mapper_host: Mutex::new(None),
     }));
-    // A build resolves through the manifest of the project it builds, when Yarn installed it that
-    // way, and reads the packages the manifest points at out of their archives.
-    let (base_fs, pnp_api) =
-        match tsrs_pnp::pnp::init_pnp_project(sys.fs(), sys.get_current_directory()) {
-            Some((overlay, pnp_api)) => (overlay, Some(pnp_api)),
-            None => (sys.fs(), None),
-        };
-    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(base_fs));
-    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host_with_pnp_api(
+    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
+    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
         sys.get_current_directory(),
         Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&cached_fs),
         sys.default_library_path(),
         None,
-        pnp_api,
         None,
         None,
     );
@@ -1961,6 +1960,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         orchestrator: OnceLock::new(),
         host: compiler_host,
         cached_fs,
+        pnp: Mutex::default(),
         extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
         source_files: ParseCache::default(),
         config_times: Mutex::new(FxHashMap::default()),

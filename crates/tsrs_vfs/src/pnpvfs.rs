@@ -184,7 +184,7 @@ impl<F: FS> FS for PnpVfs<F> {
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         let (path, _) = resolve_virtual(path);
         match self.zip_location(&path) {
-            Ok(Some(_)) => panic!("cannot write to zip file"),
+            Ok(Some(_)) => Err("cannot write to zip file".to_string()),
             Ok(None) => self.fs.write_file(&path, data),
             Err(()) => Err("invalid zip path".to_string()),
         }
@@ -193,7 +193,7 @@ impl<F: FS> FS for PnpVfs<F> {
     fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
         let (path, _) = resolve_virtual(path);
         match self.zip_location(&path) {
-            Ok(Some(_)) => panic!("cannot append to zip file"),
+            Ok(Some(_)) => Err("cannot append to zip file".to_string()),
             Ok(None) => self.fs.append_file(&path, data),
             Err(()) => Err("invalid zip path".to_string()),
         }

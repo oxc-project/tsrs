@@ -11,9 +11,10 @@ use tsrs_diagnostics::Message;
 use tsrs_tsoptions::ParsedCommandLine;
 use tsrs_vfs::FS;
 
-use super::host::HostImpl;
+use super::host::{HostImpl, PnpProject};
 
 pub struct CompilerHostImpl {
+    pub(crate) pnp: Option<Arc<PnpProject>>,
     pub(crate) host: &'static HostImpl,
     pub(crate) trace: Box<dyn Fn(&'static Message, &[&dyn std::fmt::Display]) + Send + Sync>,
     pub(crate) content_mapper_project: Option<Arc<dyn Project>>,
@@ -21,7 +22,11 @@ pub struct CompilerHostImpl {
 
 impl CompilerHost for CompilerHostImpl {
     fn fs(&self) -> &dyn FS {
-        CompilerHost::fs(self.host)
+        self.pnp.as_ref().map_or_else(|| CompilerHost::fs(self.host), |p| p.compiler.fs())
+    }
+
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.pnp.as_ref().map(|p| &*p.api)
     }
 
     fn default_library_path(&self) -> &str {
@@ -37,7 +42,10 @@ impl CompilerHost for CompilerHostImpl {
     }
 
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
-        self.host.get_source_file(opts)
+        match &self.pnp {
+            Some(p) => self.host.get_source_file_with(&*p.compiler, opts),
+            None => self.host.get_source_file(opts),
+        }
     }
 
     // compilerHost.go:41

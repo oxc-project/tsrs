@@ -2186,14 +2186,11 @@ impl ProjectCollectionBuilder {
                         if let Some(manifest_watch) = project.pnp_manifest_watch.clone()
                             && let Some(pnp_api) = self.pnp_api.as_ref()
                         {
-                            let manifest_path = pnp_api.get_manifest_path();
-                            if !manifest_path.is_empty() {
-                                project.pnp_manifest_watch =
-                                    Some(manifest_watch.clone_with(PatternsAndIgnored {
-                                        patterns_inside_workspace: vec![manifest_path],
-                                        ..Default::default()
-                                    }));
-                            }
+                            project.pnp_manifest_watch =
+                                Some(manifest_watch.clone_with(PatternsAndIgnored {
+                                    patterns_inside_workspace: pnp_api.manifest_paths().into(),
+                                    ..Default::default()
+                                }));
                         }
                     }
                     project.dirty = false;

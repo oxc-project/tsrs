@@ -70,8 +70,14 @@ impl PnpApi {
     pub fn get_manifest_path(&self) -> String {
         match &self.manifest {
             None => String::new(),
-            Some(manifest) => tspath::combine_paths(&manifest.dir_path, &[".pnp.cjs"]),
+            Some(manifest) => tspath::combine_paths(&manifest.dir_path, &[manifest.file_name]),
         }
+    }
+
+    /// Watch both paths so switching between an inline and a split install also refreshes it.
+    pub fn manifest_paths(&self) -> [String; 2] {
+        let dir = &self.manifest().dir_path;
+        [".pnp.cjs", ".pnp.data.json"].map(|name| tspath::combine_paths(dir, &[name]))
     }
 
     /// Re-reads the manifest, from the manifest's own directory when it is already known and from
@@ -229,20 +235,9 @@ impl PnpApi {
     }
 
     pub(crate) fn find_closest_pnp_manifest(&self) -> Result<PnpManifestData, String> {
-        let mut directory_path = tspath::get_normalized_absolute_path(&self.url, "/");
-
-        loop {
-            let pnp_path = tspath::combine_paths(&directory_path, &[".pnp.cjs"]);
-            if self.fs.file_exists(&pnp_path) {
-                return parse_manifest_from_path(self.fs.as_ref(), &directory_path);
-            }
-
-            if tspath::is_disk_path_root(&directory_path) {
-                return Err("no PnP manifest found".to_string());
-            }
-
-            directory_path = tspath::get_directory_path(&directory_path);
-        }
+        let directory = crate::pnp::manifest_directory(self.fs.as_ref(), &self.url)
+            .ok_or("no PnP manifest found")?;
+        parse_manifest_from_path(self.fs.as_ref(), &directory)
     }
 
     pub fn get_package(&self, locator: &Locator) -> Option<&PackageInfo> {
@@ -267,7 +262,13 @@ impl PnpApi {
             path,
             &compare_paths_options(),
         );
-        ignore_pattern.is_match(&relative_path)
+        ignore_pattern.find(&relative_path).is_some()
+    }
+
+    /// Files outside this installation (for example a referenced `node_modules` project)
+    /// use normal lookup. A Yarn cache outside the workspace is still in the registry.
+    pub fn manages(&self, path: &str) -> bool {
+        matches!(self.find_locator(path), Ok(Some(_)))
     }
 
     /// The innermost package that owns the path, or `Ok(None)` for a path `PnP` does not manage.
@@ -286,7 +287,9 @@ impl PnpApi {
             parent_path,
             &compare_paths_options(),
         );
-        let relative_path_with_dot = if relative_path.starts_with("../") {
+        let relative_path_with_dot = if relative_path == ".." || relative_path.starts_with("../")
+            || tspath::is_rooted_disk_path(&relative_path)
+        {
             relative_path.clone()
         } else {
             format!("./{relative_path}")

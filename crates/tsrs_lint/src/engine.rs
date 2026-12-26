@@ -1300,7 +1300,7 @@ fn resolve_type_directives(host: &ConfigHost, options: P<CompilerOptions>) -> Ty
     resolver_options.package_json_cache =
         Some(host.shared.package_json_cache(&host.cwd, &*host.fs));
     let resolver = tsrs_module::new_resolver(resolver_options);
-    let files = tsrs_module::get_automatic_type_directive_names(&options, &resolution_host)
+    let files = tsrs_module::get_automatic_type_directive_names(&options, &directory, &*host.fs)
         .into_iter()
         .filter_map(|name| {
             let (resolved, _) = resolver.resolve_type_reference_directive(

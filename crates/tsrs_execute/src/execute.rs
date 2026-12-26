@@ -52,6 +52,15 @@ impl SysParseConfigHost {
         Some(Self { sys: self.sys, fs, listings: self.listings.clone(), pnp_api: Some(api) })
     }
 
+    pub(crate) fn for_watch(sys: &'static dyn System, pnp_api: Option<Arc<PnpApi>>) -> Self {
+        let fs: Arc<dyn FS> = if pnp_api.is_some() {
+            Arc::new(tsrs_pnp::pnpvfs_from(sys.fs()))
+        } else {
+            sys.fs()
+        };
+        Self { sys, fs, listings: None, pnp_api }
+    }
+
     fn stop_sharing_listings(&self) {
         if let Some(listings) = &self.listings {
             listings.disable();

@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use tsrs_core::tspath;
 use tsrs_vfs::FS;
 
 use crate::pnpapi::PnpApi;
@@ -21,7 +22,25 @@ pub fn init_pnp_api(fs: Arc<dyn FS>, file_path: &str) -> Option<PnpApi> {
 }
 
 pub fn is_pnp_loader_file(path: &str) -> bool {
-    path.ends_with(".pnp.cjs")
+    matches!(path.rsplit('/').next(), Some(".pnp.cjs" | ".pnp.data.json"))
+}
+
+/// Locate the installation without reading it. A solution build can share the parsed
+/// manifest and archive cache across all of the workspaces in the installation.
+pub fn manifest_directory(fs: &dyn FS, path: &str) -> Option<String> {
+    let mut directory = tspath::get_normalized_absolute_path(path, "/");
+    loop {
+        if fs.file_exists(&tspath::combine_paths(&directory, &[".pnp.cjs"]))
+            || fs.file_exists(&tspath::combine_paths(&directory, &[".pnp.data.json"]))
+        {
+            return Some(directory);
+        }
+        let parent = tspath::get_directory_path(&directory);
+        if parent == directory {
+            return None;
+        }
+        directory = parent;
+    }
 }
 
 /// The file system and API a compiler host needs for a project Yarn installed with Plug'n'Play.

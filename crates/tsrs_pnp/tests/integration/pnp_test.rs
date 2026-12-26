@@ -332,7 +332,7 @@ fn reports_controlled_failures_for_unusable_manifests() {
         Arc::new(vfstest::from_map::<&str, &str>([], true)),
         "/project/partial/.pnp.cjs",
     );
-    assert_eq!(api.get_manifest_path(), "/project/partial/.pnp.cjs");
+    assert_eq!(api.get_manifest_path(), "/project/partial/.pnp.data.json");
 }
 
 #[test]
@@ -396,7 +396,44 @@ fn finds_the_closest_manifest_and_refreshes_it() {
     assert!(other.is_none());
 
     assert!(is_pnp_loader_file("/project/.pnp.cjs"));
-    assert!(!is_pnp_loader_file("/project/.pnp.data.json"));
+    assert!(is_pnp_loader_file("/project/.pnp.data.json"));
+    assert!(!is_pnp_loader_file("/project/other.pnp.cjs"));
+}
+
+#[test]
+fn reads_the_nearest_data_manifest_without_running_a_loader() {
+    let fs = vfstest::from_map(
+        [
+            ("/repo/.pnp.cjs", "throw new Error('wrong installation')"),
+            ("/repo/child/.pnp.data.json", TEST_MANIFEST),
+        ],
+        true,
+    );
+    let api = init_pnp_api(Arc::new(fs), "/repo/child/src").expect("split manifest");
+    assert_eq!(api.get_manifest_path(), "/repo/child/.pnp.data.json");
+    assert!(api.manages("/repo/child/src"));
+    assert!(!api.manages("/repo/child/ignored/subdir"));
+    assert!(!api.manages("/repo"));
+    assert!(!api.manages("/repo/sibling/src"));
+}
+
+#[test]
+fn inline_payload_decodes_one_layer_of_escapes() {
+    let script = r#"const RAW_RUNTIME_STATE = '{\
+  "ignorePatternData": "^ignored\\\\.dir/",\
+  "comment": "folder\'s name"\
+}'; throw new Error('do not run this loader');"#;
+    let fs = vfstest::from_map(
+        [
+            ("/repo/.pnp.cjs", script),
+            ("/bad/.pnp.cjs", "const RAW_RUNTIME_STATE = '{}"),
+        ],
+        true,
+    );
+    assert!(extract_pnp_data_string_from_path(&fs, "/bad/.pnp.cjs").is_err());
+    let api = init_pnp_api(Arc::new(fs), "/repo").unwrap();
+    assert!(api.is_path_ignored("/repo/ignored.dir/index.ts"));
+    assert!(!api.is_path_ignored("/repo/ignored-dir/index.ts"));
 }
 
 #[test]

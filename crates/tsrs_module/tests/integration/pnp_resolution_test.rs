@@ -11,7 +11,7 @@ use tsrs_vfs::{vfstest, FS};
 /// manifest points at, and one directory is left out of `PnP`'s management.
 const MANIFEST: &str = r#"{
     "dependencyTreeRoots": [{"name": "project", "reference": "workspace:."}],
-    "ignorePatternData": "^ignored(/.*)?$",
+    "ignorePatternData": "^ignored(?:/(?!\\.{1,2}(?:/|$)).*|$)$",
     "enableTopLevelFallback": false,
     "fallbackPool": [],
     "fallbackExclusionList": [],
@@ -117,9 +117,16 @@ fn resolves_a_package_through_the_pnp_manifest_into_its_zip() {
 
 #[test]
 fn leaves_ignored_directories_to_the_node_modules_algorithm() {
-    let host = pnp_host(&plug_and_play_project());
+    let mut files = plug_and_play_project();
+    let local = "/project/ignored/node_modules/local/index.d.ts";
+    let sibling = "/sibling/node_modules/local/index.d.ts";
+    for declaration in [local, sibling] {
+        files.push((declaration, b"export declare const value: string;".to_vec()));
+    }
+    let host = pnp_host(&files);
 
-    // The directory is outside PnP's management, so the classic search runs and finds nothing.
+    assert_eq!(resolve(&*host, "/project/ignored/file.ts", "local"), local);
+    assert_eq!(resolve(&*host, "/sibling/file.ts", "local"), sibling);
     assert_eq!(resolve(&*host, "/project/ignored/file.ts", "pkg"), "");
     assert_eq!(resolve(&*host, "/project/src/index.ts", "not-declared"), "");
 }
@@ -137,7 +144,7 @@ fn resolves_node_modules_as_before_when_there_is_no_manifest() {
         ],
         true,
     );
-    let host = PlainHost { fs: Box::new(PnpVfs::new(fs)), cwd: "/project".to_string() };
+    let host = PlainHost { fs: Box::new(fs), cwd: "/project".to_string() };
 
     assert_eq!(
         resolve(&host, "/project/src/index.ts", "pkg"),

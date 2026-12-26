@@ -100,7 +100,8 @@ pub(crate) struct PackageRegistryTrie {
 #[derive(Debug)]
 pub struct PnpManifestData {
     pub(crate) dir_path: String,
-    pub(crate) ignore_pattern_data: Option<Regex>,
+    pub(crate) file_name: &'static str,
+    pub(crate) ignore_pattern_data: Option<regress::Regex>,
     pub(crate) enable_top_level_fallback: bool,
     pub(crate) fallback_pool: Vec<PackageDependency>,
     pub(crate) fallback_exclusion_map: FxHashMap<String, FallbackExclusion>,
@@ -113,24 +114,26 @@ pub struct PnpManifestData {
 /// present, otherwise the payload embedded in `.pnp.cjs`.
 pub fn parse_manifest_from_path(fs: &dyn FS, manifest_dir: &str) -> Result<PnpManifestData, String> {
     let data_path = tspath::combine_paths(manifest_dir, &[".pnp.data.json"]);
-    let pnp_data_string = if let Some(data) = fs.read_file(&data_path) {
-        data
+    let (pnp_data_string, file_name) = if let Some(data) = fs.read_file(&data_path) {
+        (data, ".pnp.data.json")
     } else {
         let script_path = tspath::combine_paths(manifest_dir, &[".pnp.cjs"]);
-        extract_pnp_data_string_from_path(fs, &script_path)?
+        (extract_pnp_data_string_from_path(fs, &script_path)?, ".pnp.cjs")
     };
 
     let raw_data = unmarshal_manifest(&pnp_data_string)?;
     // The payload is as large as the manifest itself and the tree owns copies of its strings, so
     // the payload is freed before the registry is built out of the tree.
     drop(pnp_data_string);
-    Ok(parse_pnp_manifest(raw_data, manifest_dir))
+    let mut manifest = parse_pnp_manifest(raw_data, manifest_dir);
+    manifest.file_name = file_name;
+    Ok(manifest)
 }
 
 /// Extracts the serialized manifest out of the loader script.
 ///
-/// The payload is a JavaScript string literal, so the reader walks it to the closing quote and
-/// drops the backslash escapes, as Yarn's own tooling does; the script is never evaluated.
+/// Decode just the outer string written by Yarn. In particular, an escaped apostrophe is
+/// part of the payload and pairs of backslashes must survive for the JSON reader.
 pub fn extract_pnp_data_string_from_path(fs: &dyn FS, path: &str) -> Result<String, String> {
     let pnp_script_string =
         fs.read_file(path).ok_or_else(|| format!("failed to read file: {path}"))?;
@@ -139,15 +142,23 @@ pub fn extract_pnp_data_string_from_path(fs: &dyn FS, path: &str) -> Result<Stri
     };
 
     let mut payload = String::with_capacity(pnp_script_string.len());
-    for character in pnp_script_string[location.end()..].chars() {
-        if character == '\'' {
-            break;
-        }
-        if character != '\\' {
-            payload.push(character);
+    let mut chars = pnp_script_string[location.end()..].chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\'' => return Ok(payload),
+            '\\' => match chars.next() {
+                Some('\n') => {}
+                Some('\r') => { chars.next_if_eq(&'\n'); }
+                Some('n') => payload.push('\n'),
+                Some('r') => payload.push('\r'),
+                Some('t') => payload.push('\t'),
+                Some(escaped) => payload.push(escaped),
+                None => break,
+            },
+            c => payload.push(c),
         }
     }
-    Ok(payload)
+    Err("unterminated PnP data payload".to_string())
 }
 
 pub fn parse_manifest_from_data(
@@ -195,9 +206,8 @@ fn parse_pnp_manifest(raw_data: JsonMap, manifest_dir: &str) -> PnpManifestData 
             "ignorePatternData" => {
                 let ignore_pattern_data = into_string(value);
                 if !ignore_pattern_data.is_empty() {
-                    // Skipping ignorePatternData if the regex is invalid, which can happen if the
-                    // regex is not compatible with the regex syntax this port understands.
-                    data.ignore_pattern_data = Regex::new(&ignore_pattern_data).ok();
+                    // Yarn compiles globs to JavaScript patterns with negative lookahead.
+                    data.ignore_pattern_data = regress::Regex::new(&ignore_pattern_data).ok();
                 }
             }
             "enableTopLevelFallback" => data.enable_top_level_fallback = matches!(value, Value::Bool(true)),
@@ -242,6 +252,7 @@ impl PnpManifestData {
     fn new(dir_path: &str) -> Self {
         Self {
             dir_path: dir_path.to_string(),
+            file_name: ".pnp.cjs",
             ignore_pattern_data: None,
             enable_top_level_fallback: false,
             fallback_pool: Vec::new(),

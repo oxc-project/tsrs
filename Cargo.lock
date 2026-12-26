@@ -1430,6 +1430,7 @@ name = "tsrs_pnp"
 version = "7.1.0"
 dependencies = [
  "regex",
+ "regress",
  "rustc-hash",
  "tsrs_core",
  "tsrs_vfs",

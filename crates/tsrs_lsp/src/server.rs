@@ -1416,7 +1416,8 @@ impl Server {
                     resp_chan.close();
                 }
             } else {
-                let req = msg.into_request();
+                let mut req = msg.into_request();
+                self.translate_archive_uris(req.params.as_mut(), "zip:", "file:");
                 if req.method == Method::CANCEL_REQUEST {
                     if let Ok(params) = req.unmarshal_params::<lsproto::CancelParams>() {
                         self.cancel_request(&params.id);
@@ -1631,12 +1632,51 @@ impl Server {
         info: lsproto::NotificationInfo<Params>,
         params: Params,
     ) -> Result<(), Error> {
-        self.send(info.new_notification_message(params).message())
+        let mut notification = info.new_notification_message(params);
+        self.translate_archive_uris(notification.params.as_mut(), "file:", "zip:");
+        self.send(notification.message())
     }
 
     // server.go:1133
-    fn send_response(&self, resp: ResponseMessage) -> Result<(), Error> {
+    fn send_response(&self, mut resp: ResponseMessage) -> Result<(), Error> {
+        self.translate_archive_uris(resp.result.as_mut(), "file:", "zip:");
         self.send(resp.message())
+    }
+
+    // Keep the language service and generic URI codec on file: paths. Only a PnP
+    // client sees zip: locations, and only for files in this installation's archives.
+    fn translate_archive_uris(&self, value: Option<&mut lsproto::Value>, from: &str, to: &str) {
+        use lsproto::Value;
+        let Some(session) = self.session.get() else { return };
+        if session.snapshot_host().shared_pnp_api().is_none() {
+            return;
+        }
+        let Some(value) = value else { return };
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Object(fields) => {
+                    for (key, field) in fields.iter_mut() {
+                        match field {
+                            Value::String(uri) if matches!(key, "uri" | "targetUri" | "oldUri" | "newUri") => {
+                                if let Some(suffix) = uri.strip_prefix(from)
+                                    && suffix.contains(".zip/")
+                                    && let Ok(document) = lsproto::DocumentUri::from_json_string(&format!("file:{suffix}"))
+                                    && document.check().is_ok()
+                                    && session.is_pnp_archive_entry(&document.file_name())
+                                {
+                                    uri.replace_range(..from.len(), to);
+                                }
+                            }
+                            Value::Array(_) | Value::Object(_) => pending.push(field),
+                            _ => {}
+                        }
+                    }
+                }
+                Value::Array(items) => pending.extend(items.iter_mut().filter(|item| matches!(item, Value::Object(_) | Value::Array(_)))),
+                _ => {}
+            }
+        }
     }
 
     // server.go:1138

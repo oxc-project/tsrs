@@ -1962,7 +1962,7 @@ impl<'r> ResolutionState<'r> {
         // With Plug and Play there is no node_modules directory to search: the manifest maps the
         // specifier straight to the package's location.
         if let Some(pnp_api) = self.resolver.host.pnp_api()
-            && !pnp_api.is_path_ignored(&self.containing_directory)
+            && pnp_api.manages(&self.containing_directory)
         {
             let directory = self.containing_directory.clone();
             return self.load_module_from_immediate_node_modules_directory_pnp(
@@ -2125,7 +2125,6 @@ impl<'r> ResolutionState<'r> {
         let candidate_directory = candidate.as_directory_path().to_string();
         let candidate = candidate.as_string();
         let (package_name, rest) = parse_package_name(module_name);
-        let rest = rest.to_string();
         let mut package_directory =
             resolve_path_for_module(node_modules_directory, package_name, true);
         package_directory =
@@ -2145,7 +2144,7 @@ impl<'r> ResolutionState<'r> {
             ext,
             &candidate,
             &candidate_directory,
-            &rest,
+            rest,
             &package_directory,
         )
     }
@@ -2163,31 +2162,27 @@ impl<'r> ResolutionState<'r> {
         rest: &str,
         package_directory: &str,
     ) -> Option<Resolved> {
-        let candidate = candidate.to_string();
-        let candidate_directory = candidate_directory.to_string();
-        let rest = rest.to_string();
-        let package_directory = package_directory.to_string();
 
         let mut root_package_info: Option<P<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
-        let mut package_info = self.get_package_json_info(&candidate_directory);
+        let mut package_info = self.get_package_json_info(candidate_directory);
         // But only if we're not respecting export maps (if we are, we might redirect around this location)
         if !rest.is_empty() && package_info.exists() {
             if self.features.intersects(NodeResolutionFeatures::Exports) {
-                root_package_info = self.get_package_json_info(&package_directory);
+                root_package_info = self.get_package_json_info(package_directory);
             }
             if !root_package_info.exists()
                 || root_package_info.unwrap().contents.unwrap().exports.type_()
                     == JSONValueType::NotPresent
             {
-                let from_file = self.load_module_from_file(ext, &candidate);
+                let from_file = self.load_module_from_file(ext, candidate);
                 if !from_file.should_continue_searching() {
                     return from_file;
                 }
 
                 let mut from_directory = self.load_node_module_from_directory_worker(
                     ext,
-                    &candidate_directory,
+                    candidate_directory,
                     package_info,
                 );
                 if let Some(d) = from_directory.as_mut() {
@@ -2247,7 +2242,7 @@ impl<'r> ResolutionState<'r> {
             package_info = root_package_info;
             if package_info.is_none() {
                 // Previous `packageInfo` may have been from a nested package.json; ensure we have the one from the package root now.
-                package_info = self.get_package_json_info(&package_directory);
+                package_info = self.get_package_json_info(package_directory);
             }
         }
         if let Some(info) = package_info {
@@ -2262,7 +2257,7 @@ impl<'r> ResolutionState<'r> {
                 return self.load_module_from_exports(
                     package_info,
                     ext,
-                    &tspath::combine_paths(".", &[&rest]),
+                    &tspath::combine_paths(".", &[rest]),
                 );
             }
             if !rest.is_empty() && info.exists() {
@@ -2279,8 +2274,8 @@ impl<'r> ResolutionState<'r> {
                     let path_patterns = try_parse_patterns(paths);
                     let from_paths = self.try_load_module_using_paths(
                         ext,
-                        &rest,
-                        &package_directory,
+                        rest,
+                        package_directory,
                         paths.unwrap(),
                         &path_patterns,
                         &mut |r, extensions, candidate| {
@@ -2293,7 +2288,7 @@ impl<'r> ResolutionState<'r> {
                 }
             }
         }
-        loader(self, ext, &candidate, package_info)
+        loader(self, ext, candidate, package_info)
     }
 
     fn create_resolved_module_handling_symlink(
@@ -3535,7 +3530,7 @@ impl<'r> ResolutionState<'r> {
             let mut peer_dependency_path = String::new();
 
             if let Some(pnp_api) = pnp_api
-                && !pnp_api.is_path_ignored(&package_directory)
+                && pnp_api.manages(&package_directory)
             {
                 match pnp_api.resolve_to_unqualified(name, &package_directory) {
                     Ok(path) => peer_dependency_path = path,
@@ -3916,7 +3911,17 @@ pub fn resolve_config(
 
 pub fn get_automatic_type_directive_names(
     options: &CompilerOptions,
-    host: &dyn ResolutionHost,
+    current_directory: &str,
+    fs: &dyn tsrs_vfs::FS,
+) -> Vec<String> {
+    get_automatic_type_directive_names_with_pnp(options, current_directory, fs, None)
+}
+
+pub fn get_automatic_type_directive_names_with_pnp(
+    options: &CompilerOptions,
+    current_directory: &str,
+    fs: &dyn tsrs_vfs::FS,
+    pnp_api: Option<&tsrs_pnp::pnpapi::PnpApi>,
 ) -> Vec<String> {
     if !options.uses_wildcard_types() {
         if let Some(types) = &options.types {
@@ -3927,17 +3932,10 @@ pub fn get_automatic_type_directive_names(
 
     // Walk the primary type lookup locations
     let mut wildcard_matches = Vec::new();
-    let fs = host.fs();
-    let (type_roots, _) = options.get_effective_type_roots(host.get_current_directory());
-    let (type_roots, _) = match host.pnp_api() {
-        Some(pnp_api) => pnp_api.append_pnp_type_roots(
-            &type_roots,
-            host.get_current_directory(),
-            options,
-            false,
-        ),
-        None => (type_roots, false),
-    };
+    let (mut type_roots, from_config) = options.get_effective_type_roots(current_directory);
+    if let Some(api) = pnp_api {
+        (type_roots, _) = api.append_pnp_type_roots(&type_roots, current_directory, options, from_config);
+    }
     for root in &type_roots {
         if fs.directory_exists(root) {
             wildcard_matches.extend(

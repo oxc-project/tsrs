@@ -80,6 +80,8 @@ fn reads_and_enumerates_zip_entries() {
         ["index.d.ts"]
     );
     assert_eq!(fs.realpath(&declaration), declaration);
+    assert!(fs.write_file(&declaration, "x").is_err());
+    assert!(fs.append_file(&declaration, "y").is_err());
 }
 
 #[test]

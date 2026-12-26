@@ -74,7 +74,19 @@ fn program_has(session: &Arc<Session>, path: &str) -> bool {
 
 #[test]
 fn a_rewritten_manifest_refreshes_locations_and_type_roots() {
-    let initial = files("./first/");
+    check_refresh(false);
+}
+
+#[test]
+fn a_rewritten_data_file_refreshes_locations_and_type_roots() {
+    check_refresh(true);
+}
+
+fn check_refresh(split: bool) {
+    let mut initial = files("./first/");
+    if split {
+        initial.push(("/.pnp.data.json", payload("./first/")));
+    }
     let borrowed: Vec<(&str, &str)> =
         initial.iter().map(|(name, content)| (*name, content.as_str())).collect();
     let (mut init, utils) = projecttestutil::get_session_init_options(&borrowed, None);
@@ -103,12 +115,17 @@ fn a_rewritten_manifest_refreshes_locations_and_type_roots() {
     assert!(program_has(&session, TYPES_DECLARATION), "the type root did not resolve");
 
     // The install is replaced on disk, and the client reports the manifest change.
-    utils.fs().write_file("/.pnp.cjs", &script(&payload("./second/"))).unwrap();
+    let (path, contents) = if split {
+        ("/.pnp.data.json", payload("./second/"))
+    } else {
+        ("/.pnp.cjs", script(&payload("./second/")))
+    };
+    utils.fs().write_file(path, &contents).unwrap();
     session.did_change_watched_files(
         &ctx(),
         &[lsproto::FileEvent {
             type_: lsproto::FileChangeType::CHANGED,
-            uri: uri("file:///.pnp.cjs"),
+            uri: uri(&format!("file://{path}")),
         }],
     );
     // Opening another project file flushes the queued change.
@@ -125,6 +142,16 @@ fn a_rewritten_manifest_refreshes_locations_and_type_roots() {
         !program_has(&session, FIRST_DECLARATION),
         "the program kept the location of the replaced install"
     );
+    // An ordinary edit must keep the refreshed manifest in the next snapshot.
+    session.did_open_file(
+        &ctx(),
+        uri("file:///src/after.ts"),
+        1,
+        "export {};".to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    let api = session.snapshot().shared_pnp_api().unwrap();
+    assert_eq!(api.resolve_to_unqualified("pkg", SOURCE).unwrap(), "/second");
 }
 
 #[test]

@@ -266,7 +266,7 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
             _ => Vec::new(),
         };
     let mut got_types =
-        get_automatic_type_directive_names(&options, host);
+        get_automatic_type_directive_names(&options, host.get_current_directory(), host.fs());
     got_types.sort();
     if want_types != got_types {
         mismatches.push((

@@ -10,7 +10,6 @@ use tsrs_core::context::{CancelFunc, Context, has_locale, with_locale};
 use tsrs_core::tspath::{self, Path};
 use tsrs_core::{CompilerOptions, P, ScriptKind, diff_maps_func};
 use tsrs_ls::autoimport::{ProjectID, RegistryExt};
-use tsrs_pnp::pnp::is_pnp_loader_file;
 use tsrs_ls::lsconv::{self, Converters};
 use tsrs_ls::lsutil::{self, UserPreferences};
 use tsrs_ls::{LanguageService, new_language_service};
@@ -555,21 +554,23 @@ impl Session {
         let config_file_registry = Arc::clone(&snapshot.config_file_registry);
         let (content_mapper_extensions, content_mapper_watched_files) =
             snapshot.content_mapper_watch_state();
+        let manifest_paths = self.snapshot_host().pnp_api.as_ref()
+            .map(|api| api.manifest_paths().map(|path| (self.to_path)(&path)));
         for change in changes {
             let kind = match change.type_ {
                 lsproto::FileChangeType::CREATED => FileChangeKind::WatchCreate,
-                lsproto::FileChangeType::CHANGED => {
-                    // A rewritten manifest installs a different dependency tree, so everything the
-                    // snapshot cached for the old one is stale — but only a session that has a
-                    // manifest has anything to refresh.
-                    if snapshot.pnp_api.is_some() && is_pnp_loader_file(&change.uri.file_name()) {
-                        FileChangeKind::WatchPnpInstall
-                    } else {
-                        FileChangeKind::WatchChange
-                    }
-                }
+                lsproto::FileChangeType::CHANGED => FileChangeKind::WatchChange,
                 lsproto::FileChangeType::DELETED => FileChangeKind::WatchDelete,
-                _ => continue, // Ignore unknown change types.
+                _ => continue,
+            };
+            // Only a change to this installation invalidates its dependency tree.
+            let kind = if manifest_paths.as_ref().is_some_and(|paths| {
+                paths.contains(&(self.to_path)(&change.uri.file_name()))
+            }) {
+                has_relevant_change = true;
+                FileChangeKind::WatchPnpInstall
+            } else {
+                kind
             };
             file_changes.push(FileChange { kind, uri: change.uri.clone(), ..Default::default() });
 
@@ -918,6 +919,17 @@ impl Session {
         _new_snapshot: &Snapshot,
     ) {
         if !self.options.telemetry_enabled {}
+    }
+
+    /// Only known Yarn packages in archives use the editor's zip: scheme. A plain
+    /// directory named e.g. "sources.zip" is still addressed by a file: URI.
+    pub fn is_pnp_archive_entry(&self, path: &str) -> bool {
+        let snapshot = self.snapshot.read().unwrap();
+        let Some(api) = snapshot.as_ref().and_then(|s| s.pnp_api.as_ref()) else {
+            return false;
+        };
+        let Ok(Some(locator)) = api.find_locator(path) else { return false };
+        api.get_package(&locator).is_some_and(|pkg| pkg.package_location.contains(".zip/"))
     }
 
     // session.go:1018

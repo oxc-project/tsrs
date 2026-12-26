@@ -4,7 +4,8 @@ use tsrs_testrunner::test_case_parser;
 use tsrs_testrunner::compiler_runner::*;
 
 // Checks unit parsing and file assembly for every test variant against the input files the Go harness
-// produced (tools/oracle/testrunner `diags` output). Skipped when the oracle files are absent.
+// produced (tools/oracle/testrunner `diags` output). Skipped when the oracle files are absent. Generate them with
+// `node tools/oracle/testrunner/run.mjs diags --out target/scratch/testrunner/diags.jsonl`.
 #[test]
 fn units_match_go_harness() {
     let scratch = repo_root().join("target/scratch/testrunner");
@@ -24,9 +25,19 @@ fn units_match_go_harness() {
         );
     }
     let variant_suffix = regex::Regex::new(r"\(.*\)").unwrap();
+    // A variant the Go harness failed on has no reliable inputs to compare, so it is counted as a failure.
+    let mut go_errors = Vec::new();
     for line in diags.lines() {
         let v: serde_json::Value = serde_json::from_str(line).unwrap();
-        if v.get("error").is_some() || v.get("files").is_none() {
+        if let Some(error) = v.get("error") {
+            go_errors.push(format!(
+                "{}/{}: {error}",
+                v["suite"].as_str().unwrap_or_default(),
+                v["name"].as_str().unwrap_or_default()
+            ));
+            continue;
+        }
+        if v.get("files").is_none() {
             continue;
         }
         let suite = v["suite"].as_str().unwrap();
@@ -82,6 +93,12 @@ fn units_match_go_harness() {
             mismatches.push(format!("{suite}/{name}"));
         }
     }
+    assert!(
+        go_errors.is_empty(),
+        "{} variants failed in the Go harness, e.g. {:?}",
+        go_errors.len(),
+        &go_errors[..go_errors.len().min(10)]
+    );
     assert!(
         mismatches.is_empty(),
         "{} of {checked} mismatched, e.g. {:?}",

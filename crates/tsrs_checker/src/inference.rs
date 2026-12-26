@@ -339,8 +339,8 @@ impl Checker {
             && target.object_flags().intersects(ObjectFlags::Reference)
             && (source.as_type_reference().target.get() == target.as_type_reference().target.get()
                 || self.is_array_type(source) && self.is_array_type(target))
-            && !(source.as_type_reference().node.get().is_some()
-                && target.as_type_reference().node.get().is_some())
+            && !(source.deferred_reference_node().is_some()
+                && target.deferred_reference_node().is_some())
         {
             // If source and target are references to the same generic type, infer from type arguments
             self.invoke_once(n, source, target, Self::infer_from_reference_type_arguments);

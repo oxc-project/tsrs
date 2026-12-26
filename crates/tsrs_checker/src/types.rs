@@ -3,8 +3,8 @@ use std::hash::Hash;
 use std::num::NonZeroU32;
 
 use crate::direct_bitflags as bitflags;
-use tsrs_core::sharedgraph::{OvCell, OvExact, OvOptionThinSliceCell, RawWord};
-use tsrs_core::{OptionThinSliceCell, TextPos, ThinSlice, ThinSliceCell};
+use tsrs_core::sharedgraph::{OvCell, OvExact, OvOptionThinSliceCell, OvThinSliceCell, RawWord};
+use tsrs_core::{OptionThinSliceCell, PKey, TextPos, ThinSlice, ThinSliceCell};
 
 use crate::*;
 
@@ -1195,16 +1195,24 @@ impl TypeAliasOptExt for Option<P<TypeAlias>> {
 //
 // Go's `Type` points to its type-specific data (`data TypeData`, an interface). Here the data struct is allocated
 // together with the header, right after it (`TypeAlloc`), and `data_tag` says which struct it is: one allocation
-// per type and a 24-byte header. `t.data()` returns the `TypeData` view; the `as_*` casts read the data in place.
-// Go's `alias` is set on few types (on the private monorepo 0.6M of 9.9M), so it shares a word with `symbol`
-// (`TypeSymbolWord`): the word holds the symbol until an alias is set, then a `TypeSymbolAlias` record holding both.
+// per type and a 20-byte header. `t.data()` returns the `TypeData` view; the `as_*` casts read the data in place.
+// Go's `alias` is set on few types, so it shares a word with `symbol`: the word holds the symbol until an alias is
+// set, then a `TypeSymbolAlias` record holding both.
 
+#[repr(C)]
 pub struct Type {
+    // The key of the symbol (0 for none), or of a `TypeSymbolAlias` once `has_alias` is set. With 32-bit keys
+    // `symbol_word` reads the fields down to `has_alias` as one `u64`, so there must be no padding between them.
+    symbol_or_alias: Cell<PKey>,
+    data_tag: TypeDataTag,
+    /// Go's `LazyState.propertiesResolved` of the type's current lazy state (`set_lazy_state`), in a byte the
+    /// header has to spare.
+    lazy_properties_resolved: OvCell<bool>,
+    reserved: u8,
+    has_alias: Cell<bool>,
     pub flags: Cell<TypeFlags>,
     pub(crate) object_flags: ObjectFlagsCell,
     pub id: TypeId,
-    data_tag: TypeDataTag,
-    symbol_or_alias: Cell<TypeSymbolWord>,
 }
 
 /// `Type.object_flags`. Shared graph: a frozen type's flags written by a fork go to the fork's overlay,
@@ -1268,41 +1276,12 @@ impl ObjectFlagsCell {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<Type>() == 24);
+const _: () = assert!(std::mem::size_of::<Type>() == 16 + std::mem::size_of::<PKey>());
 
 #[derive(Default)]
 struct TypeSymbolAlias {
     symbol: Cell<Option<P<Symbol>>>,
     alias: Cell<Option<P<TypeAlias>>>,
-}
-
-/// `Type.symbol`, or a `TypeSymbolAlias` record once the type has an alias: `P::pack` in the low 45 bits, bit 63 set
-/// for the record. 0 = no symbol, no alias. The address stays a plain pointer to the start of its block.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct TypeSymbolWord(u64);
-
-impl TypeSymbolWord {
-    const RECORD: u64 = 1 << 63;
-
-    #[inline]
-    fn symbol_word(symbol: Option<P<Symbol>>) -> TypeSymbolWord {
-        TypeSymbolWord(P::pack_opt(symbol))
-    }
-
-    #[inline]
-    fn record(self) -> Option<P<TypeSymbolAlias>> {
-        // SAFETY: a tagged word was stored from a live `P<TypeSymbolAlias>` (arena objects are never moved or freed).
-        (self.0 & Self::RECORD != 0).then(|| unsafe { P::unpack(self.0) })
-    }
-
-    #[inline]
-    fn symbol(self) -> Option<P<Symbol>> {
-        match self.record() {
-            Some(r) => r.symbol.get(),
-            // SAFETY: an untagged word is 0 or was stored from a live `P<Symbol>`.
-            None => unsafe { P::unpack_opt(self.0) },
-        }
-    }
 }
 
 /// One arena allocation per type: the header, then the data struct (`repr(C)`: header at offset 0).
@@ -1324,10 +1303,12 @@ pub enum TypeDataTag {
     Intrinsic,
     Literal,
     UniqueESSymbol,
-    Object,
+    // The kinds a parent cast accepts are neighbours, so that it compiles to one range test.
+    DeferredTypeReference,
     TypeReference,
     Interface,
     Tuple,
+    Object,
     InstantiationExpression,
     Mapped,
     ReverseMapped,
@@ -1352,8 +1333,11 @@ impl TypePayload for LiteralType {
 impl TypePayload for UniqueESSymbolType {
     const TAG: TypeDataTag = TypeDataTag::UniqueESSymbol;
 }
-impl TypePayload for ObjectType {
+impl TypePayload for NonReferenceObjectType {
     const TAG: TypeDataTag = TypeDataTag::Object;
+}
+impl TypePayload for DeferredTypeReference {
+    const TAG: TypeDataTag = TypeDataTag::DeferredTypeReference;
 }
 impl TypePayload for TypeReference {
     const TAG: TypeDataTag = TypeDataTag::TypeReference;
@@ -1418,7 +1402,10 @@ impl Type {
             object_flags: ObjectFlagsCell::new(object_flags),
             id,
             data_tag: T::TAG,
-            symbol_or_alias: Cell::new(TypeSymbolWord(0)),
+            lazy_properties_resolved: OvCell::default(),
+            reserved: 0,
+            has_alias: Cell::new(false),
+            symbol_or_alias: Cell::new(0),
         };
         // SAFETY: `TypeAlloc` is `repr(C)` with the header first; arena values are never moved or freed.
         unsafe { P::new(TypeAlloc { header, data }).cast::<Type>() }
@@ -1443,6 +1430,7 @@ impl Type {
             TypeDataTag::Literal => TypeData::Literal(self.payload()),
             TypeDataTag::UniqueESSymbol => TypeData::UniqueESSymbol(self.payload()),
             TypeDataTag::Object => TypeData::Object(self.payload()),
+            TypeDataTag::DeferredTypeReference => TypeData::DeferredTypeReference(self.payload()),
             TypeDataTag::TypeReference => TypeData::TypeReference(self.payload()),
             TypeDataTag::Interface => TypeData::Interface(self.payload()),
             TypeDataTag::Tuple => TypeData::Tuple(self.payload()),
@@ -1618,8 +1606,22 @@ impl Type {
         self.data().as_object_type().expect("as_object_type: wrong type data")
     }
     #[inline]
+    pub(crate) fn as_non_reference_object_type(&self) -> &'static NonReferenceObjectType {
+        self.data()
+            .as_non_reference_object_type()
+            .expect("as_non_reference_object_type: wrong type data")
+    }
+    #[inline]
     pub fn as_type_reference(&self) -> &'static TypeReference {
         self.data().as_type_reference().expect("as_type_reference: wrong type data")
+    }
+    /// `None` for a reference that is not deferred.
+    #[inline]
+    pub(crate) fn try_as_deferred_type_reference(&self) -> Option<&'static DeferredTypeReference> {
+        match self.data() {
+            TypeData::DeferredTypeReference(d) => Some(d),
+            _ => None,
+        }
     }
     #[inline]
     pub fn as_interface_type(&self) -> &'static InterfaceType {
@@ -1682,11 +1684,26 @@ impl Type {
         self.as_object_type().target.get()
     }
 
+    /// Go's `TypeReference.node`: the source node of a deferred reference, else nil.
+    #[inline]
+    pub(crate) fn deferred_reference_node(&self) -> Option<P<Node>> {
+        self.try_as_deferred_type_reference().map(|d| d.node)
+    }
+
+    /// Go's `ObjectType.mapper`, which is nil for every reference that is not deferred.
+    #[inline]
+    pub(crate) fn object_mapper(&self) -> Option<P<TypeMapper>> {
+        match self.try_as_deferred_type_reference() {
+            Some(d) => d.mapper.get(),
+            None => self.data().as_non_reference_object_type()?.mapper.get(),
+        }
+    }
+
     #[inline]
     pub(crate) fn mapper(&self) -> Option<P<TypeMapper>> {
         let flags = self.flags.get();
         if flags.intersects(TypeFlags::Object) {
-            return self.as_object_type().mapper.get();
+            return self.object_mapper();
         }
         if flags.intersects(TypeFlags::TypeParameter) {
             return self.as_type_parameter().mapper.get();
@@ -1709,6 +1726,14 @@ impl Type {
         panic!("Unhandled case in Type.Types")
     }
 
+    /// Installs a new lazy state, none of whose properties count as resolved: a type whose members were reset gets
+    /// another one.
+    #[inline]
+    pub(crate) fn set_lazy_state(&self, state: LazyState) {
+        self.as_type_reference().lazy.set(Some(P::new(state)));
+        self.lazy_properties_resolved.set(false);
+    }
+
     #[inline]
     pub(crate) fn target_interface_type(&self) -> &'static InterfaceType {
         self.as_type_reference().target.get().unwrap().as_interface_type()
@@ -1719,36 +1744,75 @@ impl Type {
         self.as_type_reference().target.get().unwrap().as_tuple_type()
     }
 
+    /// `symbol_or_alias` and `has_alias`. Sorting union constituents reads the symbols of both types in every
+    /// comparison, so builds with 32-bit keys get the two fields with one load.
+    #[inline]
+    fn symbol_word(&self) -> (PKey, bool) {
+        const ONE_LOAD: bool = size_of::<PKey>() == 4 && cfg!(target_endian = "little");
+        const {
+            assert!(
+                !ONE_LOAD
+                    || std::mem::offset_of!(Type, symbol_or_alias) == 0
+                        && std::mem::offset_of!(Type, data_tag) == 4
+                        && std::mem::offset_of!(Type, lazy_properties_resolved) == 5
+                        && std::mem::offset_of!(Type, reserved) == 6
+                        && std::mem::offset_of!(Type, has_alias) == 7
+            );
+        }
+        if ONE_LOAD {
+            // SAFETY: the first 8 bytes of the header are the five initialized integer, `bool` and fieldless enum
+            // fields checked above, so every byte is readable as part of a `u64`. A type is written only by the
+            // thread that runs its checker, so no write can overlap this read.
+            let word = unsafe { std::ptr::from_ref(self).cast::<u64>().read_unaligned() };
+            (word as PKey, word & (1 << 56) != 0)
+        } else {
+            (self.symbol_or_alias.get(), self.has_alias.get())
+        }
+    }
+
+    #[inline]
+    fn alias_record(&self) -> Option<P<TypeSymbolAlias>> {
+        // SAFETY: `set_alias` stored the key of a live `TypeSymbolAlias` when it set `has_alias`, and neither changes
+        // afterwards.
+        self.has_alias.get().then(|| unsafe { P::from_key(self.symbol_or_alias.get()) })
+    }
+
     #[inline]
     pub fn symbol(&self) -> Option<P<Symbol>> {
-        self.symbol_or_alias.get().symbol()
+        let (key, has_alias) = self.symbol_word();
+        if has_alias {
+            // SAFETY: as in `alias_record`.
+            unsafe { P::<TypeSymbolAlias>::from_key(key) }.symbol.get()
+        } else {
+            // SAFETY: without an alias record the key is 0 or was stored from a live `P<Symbol>`.
+            unsafe { P::from_key_opt(key) }
+        }
     }
 
     #[inline]
     pub(crate) fn set_symbol(&self, symbol: Option<P<Symbol>>) {
-        let word = self.symbol_or_alias.get();
-        match word.record() {
+        match self.alias_record() {
             Some(r) => r.symbol.set(symbol),
-            None => self.symbol_or_alias.set(TypeSymbolWord::symbol_word(symbol)),
+            None => self.symbol_or_alias.set(P::key_opt(symbol)),
         }
     }
 
     #[inline]
     pub fn alias(&self) -> Option<P<TypeAlias>> {
-        self.symbol_or_alias.get().record()?.alias.get()
+        self.alias_record()?.alias.get()
     }
 
     #[inline]
     pub(crate) fn set_alias(&self, alias: Option<P<TypeAlias>>) {
-        let word = self.symbol_or_alias.get();
-        match word.record() {
+        match self.alias_record() {
             Some(r) => r.alias.set(alias),
             None if alias.is_some() => {
                 let r = P::new(TypeSymbolAlias {
-                    symbol: Cell::new(word.symbol()),
+                    symbol: Cell::new(self.symbol()),
                     alias: Cell::new(alias),
                 });
-                self.symbol_or_alias.set(TypeSymbolWord(r.pack() | TypeSymbolWord::RECORD));
+                self.symbol_or_alias.set(r.key());
+                self.has_alias.set(true);
             }
             None => {}
         }
@@ -1884,7 +1948,8 @@ pub enum TypeData {
     Intrinsic(&'static IntrinsicType),
     Literal(&'static LiteralType),
     UniqueESSymbol(&'static UniqueESSymbolType),
-    Object(&'static ObjectType), // anonymous (and instantiated anonymous) object types
+    Object(&'static NonReferenceObjectType), // anonymous (and instantiated anonymous) object types
+    DeferredTypeReference(&'static DeferredTypeReference),
     TypeReference(&'static TypeReference),
     Interface(&'static InterfaceType),
     Tuple(&'static TupleType),
@@ -1911,6 +1976,7 @@ impl TypeData {
             }
             // Structured types keep their base constraint in the checker (see `StructuredType`).
             TypeData::Object(_)
+            | TypeData::DeferredTypeReference(_)
             | TypeData::TypeReference(_)
             | TypeData::Interface(_)
             | TypeData::Tuple(_)
@@ -1933,6 +1999,7 @@ impl TypeData {
     fn as_structured_type(&self) -> Option<&'static StructuredType> {
         Some(match *self {
             TypeData::Object(d) => d,
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -1950,6 +2017,7 @@ impl TypeData {
     pub fn as_object_type(&self) -> Option<&'static ObjectType> {
         Some(match *self {
             TypeData::Object(d) => d,
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -1962,8 +2030,21 @@ impl TypeData {
     }
 
     #[inline]
+    fn as_non_reference_object_type(&self) -> Option<&'static NonReferenceObjectType> {
+        Some(match *self {
+            TypeData::Object(d) => d,
+            TypeData::InstantiationExpression(d) => d,
+            TypeData::Mapped(d) => d,
+            TypeData::ReverseMapped(d) => d,
+            TypeData::EvolvingArray(d) => d,
+            _ => return None,
+        })
+    }
+
+    #[inline]
     fn as_type_reference(&self) -> Option<&'static TypeReference> {
         Some(match *self {
+            TypeData::DeferredTypeReference(d) => d,
             TypeData::TypeReference(d) => d,
             TypeData::Interface(d) => d,
             TypeData::Tuple(d) => d,
@@ -1992,6 +2073,9 @@ impl TypeData {
 
 macro_rules! embeds {
     ($t:ty, $field:ident, $parent:ty) => {
+        // No padding after the header, so the parent is at the same offset in every type that embeds it and a cast to
+        // it need not look at the tag again. One 8-aligned field in a payload would cost every such cast a branch.
+        const _: () = assert!(std::mem::align_of::<$t>() <= std::mem::align_of::<Type>());
         impl std::ops::Deref for $t {
             type Target = $parent;
             #[inline]
@@ -2323,13 +2407,16 @@ impl Checker {
     // types.go:1194
     pub(crate) fn get_properties(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
         if let Some(lazy) = get_lazy_state(t)
-            && !lazy.properties_resolved.get()
+            && !t.lazy_properties_resolved.get()
         {
             let count = lazy.layout.members.len();
             for i in 0..count {
                 self.get_property_at(t, i);
             }
-            lazy.properties_resolved.set(true);
+            // Instantiating a property can reset the members, and the new state has resolved nothing yet.
+            if get_lazy_state(t) == Some(lazy) {
+                t.lazy_properties_resolved.set(true);
+            }
             if let Some(slots) = lazy.slots.get() {
                 t.as_structured_type()
                     .set_properties(alloc_vec(slots.iter().filter_map(OvCell::get).collect()));
@@ -2426,7 +2513,6 @@ pub(crate) fn get_lazy_state(t: P<Type>) -> Option<P<LazyState>> {
 pub struct ObjectType {
     structured_type: StructuredType,
     pub(crate) target: Cell<Option<P<Type>>>, // Target of instantiated type
-    pub(crate) mapper: MapperCell,            // Type mapper for instantiated type
                                               // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
                                               // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
                                               // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
@@ -2434,24 +2520,55 @@ pub struct ObjectType {
 }
 embeds!(ObjectType, structured_type, StructuredType);
 
+/// An `ObjectType` that is not a `TypeReference`, with Go's `ObjectType.mapper`. Of the references only the
+/// deferred ones have a mapper, so it is not in `ObjectType` (see `Type::object_mapper`).
+#[derive(Default)]
+#[repr(C)]
+pub struct NonReferenceObjectType {
+    object_type: ObjectType,
+    pub(crate) mapper: MapperCell, // Type mapper for instantiated type
+}
+embeds!(NonReferenceObjectType, object_type, ObjectType);
+
 // TypeReference (instantiation of an InterfaceType)
 
 #[derive(Default)]
 #[repr(C)]
 pub struct TypeReference {
     object_type: ObjectType,
-    pub(crate) node: Cell<Option<P<Node>>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
+    lazy: OvCell<Option<P<LazyState>>>, // Resolved member layout and instantiation state
     pub(crate) resolved_type_arguments: OvOptionThinSliceCell<P<Type>>, // nil = not computed (Go tests against nil)
-    pub(crate) lazy: OvCell<Option<P<LazyState>>>, // Resolved member layout and instantiation state
 }
 embeds!(TypeReference, object_type, ObjectType);
 
-/// Go `LazyState`.
+/// A reference made from a node whose type arguments are resolved on demand. The node and mapper order such
+/// references (`compare_types`), so they stay after the arguments are resolved.
+#[repr(C)]
+pub struct DeferredTypeReference {
+    type_reference: TypeReference,
+    node: P<Node>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode
+    mapper: MapperCell,
+}
+embeds!(DeferredTypeReference, type_reference, TypeReference);
+
+const _: () = assert!(
+    !tsrs_core::COMPRESSED_PTRS
+        || std::mem::size_of::<TypeAlloc<TypeReference>>() == 40
+            && std::mem::size_of::<TypeAlloc<DeferredTypeReference>>() == 48
+            && std::mem::size_of::<LazyState>() == 24
+);
+
+impl DeferredTypeReference {
+    pub(crate) fn new(node: P<Node>, mapper: Option<P<TypeMapper>>) -> Self {
+        Self { type_reference: TypeReference::default(), node, mapper: MapperCell::new(mapper) }
+    }
+}
+
+/// Go `LazyState`. Its `propertiesResolved` is `Type.lazy_properties_resolved`.
 pub struct LazyState {
     pub(crate) layout: P<MemberLayout>,
     pub(crate) mapper: MapperCell,
     pub(crate) base_types: ThinSlice<P<Type>>,
-    pub(crate) properties_resolved: OvCell<bool>,
     // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     pub(crate) slots: OvOptionThinSliceCell<OvCell<Option<P<Symbol>>>>,
@@ -2556,11 +2673,11 @@ impl ReferenceInstantiations {
 #[repr(C)]
 pub struct InterfaceType {
     type_reference: TypeReference,
-    pub(crate) all_type_parameters: Cell<&'static [P<Type>]>, // Type parameters (outer + local + thisType)
-    pub(crate) resolved_base_types: OvCell<&'static [P<Type>]>,
-    pub(crate) declared_call_signatures: OvCell<&'static [P<Signature>]>, // Declared call signatures
-    pub(crate) declared_construct_signatures: OvCell<&'static [P<Signature>]>, // Declared construct signatures
-    pub(crate) declared_index_infos: OvCell<&'static [P<IndexInfo>]>, // Declared index signatures
+    pub(crate) all_type_parameters: ThinSliceCell<P<Type>>, // Type parameters (outer + local + thisType)
+    pub(crate) resolved_base_types: OvThinSliceCell<P<Type>>,
+    pub(crate) declared_call_signatures: OvThinSliceCell<P<Signature>>, // Declared call signatures
+    pub(crate) declared_construct_signatures: OvThinSliceCell<P<Signature>>, // Declared construct signatures
+    pub(crate) declared_index_infos: OvThinSliceCell<P<IndexInfo>>, // Declared index signatures
     pub(crate) outer_type_parameter_count: CountCell, // Count of outer type parameters
     pub(crate) this_type: Cell<Option<P<Type>>>,      // The "this" type (nil if none)
     pub(crate) resolved_base_constructor_type: OvCell<Option<P<Type>>>,
@@ -2643,7 +2760,7 @@ impl TupleElementInfo {
 #[repr(C)]
 pub struct TupleType {
     interface_type: InterfaceType,
-    pub(crate) element_infos: Cell<&'static [TupleElementInfo]>,
+    pub(crate) element_infos: ThinSliceCell<TupleElementInfo>,
     pub(crate) min_length: CountCell, // Number of required or variadic elements
     pub(crate) fixed_length: CountCell, // Number of initial required or optional elements
     pub(crate) combined_flags: Cell<ElementFlags>,
@@ -2683,17 +2800,17 @@ impl TupleType {
 #[derive(Default)]
 #[repr(C)]
 pub struct InstantiationExpressionType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) node: Cell<Option<P<Node>>>,
 }
-embeds!(InstantiationExpressionType, object_type, ObjectType);
+embeds!(InstantiationExpressionType, object_type, NonReferenceObjectType);
 
 // MappedType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct MappedType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) declaration: Cell<Option<P<Node>>>, // MappedTypeNode
     pub(crate) type_parameter: Cell<Option<P<Type>>>,
     pub(crate) constraint_type: OvCell<Option<P<Type>>>,
@@ -2703,7 +2820,7 @@ pub struct MappedType {
     pub(crate) resolved_apparent_type: OvCell<Option<P<Type>>>,
     pub(crate) contains_error: Cell<bool>,
 }
-embeds!(MappedType, object_type, ObjectType);
+embeds!(MappedType, object_type, NonReferenceObjectType);
 
 impl MappedType {
     #[inline]
@@ -2736,23 +2853,23 @@ impl MappedType {
 #[derive(Default)]
 #[repr(C)]
 pub struct ReverseMappedType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) source: Cell<Option<P<Type>>>,
     pub(crate) mapped_type: Cell<Option<P<Type>>>,
     pub(crate) constraint_type: Cell<Option<P<Type>>>,
 }
-embeds!(ReverseMappedType, object_type, ObjectType);
+embeds!(ReverseMappedType, object_type, NonReferenceObjectType);
 
 // EvolvingArrayType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct EvolvingArrayType {
-    object_type: ObjectType,
+    object_type: NonReferenceObjectType,
     pub(crate) element_type: Cell<Option<P<Type>>>,
     pub(crate) final_array_type: OvCell<Option<P<Type>>>,
 }
-embeds!(EvolvingArrayType, object_type, ObjectType);
+embeds!(EvolvingArrayType, object_type, NonReferenceObjectType);
 
 // UnionOrIntersectionTypeData
 
@@ -2765,14 +2882,12 @@ embeds!(EvolvingArrayType, object_type, ObjectType);
 /// allocated on the first non-nil write: a `UnionRare` or an `IntersectionRare`, both starting with the
 /// shared `UnionOrIntersectionRare`.
 ///
-/// Reads of an absent tail return the zero value, like the unset Go field. The tail word keeps the kind in
-/// bit 0 (set at construction) so the shared accessors allocate the right tail.
+/// Reads of an absent tail return the zero value, like the unset Go field.
 #[derive(Default)]
 #[repr(C)]
 pub struct UnionOrIntersectionType {
     structured_type: StructuredType,
     pub(crate) types: ThinSliceCell<P<Type>>,
-    rare: UnionOrIntersectionRareWord,
 }
 embeds!(UnionOrIntersectionType, structured_type, StructuredType);
 
@@ -2806,66 +2921,49 @@ struct IntersectionRare {
     resolved_base_constraint: OvCell<Option<P<Type>>>,
 }
 
-/// The tail pointer (8-aligned, null while absent) with bit 0 set for an intersection.
-struct UnionOrIntersectionRareWord(OvExact<RawWord>);
-
-const RARE_INTERSECTION: usize = 1;
-
-impl Default for UnionOrIntersectionRareWord {
-    #[inline]
-    fn default() -> Self {
-        UnionOrIntersectionRareWord(OvExact::new(RawWord(0)))
-    }
-}
-
 impl UnionOrIntersectionType {
     #[inline]
     pub fn types(&self) -> &'static [P<Type>] {
         self.types.get()
     }
+}
+
+impl Type {
+    /// The tail of a union or intersection, if it has one.
     #[inline]
-    fn rare(&self) -> Option<&'static UnionOrIntersectionRare> {
-        let p: *const UnionOrIntersectionRare =
-            self.rare.0.get().ptr::<UnionOrIntersectionRare>().map_addr(|a| a & !RARE_INTERSECTION);
-        // SAFETY: a non-null address is the tail allocated by `rare_for_write` (never freed).
-        (!p.is_null()).then(|| unsafe { &*p })
-    }
-    #[inline]
-    fn is_intersection_data(&self) -> bool {
-        self.rare.0.get().0 & RARE_INTERSECTION != 0
-    }
-    fn rare_for_write(&self) -> &'static UnionOrIntersectionRare {
-        if let Some(r) = self.rare() {
-            return r;
+    fn union_or_intersection_rare(&self) -> Option<&'static UnionOrIntersectionRare> {
+        match self.data() {
+            TypeData::Union(d) => d.union_rare().map(|r| &r.shared),
+            TypeData::Intersection(d) => d.intersection_rare().map(|r| &r.shared),
+            _ => panic!("union_or_intersection_rare: wrong type data"),
         }
-        let kind = self.rare.0.get().0 & RARE_INTERSECTION;
-        let p: *const UnionOrIntersectionRare = if kind != 0 {
-            std::ptr::from_ref::<IntersectionRare>(P::new(IntersectionRare::default()).get()).cast()
-        } else {
-            std::ptr::from_ref::<UnionRare>(P::new(UnionRare::default()).get()).cast()
-        };
-        self.rare.0.set(RawWord::from_ptr(p.map_addr(|a| a | kind)));
-        // SAFETY: just allocated; `repr(C)` with the shared part first.
-        unsafe { &*p }
     }
+    fn union_or_intersection_rare_for_write(&self) -> &'static UnionOrIntersectionRare {
+        match self.data() {
+            TypeData::Union(d) => &d.union_rare_for_write().shared,
+            TypeData::Intersection(d) => &d.intersection_rare_for_write().shared,
+            _ => panic!("union_or_intersection_rare_for_write: wrong type data"),
+        }
+    }
+    /// Go `t.AsUnionOrIntersectionType().resolvedProperties`.
     #[inline]
     pub(crate) fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
-        self.rare()?.resolved_properties.get()
+        self.union_or_intersection_rare()?.resolved_properties.get()
     }
     #[inline]
     pub(crate) fn set_resolved_properties(&self, properties: Option<&'static [P<Symbol>]>) {
-        if properties.is_some() || self.rare().is_some() {
-            self.rare_for_write().resolved_properties.set(properties);
+        if properties.is_some() || self.union_or_intersection_rare().is_some() {
+            self.union_or_intersection_rare_for_write().resolved_properties.set(properties);
         }
     }
-    /// Go `t.propertyCacheWithoutObjectFunctionPropertyAugment` when `skip_object_function_property_augment`, else
-    /// `t.propertyCache`.
+    /// Go `propertyCacheWithoutObjectFunctionPropertyAugment` of the union or intersection when
+    /// `skip_object_function_property_augment`, else `propertyCache`.
     #[inline]
     pub fn property_cache(
         &self,
         skip_object_function_property_augment: bool,
     ) -> Option<P<SymbolTable>> {
-        let r = self.rare()?;
+        let r = self.union_or_intersection_rare()?;
         if skip_object_function_property_augment {
             r.property_cache_without_function_property_augment.get()
         } else {
@@ -2878,7 +2976,7 @@ impl UnionOrIntersectionType {
         &self,
         skip_object_function_property_augment: bool,
     ) -> P<SymbolTable> {
-        let r = self.rare_for_write();
+        let r = self.union_or_intersection_rare_for_write();
         let cell = if skip_object_function_property_augment {
             &r.property_cache_without_function_property_augment
         } else {
@@ -2894,28 +2992,24 @@ impl UnionOrIntersectionType {
 #[repr(C)]
 pub struct UnionType {
     union_or_intersection_type: UnionOrIntersectionType,
+    rare: OvCell<Option<P<UnionRare>>>,
 }
 embeds!(UnionType, union_or_intersection_type, UnionOrIntersectionType);
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<UnionType>() == 24);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<UnionType>() == 16);
+const _: () =
+    assert!(std::mem::size_of::<UnionType>() == 8 + 2 * std::mem::size_of::<P<UnionRare>>());
 
 impl UnionType {
     #[inline]
     fn union_rare(&self) -> Option<&'static UnionRare> {
-        debug_assert!(!self.union_or_intersection_type.is_intersection_data());
-        // SAFETY: a union's tail is a `UnionRare` (`rare_for_write` with the kind bit clear).
-        self.union_or_intersection_type
-            .rare()
-            .map(|r| unsafe { tsrs_core::ptr::arena_neighbor::<_, UnionRare>(r, 0) })
+        self.rare.get().map(P::get)
     }
-    #[inline]
     fn union_rare_for_write(&self) -> &'static UnionRare {
-        let r = self.union_or_intersection_type.rare_for_write();
-        // SAFETY: as in `union_rare`.
-        unsafe { tsrs_core::ptr::arena_neighbor::<_, UnionRare>(r, 0) }
+        self.union_rare().unwrap_or_else(|| {
+            let r = P::new(UnionRare::default());
+            self.rare.set(Some(r));
+            r.get()
+        })
     }
     #[inline]
     pub(crate) fn resolved_reduced_type(&self) -> Option<P<Type>> {
@@ -2972,40 +3066,27 @@ impl UnionType {
 
 // IntersectionType
 
+#[derive(Default)]
 #[repr(C)]
 pub struct IntersectionType {
     union_or_intersection_type: UnionOrIntersectionType,
+    rare: OvCell<Option<P<IntersectionRare>>>,
 }
 embeds!(IntersectionType, union_or_intersection_type, UnionOrIntersectionType);
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<IntersectionType>() == 24);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<IntersectionType>() == 16);
-
-impl Default for IntersectionType {
-    #[inline]
-    fn default() -> Self {
-        let d = UnionOrIntersectionType::default();
-        d.rare.0.set(RawWord(RARE_INTERSECTION));
-        IntersectionType { union_or_intersection_type: d }
-    }
-}
+const _: () = assert!(std::mem::size_of::<IntersectionType>() == std::mem::size_of::<UnionType>());
 
 impl IntersectionType {
     #[inline]
     fn intersection_rare(&self) -> Option<&'static IntersectionRare> {
-        debug_assert!(self.union_or_intersection_type.is_intersection_data());
-        // SAFETY: an intersection's tail is an `IntersectionRare` (`rare_for_write` with the kind bit set).
-        self.union_or_intersection_type
-            .rare()
-            .map(|r| unsafe { tsrs_core::ptr::arena_neighbor::<_, IntersectionRare>(r, 0) })
+        self.rare.get().map(P::get)
     }
-    #[inline]
     fn intersection_rare_for_write(&self) -> &'static IntersectionRare {
-        let r = self.union_or_intersection_type.rare_for_write();
-        // SAFETY: as in `intersection_rare`.
-        unsafe { tsrs_core::ptr::arena_neighbor::<_, IntersectionRare>(r, 0) }
+        self.intersection_rare().unwrap_or_else(|| {
+            let r = P::new(IntersectionRare::default());
+            self.rare.set(Some(r));
+            r.get()
+        })
     }
     #[inline]
     pub(crate) fn resolved_apparent_type(&self) -> Option<P<Type>> {
@@ -3116,8 +3197,8 @@ impl IndexedAccessType {
 #[derive(Default)]
 pub struct TemplateLiteralType {
     constrained_type: ConstrainedType,
-    pub(crate) texts: Cell<&'static [&'static str]>, // Always one element longer than types
-    pub(crate) types: Cell<&'static [P<Type>]>,      // Always at least one element
+    pub(crate) texts: ThinSliceCell<&'static str>, // Always one element longer than types
+    pub(crate) types: ThinSliceCell<P<Type>>,      // Always at least one element
 }
 embeds!(TemplateLiteralType, constrained_type, ConstrainedType);
 

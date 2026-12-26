@@ -38,7 +38,6 @@ fn union_intersection_property_cache_sharing() {
             } else {
                 c.new_union_type(ObjectFlags::None, &[object, object])
             };
-            let data = t.as_union_or_intersection_type();
             for name in members.keys() {
                 let symbol = members.lookup(name).unwrap();
                 assert_eq!(
@@ -51,9 +50,9 @@ fn union_intersection_property_cache_sharing() {
                 );
             }
             let case = format!("intersection={intersection} augmented_first={augmented_first}");
-            assert_eq!(data.property_cache(true).unwrap().len(), members.len(), "{case}");
+            assert_eq!(t.property_cache(true).unwrap().len(), members.len(), "{case}");
             if !augmented_first {
-                assert!(data.property_cache(false).is_none(), "{case}");
+                assert!(t.property_cache(false).is_none(), "{case}");
             }
             for name in members.keys() {
                 let symbol = members.lookup(name).unwrap();
@@ -73,13 +72,12 @@ fn union_intersection_property_cache_modes() {
         } else {
             c.new_union_type(ObjectFlags::None, &[])
         };
-        let data = t.as_union_or_intersection_type();
         assert!(c.get_union_or_intersection_property(t, "missing", true).is_none());
         assert!(c.get_union_or_intersection_property(t, "missing", false).is_none());
-        assert!(data.property_cache(false).is_none(), "intersection={intersection}");
-        assert!(data.property_cache(true).is_none(), "intersection={intersection}");
-        let without_augment = data.property_cache_for_write(true);
-        let with_augment = data.property_cache_for_write(false);
+        assert!(t.property_cache(false).is_none(), "intersection={intersection}");
+        assert!(t.property_cache(true).is_none(), "intersection={intersection}");
+        let without_augment = t.property_cache_for_write(true);
+        let with_augment = t.property_cache_for_write(false);
         for flags in [CheckFlags::ReadPartial, CheckFlags::WritePartial] {
             let name = alloc_str(&flags.bits().to_string());
             let partial = c.new_symbol_ex(SymbolFlags::Property, name, flags);

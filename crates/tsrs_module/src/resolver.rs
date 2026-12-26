@@ -2036,11 +2036,7 @@ impl<'r> ResolutionState<'r> {
         continue_searching()
     }
 
-    /*
-    With Plug and Play, we directly resolve the path of the moduleName using the PnP API, instead of searching for it in the node_modules directory.
-
-    See the `tsrs_pnp` crate for more details.
-    */
+    // Try the package and then its declaration package in the issuer's dependency map.
     fn load_module_from_immediate_node_modules_directory_pnp(
         &mut self,
         extensions: Extensions,
@@ -2091,6 +2087,13 @@ impl<'r> ResolutionState<'r> {
             }
         };
         if !package_directory.is_empty() {
+            if self.resolve_package_directory_only {
+                return if self.fs().directory_exists(&package_directory) {
+                    Some(Resolved { path: package_directory, ..Default::default() })
+                } else {
+                    continue_searching()
+                };
+            }
             let candidate =
                 tspath::normalize_path(&tspath::combine_paths(&package_directory, &[rest]));
             let candidate_directory = tspath::remove_trailing_directory_separator(&candidate);
@@ -2162,7 +2165,6 @@ impl<'r> ResolutionState<'r> {
         rest: &str,
         package_directory: &str,
     ) -> Option<Resolved> {
-
         let mut root_package_info: Option<P<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
         let mut package_info = self.get_package_json_info(candidate_directory);
@@ -3934,7 +3936,8 @@ pub fn get_automatic_type_directive_names_with_pnp(
     let mut wildcard_matches = Vec::new();
     let (mut type_roots, from_config) = options.get_effective_type_roots(current_directory);
     if let Some(api) = pnp_api {
-        (type_roots, _) = api.append_pnp_type_roots(&type_roots, current_directory, options, from_config);
+        (type_roots, _) =
+            api.append_pnp_type_roots(&type_roots, current_directory, options, from_config);
     }
     for root in &type_roots {
         if fs.directory_exists(root) {

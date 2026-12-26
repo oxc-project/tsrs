@@ -12,10 +12,10 @@ use tsrs_core::{CompilerOptions, P, ProjectReference};
 use tsrs_ls::autoimport::{self, ProjectID, RegistryCloneHost};
 use tsrs_ls::lsconv::{self, Converters};
 use tsrs_ls::lsutil::UserPreferences;
-use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_ls::sourcemap::ECMALineInfo;
 use tsrs_lsproto as lsproto;
 use tsrs_module::{Resolver, ResolverOptions};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::Mapper;
 use tsrs_vfs::{FS, vfsmatch};
 
@@ -915,8 +915,12 @@ impl Snapshot {
             prepare_auto_imports_file_name = change.resource_request.auto_imports.file_name();
         }
         let old_auto_imports = match &self.auto_imports {
-            Some(auto_imports) => Arc::clone(auto_imports),
-            None => {
+            Some(auto_imports)
+                if !(store.pnp_api.is_some() && change.file_changes.invalidate_all) =>
+            {
+                Arc::clone(auto_imports)
+            }
+            _ => {
                 autoimport::new_registry(Arc::clone(&store.to_path), self.user_preferences.clone())
             }
         };

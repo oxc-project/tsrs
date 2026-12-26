@@ -6,7 +6,7 @@
 //! your tools as to the location of the packages on the disk and letting them know how to resolve
 //! require and import calls.
 //!
-//! The full specification is available at <https://yarnpkg.com/advanced/pnp-spec>.
+//! The full specification is available at <https://yarnpkg.com/appendix/pnp-spec>.
 
 use std::sync::Arc;
 

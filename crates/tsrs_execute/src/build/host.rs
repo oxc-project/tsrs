@@ -90,7 +90,10 @@ impl HostImpl {
         let project = if let Some(existing) = projects.by_directory.get(&directory) {
             Arc::clone(existing)
         } else {
-            let (fs, api) = tsrs_pnp::pnp::init_pnp_project(Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&self.cached_fs), &directory)?;
+            let (fs, api) = tsrs_pnp::pnp::init_pnp_project(
+                Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&self.cached_fs),
+                &directory,
+            )?;
             let compiler = tsrs_compiler::new_compiler_host(
                 self.host.get_current_directory(),
                 fs,
@@ -120,7 +123,11 @@ impl HostImpl {
     }
 
     // host.go:55
-    pub(crate) fn get_source_file_with(&self, compiler: &dyn CompilerHost, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    pub(crate) fn get_source_file_with(
+        &self,
+        compiler: &dyn CompilerHost,
+        opts: SourceFileParseOptions,
+    ) -> Option<P<SourceFile>> {
         if let Some(cache) = &self.watch_source_files {
             return self.get_watch_source_file(compiler, cache, opts);
         }

@@ -3,10 +3,12 @@ use std::sync::Arc;
 use tsrs_core::compileroptions::CompilerOptions;
 use tsrs_core::json;
 use tsrs_core::tspath;
-use tsrs_pnp::manifestparser::{extract_pnp_data_string_from_path, parse_manifest_from_data, parse_manifest_from_path};
+use tsrs_pnp::manifestparser::{
+    extract_pnp_data_string_from_path, parse_manifest_from_data, parse_manifest_from_path,
+};
 use tsrs_pnp::pnp::{init_pnp_api, init_pnp_project, is_pnp_loader_file};
 use tsrs_pnp::pnpapi::PnpApi;
-use tsrs_vfs::{osvfs, vfstest, FS};
+use tsrs_vfs::{FS, osvfs, vfstest};
 
 /// A manifest that covers the cases a real one exercises: a workspace, a scoped type package, an
 /// ignored directory, a package that must not be attributed to paths, and a fallback pool.
@@ -166,24 +168,21 @@ fn rejects_specifiers_the_manifest_does_not_declare() {
     let api = test_pnp_api();
     let app_file = "/path/to/project/packages/app/index.ts";
 
-    // Not a dependency of the package that owns the file, and no fallback declares it either.
-    // Not a dependency of the package that owns the file, and no fallback declares it either: the
-    // workspace is a dependency tree root, which is its own diagnosis.
+    // The workspace is a dependency tree root. Its trace names the package and issuer.
     let err = api.resolve_to_unqualified("other-pkg", app_file).unwrap_err();
     assert_eq!(err.message.code, 20003, "{err:?}");
+    assert_eq!(err.args, ["other-pkg", "", app_file]);
 
-    // A Node builtin the dependency tree root does not declare. The third argument names the
-    // package the specifier was reached through.
     let err = api.resolve_to_unqualified("fs", app_file).unwrap_err();
     assert_eq!(err.message.code, 20001, "{err:?}");
     assert_eq!(
         err.message.text,
         "Your application tried to access '{0}'. While this module is usually interpreted as a Node builtin, your resolver is running inside a non-Node resolution context where such builtins are ignored. Since '{0}' isn't otherwise declared in your dependencies, this makes the require call ambiguous and unsound.\n\nRequired package: {0}{1}\nRequired by: {2}"
     );
-    assert_eq!(err.args, ["fs", "fs", "", app_file]);
+    assert_eq!(err.args, ["fs", "", app_file]);
     // A subpath is still the builtin: the message names the specifier it was reached through.
     let err = api.resolve_to_unqualified("fs/promises", app_file).unwrap_err();
-    assert_eq!(err.args[2], "fs (via \"fs/promises\")", "{err:?}");
+    assert_eq!(err.args, ["fs", " (via \"fs/promises\")", app_file], "{err:?}");
 }
 
 #[test]
@@ -208,18 +207,13 @@ fn ignored_paths_and_discarded_locations_do_not_resolve() {
     let api = test_pnp_api();
 
     // ignorePatternData makes the path unmanaged, so PnP reports that it does not resolve it.
-    assert_eq!(
-        api.find_locator("/path/to/project/ignored/file.ts").unwrap(),
-        None
-    );
-    assert_eq!(
-        api.resolve_to_unqualified("dep", "/path/to/project/ignored/file.ts").unwrap(),
-        ""
-    );
+    assert_eq!(api.find_locator("/path/to/project/ignored/file.ts").unwrap(), None);
+    assert_eq!(api.resolve_to_unqualified("dep", "/path/to/project/ignored/file.ts").unwrap(), "");
 
     // A discarded location is not attributed to its package: the innermost package that owns the
     // path is the workspace the discarded location sits in.
-    let locator = api.find_locator("/path/to/project/packages/app/hidden/file.ts").unwrap().unwrap();
+    let locator =
+        api.find_locator("/path/to/project/packages/app/hidden/file.ts").unwrap().unwrap();
     assert_eq!((locator.name.as_str(), locator.reference.as_str()), ("app", "workspace:."));
 
     // A path outside the manifest's directory belongs to no package of the tree.
@@ -250,21 +244,20 @@ fn collects_type_roots_and_appends_them_to_the_node_modules_ones() {
     let app_directory = "/path/to/project/packages/app/src";
     let options = CompilerOptions::default();
 
-    assert_eq!(
-        api.get_pnp_type_roots(app_directory),
-        ["/path/to/project/.yarn/cache"]
-    );
+    assert_eq!(api.get_pnp_type_roots(app_directory), ["/path/to/project/.yarn/cache"]);
     assert_eq!(
         api.append_pnp_type_roots(&[], app_directory, &options, false),
         (vec!["/path/to/project/.yarn/cache".to_string()], false)
     );
     assert_eq!(
-        api.append_pnp_type_roots(&["/node_modules/@types".to_string()], app_directory, &options, true),
+        api.append_pnp_type_roots(
+            &["/node_modules/@types".to_string()],
+            app_directory,
+            &options,
+            true
+        ),
         (
-            vec![
-                "/node_modules/@types".to_string(),
-                "/path/to/project/.yarn/cache".to_string()
-            ],
+            vec!["/node_modules/@types".to_string(), "/path/to/project/.yarn/cache".to_string()],
             true
         )
     );
@@ -274,10 +267,7 @@ fn collects_type_roots_and_appends_them_to_the_node_modules_ones() {
 fn parses_bare_identifiers() {
     let api = test_pnp_api();
 
-    assert_eq!(
-        api.parse_bare_identifier("pkg").unwrap(),
-        ("pkg".to_string(), String::new())
-    );
+    assert_eq!(api.parse_bare_identifier("pkg").unwrap(), ("pkg".to_string(), String::new()));
     assert_eq!(
         api.parse_bare_identifier("@scope/pkg").unwrap(),
         ("@scope/pkg".to_string(), String::new())
@@ -374,10 +364,7 @@ fn finds_the_closest_manifest_and_refreshes_it() {
                 ),
             ),
             ("/project/src/index.ts", &"export {};".to_string()),
-            (
-                "/elsewhere/.pnp.cjs",
-                &manifest_script(r#"{"packageRegistryData": []}"#),
-            ),
+            ("/elsewhere/.pnp.cjs", &manifest_script(r#"{"packageRegistryData": []}"#)),
             ("/elsewhere/src/index.ts", &"export {};".to_string()),
         ],
         true,
@@ -424,10 +411,7 @@ fn inline_payload_decodes_one_layer_of_escapes() {
   "comment": "folder\'s name"\
 }'; throw new Error('do not run this loader');"#;
     let fs = vfstest::from_map(
-        [
-            ("/repo/.pnp.cjs", script),
-            ("/bad/.pnp.cjs", "const RAW_RUNTIME_STATE = '{}"),
-        ],
+        [("/repo/.pnp.cjs", script), ("/bad/.pnp.cjs", "const RAW_RUNTIME_STATE = '{}")],
         true,
     );
     assert!(extract_pnp_data_string_from_path(&fs, "/bad/.pnp.cjs").is_err());

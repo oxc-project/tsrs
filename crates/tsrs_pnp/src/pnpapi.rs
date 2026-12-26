@@ -10,7 +10,9 @@ use tsrs_core::node_core_modules;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_vfs::FS;
 
-use crate::manifestparser::{parse_manifest_from_path, Locator, PackageDependency, PackageInfo, PnpManifestData};
+use crate::manifestparser::{
+    Locator, PackageDependency, PackageInfo, PnpManifestData, parse_manifest_from_path,
+};
 use crate::messages;
 
 pub struct PnpApi {
@@ -41,7 +43,7 @@ fn is_dependency_tree_root(manifest: &PnpManifestData, locator: &Locator) -> boo
 }
 
 fn via_suffix(specifier: &str, ident: &str) -> String {
-    if ident == specifier { String::new() } else { format!("{ident} (via \"{specifier}\")") }
+    if ident == specifier { String::new() } else { format!(" (via \"{specifier}\")") }
 }
 
 /// The reference implementation stubs this out as well: it needs Yarn's own peer-dependency walk
@@ -88,11 +90,7 @@ impl PnpApi {
             Some(current) => parse_manifest_from_path(self.fs.as_ref(), &current.dir_path)?,
             None => self.find_closest_pnp_manifest()?,
         };
-        Ok(PnpApi {
-            fs: Arc::clone(&self.fs),
-            url: self.url.clone(),
-            manifest: Some(manifest),
-        })
+        Ok(PnpApi { fs: Arc::clone(&self.fs), url: self.url.clone(), manifest: Some(manifest) })
     }
 
     /// `refreshed`, updating the receiver in place. The manifest the receiver served is kept when
@@ -113,11 +111,6 @@ impl PnpApi {
         let manifest = self.manifest();
         let (ident, module_path) = self.parse_bare_identifier(specifier)?;
 
-        // Return empty string if the parent path is ignored
-        if self.is_path_ignored(parent_path) {
-            return Ok(String::new());
-        }
-
         let parent_locator = match self.find_locator(parent_path) {
             Ok(Some(locator)) => locator,
             // Skipping resolution
@@ -128,17 +121,8 @@ impl PnpApi {
         let Some(parent_pkg) = self.get_package(&parent_locator) else {
             return Ok(String::new());
         };
-        let mut reference_or_alias: Option<PackageDependency> = None;
-        for dependency in &parent_pkg.package_dependencies {
-            if dependency.ident == ident {
-                reference_or_alias = Some(PackageDependency {
-                    ident: dependency.ident.clone(),
-                    reference: dependency.reference.clone(),
-                    alias_name: dependency.alias_name.clone(),
-                });
-                break;
-            }
-        }
+        let mut reference_or_alias =
+            parent_pkg.package_dependencies.iter().find(|dependency| dependency.ident == ident);
 
         // If not found, try fallback if enabled
         if reference_or_alias.is_none() && manifest.enable_top_level_fallback {
@@ -152,41 +136,22 @@ impl PnpApi {
         }
 
         let Some(reference_or_alias) = reference_or_alias else {
-            if is_node_js_builtin(specifier) {
-                if is_dependency_tree_root(manifest, &parent_locator) {
-                    return Err(PnpError::new(
-                        messages::APPLICATION_ACCESSED_NODE_BUILTIN,
-                        vec![
-                            ident.clone(),
-                            ident.clone(),
-                            via_suffix(specifier, &ident),
-                            parent_path.to_string(),
-                        ],
-                    ));
-                }
+            // The templates reuse numbered placeholders. Pass each value once, otherwise
+            // the trace repeats the package name and leaves the issuer blank.
+            let suffix = via_suffix(specifier, &ident);
+            let builtin = is_node_js_builtin(specifier);
+            if is_dependency_tree_root(manifest, &parent_locator) {
+                let message = if builtin {
+                    messages::APPLICATION_ACCESSED_NODE_BUILTIN
+                } else {
+                    messages::APPLICATION_ACCESSED_UNDECLARED_PACKAGE
+                };
+                return Err(PnpError::new(message, vec![ident, suffix, parent_path.to_string()]));
+            }
+            if builtin {
                 return Err(PnpError::new(
                     messages::X_ACCESSED_NODE_BUILTIN,
-                    vec![
-                        parent_locator.name.clone(),
-                        ident.clone(),
-                        ident.clone(),
-                        parent_locator.name.clone(),
-                        ident.clone(),
-                        via_suffix(specifier, &ident),
-                        parent_path.to_string(),
-                    ],
-                ));
-            }
-
-            if is_dependency_tree_root(manifest, &parent_locator) {
-                return Err(PnpError::new(
-                    messages::APPLICATION_ACCESSED_UNDECLARED_PACKAGE,
-                    vec![
-                        ident.clone(),
-                        ident.clone(),
-                        via_suffix(specifier, &ident),
-                        parent_path.to_string(),
-                    ],
+                    vec![parent_locator.name, ident, suffix, parent_path.to_string()],
                 ));
             }
 
@@ -204,17 +169,12 @@ impl PnpApi {
             if !broken_ancestors.is_empty() && all_broken_are_roots {
                 return Err(PnpError::new(
                     messages::APPLICATION_ACCESSED_UNSATISFIED_PEER_DEPENDENCY,
-                    vec![ident.clone(), ident, parent_path.to_string()],
+                    vec![ident, parent_path.to_string()],
                 ));
             }
             return Err(PnpError::new(
                 messages::X_ACCESSED_UNPROVIDED_PEER_DEPENDENCY,
-                vec![
-                    parent_locator.name.clone(),
-                    ident.clone(),
-                    ident,
-                    parent_path.to_string(),
-                ],
+                vec![parent_locator.name, ident, parent_path.to_string()],
             ));
         };
 
@@ -271,6 +231,14 @@ impl PnpApi {
         matches!(self.find_locator(path), Ok(Some(_)))
     }
 
+    /// The package whose dependencies are visible from this file or directory.
+    pub fn package_root(&self, path: &str) -> Option<String> {
+        let locator = self.find_locator(path).ok()??;
+        let package = self.get_package(&locator)?;
+        let root = tspath::resolve_path(&self.manifest().dir_path, &[&package.package_location]);
+        Some(tspath::remove_trailing_directory_separator(&root).to_string())
+    }
+
     /// The innermost package that owns the path, or `Ok(None)` for a path `PnP` does not manage.
     pub fn find_locator(&self, parent_path: &str) -> Result<Option<Locator>, PnpError> {
         if parent_path.is_empty() {
@@ -287,7 +255,8 @@ impl PnpApi {
             parent_path,
             &compare_paths_options(),
         );
-        let relative_path_with_dot = if relative_path == ".." || relative_path.starts_with("../")
+        let relative_path_with_dot = if relative_path == ".."
+            || relative_path.starts_with("../")
             || tspath::is_rooted_disk_path(&relative_path)
         {
             relative_path.clone()
@@ -319,32 +288,16 @@ impl PnpApi {
 
         match best_locator {
             Some(locator) => Ok(Some(locator)),
-            None => Err(PnpError::new(
-                messages::NO_PACKAGE_FOUND_FOR_PATH,
-                vec![relative_path],
-            )),
+            None => Err(PnpError::new(messages::NO_PACKAGE_FOUND_FOR_PATH, vec![relative_path])),
         }
     }
 
-    pub fn resolve_via_fallback(&self, name: &str) -> Option<PackageDependency> {
-        let top_level_pkg =
-            self.get_package(&Locator { name: String::new(), reference: String::new() });
-
-        if let Some(top_level_pkg) = top_level_pkg {
-            for dependency in &top_level_pkg.package_dependencies {
-                if dependency.ident == name {
-                    return Some(clone_dependency(dependency));
-                }
-            }
-        }
-
-        for dependency in &self.manifest().fallback_pool {
-            if dependency.ident == name {
-                return Some(clone_dependency(dependency));
-            }
-        }
-
-        None
+    pub fn resolve_via_fallback(&self, name: &str) -> Option<&PackageDependency> {
+        self.get_package(&Locator { name: String::new(), reference: String::new() })
+            .into_iter()
+            .flat_map(|package| &package.package_dependencies)
+            .chain(&self.manifest().fallback_pool)
+            .find(|dependency| dependency.ident == name)
     }
 
     #[expect(
@@ -353,10 +306,7 @@ impl PnpApi {
     )]
     pub fn parse_bare_identifier(&self, specifier: &str) -> Result<(String, String), PnpError> {
         if specifier.is_empty() {
-            return Err(PnpError::new(
-                messages::EMPTY_SPECIFIER,
-                vec![specifier.to_string()],
-            ));
+            return Err(PnpError::new(messages::EMPTY_SPECIFIER, vec![specifier.to_string()]));
         }
 
         let ident = if specifier.starts_with('@') {
@@ -416,75 +366,29 @@ impl PnpApi {
         type_roots
     }
 
-    /// Whether `to_file_name` is a package `from_file_name` declares as a dependency.
+    /// The import name declared by this particular issuer. Yarn aliases and peer
+    /// dependencies need the exact locator, not just the target package's name.
+    pub fn dependency_name(&self, from: &str, to: &str) -> Option<&str> {
+        let issuer = self.find_locator(from).ok()??;
+        let target = self.find_locator(to).ok()??;
+        if issuer == target {
+            return None;
+        }
+        let package = self.get_package(&issuer)?;
+        let dependency = package.package_dependencies.iter().find(|dependency| {
+            let name =
+                if dependency.is_alias() { &dependency.alias_name } else { &dependency.ident };
+            name == &target.name && dependency.reference == target.reference
+        })?;
+        Some(&dependency.ident)
+    }
+
     pub fn is_importable(&self, from_file_name: &str, to_file_name: &str) -> bool {
-        let (Ok(from_locator), Ok(to_locator)) =
-            (self.find_locator(from_file_name), self.find_locator(to_file_name))
-        else {
-            return false;
-        };
-
-        let (Some(from_locator), Some(to_locator)) = (from_locator, to_locator) else {
-            return false;
-        };
-
-        let Some(from_info) = self.get_package(&from_locator) else {
-            return false;
-        };
-        for dependency in &from_info.package_dependencies {
-            if dependency.reference == to_locator.reference {
-                if dependency.is_alias() && dependency.alias_name == to_locator.name {
-                    return true;
-                }
-
-                if dependency.ident == to_locator.name {
-                    return true;
-                }
-            }
-        }
-
-        false
+        self.dependency_name(from_file_name, to_file_name).is_some()
     }
 
-    pub fn get_package_location_absolute_path(&self, package_info: Option<&PackageInfo>) -> String {
-        let Some(package_info) = package_info else {
-            return String::new();
-        };
-
-        let manifest = self.manifest();
-        tspath::remove_trailing_directory_separator(&tspath::resolve_path(
-            &manifest.dir_path,
-            &[&package_info.package_location],
-        ))
-        .to_string()
-    }
-
-    /// Checks if toFileName is in a module defined in the dependencies of fromFileName
     pub fn is_in_pnp_module(&self, to_file_name: &str, from_file_name: &str) -> bool {
-        let (Ok(from_locator), Ok(to_locator)) =
-            (self.find_locator(from_file_name), self.find_locator(to_file_name))
-        else {
-            return false;
-        };
-
-        let (Some(from_locator), Some(to_locator)) = (from_locator, to_locator) else {
-            return false;
-        };
-
-        if from_locator.name != to_locator.name
-            && let Some(from_info) = self.get_package(&from_locator)
-        {
-            for dependency in &from_info.package_dependencies {
-                if dependency.ident == to_locator.name {
-                    return true;
-                }
-
-                if dependency.is_alias() && dependency.alias_name == to_locator.name {
-                    return true;
-                }
-            }
-        }
-        false
+        self.is_importable(from_file_name, to_file_name)
     }
 
     /// Appends the `PnP` type roots to the ones the `node_modules` layout provides.
@@ -508,13 +412,5 @@ impl PnpApi {
         }
 
         (Vec::new(), false)
-    }
-}
-
-fn clone_dependency(dependency: &PackageDependency) -> PackageDependency {
-    PackageDependency {
-        ident: dependency.ident.clone(),
-        reference: dependency.reference.clone(),
-        alias_name: dependency.alias_name.clone(),
     }
 }

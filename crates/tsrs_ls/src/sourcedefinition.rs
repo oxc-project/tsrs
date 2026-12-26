@@ -587,15 +587,15 @@ impl SourceDefResolver<'_> {
 
         // Ensure the file only contains one /node_modules/ segment. If there's more
         // than one, the package name extraction may be incorrect, so bail out.
-        if dts_file_name.rfind("/node_modules/") != parts.top_level_node_modules_index {
+        if dts_file_name.rfind("/node_modules/") != Some(parts.top_level_node_modules_index) {
             return String::new();
         }
 
         let Some(package_root_index) = parts.package_root_index else {
             return String::new();
         };
-        let package_name_path_part = &dts_file_name
-            [parts.top_level_package_name_index.map_or(0, |index| index + 1)..package_root_index];
+        let package_name_path_part =
+            &dts_file_name[parts.top_level_package_name_index + 1..package_root_index];
         let package_name = module::get_package_name_from_types_package_name(
             &module::unmangle_scoped_package_name(package_name_path_part),
         );

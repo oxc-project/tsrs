@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use tsrs_core::context::Context;
 use tsrs_core::P;
+use tsrs_core::context::Context;
 use tsrs_lsproto as lsproto;
 use tsrs_pnp::pnp::init_pnp_api;
 use tsrs_project::Session;
@@ -219,10 +219,7 @@ impl tsrs_ls::autoimport::RegistryCloneHost for SessionCloneHost {
     ) -> Option<&'static tsrs_compiler::Program> {
         None
     }
-    fn get_package_json(
-        &self,
-        _file_name: &str,
-    ) -> P<tsrs_module::packagejson::InfoCacheEntry> {
+    fn get_package_json(&self, _file_name: &str) -> P<tsrs_module::packagejson::InfoCacheEntry> {
         panic!("the specifier call does not ask for a package.json here")
     }
     fn get_source_file(

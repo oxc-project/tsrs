@@ -8,7 +8,6 @@ use tsrs_compiler::{CompilerHost, Program};
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::collections::{Set, SyncMap, SyncSet, new_set_with_size_hint};
 use tsrs_core::context::Context;
-use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{
     BreadthFirstSearchLevel, BreadthFirstSearchOptions, breadth_first_search_parallel_ex,
@@ -17,6 +16,7 @@ use tsrs_core::{CompilerOptions, P, ProjectReference, ScriptKind, get_script_kin
 use tsrs_diagnostics as diagnostics;
 use tsrs_ls::lsutil::UserPreferences;
 use tsrs_lsproto as lsproto;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{Mapper, ParsedCommandLine};
 
 use crate::client::Client;
@@ -29,7 +29,6 @@ use crate::dirty::{self, Shared, SyncMapEntry, Value};
 use crate::extendedconfigcache::ExtendedConfigCache;
 use crate::filechange::{EXCESSIVE_CHANGE_THRESHOLD, FileChangeSummary};
 use crate::logging::LogTree;
-use crate::watch::PatternsAndIgnored;
 use crate::overlayfs::{OverlayMap, ToPath};
 use crate::parsecache::{ContentMappedParseCache, ParseCache, ParseCacheJournal};
 use crate::project::{
@@ -44,6 +43,7 @@ use crate::projectcollection::{
 use crate::session::SessionOptions;
 use crate::snapshot::{APISnapshotRequest, ATAStateChange, ProjectTreeRequest};
 use crate::snapshotfs::{FileHandleSource, SnapshotFSBuilder};
+use crate::watch::PatternsAndIgnored;
 use crate::watch::get_typings_locations_globs;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

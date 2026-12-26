@@ -537,9 +537,8 @@ fn api_async_callbacks_read_file_with_yarn_pnp() {
         Value::Array(projects) => json::marshal(get(&projects[0], "handle")).unwrap(),
         other => panic!("expected projects array: {other:?}"),
     };
-    let diag_params = format!(
-        r#"{{"snapshot":{snap_id},"project":{project_handle},"files":["{index_path}"]}}"#
-    );
+    let diag_params =
+        format!(r#"{{"snapshot":{snap_id},"project":{project_handle},"files":["{index_path}"]}}"#);
     let diagnostics = client.call("getSemanticDiagnostics", Some(&diag_params), |method, _| {
         assert_eq!(method, "readFile");
         r#"{"kind":"useOS"}"#.to_string()
@@ -562,7 +561,8 @@ fn api_async_callbacks_read_file_with_yarn_pnp() {
 
     // fileExists callbacks must also not fire during PnP startup before the connection is live.
     let mut file_exists_client = AsyncApiClient::start(&dir, &["--callbacks=fileExists"]);
-    let init = file_exists_client.call("initialize", None, |m, _| panic!("unexpected callback {m}"));
+    let init =
+        file_exists_client.call("initialize", None, |m, _| panic!("unexpected callback {m}"));
     assert_eq!(get(&init, "currentDirectory"), &Value::String(root));
     let (status, stderr) = file_exists_client.close();
     assert!(status.success(), "status={status} stderr={stderr}");

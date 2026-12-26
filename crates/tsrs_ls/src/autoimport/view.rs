@@ -184,9 +184,24 @@ impl View {
         }
 
         let mut exclude_packages: Set<String> = Set::new();
+        let pnp_root = self
+            .program
+            .pnp_api()
+            .and_then(|api| api.package_root(self.importing_file.file_name()));
         self.importing_file.path().get_directory_path().for_each_ancestor_directory(
             |dir_path| -> Option<()> {
                 if let Some(node_modules_bucket) = registry.node_modules.get(dir_path) {
+                    if let Some(root) = &pnp_root {
+                        if dir_path.as_str() != root {
+                            return None;
+                        }
+                    } else if registry
+                        .directories
+                        .get(dir_path)
+                        .is_some_and(|dir| dir.is_pnp_package)
+                    {
+                        return None;
+                    }
                     let exports = search_fn(node_modules_bucket);
                     results.reserve(exports.len());
                     results.extend(exports.into_iter().filter_map(|e| {

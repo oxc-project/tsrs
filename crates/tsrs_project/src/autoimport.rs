@@ -6,9 +6,9 @@ use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, Path};
 use tsrs_core::{P, alloc_str};
 use tsrs_ls::autoimport::{ProjectID, RegistryCloneHost};
-use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_module::ResolutionHost;
 use tsrs_module::packagejson::{self, InfoCacheEntry, PackageJson};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::{Entries, FS};
 
 use crate::overlayfs::{FileHandle, ToPath};
@@ -120,10 +120,6 @@ impl ResolutionHost for AutoImportRegistryCloneHost {
 }
 
 impl RegistryCloneHost for AutoImportRegistryCloneHost {
-    fn pnp_api(&self) -> Option<Arc<PnpApi>> {
-        self.pnp_api.clone()
-    }
-
     // autoimport.go:99
     fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<&'static Program>) {
         let Some(project) = self.project_collection.get_default_project(path) else {

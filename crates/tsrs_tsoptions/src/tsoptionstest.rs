@@ -93,10 +93,6 @@ pub fn new_vfs_parse_config_host(
             Some((overlay, pnp_api)) => (P::new(overlay).get(), Some(pnp_api)),
             None => (fs, None),
         };
-    P::new(VfsParseConfigHost {
-        vfs,
-        current_directory: current_directory.to_string(),
-        pnp_api,
-    })
-    .get()
+    P::new(VfsParseConfigHost { vfs, current_directory: current_directory.to_string(), pnp_api })
+        .get()
 }

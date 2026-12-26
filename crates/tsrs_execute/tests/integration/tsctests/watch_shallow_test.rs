@@ -628,6 +628,45 @@ fn edit_shallow_project_files(w: &mut Watch) {
     assert!(out.contains("y = "), "editing /app/index.ts must rebuild, got:\n{out}");
 }
 
+// An install changes the package location without touching the source, the config or
+// either declaration file. Both CLI watch modes need to replace their resolution caches.
+#[test]
+fn pnp_install_changes_resolution_in_watch_and_build_watch() {
+    const MANIFEST: &str = "/app/.pnp.data.json";
+    let install = |directory: &str| {
+        r#"{"packageRegistryData":[
+            ["app",[["workspace:.",{"packageLocation":"./","packageDependencies":[["dep","1"]]}]]],
+            ["dep",[["1",{"packageLocation":"./LOCATION/"}]]]
+        ]}"#
+        .replace("LOCATION", directory)
+    };
+    for args in [&["--watch"][..], &["--build", "--watch"]] {
+        let sys = new_sys(
+            "/app",
+            &[
+                (MANIFEST, &install("one")),
+                (
+                    "/app/tsconfig.json",
+                    r#"{"compilerOptions":{"composite":true,"outDir":"out"},"files":["index.ts"]}"#,
+                ),
+                ("/app/index.ts", "import { n } from 'dep'; export const x: number = n;"),
+                ("/app/one/index.d.ts", "export declare const n: number;"),
+                ("/app/two/index.d.ts", "export declare const n: string;"),
+            ],
+        );
+        let mut watch = Watch { sys, watcher: command_line(sys, args).1.expect("a watcher") };
+        assert!(watch.exists("/app/out/index.d.ts"), "{args:?}: {}", watch.output());
+        for (directory, errors) in [("two", 1), ("one", 0)] {
+            sys.clear_output();
+            watch.write(MANIFEST, &install(directory));
+            watch.send(&[(EventKind::UPDATE, MANIFEST)]);
+            let output = watch.output();
+            assert!(output.contains(&format!("Found {errors} error")), "{args:?}: {output}");
+            assert_eq!(output.contains("TS2322"), errors == 1, "{args:?}: {output}");
+        }
+    }
+}
+
 // watch_shallow_test.go:521
 #[test]
 fn watch_shallow_project_with_imported_file() {

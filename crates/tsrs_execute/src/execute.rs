@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use tsrs_ast::new_compiler_diagnostic;
-use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host_with_pnp_api, new_program};
+use tsrs_compiler::{
+    Context, ProgramOptions, new_cached_fs_compiler_host_with_pnp_api, new_program,
+};
 use tsrs_core::P;
 use tsrs_core::tspath;
 use tsrs_diagnostics as diagnostics;
@@ -53,11 +55,8 @@ impl SysParseConfigHost {
     }
 
     pub(crate) fn for_watch(sys: &'static dyn System, pnp_api: Option<Arc<PnpApi>>) -> Self {
-        let fs: Arc<dyn FS> = if pnp_api.is_some() {
-            Arc::new(tsrs_pnp::pnpvfs_from(sys.fs()))
-        } else {
-            sys.fs()
-        };
+        let fs: Arc<dyn FS> =
+            if pnp_api.is_some() { Arc::new(tsrs_pnp::pnpvfs_from(sys.fs())) } else { sys.fs() };
         Self { sys, fs, listings: None, pnp_api }
     }
 
@@ -324,14 +323,22 @@ fn tsc_compilation(
         }
     }
 
-    let project_directory = if config_file_name.is_empty() {
-        sys.get_current_directory().to_string()
+    // The CLI may be launched from outside the project. With --ignoreConfig the
+    // first root file takes the place of the config as the installation anchor.
+    let project_file = if config_file_name.is_empty() {
+        command_line.file_names().first().map(String::as_str)
     } else {
-        tspath::get_directory_path(&tspath::get_normalized_absolute_path(
-            &config_file_name,
-            sys.get_current_directory(),
-        ))
+        Some(config_file_name.as_str())
     };
+    let project_directory = project_file.map_or_else(
+        || sys.get_current_directory().to_string(),
+        |file| {
+            tspath::get_directory_path(&tspath::get_normalized_absolute_path(
+                file,
+                sys.get_current_directory(),
+            ))
+        },
+    );
     let project_host = host.with_pnp(&project_directory);
     let host = project_host.as_ref().unwrap_or(host);
 

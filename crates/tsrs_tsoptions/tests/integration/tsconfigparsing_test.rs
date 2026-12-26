@@ -2550,8 +2550,12 @@ fn parse_src_compiler() -> ParsedCommandLine {
     );
     let tsconfig_file_name = tspath::combine_paths(&compiler_dir, &["tsconfig.json"]);
     let fs = tsrs_vfs::osvfs::fs();
-    let host: &'static VfsParseConfigHost =
-        P::new(VfsParseConfigHost { vfs: fs, current_directory: compiler_dir.clone(), pnp_api: None }).get();
+    let host: &'static VfsParseConfigHost = P::new(VfsParseConfigHost {
+        vfs: fs,
+        current_directory: compiler_dir.clone(),
+        pnp_api: None,
+    })
+    .get();
     let json_text = fs.read_file(&tsconfig_file_name).unwrap();
     let config_file = new_tsconfig_source_file_from_file_path(
         &tsconfig_file_name,
@@ -3010,7 +3014,6 @@ fn test_parse_config_borrows_host() {
     assert!(parsed.compiler_options().unwrap().strict.is_true());
 }
 
-
 // Probes the resolver with the same host the parse path uses, so a failure names which of the two
 // resolutions the config's `extends` goes through.
 struct ResolveProbe<'a> {
@@ -3062,11 +3065,8 @@ fn extends_a_package_through_the_manifest() {
         "the manifest did not declare the package the config extends"
     );
     let probe = ResolveProbe { host };
-    let resolved = tsrs_module::resolve_config(
-        "config-package/tsconfig.json",
-        "/tsconfig.json",
-        &probe,
-    );
+    let resolved =
+        tsrs_module::resolve_config("config-package/tsconfig.json", "/tsconfig.json", &probe);
     assert_eq!(
         resolved.resolved_file_name, "/configs/config-package/tsconfig.json",
         "the resolver did not resolve the package config through the manifest"

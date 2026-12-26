@@ -1,11 +1,11 @@
 use std::io::{Cursor, Write};
 
 use tsrs_core::{CompilerOptions, ModuleKind, ModuleResolutionKind, P, ScriptTarget};
-use tsrs_module::resolver::{new_resolver, ResolverOptions};
+use tsrs_module::resolver::{ResolverOptions, new_resolver};
 use tsrs_module::types::ResolutionHost;
 use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::pnpvfs::PnpVfs;
-use tsrs_vfs::{vfstest, FS};
+use tsrs_vfs::{FS, vfstest};
 
 /// A project installed with Yarn Plug'n'Play: the only copy of \`pkg\` is inside the archive the
 /// manifest points at, and one directory is left out of `PnP`'s management.
@@ -75,19 +75,23 @@ fn node10_options() -> P<CompilerOptions> {
 
 fn resolve(host: &dyn ResolutionHost, containing_file: &str, specifier: &str) -> String {
     let resolver = new_resolver(ResolverOptions::new(host, node10_options()));
-    let (resolved, _) = resolver
-        .resolve_module_name(specifier, containing_file, ModuleKind::NONE, None)
-        .unwrap();
+    let (resolved, _) =
+        resolver.resolve_module_name(specifier, containing_file, ModuleKind::NONE, None).unwrap();
     resolved.resolved_file_name.to_string()
 }
 
 fn pnp_host(files: &[(&str, Vec<u8>)]) -> Box<PnpHost> {
     let fs = vfstest::from_map(files.to_vec(), true);
-    let manifest = tsrs_pnp::manifestparser::parse_manifest_from_data(MANIFEST, "/project").unwrap();
+    let manifest =
+        tsrs_pnp::manifestparser::parse_manifest_from_data(MANIFEST, "/project").unwrap();
     Box::new(PnpHost {
         fs: Box::new(PnpVfs::new(fs)),
         cwd: "/project".to_string(),
-        pnp_api: PnpApi::from_manifest(manifest, std::sync::Arc::new(vfstest::from_map::<&str, &str>([], true)), "/project/.pnp.cjs"),
+        pnp_api: PnpApi::from_manifest(
+            manifest,
+            std::sync::Arc::new(vfstest::from_map::<&str, &str>([], true)),
+            "/project/.pnp.cjs",
+        ),
     })
 }
 
@@ -113,6 +117,16 @@ fn resolves_a_package_through_the_pnp_manifest_into_its_zip() {
     let host = pnp_host(&plug_and_play_project());
 
     assert_eq!(resolve(&*host, "/project/src/index.ts", "pkg"), PKG_DECLARATION);
+}
+
+#[test]
+fn resolves_the_directory_of_an_archived_package_without_selecting_its_entrypoint() {
+    let host = pnp_host(&plug_and_play_project());
+    let resolver = new_resolver(ResolverOptions::new(&*host, node10_options()));
+    let directory = resolver
+        .resolve_package_directory("pkg", "/project/src/index.ts", ModuleKind::NONE, None)
+        .unwrap();
+    assert_eq!(directory.resolved_file_name, "/project/.yarn/cache/pkg.zip/node_modules/pkg");
 }
 
 #[test]

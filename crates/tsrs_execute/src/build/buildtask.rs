@@ -1359,7 +1359,9 @@ impl BuildTask {
         };
         let host = orchestrator.host();
         let project = host.pnp_project(config_path);
-        let fs = project.as_ref().map_or_else(|| tsrs_compiler::CompilerHost::fs(host), |p| p.compiler.fs());
+        let fs = project
+            .as_ref()
+            .map_or_else(|| tsrs_compiler::CompilerHost::fs(host), |p| p.compiler.fs());
         let get_m_time = |file: &str| match &project {
             Some(p) => tsrs_incremental::get_m_time(&*p.compiler, file),
             None => host.get_m_time(file),
@@ -1387,9 +1389,7 @@ impl BuildTask {
                         && !file_info.version().is_empty()
                     {
                         version = file_info.version().to_string();
-                        if let Some(text) =
-                            fs.read_file(&resolved_input_path)
-                        {
+                        if let Some(text) = fs.read_file(&resolved_input_path) {
                             cancelled!();
                             current_version = tsrs_incremental::compute_hash(&text, testing);
                             if version == current_version {
@@ -1480,8 +1480,7 @@ impl BuildTask {
                     let mut current_version = String::new();
                     let version = build_info_file_info.get_file_info().version().to_string();
                     if !version.is_empty()
-                        && let Some(text) =
-                            fs.read_file(&input_file)
+                        && let Some(text) = fs.read_file(&input_file)
                     {
                         cancelled!();
                         current_version = tsrs_incremental::compute_hash(&text, testing);

@@ -2,9 +2,9 @@ use std::fmt;
 
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
-use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_core::tspath;
 use tsrs_core::{CompilerOptions, P, PackedStr, ResolutionMode};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::FS;
 
 use crate::cache::ResolutionData;

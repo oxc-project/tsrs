@@ -1624,7 +1624,10 @@ impl Orchestrator {
             let task = self.get_task(&self.to_path(&config));
             desired_dirs.set(&fs.realpath(&tspath::get_directory_path(&task.config)), false);
             if let Some(project) = self.host().pnp_project(&self.to_path(&config)) {
-                desired_dirs.set(&fs.realpath(&tspath::get_directory_path(&project.api.get_manifest_path())), false);
+                desired_dirs.set(
+                    &fs.realpath(&tspath::get_directory_path(&project.api.get_manifest_path())),
+                    false,
+                );
             }
             let Some(resolved) = task.resolved_opt() else {
                 continue;

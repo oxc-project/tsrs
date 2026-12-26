@@ -27,13 +27,38 @@ fn write_fixture(dir: &Path) {
         "tsconfig.json",
         "{\"files\": [\"src/index.ts\"], \"references\": [{\"path\": \"./lib\"}], \"compilerOptions\": {\"types\": [\"*\"], \"composite\": true, \"declaration\": true, \"outDir\": \"dist\"}}",
     );
-    write(dir, "src/index.ts", "import { value } from \"../lib\";\nexport const x: number = value + dep;\n");
+    write(
+        dir,
+        "src/index.ts",
+        "import { value } from \"../lib\";\nexport const x: number = value + dep;\n",
+    );
     write(
         dir,
         "lib/tsconfig.json",
         "{\"files\": [\"index.ts\"], \"compilerOptions\": {\"composite\": true, \"outDir\": \"dist\"}}",
     );
     write(dir, "lib/index.ts", "export const value = 1;\n");
+}
+
+#[test]
+fn pnp_for_a_file_passed_from_outside_the_project() {
+    let dir = std::env::temp_dir().join(format!("tsrs-pnp-file-{}", std::process::id()));
+    write_fixture(&dir);
+    write(&dir, "src/only.ts", "import 'dep';\nexport const n: number = dep;\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_tsrs"))
+        .args(["--ignoreConfig", "--noEmit"])
+        .arg(dir.join("src/only.ts"))
+        .current_dir(dir.parent().unwrap())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }
 
 /// A program with a referenced project and a manifest type root builds cleanly.
@@ -58,7 +83,8 @@ fn pnp_build_with_references_and_type_roots() {
     assert!(
         output.status.success(),
         "build failed: {:?}\n{}\n{stderr}",
-        output.status.code(), String::from_utf8_lossy(&output.stdout)
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout)
     );
     assert!(
         !stderr.contains("should not be called by resolver") && !stderr.contains("panicked"),

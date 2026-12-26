@@ -554,7 +554,10 @@ impl Session {
         let config_file_registry = Arc::clone(&snapshot.config_file_registry);
         let (content_mapper_extensions, content_mapper_watched_files) =
             snapshot.content_mapper_watch_state();
-        let manifest_paths = self.snapshot_host().pnp_api.as_ref()
+        let manifest_paths = self
+            .snapshot_host()
+            .pnp_api
+            .as_ref()
             .map(|api| api.manifest_paths().map(|path| (self.to_path)(&path)));
         for change in changes {
             let kind = match change.type_ {
@@ -564,9 +567,10 @@ impl Session {
                 _ => continue,
             };
             // Only a change to this installation invalidates its dependency tree.
-            let kind = if manifest_paths.as_ref().is_some_and(|paths| {
-                paths.contains(&(self.to_path)(&change.uri.file_name()))
-            }) {
+            let kind = if manifest_paths
+                .as_ref()
+                .is_some_and(|paths| paths.contains(&(self.to_path)(&change.uri.file_name())))
+            {
                 has_relevant_change = true;
                 FileChangeKind::WatchPnpInstall
             } else {
@@ -1937,11 +1941,7 @@ impl Session {
                 None,
                 added_project.content_mapper_watch.as_ref(),
             ));
-            errors.extend(self.update_watch(
-                &ctx,
-                None,
-                added_project.pnp_manifest_watch.as_ref(),
-            ));
+            errors.extend(self.update_watch(&ctx, None, added_project.pnp_manifest_watch.as_ref()));
         }
         for removed_project in &removed_projects {
             errors.extend(self.update_watch(

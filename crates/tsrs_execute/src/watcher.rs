@@ -13,7 +13,6 @@ use tsrs_compiler::{
     CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host_with_pnp_api,
     new_program,
 };
-use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
@@ -21,6 +20,7 @@ use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P};
 use tsrs_diagnostics as diagnostics;
 use tsrs_fswatch::EventKind;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, Mapper, ParsedCommandLine};
 use tsrs_vfs::{FS, cachedvfs, trackingvfs};
 

@@ -220,7 +220,7 @@ impl<F: FS> FS for PnpVfs<F> {
     fn directory_exists(&self, path: &str) -> bool {
         let (path, _) = resolve_virtual(path);
         if is_zip_archive_path(&path) {
-            return self.fs.file_exists(&path);
+            return self.fs.directory_exists(&path) || self.fs.file_exists(&path);
         }
         match self.zip_location(&path) {
             Ok(Some(location)) => location.archive.directory_exists(&location.internal_path),
@@ -319,7 +319,8 @@ impl ZipArchiveData {
         let byte_size = bytes.len();
         let bytes: Arc<[u8]> = bytes.into();
         let mut zip = ZipArchive::new(Cursor::new(Arc::clone(&bytes))).ok()?;
-        let repeated_names = repeated_central_directory_names(&bytes, zip.central_directory_start());
+        let repeated_names =
+            repeated_central_directory_names(&bytes, zip.central_directory_start());
         let mut files = FxHashMap::default();
         let mut directories = FxHashMap::default();
         directories.insert(String::new(), entry_mode(None, true));

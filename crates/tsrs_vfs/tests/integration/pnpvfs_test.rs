@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use tsrs_vfs::pnpvfs::PnpVfs;
-use tsrs_vfs::{FileMode, FS, osvfs, vfstest};
+use tsrs_vfs::{FS, FileMode, osvfs, vfstest};
 use zip::write::SimpleFileOptions;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -87,7 +87,11 @@ fn reads_and_enumerates_zip_entries() {
 #[test]
 fn falls_back_to_plain_files_and_reports_case_sensitivity() {
     let base = vfstest::from_map(
-        [("/project/src/main.ts", "export {};"), ("/project/src/Other.ts", "export {};")],
+        [
+            ("/project/src/main.ts", "export {};"),
+            ("/project/src/Other.ts", "export {};"),
+            ("/project/src/literal.zip/index.ts", "export {};"),
+        ],
         false,
     );
     let fs = PnpVfs::new(base);
@@ -97,6 +101,8 @@ fn falls_back_to_plain_files_and_reports_case_sensitivity() {
     assert_eq!(fs.read_file("/project/src/main.ts").as_deref(), Some("export {};"));
     assert!(fs.file_exists("/project/src/other.ts"));
     assert!(fs.directory_exists("/project/src"));
+    assert!(fs.directory_exists("/project/src/literal.zip"));
+    assert!(fs.file_exists("/project/src/literal.zip/index.ts"));
 }
 
 #[test]
@@ -169,25 +175,15 @@ fn stat_keeps_the_permissions_recorded_in_the_zip_header() {
     let zip_path = "/project/cache/pkg.zip";
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer
-        .start_file(
-            "pkg/readonly.d.ts",
-            SimpleFileOptions::default().unix_permissions(0o444),
-        )
+        .start_file("pkg/readonly.d.ts", SimpleFileOptions::default().unix_permissions(0o444))
         .unwrap();
     writer.write_all(b"export declare const readonly: 1;").unwrap();
     writer
-        .start_file(
-            "pkg/executable.js",
-            SimpleFileOptions::default().unix_permissions(0o755),
-        )
+        .start_file("pkg/executable.js", SimpleFileOptions::default().unix_permissions(0o755))
         .unwrap();
     writer.write_all(b"module.exports = 1;").unwrap();
-    writer
-        .add_directory("pkg/sub", SimpleFileOptions::default().unix_permissions(0o700))
-        .unwrap();
-    writer
-        .start_file("pkg/default.d.ts", SimpleFileOptions::default())
-        .unwrap();
+    writer.add_directory("pkg/sub", SimpleFileOptions::default().unix_permissions(0o700)).unwrap();
+    writer.start_file("pkg/default.d.ts", SimpleFileOptions::default()).unwrap();
     writer.write_all(b"export declare const defaultMode: 1;").unwrap();
     let base = vfstest::from_map([(zip_path, writer.finish().unwrap().into_inner())], true);
     let fs = PnpVfs::new(base);
@@ -207,10 +203,7 @@ fn virtual_paths_resolve_without_escaping_their_root() {
                 "/project/packages/pkg/index.d.ts",
                 vfstest::MapFile::from("export declare const value: 1;"),
             ),
-            (
-                "/project/secret.d.ts",
-                vfstest::MapFile::from("export declare const secret: 1;"),
-            ),
+            ("/project/secret.d.ts", vfstest::MapFile::from("export declare const secret: 1;")),
             (
                 "/project/packages/pkg.zip",
                 vfstest::MapFile::from(archive(&[(
@@ -354,19 +347,10 @@ fn zip_cache_evicts_least_recently_used_archive_when_over_budget() {
     // Budget fits two archives (a + b) but forces eviction of one archive when c is loaded.
     let budget = zip_a.len() + zip_b.len();
 
-    let base = vfstest::from_map(
-        [
-            ("/a.zip", zip_a),
-            ("/b.zip", zip_b),
-            ("/c.zip", zip_c),
-        ],
-        true,
-    );
+    let base = vfstest::from_map([("/a.zip", zip_a), ("/b.zip", zip_b), ("/c.zip", zip_c)], true);
     let reads = Arc::new(Mutex::new(FxHashMap::default()));
-    let fs = PnpVfs::with_max_cache_bytes(
-        CountingFs { inner: base, reads: Arc::clone(&reads) },
-        budget,
-    );
+    let fs =
+        PnpVfs::with_max_cache_bytes(CountingFs { inner: base, reads: Arc::clone(&reads) }, budget);
 
     assert_eq!(fs.read_file("/a.zip/a/index.d.ts").as_deref(), Some("export const a = 1;"));
     assert_eq!(fs.read_file("/b.zip/b/index.d.ts").as_deref(), Some("export const b = 2;"));
@@ -523,8 +507,8 @@ fn clear_cache_during_inflight_load_does_not_poison_cache() {
 
 #[test]
 fn zero_or_undersized_budget_retains_most_recent_single_archive() {
-    use std::sync::{Arc, Mutex};
     use rustc_hash::FxHashMap;
+    use std::sync::{Arc, Mutex};
 
     struct CountingFs<F: FS> {
         inner: F,
@@ -580,10 +564,7 @@ fn zero_or_undersized_budget_retains_most_recent_single_archive() {
     let base = vfstest::from_map([("/a.zip", zip_a), ("/b.zip", zip_b)], true);
     let reads = Arc::new(Mutex::new(FxHashMap::default()));
     // Budget 0 is smaller than any archive; the entries.len() > 1 invariant keeps 1 entry cached.
-    let fs = PnpVfs::with_max_cache_bytes(
-        CountingFs { inner: base, reads: Arc::clone(&reads) },
-        0,
-    );
+    let fs = PnpVfs::with_max_cache_bytes(CountingFs { inner: base, reads: Arc::clone(&reads) }, 0);
 
     assert_eq!(fs.read_file("/a.zip/a/index.d.ts").as_deref(), Some("export const a = 1;"));
     assert_eq!(fs.read_file("/a.zip/a/index.d.ts").as_deref(), Some("export const a = 1;"));
@@ -594,6 +575,14 @@ fn zero_or_undersized_budget_retains_most_recent_single_archive() {
     assert_eq!(fs.read_file("/a.zip/a/index.d.ts").as_deref(), Some("export const a = 1;"));
 
     let counts = reads.lock().unwrap();
-    assert_eq!(counts.get("/a.zip").copied(), Some(2), "a.zip should stay cached until b.zip evicts it");
-    assert_eq!(counts.get("/b.zip").copied(), Some(1), "b.zip should stay cached across repeated reads");
+    assert_eq!(
+        counts.get("/a.zip").copied(),
+        Some(2),
+        "a.zip should stay cached until b.zip evicts it"
+    );
+    assert_eq!(
+        counts.get("/b.zip").copied(),
+        Some(1),
+        "b.zip should stay cached across repeated reads"
+    );
 }

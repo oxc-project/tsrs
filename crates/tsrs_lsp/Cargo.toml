@@ -34,6 +34,7 @@ rustc-hash.workspace = true
 
 [dev-dependencies]
 tsrs_contentmappertest.workspace = true
+zip.workspace = true
 
 [lib]
 test = false

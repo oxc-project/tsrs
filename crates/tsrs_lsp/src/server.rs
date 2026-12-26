@@ -1658,10 +1658,14 @@ impl Server {
                 Value::Object(fields) => {
                     for (key, field) in fields.iter_mut() {
                         match field {
-                            Value::String(uri) if matches!(key, "uri" | "targetUri" | "oldUri" | "newUri") => {
+                            Value::String(uri)
+                                if matches!(key, "uri" | "targetUri" | "oldUri" | "newUri") =>
+                            {
                                 if let Some(suffix) = uri.strip_prefix(from)
                                     && suffix.contains(".zip/")
-                                    && let Ok(document) = lsproto::DocumentUri::from_json_string(&format!("file:{suffix}"))
+                                    && let Ok(document) = lsproto::DocumentUri::from_json_string(
+                                        &format!("file:{suffix}"),
+                                    )
                                     && document.check().is_ok()
                                     && session.is_pnp_archive_entry(&document.file_name())
                                 {
@@ -1673,7 +1677,11 @@ impl Server {
                         }
                     }
                 }
-                Value::Array(items) => pending.extend(items.iter_mut().filter(|item| matches!(item, Value::Object(_) | Value::Array(_)))),
+                Value::Array(items) => pending.extend(
+                    items
+                        .iter_mut()
+                        .filter(|item| matches!(item, Value::Object(_) | Value::Array(_))),
+                ),
                 _ => {}
             }
         }

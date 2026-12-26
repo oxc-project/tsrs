@@ -11,8 +11,10 @@ use tsrs_vfs::FS;
 
 /// Matches the head of the JavaScript string holding the serialized manifest.
 static MANIFEST_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(const[ \r\n]+RAW_RUNTIME_STATE[ \r\n]*=[ \r\n]*|hydrateRuntimeState\(JSON\.parse\()'")
-        .expect("the PnP manifest pattern is a literal")
+    Regex::new(
+        r"(const[ \r\n]+RAW_RUNTIME_STATE[ \r\n]*=[ \r\n]*|hydrateRuntimeState\(JSON\.parse\()'",
+    )
+    .expect("the PnP manifest pattern is a literal")
 });
 
 /// How Yarn links a package into the dependency tree.
@@ -112,7 +114,10 @@ pub struct PnpManifestData {
 
 /// Reads the manifest Yarn wrote beside `manifest_dir`: its `.pnp.data.json` companion when
 /// present, otherwise the payload embedded in `.pnp.cjs`.
-pub fn parse_manifest_from_path(fs: &dyn FS, manifest_dir: &str) -> Result<PnpManifestData, String> {
+pub fn parse_manifest_from_path(
+    fs: &dyn FS,
+    manifest_dir: &str,
+) -> Result<PnpManifestData, String> {
     let data_path = tspath::combine_paths(manifest_dir, &[".pnp.data.json"]);
     let (pnp_data_string, file_name) = if let Some(data) = fs.read_file(&data_path) {
         (data, ".pnp.data.json")
@@ -148,7 +153,9 @@ pub fn extract_pnp_data_string_from_path(fs: &dyn FS, path: &str) -> Result<Stri
             '\'' => return Ok(payload),
             '\\' => match chars.next() {
                 Some('\n') => {}
-                Some('\r') => { chars.next_if_eq(&'\n'); }
+                Some('\r') => {
+                    chars.next_if_eq(&'\n');
+                }
                 Some('n') => payload.push('\n'),
                 Some('r') => payload.push('\r'),
                 Some('t') => payload.push('\t'),
@@ -210,7 +217,9 @@ fn parse_pnp_manifest(raw_data: JsonMap, manifest_dir: &str) -> PnpManifestData 
                     data.ignore_pattern_data = regress::Regex::new(&ignore_pattern_data).ok();
                 }
             }
-            "enableTopLevelFallback" => data.enable_top_level_fallback = matches!(value, Value::Bool(true)),
+            "enableTopLevelFallback" => {
+                data.enable_top_level_fallback = matches!(value, Value::Bool(true));
+            }
             "fallbackPool" => data.fallback_pool = into_package_dependencies(value),
             "fallbackExclusionList" => {
                 let Value::Array(exclusions) = value else { continue };
@@ -267,18 +276,25 @@ impl PnpManifestData {
         }
     }
 
-    fn add_package_to_trie(&mut self, ident: &str, reference: &str, package_info: &Arc<PackageInfo>) {
-        let package_path = tspath::remove_trailing_directory_separator(&package_info.package_location);
+    fn add_package_to_trie(
+        &mut self,
+        ident: &str,
+        reference: &str,
+        package_info: &Arc<PackageInfo>,
+    ) {
+        let package_path =
+            tspath::remove_trailing_directory_separator(&package_info.package_location);
 
         let mut current_trie = &mut self.package_registry_trie;
         for segment in package_path.split('/') {
-            current_trie = current_trie.children_path_segments.entry(segment.to_string()).or_insert_with(
-                || PackageRegistryTrie {
+            current_trie = current_trie
+                .children_path_segments
+                .entry(segment.to_string())
+                .or_insert_with(|| PackageRegistryTrie {
                     path_segment: segment.to_string(),
                     children_path_segments: FxHashMap::default(),
                     package_data: None,
-                },
-            );
+                });
         }
 
         current_trie.package_data = Some(PackageTrieData {
@@ -325,10 +341,13 @@ fn into_string(value: Value) -> String {
 
 fn into_string_array(value: Value) -> Vec<String> {
     let Value::Array(items) = value else { return Vec::new() };
-    items.into_iter().filter_map(|item| match item {
-        Value::String(text) => Some(text),
-        _ => None,
-    }).collect()
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            Value::String(text) => Some(text),
+            _ => None,
+        })
+        .collect()
 }
 
 fn into_package_dependencies(value: Value) -> Vec<PackageDependency> {

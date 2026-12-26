@@ -1370,6 +1370,7 @@ dependencies = [
  "tsrs_project",
  "tsrs_tsoptions",
  "tsrs_vfs",
+ "zip",
 ]
 
 [[package]]

@@ -441,9 +441,9 @@ corpus took fewer than 1,000 steps. Off under `--checkerAssignment go`.
 
 ## Shared declaration results between checkers: `TSRS_SHARED_RESULTS`
 
-On in one-shot `--fast` compilations (batch or incremental; not watch mode, `--build`, the language server, the API,
-the linter or the test harnesses) unless set to `0`, off elsewhere unless set, and off under Go-compatible history
-and with one checker (`--singleThreaded`, `--checkers 1`, a one-file program) whatever it says. When one checker has computed the type of a
+Off unless set, and off under Go-compatible history and with one checker (`--singleThreaded`, `--checkers 1`, a
+one-file program) whatever it says. It can hide an error, so `--fast` does not turn it on
+([notes](../notes/design-shared-results.md#63-off-by-default-since-1481)). When one checker has computed the type of a
 module-level `const`/`let`/`var` without a type annotation and the computation was clean (it read no state older
 than itself: no outer call resolution re-entered, no outer flow loop, no flow depth or inlining limit, no flow type
 cache read, no diagnostic, circularity or TS2590), it stores a description of the result: intrinsic and literal
@@ -453,7 +453,7 @@ declaration's type rebuilds it from the description with its own constructors in
 
 | variable | values | effect |
 | --- | --- | --- |
-| `TSRS_SHARED_RESULTS` | unset (on in a one-shot `--fast` compilation, off elsewhere), `0`/`off`, `1`/`on`, `shadow` | `shadow` always computes locally and, when a description is stored, rebuilds it too and panics unless both are the same type |
+| `TSRS_SHARED_RESULTS` | unset or `0`/`off`, `1`/`on`, `shadow` | `shadow` always computes locally and, when a description is stored, rebuilds it too and panics unless both are the same type |
 | `TSRS_SHARED_RESULTS_STATS` | `1` | at exit, one line on stderr: imported, published, not clean, not describable, failed rebuilds, shadow checks |
 | `TSRS_SHARED_RESULTS_LOG` | `1` | one stderr line per publishing decision, with the reason a result was not stored |
 

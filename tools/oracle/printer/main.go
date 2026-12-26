@@ -34,18 +34,6 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/osvfs"
 )
 
-func parseFlags(flags string) ast.ExternalModuleIndicatorOptions {
-	return ast.ExternalModuleIndicatorOptions{JSX: strings.Contains(flags, "j"), Force: strings.Contains(flags, "f")}
-}
-
-func splitLine(line string) (string, string) {
-	path, flags, _ := strings.Cut(line, "\t")
-	if flags == "" {
-		flags = "-"
-	}
-	return path, flags
-}
-
 func options(mode string) printer.PrinterOptions {
 	switch mode {
 	case "default":
@@ -154,8 +142,4 @@ func main() {
 	default:
 		panic("unknown command " + os.Args[1])
 	}
-}
-
-func rfp(p string) tspath.RootedFilePath {
-	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

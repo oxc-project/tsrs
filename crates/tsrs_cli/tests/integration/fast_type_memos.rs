@@ -12,24 +12,31 @@
 // 4. Instantiation-budget (TS2589) preservation: a repeated `keyof` over a large Cartesian union that crosses the
 //    5,000,000 instantiation limit still reports TS2589 in `--fast` at the same site as default mode.
 // 5. The `keyof` memo of default mode (`keyofmemo.rs`) prints what `TSRS_KEYOF_MEMO=0` prints on all of these, and its
-//    shadow mode confirms every hit.
+//    shadow mode confirms every hit, of which each has at least one.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
 fn run_tsrs(dir: &Path, args: &[&str]) -> (i32, String) {
-    run_tsrs_with_keyof_memo(dir, args, "1")
+    let (code, stdout, _) = run_tsrs_with_keyof_memo(dir, args, "1");
+    (code, stdout)
 }
 
 fn assert_keyof_memo_is_exact(dir: &Path, expected: &(i32, String)) {
-    for mode in ["0", "shadow"] {
-        let actual = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], mode);
-        assert_eq!(&actual, expected, "TSRS_KEYOF_MEMO={mode}");
-    }
+    let (code, stdout, _) = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], "0");
+    assert_eq!(&(code, stdout), expected, "TSRS_KEYOF_MEMO=0");
+    let (code, stdout, stderr) = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], "shadow");
+    assert_eq!(&(code, stdout), expected, "TSRS_KEYOF_MEMO=shadow");
+    let hits: u64 = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("tsrs: keyof memo shadow: ")?.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no shadow mode total: {stderr}"));
+    assert!(hits > 0, "the keyof memo had no hit");
 }
 
-fn run_tsrs_with_keyof_memo(dir: &Path, args: &[&str], memo: &str) -> (i32, String) {
+/// The exit code, stdout and stderr.
+fn run_tsrs_with_keyof_memo(dir: &Path, args: &[&str], memo: &str) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .current_dir(dir)
         .args(["-p", ".", "--noEmit", "--incremental", "false", "--pretty", "false"])
@@ -41,13 +48,9 @@ fn run_tsrs_with_keyof_memo(dir: &Path, args: &[&str], memo: &str) -> (i32, Stri
         .output()
         .expect("run tsrs");
     let code = out.status.code().unwrap_or(-1);
-    assert!(
-        matches!(code, 0 | 2),
-        "{} {args:?}: exit {code}\nstderr: {}",
-        dir.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (code, String::from_utf8(out.stdout).unwrap())
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(matches!(code, 0 | 2), "{} {args:?}: exit {code}\nstderr: {stderr}", dir.display());
+    (code, String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
 fn write_tsconfig(dir: &Path, files: &[&str]) {

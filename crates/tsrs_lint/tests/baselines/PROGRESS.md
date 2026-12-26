@@ -49,7 +49,7 @@ and suggestions before its implementation commit. Upstream skips remain explicit
 | only-throw-error | Updated to Go HEAD |
 | prefer-find | Updated to Go HEAD |
 | prefer-includes | Updated to e07b7e73 |
-| prefer-optional-chain | Updated to 6ca1125d |
+| prefer-optional-chain | Updated to 93f0d7fe (tsgolint #1554, #1559, #1560) |
 | prefer-nullish-coalescing | Updated to Go HEAD |
 | prefer-promise-reject-errors | Updated to Go HEAD |
 | prefer-readonly-parameter-types | Updated to Go HEAD |

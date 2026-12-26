@@ -107,18 +107,6 @@
         {
           "kind": 0,
           "range": {
-            "pos": 59,
-            "end": 93
-          },
-          "message": {
-            "id": "preferOptionalChain",
-            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-          },
-          "rule": "prefer-optional-chain"
-        },
-        {
-          "kind": 0,
-          "range": {
             "pos": 95,
             "end": 108
           },
@@ -153,18 +141,6 @@
         }
       ],
       [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 59,
-            "end": 93
-          },
-          "message": {
-            "id": "preferOptionalChain",
-            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-          },
-          "rule": "prefer-optional-chain"
-        },
         {
           "kind": 0,
           "range": {
@@ -285,18 +261,6 @@
         {
           "kind": 0,
           "range": {
-            "pos": 59,
-            "end": 93
-          },
-          "message": {
-            "id": "preferOptionalChain",
-            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-          },
-          "rule": "prefer-optional-chain"
-        },
-        {
-          "kind": 0,
-          "range": {
             "pos": 95,
             "end": 108
           },
@@ -331,18 +295,6 @@
         }
       ],
       [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 59,
-            "end": 93
-          },
-          "message": {
-            "id": "preferOptionalChain",
-            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-          },
-          "rule": "prefer-optional-chain"
-        },
         {
           "kind": 0,
           "range": {
@@ -910,6 +862,700 @@
               "range": {
                 "pos": 82,
                 "end": 96
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | null; x === null || !x.p;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 51,
+            "end": 69
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 51,
+            "end": 69
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 51,
+                "end": 69
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 51,
+            "end": 69
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 51,
+            "end": 69
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 51,
+                "end": 69
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | undefined; !x || !x.p;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 66
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 66
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 56,
+                "end": 66
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 66
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 66
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 56,
+                "end": 66
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | undefined; x === undefined || !x.p;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 79
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 79
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 56,
+                "end": 79
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 79
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 56,
+            "end": 79
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 56,
+                "end": 79
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | null | undefined; x == null || !x.p;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 63,
+            "end": 80
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 63,
+            "end": 80
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 63,
+                "end": 80
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 63,
+            "end": 80
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 63,
+            "end": 80
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.p",
+              "range": {
+                "pos": 63,
+                "end": 80
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | undefined; typeof x === 'undefined' || !x.p;",
+    "options": {},
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { o: { b: boolean }; m(): boolean; e: boolean[] } | null; !x || !x.o.b;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.o.b",
+              "range": {
+                "pos": 86,
+                "end": 98
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.o.b",
+              "range": {
+                "pos": 86,
+                "end": 98
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { o: { b: boolean }; m(): boolean; e: boolean[] } | null; !x || !x.m();",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.m()",
+              "range": {
+                "pos": 86,
+                "end": 98
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 98
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.m()",
+              "range": {
+                "pos": 86,
+                "end": 98
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { o: { b: boolean }; m(): boolean; e: boolean[] } | null; !x || !x.e[0];",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 99
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 99
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.e[0]",
+              "range": {
+                "pos": 86,
+                "end": 99
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 99
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 86,
+            "end": 99
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "!x?.e[0]",
+              "range": {
+                "pos": 86,
+                "end": 99
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | null | undefined; x === null || !x.p;",
+    "options": {},
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "source": "export {}; declare const x: { p: boolean } | null; x === null || x.p;",
+    "options": {},
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "source": "export {}; declare const foo: any; declare const 値: any; !(foo + 値)!.a || !(foo + 値)!?.a.b; foo && foo.ok;",
+    "options": {},
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 59,
+            "end": 96
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "foo?.ok",
+              "range": {
+                "pos": 98,
+                "end": 111
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 59,
+            "end": 96
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 98,
+            "end": 111
+          },
+          "message": {
+            "id": "preferOptionalChain",
+            "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+          },
+          "rule": "prefer-optional-chain",
+          "fixes": [
+            {
+              "text": "foo?.ok",
+              "range": {
+                "pos": 98,
+                "end": 111
               }
             }
           ]

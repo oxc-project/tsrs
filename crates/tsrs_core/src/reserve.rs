@@ -11,9 +11,11 @@
 //! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages, except after
 //! `advise_huge_slabs` (one-shot lint runs).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Every chunk is advised for transparent huge pages, not only `huge` ones (`advise_huge_slabs`).
 static HUGE_SLABS: AtomicBool = AtomicBool::new(false);
@@ -95,16 +97,112 @@ pub struct Chunks {
 static CHUNKS: Mutex<Chunks> =
     Mutex::new(Chunks { next: GRANULE, free: BTreeMap::new(), live: 0, peak: GRANULE });
 
-/// Aborts on a full range, saying what fills it and how to stay within it.
+/// `unwind_on_exhaustion`.
+static UNWIND_ON_EXHAUSTION: AtomicBool = AtomicBool::new(false);
+/// Tests: chunks are carved below this offset only (`set_limit_for_tests`); 0 is the whole reservation.
+static TEST_LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// `UnwindScope`s open on this thread.
+    static UNWIND_SCOPES: Cell<u32> = const { Cell::new(0) };
+}
+
+/// From now on, running out of the range on a thread inside an `UnwindScope` panics instead of aborting.
+///
+/// The payload starts with `ptr::RANGE_EXHAUSTED`. The panic is raised with no lock of this module held and before
+/// anything is taken, so the arena's own state is unchanged by it.
+pub fn unwind_on_exhaustion() {
+    UNWIND_ON_EXHAUSTION.store(true, Ordering::Relaxed);
+}
+
+/// While alive, running out of the range on this thread panics if the process allows it (`unwind_on_exhaustion`).
+pub struct UnwindScope(PhantomData<*const ()>);
+
+impl UnwindScope {
+    pub fn enter() -> UnwindScope {
+        UNWIND_SCOPES.with(|n| n.set(n.get() + 1));
+        UnwindScope(PhantomData)
+    }
+}
+
+impl Drop for UnwindScope {
+    fn drop(&mut self) {
+        UNWIND_SCOPES.with(|n| n.set(n.get() - 1));
+    }
+}
+
+/// While alive, running out of the range on this thread aborts, even inside `UnwindScope`s opened before it. Scopes
+/// opened while it lives unwind again.
+pub struct AbortScope {
+    outer: u32,
+    _thread: PhantomData<*const ()>,
+}
+
+impl AbortScope {
+    pub fn enter() -> AbortScope {
+        AbortScope { outer: UNWIND_SCOPES.with(|n| n.replace(0)), _thread: PhantomData }
+    }
+}
+
+impl Drop for AbortScope {
+    fn drop(&mut self) {
+        UNWIND_SCOPES.with(|n| n.set(self.outer));
+    }
+}
+
+/// Tests: no chunk is handed out past `limit` bytes into the reservation, as if it ended there (`None`: at its end).
+/// Chunks already past it stay where they are.
+#[doc(hidden)]
+pub fn set_limit_for_tests(limit: Option<usize>) {
+    TEST_LIMIT.store(limit.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Tests: once arenas made `chunks` more chunks on threads where running out unwinds (`unwind_on_exhaustion`,
+/// `UnwindScope`), the next one runs out of the range there, as if no slab had room and the range ended (`None`: no
+/// such limit). Arenas elsewhere are not limited.
+#[doc(hidden)]
+pub fn set_chunks_left_for_tests(chunks: Option<usize>) {
+    TEST_CHUNKS_LEFT.store(chunks.unwrap_or(usize::MAX), Ordering::Relaxed);
+}
+
+/// `set_chunks_left_for_tests`; `usize::MAX` when unset.
+static TEST_CHUNKS_LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Whether running out of the range on this thread unwinds.
+fn unwinds_here() -> bool {
+    // Relaxed: a setting made once at startup, before any request.
+    UNWIND_ON_EXHAUSTION.load(Ordering::Relaxed)
+        && UNWIND_SCOPES.try_with(Cell::get).is_ok_and(|scopes| scopes > 0)
+}
+
+/// `set_chunks_left_for_tests`: called when an arena makes a chunk, before anything is changed.
+pub(crate) fn count_chunk_for_tests() {
+    // Relaxed: the test sets it between requests.
+    if TEST_CHUNKS_LEFT.load(Ordering::Relaxed) == usize::MAX || !unwinds_here() {
+        return;
+    }
+    // Relaxed: a count of its own, which orders nothing else.
+    let taken = TEST_CHUNKS_LEFT
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1));
+    if taken.is_err() {
+        exhausted(CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).live);
+    }
+}
+
 #[cold]
 fn exhausted(live: usize) -> ! {
-    eprintln!(
-        "tsrs: the arena address range is exhausted ({} MiB of the {} GiB range in use). It holds the compiler data \
-         of every project open in this process: open fewer projects at once (release API snapshots, close files) or \
-         split the work across processes. A build of tsrs with the tsrs_core/plain-ptrs feature has no such limit \
-         (it uses more memory).",
+    let message = format!(
+        "{} ({} MiB of the {} GiB range in use). It holds the compiler data of every project open in this process: \
+         open fewer projects at once (release API snapshots, close files) or split the work across processes",
+        crate::ptr::RANGE_EXHAUSTED,
         live >> 20,
         RESERVE >> 30
+    );
+    if unwinds_here() {
+        std::panic::panic_any(message);
+    }
+    eprintln!(
+        "{message}. A build of tsrs with the tsrs_core/plain-ptrs feature has no such limit (it uses more memory)."
     );
     std::process::abort()
 }
@@ -190,9 +288,13 @@ impl Chunks {
     /// Offset (a multiple of `align`) of a free range of `size` bytes (both multiples of `GRANULE`): first fit among
     /// the released ranges, else the end. What alignment skips stays free. `None` when the reservation is exhausted.
     pub fn take(&mut self, size: usize, align: usize) -> Option<usize> {
+        let limit = match TEST_LIMIT.load(Ordering::Relaxed) {
+            0 => RESERVE,
+            limit => limit.min(RESERVE),
+        };
         let found = self.free.iter().find_map(|(&off, &len)| {
             let start = off.next_multiple_of(align);
-            (start + size <= off + len).then_some((off, len, start))
+            (start + size <= (off + len).min(limit)).then_some((off, len, start))
         });
         let start = if let Some((off, len, start)) = found {
             self.free.remove(&off);
@@ -205,7 +307,7 @@ impl Chunks {
             start
         } else {
             let start = self.next.next_multiple_of(align);
-            if start + size > RESERVE {
+            if start + size > limit {
                 return None;
             }
             // No free range ends at `next` (`put` lowers `next` instead), so the gap is a range of its own.

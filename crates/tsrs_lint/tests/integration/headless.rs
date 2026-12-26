@@ -1474,11 +1474,14 @@ fn excluded_files_use_inferred_programs_and_node_modules_stops_config_search() {
 
 #[test]
 fn unrelated_invalid_config_does_not_capture_excluded_files() {
-    for config in [
-        r#"{"compilerOptions":{"badOption":true},"files":["b.ts"]}"#,
-        r#"{"files":[]}"#,
-        r#"{"compilerOptions":"#,
-        r#"{"files":["a.ts"],"compilerOptions":"#,
+    // A config that does not include a.ts leaves it to the inferred program. A syntax error in
+    // the root config still leaves its default include in effect, so a.ts belongs to it and the
+    // config parse error is reported instead of checking a.ts with inferred options.
+    for (config, expected_id) in [
+        (r#"{"compilerOptions":{"badOption":true},"files":["b.ts"]}"#, "TS2322"),
+        (r#"{"files":[]}"#, "TS2322"),
+        (r#"{"compilerOptions":"#, "tsconfig-error"),
+        (r#"{"files":["a.ts"],"compilerOptions":"#, "tsconfig-error"),
     ] {
         let base = std::env::current_dir().unwrap().join("target/lint-invalid-config");
         let file = base.join("a.ts").to_string_lossy().into_owned();
@@ -1516,7 +1519,7 @@ fn unrelated_invalid_config_does_not_capture_excluded_files() {
         assert_eq!(frames.len(), 1, "{frames:?}");
         let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
         let Value::Object(message) = &diagnostic["message"] else { panic!() };
-        assert_eq!(message["id"], Value::String("TS2322".into()));
+        assert_eq!(message["id"], Value::String(expected_id.into()), "{config}");
     }
 }
 
@@ -8447,6 +8450,59 @@ fn extension_shadowed_unimported_file_falls_back_when_config_or_program_has_diag
     );
     assert!(both.iter().any(|entry| entry == "src/orphan.tsx TS2322"), "{both:?}");
     assert!(both.iter().any(|entry| entry.ends_with(" tsconfig-error")), "{both:?}");
+}
+
+#[test]
+fn tsconfig_syntax_error_reports_tsconfig_error_and_skips_linting() {
+    let base = std::env::current_dir().unwrap().join("target/lint-tsconfig-syntax-error");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let broken = concat!(
+        "{\n",
+        "  \"compilerOptions\": {\n",
+        "    \"strict\": true\n",
+        "    \"noUncheckedIndexedAccess\": true\n",
+        "  },\n",
+        "  \"include\": [\"*.ts\"]\n",
+        "}\n",
+    );
+    std::fs::write(base.join("tsconfig.json"), broken).unwrap();
+    std::fs::write(base.join("a.ts"), "export const first: string = [\"a\"][0];\n").unwrap();
+    std::fs::write(
+        base.join("b.ts"),
+        concat!(
+            "export function live(states: { [id: string]: { live: boolean } }, id: string): boolean {\n",
+            "  const state = states[id];\n",
+            "  return state?.live !== true;\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+    let normalized = tsrs_core::tspath::normalize_slashes(&base.to_string_lossy());
+    let payload = type_check_payload_with_rule(
+        vec![
+            Value::String(format!("{normalized}/a.ts")),
+            Value::String(format!("{normalized}/b.ts")),
+        ],
+        "no-unnecessary-boolean-literal-compare",
+    );
+
+    let (status, frames) = run_raw(&payload, &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let (kind, value) = &frames[0];
+    assert_eq!(*kind, 1);
+    let Value::Object(diagnostic) = value else { panic!("{value:?}") };
+    assert_eq!(diagnostic["file_path"], Value::String(format!("{normalized}/tsconfig.json")),);
+    let Value::Object(message) = &diagnostic["message"] else { panic!("{diagnostic:?}") };
+    assert_eq!(message["id"], Value::String("tsconfig-error".into()));
+    assert_eq!(message["help"], Value::String("',' expected.".into()));
+
+    // With the comma restored, a.ts reports TS2322 from noUncheckedIndexedAccess and b.ts
+    // does not trigger the rule that the inferred default-options program falsely reported.
+    let valid = broken.replacen("\"strict\": true\n", "\"strict\": true,\n", 1);
+    std::fs::write(base.join("tsconfig.json"), valid).unwrap();
+    assert_eq!(reported_ids(&payload, &[], "lint-tsconfig-syntax-error"), vec!["a.ts TS2322"],);
 }
 
 #[test]

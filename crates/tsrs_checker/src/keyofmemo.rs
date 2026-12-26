@@ -19,7 +19,8 @@
 //!   because one made by a caller is reachable only from the caller's locals;
 //! - left no variance reliability flag, which a hit would have to add for a caller that measures variances.
 //!
-//! Such a run read only finished state and caches that grow, so the next one repeats it. A hit adds the run's
+//! Such a run read only finished state and caches that grow, so the next one repeats it. When a cached value is replaced
+//! after all (`forget_answers`), every entry is dropped and the runs in progress are not trusted. A hit adds the run's
 //! instantiations to both counters. It is taken only where the run could not have reached a limit: at most as deep in
 //! the instantiation stack as the stored run (limit 100), and with a count that stays below 5,000,000.
 //!
@@ -79,7 +80,7 @@ pub struct KeyofMemo {
     mode: KeyofMemoMode,
     entries: FxHashMap<u64, Entry>,
     /// Counts what depends on the callers or changes their state (wrapping): entries pushed on the type resolution
-    /// stack, active mapper caches cleared, and escaped mappers past `MAX_MAPPERS`.
+    /// stack, active mapper caches cleared, escaped mappers past `MAX_MAPPERS`, and cached values replaced (`forget`).
     pub(crate) outside_uses: u32,
     /// Whether a run that may be stored is in progress.
     pub(crate) recording: bool,
@@ -102,6 +103,12 @@ impl Default for KeyofMemo {
 }
 
 impl KeyofMemo {
+    /// Drops every entry and keeps the runs in progress from being trusted: a cached value they may have read was replaced.
+    pub(crate) fn forget(&mut self) {
+        self.entries.clear();
+        self.outside_uses = self.outside_uses.wrapping_add(1);
+    }
+
     /// Notes that the runs in progress instantiate with `m`.
     #[inline(never)]
     pub(crate) fn record_mapper(&mut self, m: P<TypeMapper>) {

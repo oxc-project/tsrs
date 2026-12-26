@@ -28,6 +28,9 @@ and touched nothing outside itself; the module comment has the full list. Three 
 - **Caller state.** Pushes on the type resolution stack, variance reliability flags and flow memo taint each keep a run
   out of the memo.
 
+When a cached value is replaced (`forget_answers`: a relation result flips, or a resolved type or subtype reduction
+changes), the memo drops every entry and trusts no run in progress. That costs mikro-orm 62 of its 190,156 hits.
+
 A hit adds the run's instantiations to both counters. mikro-orm has a real TS2589 at the 5,000,000 limit
 (`target-key-edge-cases.sqlite.test.ts`), which stays at its place.
 

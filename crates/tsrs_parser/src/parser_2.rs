@@ -2171,10 +2171,9 @@ impl Parser {
         }
         // `const` is a modifier only before `enum`; a name, `{` or `[` that cannot start `enum` decides it.
         if self.token == Kind::ConstKeyword
-            && matches!(
-                self.scanner.byte_after_token_and_space(),
-                Some(b'A'..=b'Z' | b'a'..=b'd' | b'f'..=b'z' | b'_' | b'$' | b'{' | b'[')
-            )
+            && self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                b != b'e' && scanner::is_ascii_identifier_start(b) || matches!(b, b'{' | b'[')
+            })
         {
             return false;
         }

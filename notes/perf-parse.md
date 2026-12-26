@@ -112,7 +112,10 @@ the next source byte; these now answer without the snapshot and fall back to Go'
 - `parse_any_contextual_modifier`: `const` before anything that cannot be `enum`.
 - `is_class_member_start`, `is_type_member_start`: non-keyword names, single-token answers, a name directly followed by
   `:` or `(`.
-- `is_parenthesized_arrow_function_expression`: `(` directly followed by `(`, `!`, a digit or a quote.
+- `is_parenthesized_arrow_function_expression`: `(` directly followed by `(`, `!`, a digit or a quote; `() =>`, `():`
+  and `() {`.
+- `is_start_of_optional_property_or_element_access_chain`: `?.` directly before a name or `[`.
+- `is_await_using_declaration`: `await` before `(` or a name that does not start with `u`.
 - `parse_statement_list_element`: `export` was accepted by `is_list_element`, so its lookahead is not repeated.
 
 Two passes without effect are gone: `finish_leaf_node` skips `overrideParentInImmediateChildren` for names, tokens and
@@ -129,6 +132,11 @@ cache, or the noise exceeds changes of this size.
 
 ## Tried and rejected
 
+- More shortcuts like the ones above, each measured alone with `ast_oracle bench` on vscode and formbricks-web: `async`
+  before a name, `(` before `<`, `-`, `+` or `~`: no change. `(` before `{` or `[`, a keyword type that no `.` can
+  follow, `name?:` type members: -0.01% to -0.09% instructions, not worth the code.
+- Skipping the type predicate speculation in `parse_type_or_type_predicate` when the next byte rules out `is`: changes
+  the identifier and node counts, which include the speculatively parsed identifier.
 - memchr3 for multi-line / single-line comment bodies: -0.56 G instructions but +5% cycles (short comment lines;
   the byte loop predicts well). SWAR skipping of eight spaces at a time after line breaks: -0.1 G instructions,
   +1-3% cycles. Both reverted.

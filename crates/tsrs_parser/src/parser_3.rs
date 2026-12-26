@@ -162,6 +162,14 @@ impl Parser {
             || self.token == Kind::LessThanToken
             || self.token == Kind::AsyncKeyword
         {
+            // "() =>", "():" and "() {": an arrow function without parameters.
+            if self.token == Kind::OpenParenToken {
+                let rest = self.scanner.bytes_after_token();
+                if rest.starts_with(b") =>") || rest.starts_with(b"):") || rest.starts_with(b") {")
+                {
+                    return Tristate::True;
+                }
+            }
             // "(" followed by a token that cannot start a parameter list: definitely not an arrow function.
             if self.token == Kind::OpenParenToken
                 && matches!(
@@ -1941,8 +1949,13 @@ impl Parser {
 
     fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == Kind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            && (self
+                .scanner
+                .byte_after_token()
+                .is_some_and(|b| scanner::is_ascii_identifier_start(b) || b == b'[')
+                || self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ))
     }
 
     fn next_token_is_identifier_or_keyword_or_open_bracket_or_template(&mut self) -> bool {
@@ -3058,19 +3071,17 @@ impl Parser {
             | Kind::EnumKeyword => return true,
             // A string, `{`, or any identifier or keyword.
             Kind::ImportKeyword
-                if matches!(
-                    self.scanner.byte_after_token_and_space(),
-                    Some(b'"' | b'\'' | b'{' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'$')
-                ) =>
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) || matches!(b, b'"' | b'\'' | b'{')
+                }) =>
             {
                 return true;
             }
             // An identifier on the same line; no keyword starts with these.
             Kind::InterfaceKeyword | Kind::TypeKeyword
-                if matches!(
-                    self.scanner.byte_after_token_and_space(),
-                    Some(b'A'..=b'Z' | b'_' | b'$')
-                ) =>
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) && !b.is_ascii_lowercase()
+                }) =>
             {
                 return true;
             }
@@ -3457,6 +3468,14 @@ impl Parser {
     }
 
     pub(crate) fn is_await_using_declaration(&mut self) -> bool {
+        // Only a name that starts with "u" can be `using`.
+        if self
+            .scanner
+            .byte_after_token_and_space()
+            .is_some_and(|b| b != b'u' && scanner::is_ascii_identifier_start(b) || b == b'(')
+        {
+            return false;
+        }
         self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
     }
 

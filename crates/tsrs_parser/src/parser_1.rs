@@ -1821,6 +1821,10 @@ impl Parser {
     /// and it accepts `export` only when `is_start_of_declaration` holds, so that lookahead is not repeated.
     fn parse_statement_list_element(&mut self) -> P<Node> {
         if self.token == Kind::ExportKeyword {
+            if cfg!(debug_assertions) {
+                let is_declaration = self.is_start_of_declaration();
+                assert!(is_declaration, "`export` was not checked by is_list_element");
+            }
             return self.parse_declaration();
         }
         self.parse_statement()

@@ -11,12 +11,25 @@
 //    vs literal instantiations.
 // 4. Instantiation-budget (TS2589) preservation: a repeated `keyof` over a large Cartesian union that crosses the
 //    5,000,000 instantiation limit still reports TS2589 in `--fast` at the same site as default mode.
+// 5. The `keyof` memo of default mode (`keyofmemo.rs`) prints what `TSRS_KEYOF_MEMO=0` prints on all of these, and its
+//    shadow mode confirms every hit.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
 fn run_tsrs(dir: &Path, args: &[&str]) -> (i32, String) {
+    run_tsrs_with_keyof_memo(dir, args, "1")
+}
+
+fn assert_keyof_memo_is_exact(dir: &Path, expected: &(i32, String)) {
+    for mode in ["0", "shadow"] {
+        let actual = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], mode);
+        assert_eq!(&actual, expected, "TSRS_KEYOF_MEMO={mode}");
+    }
+}
+
+fn run_tsrs_with_keyof_memo(dir: &Path, args: &[&str], memo: &str) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .current_dir(dir)
         .args(["-p", ".", "--noEmit", "--incremental", "false", "--pretty", "false"])
@@ -24,6 +37,7 @@ fn run_tsrs(dir: &Path, args: &[&str]) -> (i32, String) {
         .env_remove("TSRS_FAST")
         .env_remove("TSRS_CHECKER_ASSIGNMENT")
         .env_remove("TSRS_HISTORY")
+        .env("TSRS_KEYOF_MEMO", memo)
         .output()
         .expect("run tsrs");
     let code = out.status.code().unwrap_or(-1);
@@ -158,6 +172,7 @@ void [checkCond, c1, c2];
     assert!(default_out.contains("use.ts(15,"), "expected extra-property error: {default_out}");
     assert!(default_out.contains("use.ts(22,"), "expected local-alias error: {default_out}");
     assert!(default_out.contains("use.ts(35,"), "expected CondAlias<never> error: {default_out}");
+    assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
 
     assert_eq!(
         run_tsrs(&dir, &["--fast", "--singleThreaded"]),
@@ -230,6 +245,7 @@ type Split<T> = { [K in keyof T as Remap1<T, K>]: T[K] } & { [K in keyof T as Re
     let (fast_code, fast_out) = run_tsrs(&dir, &["--fast", "--singleThreaded"]);
     assert_eq!(default_code, 2, "expected TS2589 in default mode: {default_out}");
     assert!(default_out.contains("TS2589"), "expected TS2589 in default mode: {default_out}");
+    assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
     assert_eq!(
         (fast_code, fast_out),
         (default_code, default_out),
@@ -293,6 +309,7 @@ em.create(Holder, {
             default_out.contains("TS2589"),
             "extra={extra}: expected TS2589 in default mode: {default_out}"
         );
+        assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
         assert_eq!(
             run_tsrs(&dir, &["--fast", "--singleThreaded"]),
             (default_code, default_out.clone()),

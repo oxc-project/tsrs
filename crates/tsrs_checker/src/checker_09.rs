@@ -2633,6 +2633,7 @@ impl Checker {
             }
             return false;
         }
+        self.keyof_memo.outside_uses = self.keyof_memo.outside_uses.wrapping_add(1);
         let serial = self.flow_memo.source_now();
         self.type_resolutions.push(TypeResolution { target, property_name, result: true, serial });
         true

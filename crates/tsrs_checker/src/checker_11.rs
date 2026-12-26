@@ -1314,6 +1314,9 @@ impl Checker {
             }
             return self.error_type;
         }
+        if self.keyof_memo.recording {
+            self.keyof_memo.record_mapper(m);
+        }
         let index = self.find_active_mapper(m);
         let mut key = CacheHashKey::default();
         match index {
@@ -1471,6 +1474,7 @@ impl Checker {
 
     // checker.go:22600
     pub(crate) fn clear_active_mapper_caches(&mut self) {
+        self.keyof_memo.outside_uses = self.keyof_memo.outside_uses.wrapping_add(1);
         for cache in &mut self.active_type_mappers_caches[..self.active_mappers.len()] {
             cache.clear();
         }

@@ -163,7 +163,7 @@ impl SharedModuleResolutionCache {
         }
         let region = self
             .entries_region
-            .get_or_init(|| tsrs_core::arena::Region::new_in_large_slabs(16 << 10));
+            .get_or_init(|| tsrs_core::arena::Region::new_small_long_lived(16 << 10));
         // Entered only to copy the entry, never while resolving or reading files.
         let _scope = region.enter();
         let copy = |s: &'static str| if s.is_empty() { "" } else { tsrs_core::alloc_str(s) };

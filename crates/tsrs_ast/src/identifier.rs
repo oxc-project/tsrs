@@ -27,11 +27,12 @@ use crate::kind::Kind;
 /// No source text: the text index of flow nodes the checker makes, and of parses whose text is not registered.
 pub const NO_SOURCE_TEXT: u32 = u32::MAX;
 
-const SOURCE_TEXTS_CAP: usize = 1 << 20;
+// Windows commits both tables up front, touched or not (2 MiB at this size, 16 MiB at the other).
+const SOURCE_TEXTS_CAP: usize = if cfg!(windows) { 1 << 17 } else { 1 << 20 };
 
-// Zero-initialized, so untouched pages cost nothing. A text is registered by the thread that parses it, before any
-// identifier of it exists; other threads reach those identifiers only through the synchronization that hands them
-// the AST (end of the parse phase, the lazy JSDoc cache's lock), so relaxed accesses suffice.
+// Zero-initialized, so untouched pages cost nothing outside Windows. A text is registered by the thread that parses it,
+// before any identifier of it exists; other threads reach those identifiers only through the synchronization that
+// hands them the AST (end of the parse phase, the lazy JSDoc cache's lock), so relaxed accesses suffice.
 // Pointers and lengths live in separate arrays so `Identifier::text` packs 8 file pointers per cache line.
 static SOURCE_TEXT_PTRS: [AtomicPtr<u8>; SOURCE_TEXTS_CAP] =
     [const { AtomicPtr::new(std::ptr::null_mut()) }; SOURCE_TEXTS_CAP];

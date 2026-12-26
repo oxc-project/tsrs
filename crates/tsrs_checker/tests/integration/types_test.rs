@@ -251,3 +251,81 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     l.set_mapper(Some(m));
     assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), None));
 }
+
+#[test]
+fn compact_members_preserve_the_signature_split_at_the_inline_limit() {
+    let call = P::new(Signature::default());
+    let construct = P::new(Signature::default());
+    let indexes = alloc_vec(vec![P::new(IndexInfo::default())]);
+    for count in [0, 4095, 4096, 4097] {
+        let mut signatures = vec![call; count];
+        signatures.push(construct);
+        let signatures = alloc_vec(signatures);
+        for indexes_first in [false, true] {
+            let members = StructuredType::default();
+            if indexes_first {
+                members.set_index_infos(indexes);
+                members.set_signatures(signatures, count);
+            } else {
+                members.set_lists(&[], signatures, count, &[]);
+            }
+            assert!(std::ptr::eq(members.signatures(), signatures));
+            assert!(std::ptr::eq(members.call_signatures(), &raw const signatures[..count]));
+            assert!(std::ptr::eq(members.construct_signatures(), &raw const signatures[count..]));
+
+            members.set_index_infos(indexes);
+            assert!(std::ptr::eq(members.index_infos(), indexes));
+            assert!(std::ptr::eq(members.signatures(), signatures));
+            assert_eq!(members.call_signatures().len(), count);
+            assert_eq!(members.construct_signatures(), &[construct]);
+
+            members.set_index_infos(&[]);
+            assert_eq!(members.index_infos(), []);
+            assert!(std::ptr::eq(members.signatures(), signatures));
+        }
+    }
+}
+
+#[test]
+fn compact_members_copy_frozen_records_per_fork() {
+    use tsrs_core::arena::Region;
+    use tsrs_core::sharedgraph::{self, Overlay};
+
+    if !sharedgraph::COMPILED_IN
+        || !crate::isolated::in_child("types_test::compact_members_copy_frozen_records_per_fork")
+    {
+        return;
+    }
+
+    let seed = Region::new(64 * 1024);
+    let (inline, extended, indexes, call, construct) = {
+        let _scope = seed.enter();
+        let inline = P::new(StructuredType::default());
+        let extended = P::new(StructuredType::default());
+        let call = alloc_vec(vec![P::new(Signature::default())]);
+        let construct = alloc_vec(vec![P::new(Signature::default())]);
+        let indexes = alloc_vec(vec![P::new(IndexInfo::default())]);
+        inline.set_lists(&[], call, 1, &[]);
+        extended.set_lists(&[], call, 1, indexes);
+        (inline, extended, indexes, call, construct)
+    };
+    // Frozen seed pages remain mapped for the lifetime of the isolated process.
+    let seed = std::mem::ManuallyDrop::new(seed);
+    sharedgraph::freeze(&seed.chunks());
+
+    let first = Overlay::default();
+    sharedgraph::enter_overlay(&first);
+    inline.set_index_infos(indexes);
+    extended.set_signatures(construct, 0);
+    assert_eq!(inline.index_infos(), indexes);
+    assert_eq!(extended.construct_signatures(), construct);
+    sharedgraph::leave_overlay();
+
+    let second = Overlay::default();
+    sharedgraph::enter_overlay(&second);
+    assert_eq!(inline.index_infos(), []);
+    assert_eq!(inline.call_signatures(), call);
+    assert_eq!(extended.index_infos(), indexes);
+    assert_eq!(extended.call_signatures(), call);
+    sharedgraph::leave_overlay();
+}

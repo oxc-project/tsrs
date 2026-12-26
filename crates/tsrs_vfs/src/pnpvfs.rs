@@ -331,7 +331,7 @@ impl ZipArchiveData {
                 let entry = zip.by_index(index).ok()?;
                 (
                     entry.name_raw().to_vec(),
-                    entry.name().to_string(),
+                    entry.name().ok()?.into_owned(),
                     entry.is_dir(),
                     entry.size().min(i64::MAX as u64) as i64,
                     entry.last_modified().and_then(zip_datetime_to_system_time),

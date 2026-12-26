@@ -404,6 +404,18 @@ and the diagnostics must equal a `TSRS_UNION_CACHE=0` run, with no panics (`tsrs
 failure means a stored call was not a function of its inputs: find which branch of `get_union_type_worker_inner` it
 took and either keep it out of the cache (count it in `union_front_cache.impure`) or fix the state it read.
 
+## The `keyof` memo and its shadow mode: `TSRS_KEYOF_MEMO`
+
+Under Go-compatible history, `keyof` of a mapped type with an `as` clause and of a union with at least 16 constituents
+goes through a per-checker map (`crates/tsrs_checker/src/keyofmemo.rs`). An entry is used once two runs agreed on the
+result and the number of instantiations and the second changed and read nothing outside itself; a hit adds those
+instantiations to the counters, so TS2589 is reported where it was. The module comment lists the conditions.
+`--fast` uses its own memo instead (`index_type_memo`).
+
+| variable | values | effect |
+| --- | --- | --- |
+| `TSRS_KEYOF_MEMO` | unset or `1` (on), `0`/`off`, `shadow` | `shadow` also computes every hit and panics unless the run has the stored result and instantiation count and meets every condition; at exit it prints the number of hits on stderr |
+
 ## The inference walk memo and its shadow mode: `TSRS_INFER_MEMO`
 
 `inferTypes` looks up its walk in a per-checker map (`crates/tsrs_checker/src/infermemo.rs`) keyed by the source, the

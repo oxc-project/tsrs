@@ -125,6 +125,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-checker-inline-cold](perf-checker-inline-cold.md)
 - [perf-checker-single-base-flag](perf-checker-single-base-flag.md)
 - [perf-derived-variance](perf-derived-variance.md)
+- [perf-exact-keyof-memo](perf-exact-keyof-memo.md)
 - [perf-flow-union-inference](perf-flow-union-inference.md)
 - [perf-heavy-files-infer-memo](perf-heavy-files-infer-memo.md)
 - [perf-mapped-tuple-set](perf-mapped-tuple-set.md)

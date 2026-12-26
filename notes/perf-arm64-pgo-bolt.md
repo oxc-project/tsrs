@@ -139,6 +139,22 @@ On this host, against the npm musl binary of 7.1.0-beta.tsrs6 (`@tsrs/linux-arm6
 The plain-gnu row shows that musl (its libc, its `memcpy`, a static binary) doesn't move this workload, so it
 stands in for a build without a profile. Each check takes 0.2-1.6 s, so the whole guard runs in about 10 s.
 
+Status 2026-12-01: once #1131 removed the copy from `insert_type`, the 40 intersections took 0.040-0.049 s per
+check on the release runners, against 0.012-0.016 s for an empty program, so the ratio mostly measured startup
+(0.854 aarch64, 0.875 x86-64 for 7.1.0-beta.tsrs7). The guard now checks every pairwise intersection of 64 such
+unions (2,016 intersections) and stops once more than half the rounds are over the limit. On the 4-vCPU GitHub
+runners the release uses, with the npm binaries:
+
+| binaries | target | per check, release / reference | median ratio | guard |
+| --- | --- | --- | --- | --- |
+| 7.1.0-beta.tsrs7 | aarch64 | 0.37 / 0.38 s | 0.971 | passes in 4 s |
+| 7.1.0-beta.tsrs7 | x86-64 | 0.43 / 0.43 s | 1.005 | passes in 5 s |
+| 7.1.0-beta.tsrs6 | aarch64 | 68.9 / 13.5 s | 5.10 (3 rounds) | fails in 261 s |
+| 7.1.0-beta.tsrs6 | x86-64 | 77.0 / 13.7 s | 5.60 (3 rounds) | fails in 290 s |
+
+The 40-intersection workload also fails 7.1.0-beta.tsrs6 on these runners (4.58 aarch64, 4.98 x86-64), so the
+x86-64 release binary had the same loop.
+
 The guard covers this loop and anything else on the union intersection path. Other paths that the training leaves
 untouched and that do work on long lists can still regress. A held-out project in the guard (such as `lobehub` from
 `bench/projects.json`) would cover more. That would add a prepare (pnpm install: about 70 s on an

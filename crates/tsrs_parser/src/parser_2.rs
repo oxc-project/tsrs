@@ -623,7 +623,7 @@ impl Parser {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_type_node(self.token);
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     fn parse_this_type_node(&mut self) -> P<Node> {
@@ -2167,6 +2167,14 @@ impl Parser {
     fn parse_any_contextual_modifier(&mut self) -> bool {
         // Not a modifier: Go marks and rewinds an unchanged state (a no-op) before returning false.
         if !ast::is_modifier_kind(self.token) {
+            return false;
+        }
+        // `const` is a modifier only before `enum`; a name, `{` or `[` that cannot start `enum` decides it.
+        if self.token == Kind::ConstKeyword
+            && self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                b != b'e' && scanner::is_ascii_identifier_start(b) || matches!(b, b'{' | b'[')
+            })
+        {
             return false;
         }
         let state = self.mark();

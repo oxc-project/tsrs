@@ -94,9 +94,10 @@ impl Parser {
         //
         // Note: we call reScanGreaterToken so that we get an appropriately merged token
         // for cases like `> > =` becoming `>>=`
-        if ast::is_left_hand_side_expression(expr)
-            && ast::is_assignment_operator(self.re_scan_greater_than_token())
-        {
+        //
+        // tsrs-only: parseBinaryExpressionRest already rescanned the token it stopped at, so test the token first; few
+        // expressions are followed by an assignment operator.
+        if ast::is_assignment_operator(self.token) && ast::is_left_hand_side_expression(expr) {
             let operator_token = self.parse_token_node();
             let right = self
                 .parse_assignment_expression_or_higher_worker(allow_return_type_in_arrow_function);
@@ -161,6 +162,23 @@ impl Parser {
             || self.token == Kind::LessThanToken
             || self.token == Kind::AsyncKeyword
         {
+            // "() =>", "():" and "() {": an arrow function without parameters.
+            if self.token == Kind::OpenParenToken {
+                let rest = self.scanner.bytes_after_token();
+                if rest.starts_with(b") =>") || rest.starts_with(b"):") || rest.starts_with(b") {")
+                {
+                    return Tristate::True;
+                }
+            }
+            // "(" followed by a token that cannot start a parameter list: definitely not an arrow function.
+            if self.token == Kind::OpenParenToken
+                && matches!(
+                    self.scanner.byte_after_token(),
+                    Some(b'(' | b'!' | b'"' | b'\'' | b'`' | b'0'..=b'9')
+                )
+            {
+                return Tristate::False;
+            }
             let state = self.mark();
             let result = self.next_is_parenthesized_arrow_function_expression();
             self.rewind(state);
@@ -1931,8 +1949,13 @@ impl Parser {
 
     fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == Kind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            && (self
+                .scanner
+                .byte_after_token()
+                .is_some_and(|b| scanner::is_ascii_identifier_start(b) || b == b'[')
+                || self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ))
     }
 
     fn next_token_is_identifier_or_keyword_or_open_bracket_or_template(&mut self) -> bool {
@@ -2587,7 +2610,7 @@ impl Parser {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_expression(self.token);
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     pub(crate) fn parse_literal_expression(&mut self) -> P<Node> {
@@ -2607,7 +2630,7 @@ impl Parser {
             _ => panic!("Unhandled case in parseLiteralExpression"),
         };
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     pub(crate) fn parse_identifier_name_error_on_unicode_escape_sequence(&mut self) -> P<Node> {
@@ -2691,7 +2714,7 @@ impl Parser {
             let end = self.scanner.token_end();
             self.next_token_without_check();
             let id = self.new_source_identifier(text, TextRange::new(pos, end));
-            return self.finish_node(id, pos);
+            return self.finish_leaf_node(id, pos);
         }
         self.create_missing_identifier_with_diagnostic(
             diagnostic_message,
@@ -2769,15 +2792,31 @@ impl Parser {
         self.finish_node_with_end(node, pos, end)
     }
 
+    /// `finish_node` for a node kind without children (names, tokens, literals): no parent pass.
+    pub(crate) fn finish_leaf_node(&mut self, node: P<Node>, pos: u32) -> P<Node> {
+        if cfg!(debug_assertions) {
+            let has_child = node.for_each_child_static(&mut |_: P<Node>| true);
+            assert!(!has_child, "finish_leaf_node: {:?} has children", node.kind());
+        }
+        let end = self.node_pos();
+        self.set_finished_node_data(node, pos, end);
+        node
+    }
+
     pub(crate) fn finish_node_with_end(&mut self, node: P<Node>, pos: u32, end: u32) -> P<Node> {
+        self.set_finished_node_data(node, pos, end);
+        self.override_parent_in_immediate_children(node);
+        node
+    }
+
+    #[inline]
+    fn set_finished_node_data(&mut self, node: P<Node>, pos: u32, end: u32) {
         node.set_loc(TextRange::new(pos, end));
         node.set_flags(node.flags() | self.context_flags);
         if self.has_parse_error {
             node.set_flags(node.flags() | NodeFlags::ThisNodeHasError);
             self.has_parse_error = false;
         }
-        self.override_parent_in_immediate_children(node);
-        node
     }
 
     pub(crate) fn override_parent_in_immediate_children(&mut self, node: P<Node>) {
@@ -2794,7 +2833,24 @@ impl Parser {
         self.next_token() == Kind::SlashToken
     }
 
-    pub(crate) fn scan_type_member_start(&mut self) -> bool {
+    /// Go `p.lookAhead((*Parser).scanTypeMemberStart)`. Decides without the lookahead when the current token, or a
+    /// property name and the byte after it, already gives the answer.
+    pub(crate) fn is_type_member_start(&mut self) -> bool {
+        match self.token {
+            Kind::OpenParenToken
+            | Kind::LessThanToken
+            | Kind::GetKeyword
+            | Kind::SetKeyword
+            | Kind::OpenBracketToken => true,
+            _ if !self.is_literal_property_name() => false,
+            _ => {
+                matches!(self.scanner.byte_after_token(), Some(b':' | b'(' | b',' | b';'))
+                    || self.look_ahead(Parser::scan_type_member_start)
+            }
+        }
+    }
+
+    fn scan_type_member_start(&mut self) -> bool {
         // Return true if we have the start of a signature member
         if self.token == Kind::OpenParenToken
             || self.token == Kind::LessThanToken
@@ -2831,7 +2887,27 @@ impl Parser {
         false
     }
 
-    pub(crate) fn scan_class_member_start(&mut self) -> bool {
+    /// Go `p.lookAhead((*Parser).scanClassMemberStart)`. Decides without the lookahead when the current token, or a
+    /// keyword and the byte after it, already gives the answer.
+    pub(crate) fn is_class_member_start(&mut self) -> bool {
+        match self.token {
+            Kind::AtToken
+            | Kind::AsteriskToken
+            | Kind::OpenBracketToken
+            | Kind::GetKeyword
+            | Kind::SetKeyword => true,
+            _ if !self.is_literal_property_name() => false,
+            // A name that is not a keyword is always the start of a member.
+            token => {
+                !ast::is_keyword(token)
+                    || ast::is_class_member_modifier(token)
+                    || matches!(self.scanner.byte_after_token(), Some(b'(' | b':'))
+                    || self.look_ahead(Parser::scan_class_member_start)
+            }
+        }
+    }
+
+    fn scan_class_member_start(&mut self) -> bool {
         let mut id_token = Kind::Unknown;
         if self.token == Kind::AtToken {
             return true;
@@ -2985,6 +3061,32 @@ impl Parser {
     }
 
     pub(crate) fn is_start_of_declaration(&mut self) -> bool {
+        // Skip the lookahead when the current token, or the byte that starts the next one, decides it.
+        match self.token {
+            Kind::VarKeyword
+            | Kind::LetKeyword
+            | Kind::ConstKeyword
+            | Kind::FunctionKeyword
+            | Kind::ClassKeyword
+            | Kind::EnumKeyword => return true,
+            // A string, `{`, or any identifier or keyword.
+            Kind::ImportKeyword
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) || matches!(b, b'"' | b'\'' | b'{')
+                }) =>
+            {
+                return true;
+            }
+            // An identifier on the same line; no keyword starts with these.
+            Kind::InterfaceKeyword | Kind::TypeKeyword
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) && !b.is_ascii_lowercase()
+                }) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
         self.look_ahead(Parser::scan_start_of_declaration)
     }
 
@@ -3366,6 +3468,14 @@ impl Parser {
     }
 
     pub(crate) fn is_await_using_declaration(&mut self) -> bool {
+        // Only a name that starts with "u" can be `using`.
+        if self
+            .scanner
+            .byte_after_token_and_space()
+            .is_some_and(|b| b != b'u' && scanner::is_ascii_identifier_start(b) || b == b'(')
+        {
+            return false;
+        }
         self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
     }
 

@@ -20,6 +20,7 @@ use crate::fileloader::{
 };
 use crate::includeprocessor::FileIncludeData;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
+use crate::readgate::ReadGate;
 
 pub type TaskId = usize;
 pub type DataId = usize;
@@ -531,6 +532,14 @@ struct SpeculativeParse {
     resolutions: Option<Box<PrefetchedResolutions>>,
 }
 
+// A file that a speculative job wants read (`Speculation::run`).
+struct ReadJob {
+    file_name: String,
+    path: Path,
+    metadata: SourceFileMetaData,
+    options: tsrs_ast::SourceFileParseOptions,
+}
+
 // The shared state of one speculative walk (`prefetch`).
 struct Speculation<'a> {
     ctx: &'a crate::fileloader::PrefetchContext<'a>,
@@ -540,6 +549,9 @@ struct Speculation<'a> {
     // the walk). Sharded: one mutex for all of them serialized the workers on vscode's 110k import edges at 64 threads.
     claimed: tsrs_core::collections::SyncSet<Path>,
     results: std::sync::Mutex<Vec<(Path, SpeculativeParse)>>,
+    read_gate: Option<ReadGate<ReadJob>>,
+    // Speculative jobs spawned and not started.
+    backlog: std::sync::atomic::AtomicUsize,
 }
 
 impl Speculation<'_> {
@@ -656,6 +668,8 @@ impl Speculation<'_> {
     ) {
         for (file_name, path) in self.sub_tasks(file, resolutions) {
             if self.claim(&file_name, &path) {
+                // Relaxed: an estimate that only picks how a file is read.
+                self.backlog.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 scope.spawn(move |scope| self.run(scope, file_name, path));
             }
         }
@@ -664,6 +678,8 @@ impl Speculation<'_> {
     fn run<'s>(&'s self, scope: &rayon::Scope<'s>, file_name: String, path: Path) {
         use tsrs_core::festats::{self, Cat};
 
+        // Relaxed: see `spawn_sub_tasks`.
+        let backlog = self.backlog.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         // fileloader.go:426: a cancelled load parses no new file.
         if self.cancel.is_canceled() {
             return;
@@ -674,13 +690,57 @@ impl Speculation<'_> {
         let metadata = festats::timed(Cat::Meta, || {
             source_file_meta_data(ctx.opts, ctx.resolver, ctx.project_references, &file_name)
         });
-        let file = ctx.source_file_parser().parse_source_file(parse_options_for(
-            ctx.host,
-            ctx.project_references,
-            &file_name,
-            &path,
-            &metadata,
-        ));
+        let parser = ctx.source_file_parser();
+        let options =
+            parse_options_for(ctx.host, ctx.project_references, &file_name, &path, &metadata);
+        if let Some(gate) = &self.read_gate
+            && backlog > crate::readgate::MIN_BACKLOG
+            && parser.reads_apart(&options)
+        {
+            let last = gate.submit(
+                ReadJob { file_name, path, metadata, options },
+                |job| parser.read(&job.options.file_name),
+                |job, text| {
+                    scope.spawn(move |scope| {
+                        let _regions =
+                            crate::programregions::enter(self.ctx.opts.regions.as_deref());
+                        self.parse_read(scope, job, text);
+                    });
+                },
+            );
+            if let Some((job, text)) = last {
+                self.parse_read(scope, job, text);
+            }
+        } else {
+            let file = parser.parse_source_file(options);
+            self.finish(scope, file_name, path, metadata, file);
+        }
+        if let Some(start) = job_start {
+            let wall = start.elapsed().as_nanos() as u64;
+            festats::add(Cat::JobWall, wall);
+            festats::add_max(Cat::JobMax, wall);
+            festats::add(Cat::Jobs, 1);
+        }
+    }
+
+    fn parse_read<'s>(&'s self, scope: &rayon::Scope<'s>, job: ReadJob, text: Option<String>) {
+        let ReadJob { file_name, path, metadata, options } = job;
+        let file = text.and_then(|text| self.ctx.source_file_parser().parse_text(options, text));
+        self.finish(scope, file_name, path, metadata, file);
+    }
+
+    // Binds a parsed file, resolves its references and walks on to its sub tasks.
+    fn finish<'s>(
+        &'s self,
+        scope: &rayon::Scope<'s>,
+        file_name: String,
+        path: Path,
+        metadata: SourceFileMetaData,
+        file: Option<P<SourceFile>>,
+    ) {
+        use tsrs_core::festats::{self, Cat};
+
+        let ctx = self.ctx;
         festats::timed(Cat::Bind, || {
             if let Some(file) = file {
                 crate::fileregions::bind(file, ctx.opts.regions.as_deref());
@@ -697,12 +757,6 @@ impl Speculation<'_> {
             .lock()
             .unwrap()
             .push((path, SpeculativeParse { file_name, metadata, file, resolutions }));
-        if let Some(start) = job_start {
-            let wall = start.elapsed().as_nanos() as u64;
-            festats::add(Cat::JobWall, wall);
-            festats::add_max(Cat::JobMax, wall);
-            festats::add(Cat::Jobs, 1);
-        }
     }
 }
 
@@ -993,6 +1047,8 @@ impl FilesParser {
             cancel,
             claimed: tsrs_core::collections::SyncSet::default(),
             results: std::sync::Mutex::new(Vec::new()),
+            read_gate: ReadGate::for_this_system(),
+            backlog: std::sync::atomic::AtomicUsize::new(0),
         };
         let (opts, host, resolver, project_references) =
             (ctx.opts, ctx.host, ctx.resolver, ctx.project_references);

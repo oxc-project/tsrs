@@ -82,15 +82,16 @@ pub trait Rule {
 }
 
 pub fn trim_node_range(file: P<SourceFile>, node: P<Node>) -> Range {
-    Range {
-        pos: tsrs_scanner::get_range_of_token_at_position(
-            file,
-            node.pos().expect_source("lint nodes are parsed source nodes"),
-        )
-        .source_pos()
-        .unwrap(),
-        end: node.end().expect_source("lint nodes are parsed source nodes"),
-    }
+    let end = node.end().expect_source("lint nodes are parsed source nodes");
+    // A missing node before trivia has zero width, while scanning from `pos` skips the trivia to the next token.
+    let pos = tsrs_scanner::get_range_of_token_at_position(
+        file,
+        node.pos().expect_source("lint nodes are parsed source nodes"),
+    )
+    .source_pos()
+    .unwrap()
+    .min(end);
+    Range { pos, end }
 }
 
 pub fn replace_node(file: P<SourceFile>, node: P<Node>, text: String) -> Fix {

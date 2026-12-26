@@ -568,8 +568,16 @@ impl DefaultResolver<'_> {
         let compiler_options =
             get_compiler_options_with_redirect(self.compiler_options, redirected_reference);
 
-        let (type_roots, from_config) =
+        let (mut type_roots, mut from_config) =
             compiler_options.get_effective_type_roots(self.host.get_current_directory());
+        if let Some(pnp_api) = self.host.pnp_api() {
+            (type_roots, from_config) = pnp_api.append_pnp_type_roots(
+                &type_roots,
+                self.host.get_current_directory(),
+                &compiler_options,
+                from_config,
+            );
+        }
         if let Some(t) = trace_builder.as_mut() {
             t.write(
                 &diagnostics::RESOLVING_TYPE_REFERENCE_DIRECTIVE_0_CONTAINING_FILE_1_ROOT_DIRECTORY_2,
@@ -1233,8 +1241,7 @@ impl<'r> ResolutionState<'r> {
                 normalize_path_for_cjs_resolution(&self.containing_directory, &self.name);
             let resolved =
                 self.node_load_module_by_relative_name(self.extensions, &candidate, true);
-            let is_external_library_import =
-                resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
+            let is_external_library_import = self.is_external_library_import(resolved.as_ref());
             return self.create_resolved_module(resolved, is_external_library_import);
         }
 
@@ -1952,6 +1959,19 @@ impl<'r> ResolutionState<'r> {
         _mode: ResolutionMode,
         types_scope_only: bool,
     ) -> Option<Resolved> {
+        // With Plug and Play there is no node_modules directory to search: the manifest maps the
+        // specifier straight to the package's location.
+        if let Some(pnp_api) = self.resolver.host.pnp_api()
+            && pnp_api.manages(&self.containing_directory)
+        {
+            let directory = self.containing_directory.clone();
+            return self.load_module_from_immediate_node_modules_directory_pnp(
+                ext,
+                &directory,
+                types_scope_only,
+            );
+        }
+
         let containing_directory = self.containing_directory.clone();
         tspath::for_each_ancestor_directory(&containing_directory, |directory| {
             // !!! stop at global cache
@@ -2016,6 +2036,79 @@ impl<'r> ResolutionState<'r> {
         continue_searching()
     }
 
+    // Try the package and then its declaration package in the issuer's dependency map.
+    fn load_module_from_immediate_node_modules_directory_pnp(
+        &mut self,
+        extensions: Extensions,
+        directory: &str,
+        types_scope_only: bool,
+    ) -> Option<Resolved> {
+        if !types_scope_only {
+            let name = self.name.clone();
+            let package_result = self.load_module_from_pnp_resolution(extensions, &name, directory);
+            if !package_result.should_continue_searching() {
+                return package_result;
+            }
+        }
+
+        if extensions.intersects(Extensions::Declaration) {
+            let name = self.name.clone();
+            let mangled = self.mangle_scoped_package_name(&name);
+            return self.load_module_from_pnp_resolution(
+                Extensions::Declaration,
+                &format!("@types/{mangled}"),
+                directory,
+            );
+        }
+
+        None
+    }
+
+    fn load_module_from_pnp_resolution(
+        &mut self,
+        ext: Extensions,
+        module_name: &str,
+        issuer: &str,
+    ) -> Option<Resolved> {
+        let pnp_api = self.resolver.host.pnp_api()?;
+
+        let (package_name, rest) = parse_package_name(module_name);
+        let package_directory = match pnp_api.resolve_to_unqualified(package_name, issuer) {
+            Ok(package_directory) => package_directory,
+            Err(err) => {
+                if let Some(tracer) = self.tracer.as_mut() {
+                    let args: Vec<&dyn fmt::Display> =
+                        err.args.iter().map(|arg| arg as &dyn fmt::Display).collect();
+                    // The pinned catalog has no PnP messages, so the trace renders the text the
+                    // PnP diagnostic carries.
+                    tracer.write(tsrs_ast::new_ad_hoc_message(err.message.text), &args);
+                }
+                return None;
+            }
+        };
+        if !package_directory.is_empty() {
+            if self.resolve_package_directory_only {
+                return if self.fs().directory_exists(&package_directory) {
+                    Some(Resolved { path: package_directory, ..Default::default() })
+                } else {
+                    continue_searching()
+                };
+            }
+            let candidate =
+                tspath::normalize_path(&tspath::combine_paths(&package_directory, &[rest]));
+            let candidate_directory = tspath::remove_trailing_directory_separator(&candidate);
+            return self.load_module_from_specific_node_modules_directory_impl(
+                ext,
+                &candidate,
+                candidate_directory,
+                rest,
+                &package_directory,
+            );
+        }
+
+        None
+    }
+
     fn load_module_from_specific_node_modules_directory(
         &mut self,
         ext: Extensions,
@@ -2035,7 +2128,6 @@ impl<'r> ResolutionState<'r> {
         let candidate_directory = candidate.as_directory_path().to_string();
         let candidate = candidate.as_string();
         let (package_name, rest) = parse_package_name(module_name);
-        let rest = rest.to_string();
         let mut package_directory =
             resolve_path_for_module(node_modules_directory, package_name, true);
         package_directory =
@@ -2051,26 +2143,48 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
 
+        self.load_module_from_specific_node_modules_directory_impl(
+            ext,
+            &candidate,
+            &candidate_directory,
+            rest,
+            &package_directory,
+        )
+    }
+
+    /// Go `loadModuleFromSpecificNodeModulesDirectoryImpl`: the caller supplies the candidate, its
+    /// normalized directory form, the module's path relative to the package root, and the package
+    /// directory the resolution started from. Plug'n'Play passes the directory its manifest points
+    /// at rather than deriving one from the specifier, which is what lets a package subpath resolve
+    /// through the `exports` map.
+    fn load_module_from_specific_node_modules_directory_impl(
+        &mut self,
+        ext: Extensions,
+        candidate: &str,
+        candidate_directory: &str,
+        rest: &str,
+        package_directory: &str,
+    ) -> Option<Resolved> {
         let mut root_package_info: Option<P<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
-        let mut package_info = self.get_package_json_info(&candidate_directory);
+        let mut package_info = self.get_package_json_info(candidate_directory);
         // But only if we're not respecting export maps (if we are, we might redirect around this location)
         if !rest.is_empty() && package_info.exists() {
             if self.features.intersects(NodeResolutionFeatures::Exports) {
-                root_package_info = self.get_package_json_info(&package_directory);
+                root_package_info = self.get_package_json_info(package_directory);
             }
             if !root_package_info.exists()
                 || root_package_info.unwrap().contents.unwrap().exports.type_()
                     == JSONValueType::NotPresent
             {
-                let from_file = self.load_module_from_file(ext, &candidate);
+                let from_file = self.load_module_from_file(ext, candidate);
                 if !from_file.should_continue_searching() {
                     return from_file;
                 }
 
                 let mut from_directory = self.load_node_module_from_directory_worker(
                     ext,
-                    &candidate_directory,
+                    candidate_directory,
                     package_info,
                 );
                 if let Some(d) = from_directory.as_mut() {
@@ -2130,7 +2244,7 @@ impl<'r> ResolutionState<'r> {
             package_info = root_package_info;
             if package_info.is_none() {
                 // Previous `packageInfo` may have been from a nested package.json; ensure we have the one from the package root now.
-                package_info = self.get_package_json_info(&package_directory);
+                package_info = self.get_package_json_info(package_directory);
             }
         }
         if let Some(info) = package_info {
@@ -2145,7 +2259,7 @@ impl<'r> ResolutionState<'r> {
                 return self.load_module_from_exports(
                     package_info,
                     ext,
-                    &tspath::combine_paths(".", &[&rest]),
+                    &tspath::combine_paths(".", &[rest]),
                 );
             }
             if !rest.is_empty() && info.exists() {
@@ -2162,8 +2276,8 @@ impl<'r> ResolutionState<'r> {
                     let path_patterns = try_parse_patterns(paths);
                     let from_paths = self.try_load_module_using_paths(
                         ext,
-                        &rest,
-                        &package_directory,
+                        rest,
+                        package_directory,
                         paths.unwrap(),
                         &path_patterns,
                         &mut |r, extensions, candidate| {
@@ -2176,15 +2290,14 @@ impl<'r> ResolutionState<'r> {
                 }
             }
         }
-        loader(self, ext, &candidate, package_info)
+        loader(self, ext, candidate, package_info)
     }
 
     fn create_resolved_module_handling_symlink(
         &mut self,
         mut resolved: Option<Resolved>,
     ) -> ResolvedModuleBuilder {
-        let is_external_library_import =
-            resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
+        let is_external_library_import = self.is_external_library_import(resolved.as_ref());
         if is_external_library_import
             && let Some(r) = resolved.as_mut()
             && r.original_path.is_empty()
@@ -3414,9 +3527,33 @@ impl<'r> ResolutionState<'r> {
         let mut names: Vec<&String> = peer_dependencies.value.keys().collect();
         names.sort();
         let mut builder = String::new();
+        let pnp_api = self.resolver.host.pnp_api();
         for name in names {
-            let peer_package_json =
-                self.get_package_json_info(&resolve_path_for_module(&node_modules, name, true));
+            let mut peer_dependency_path = String::new();
+
+            if let Some(pnp_api) = pnp_api
+                && pnp_api.manages(&package_directory)
+            {
+                match pnp_api.resolve_to_unqualified(name, &package_directory) {
+                    Ok(path) => peer_dependency_path = path,
+                    Err(err) => {
+                        if let Some(tracer) = self.tracer.as_mut() {
+                            let args: Vec<&dyn fmt::Display> =
+                                err.args.iter().map(|arg| arg as &dyn fmt::Display).collect();
+                            // The pinned catalog has no PnP messages, so the trace renders the text
+                            // the PnP diagnostic carries.
+                            tracer.write(tsrs_ast::new_ad_hoc_message(err.message.text), &args);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            if peer_dependency_path.is_empty() {
+                peer_dependency_path = resolve_path_for_module(&node_modules, name, true);
+            }
+
+            let peer_package_json = self.get_package_json_info(&peer_dependency_path);
             if peer_package_json.exists() {
                 let version = &peer_package_json.unwrap().contents.unwrap().get().version.value;
                 builder.push('+');
@@ -3434,6 +3571,23 @@ impl<'r> ResolutionState<'r> {
             }
         }
         builder
+    }
+
+    fn is_external_library_import(&self, resolved: Option<&Resolved>) -> bool {
+        let Some(resolved) = resolved else {
+            return false;
+        };
+
+        let is_external_library_import = resolved.path.contains("/node_modules/");
+
+        let pnp_api = self.resolver.host.pnp_api();
+        if let Some(pnp_api) = pnp_api
+            && !is_external_library_import
+        {
+            return pnp_api.is_in_pnp_module(&resolved.path, &self.containing_directory);
+        }
+
+        is_external_library_import
     }
 
     fn real_path(&mut self, path: &str) -> String {
@@ -3762,6 +3916,15 @@ pub fn get_automatic_type_directive_names(
     current_directory: &str,
     fs: &dyn tsrs_vfs::FS,
 ) -> Vec<String> {
+    get_automatic_type_directive_names_with_pnp(options, current_directory, fs, None)
+}
+
+pub fn get_automatic_type_directive_names_with_pnp(
+    options: &CompilerOptions,
+    current_directory: &str,
+    fs: &dyn tsrs_vfs::FS,
+    pnp_api: Option<&tsrs_pnp::pnpapi::PnpApi>,
+) -> Vec<String> {
     if !options.uses_wildcard_types() {
         if let Some(types) = &options.types {
             return types.clone();
@@ -3771,7 +3934,11 @@ pub fn get_automatic_type_directive_names(
 
     // Walk the primary type lookup locations
     let mut wildcard_matches = Vec::new();
-    let (type_roots, _) = options.get_effective_type_roots(current_directory);
+    let (mut type_roots, from_config) = options.get_effective_type_roots(current_directory);
+    if let Some(api) = pnp_api {
+        (type_roots, _) =
+            api.append_pnp_type_roots(&type_roots, current_directory, options, from_config);
+    }
     for root in &type_roots {
         if fs.directory_exists(root) {
             wildcard_matches.extend(

@@ -378,6 +378,7 @@ pub struct Directory {
     name: String,
     pub(crate) package_json: P<InfoCacheEntry>,
     has_node_modules: bool,
+    pub(crate) is_pnp_package: bool,
 }
 
 // registry.go:335
@@ -387,6 +388,7 @@ impl Cloneable for Directory {
             name: self.name.clone(),
             package_json: self.package_json,
             has_node_modules: self.has_node_modules,
+            is_pnp_package: self.is_pnp_package,
         }
     }
 }
@@ -883,6 +885,11 @@ impl RegistryBuilder<'_> {
         }
 
         let host = self.host;
+        // A PnP package has its own set of dependencies just like a directory with
+        // node_modules. Reuse the entrypoint index without watching a fictitious directory.
+        let is_pnp_package = |dir: &str| {
+            host.pnp_api().and_then(|api| api.package_root(dir)).is_some_and(|root| root == dir)
+        };
         let update_directory = |b: &mut RegistryBuilder,
                                 dir_path: &Path,
                                 dir_name: &str,
@@ -890,18 +897,26 @@ impl RegistryBuilder<'_> {
             let package_json_file_name = tspath::combine_paths(dir_name, &["package.json"]);
             let has_node_modules =
                 host.fs().directory_exists(&tspath::combine_paths(dir_name, &["node_modules"]));
+            let is_pnp_package = is_pnp_package(dir_name);
             if let Some(entry) = b.directories.get(dir_path) {
                 // (Go reads the package.json inside the apply function; it is read first here so that the entry is
                 // allocated in this update's package.json region.)
                 if entry.value().is_some_and(|dir| {
-                    package_json_changed || dir.has_node_modules != has_node_modules
+                    package_json_changed
+                        || dir.has_node_modules != has_node_modules
+                        || dir.is_pnp_package != is_pnp_package
                 }) {
                     let package_json = b.get_directory_package_json(&package_json_file_name);
                     entry.change_if(
-                        |dir| package_json_changed || dir.has_node_modules != has_node_modules,
+                        |dir| {
+                            package_json_changed
+                                || dir.has_node_modules != has_node_modules
+                                || dir.is_pnp_package != is_pnp_package
+                        },
                         |dir| {
                             dir.package_json = package_json;
                             dir.has_node_modules = has_node_modules;
+                            dir.is_pnp_package = is_pnp_package;
                         },
                     );
                 }
@@ -913,11 +928,12 @@ impl RegistryBuilder<'_> {
                         name: dir_name.to_string(),
                         package_json,
                         has_node_modules,
+                        is_pnp_package,
                     }),
                 );
             }
 
-            if has_node_modules {
+            if has_node_modules || is_pnp_package {
                 if b.node_modules.get(dir_path).is_none() {
                     b.node_modules.add(dir_path.clone(), Shared::new(new_registry_bucket()));
                 }
@@ -956,6 +972,7 @@ impl RegistryBuilder<'_> {
                 }
                 Some(dir) => {
                     let equal = !package_json_changed(dir_name)
+                        && dir.is_pnp_package == is_pnp_package(dir_name)
                         && dir.has_node_modules
                             == host.fs().directory_exists(&tspath::combine_paths(
                                 dir_name,
@@ -1221,6 +1238,10 @@ impl RegistryBuilder<'_> {
         for task in &mut node_modules_tasks {
             if task.is_update {
                 task.package_names = task.dirty_packages.clone();
+            } else if self.directories.get(&task.dir_path).unwrap().value().unwrap().is_pnp_package
+            {
+                task.directory_package_names = task.dependency_names.clone();
+                task.package_names = task.dependency_names.clone();
             } else {
                 task.directory_package_names = Some(get_package_names_in_node_modules(
                     &tspath::combine_paths(&task.dir_name, &["node_modules"]),
@@ -1781,9 +1802,23 @@ impl RegistryBuilder<'_> {
         &self,
         change: &RegistryChange,
         all_resolved_package_names: &FxHashMap<ProjectID, Option<Set<String>>>,
-        _dir_name: &str,
+        dir_name: &str,
         dir_path: &Path,
     ) -> Option<Set<String>> {
+        if let Some(api) = self.host.pnp_api()
+            && let Ok(Some(locator)) = api.find_locator(dir_name)
+            && let Some(package) = api.get_package(&locator)
+        {
+            // A workspace cannot import the root's dependencies or a package merely
+            // because another project in the session can import it.
+            let mut names = Set::new();
+            for dependency in &package.package_dependencies {
+                if dependency.locator() != locator && !dependency.reference.is_empty() {
+                    names.add(dependency.ident.clone());
+                }
+            }
+            return Some(names);
+        }
         // If any open files are in scope of this directory but not in scope of any package.json,
         // we need to add all packages in this node_modules directory.
         // any match returns the same constant; no other effect; Go ranges the map too
@@ -1897,21 +1932,28 @@ impl RegistryBuilder<'_> {
             return result;
         };
         // Go ranges packageNames.Keys() too, so the discovered packages come in map order there as well
-        result.extend(package_names.keys().iter().map(|package_name| {
-            let types_package_name = module::get_types_package_name(package_name);
-            let package_json = self.host.get_package_json(&tspath::combine_paths(
-                dir_name,
-                &["node_modules", package_name, "package.json"],
-            ));
-            let mut types_package_json: Option<P<InfoCacheEntry>> = None;
-            if *package_name != types_package_name {
-                let types_json = self.host.get_package_json(&tspath::combine_paths(
-                    dir_name,
-                    &["node_modules", &types_package_name, "package.json"],
-                ));
-                if types_json.directory_exists {
-                    types_package_json = Some(types_json);
+        let pnp = self.host.pnp_api().filter(|api| api.manages(dir_name));
+        let package_json_for = |name: &str| {
+            let path = if let Some(api) = pnp {
+                let root = api.resolve_to_unqualified(name, dir_name).ok()?;
+                if root.is_empty() {
+                    return None;
                 }
+                tspath::combine_paths(&root, &["package.json"])
+            } else {
+                tspath::combine_paths(dir_name, &["node_modules", name, "package.json"])
+            };
+            Some(self.host.get_package_json(&path))
+        };
+        result.extend(package_names.keys().iter().filter_map(|package_name| {
+            let types_package_name = module::get_types_package_name(package_name);
+            let package_json = package_json_for(package_name)?;
+            let mut types_package_json: Option<P<InfoCacheEntry>> = None;
+            if *package_name != types_package_name
+                && let Some(types_json) = package_json_for(&types_package_name)
+                && types_json.directory_exists
+            {
+                types_package_json = Some(types_json);
             }
             let mut realpath = String::new();
             if package_json.directory_exists {
@@ -1934,14 +1976,14 @@ impl RegistryBuilder<'_> {
                         ..Default::default()
                     },
                 );
-            Arc::new(DiscoveredPackage {
+            Some(Arc::new(DiscoveredPackage {
                 package_name: package_name.clone(),
                 package_json,
                 realpath,
                 types_package_json,
                 types_realpath,
                 is_local,
-            })
+            }))
         }));
         result
     }

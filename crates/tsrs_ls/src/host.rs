@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use tsrs_pnp::pnpapi::PnpApi;
+
 use crate::autoimport;
 use crate::lsconv::Converters;
 use crate::lsutil::UserPreferences;
@@ -33,6 +35,11 @@ pub struct WorkspaceFolder {
 
 // host.go:16
 pub trait Host: Send + Sync {
+    /// The Yarn Plug'n'Play API of the project the host serves, when it is installed that way
+    /// (Go `Host.PnpApi`).
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        None
+    }
     fn use_case_sensitive_file_names(&self) -> bool;
     fn read_file(&self, path: &str) -> Option<String>;
     // `read_file` without the copy, for hosts that keep the text (the default copies it once).

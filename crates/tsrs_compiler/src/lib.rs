@@ -40,7 +40,7 @@ pub use fileregions::{
 };
 pub use host::{
     CompilerHost, TraceFn, get_content_mapped_source_files_with, new_cached_fs_compiler_host,
-    new_compiler_host,
+    new_cached_fs_compiler_host_with_pnp_api, new_compiler_host, new_compiler_host_with_pnp_api,
 };
 pub use program::{
     AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig,

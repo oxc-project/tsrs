@@ -3,6 +3,30 @@ use tsrs_testrunner::test_case_parser;
 
 use tsrs_testrunner::compiler_runner::*;
 
+// The pinned compiler doesn't implement PnP. Run the proposal's cases with its own
+// baselines in a separate process so they cannot change the regular suite's test data.
+#[test]
+fn yarn_pnp_compiler_baselines() {
+    let results = std::env::temp_dir().join(format!("tsrs-pnp-baselines-{}", std::process::id()));
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_tsrs-test"))
+        .env("TSRS_TESTDATA", repo_root().join("testdata/pnp"))
+        .env("TSRS_TEST_RESULTS", &results)
+        .args(["run", "--suite", "compiler", "--baselines", "all"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for prefix in ["", "types-", "symbols-", "js-"] {
+        let passed = std::fs::read_to_string(results.join(format!("{prefix}pass.txt"))).unwrap();
+        assert_eq!(passed.lines().count(), 4, "{prefix}baselines: {passed}");
+    }
+    std::fs::remove_dir_all(results).unwrap();
+}
+
 // Checks unit parsing and file assembly for every test variant against the input files the Go harness
 // produced (tools/oracle/testrunner `diags` output). Skipped when the oracle files are absent.
 #[test]

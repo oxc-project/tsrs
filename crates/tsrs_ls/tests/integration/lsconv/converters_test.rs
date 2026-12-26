@@ -478,3 +478,11 @@ fn utf8_offset_inside_character_snaps_to_its_start() {
         15
     );
 }
+
+#[test]
+fn zip_named_directories_are_ordinary_file_uris() {
+    let name = "/project/literal.zip/src/index.ts";
+    let uri = file_name_to_document_uri(name);
+    assert_eq!(uri.0, "file:///project/literal.zip/src/index.ts");
+    assert_eq!(uri.file_name(), name);
+}

@@ -24,6 +24,7 @@ tsrs_core.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
 bitflags.workspace = true
+zip.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix.workspace = true

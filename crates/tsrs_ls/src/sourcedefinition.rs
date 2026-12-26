@@ -14,6 +14,7 @@ use tsrs_core::{
 use tsrs_lsproto as lsproto;
 use tsrs_module::packagejson::InfoCacheEntryExt as _;
 use tsrs_module::{self as module, ResolutionHost};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::FS;
 
 use crate::astnav;
@@ -234,6 +235,9 @@ impl ResolutionHost for CompilerHostResolutionHost {
     }
     fn get_current_directory(&self) -> &str {
         self.0.get_current_directory()
+    }
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.0.pnp_api()
     }
 }
 

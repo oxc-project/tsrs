@@ -38,6 +38,7 @@ hashbrown = { version = "0.17", default-features = false, features = ["inline-mo
 smallvec = { version = "1.16", features = ["union"] }
 smallbitvec = "2.6.1"
 bitflags = "2"
+zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 rayon = "1"
 memchr = "2"
 simdutf8 = "0.1.5"
@@ -85,6 +86,7 @@ tsrs_parser = { version = "7.1.0", path = "crates/tsrs_parser" }
 tsrs_binder = { version = "7.1.0", path = "crates/tsrs_binder" }
 tsrs_vfs = { version = "7.1.0", path = "crates/tsrs_vfs" }
 tsrs_module = { version = "7.1.0", path = "crates/tsrs_module" }
+tsrs_pnp = { version = "7.1.0", path = "crates/tsrs_pnp" }
 tsrs_tsoptions = { version = "7.1.0", path = "crates/tsrs_tsoptions" }
 tsrs_checker = { version = "7.1.0", path = "crates/tsrs_checker" }
 tsrs_pseudochecker = { version = "7.1.0", path = "crates/tsrs_pseudochecker" }

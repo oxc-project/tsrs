@@ -1031,6 +1031,19 @@ impl FS for RequestFileSystem {
             _ => None,
         }
     }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        let l = self.lookup_path(path)?;
+        if l.info.as_ref().is_some_and(|i| i.mode.is_dir()) {
+            return None;
+        }
+        if l.use_base {
+            return self.base.read_file_bytes(&l.path);
+        }
+        match l.entry.as_deref() {
+            Some(Entry::File { content, .. }) => Some(content.as_bytes().to_vec()),
+            _ => None,
+        }
+    }
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         let p = self.mutation_path(path).ok_or_else(|| "invalid argument".to_string())?;
         self.base.write_file(&p, data)

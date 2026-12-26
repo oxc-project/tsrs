@@ -105,6 +105,8 @@ pub struct SessionInit {
     pub background_ctx: Context,
     pub options: Arc<SessionOptions>,
     pub fs: Arc<dyn FS>,
+    /// The Yarn Plug'n'Play API for the file system above, when the project is installed that way.
+    pub pnp_api: Option<Arc<tsrs_pnp::pnpapi::PnpApi>>,
     pub client: Option<Arc<dyn Client>>,
     pub logger: Option<Arc<dyn Logger>>,
     pub npm_executor: Option<Arc<dyn ata::NpmExecutor>>,
@@ -552,12 +554,27 @@ impl Session {
         let config_file_registry = Arc::clone(&snapshot.config_file_registry);
         let (content_mapper_extensions, content_mapper_watched_files) =
             snapshot.content_mapper_watch_state();
+        let manifest_paths = self
+            .snapshot_host()
+            .pnp_api
+            .as_ref()
+            .map(|api| api.manifest_paths().map(|path| (self.to_path)(&path)));
         for change in changes {
             let kind = match change.type_ {
                 lsproto::FileChangeType::CREATED => FileChangeKind::WatchCreate,
                 lsproto::FileChangeType::CHANGED => FileChangeKind::WatchChange,
                 lsproto::FileChangeType::DELETED => FileChangeKind::WatchDelete,
-                _ => continue, // Ignore unknown change types.
+                _ => continue,
+            };
+            // Only a change to this installation invalidates its dependency tree.
+            let kind = if manifest_paths
+                .as_ref()
+                .is_some_and(|paths| paths.contains(&(self.to_path)(&change.uri.file_name())))
+            {
+                has_relevant_change = true;
+                FileChangeKind::WatchPnpInstall
+            } else {
+                kind
             };
             file_changes.push(FileChange { kind, uri: change.uri.clone(), ..Default::default() });
 
@@ -906,6 +923,17 @@ impl Session {
         _new_snapshot: &Snapshot,
     ) {
         if !self.options.telemetry_enabled {}
+    }
+
+    /// Only known Yarn packages in archives use the editor's zip: scheme. A plain
+    /// directory named e.g. "sources.zip" is still addressed by a file: URI.
+    pub fn is_pnp_archive_entry(&self, path: &str) -> bool {
+        let snapshot = self.snapshot.read().unwrap();
+        let Some(api) = snapshot.as_ref().and_then(|s| s.pnp_api.as_ref()) else {
+            return false;
+        };
+        let Ok(Some(locator)) = api.find_locator(path) else { return false };
+        api.get_package(&locator).is_some_and(|pkg| pkg.package_location.contains(".zip/"))
     }
 
     // session.go:1018
@@ -1913,6 +1941,7 @@ impl Session {
                 None,
                 added_project.content_mapper_watch.as_ref(),
             ));
+            errors.extend(self.update_watch(&ctx, None, added_project.pnp_manifest_watch.as_ref()));
         }
         for removed_project in &removed_projects {
             errors.extend(self.update_watch(
@@ -1924,6 +1953,11 @@ impl Session {
             errors.extend(self.update_watch(
                 &ctx,
                 removed_project.content_mapper_watch.as_ref(),
+                None,
+            ));
+            errors.extend(self.update_watch(
+                &ctx,
+                removed_project.pnp_manifest_watch.as_ref(),
                 None,
             ));
         }
@@ -1961,6 +1995,19 @@ impl Session {
                     &ctx,
                     None,
                     new_project.content_mapper_watch.as_ref(),
+                ));
+            }
+            if old_project.pnp_manifest_watch.id() != new_project.pnp_manifest_watch.id() {
+                errors.extend(self.update_watch(
+                    &ctx,
+                    old_project.pnp_manifest_watch.as_ref(),
+                    new_project.pnp_manifest_watch.as_ref(),
+                ));
+            } else if self.watches.is_pending(&new_project.pnp_manifest_watch.id()) {
+                errors.extend(self.update_watch(
+                    &ctx,
+                    None,
+                    new_project.pnp_manifest_watch.as_ref(),
                 ));
             }
         }

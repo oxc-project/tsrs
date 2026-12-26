@@ -296,6 +296,7 @@ fn server_shutdown_no_deadlock() {
             ..Default::default()
         }),
         fs,
+        pnp_api: None,
         client: None,
         logger: Some(logger),
         npm_executor: None,

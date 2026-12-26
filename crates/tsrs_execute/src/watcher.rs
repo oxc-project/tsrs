@@ -10,7 +10,8 @@ use std::time::SystemTime;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions, new_compiler_diagnostic};
 use tsrs_compiler::{
-    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host, new_program,
+    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host_with_pnp_api,
+    new_program,
 };
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
@@ -19,6 +20,7 @@ use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P};
 use tsrs_diagnostics as diagnostics;
 use tsrs_fswatch::EventKind;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, Mapper, ParsedCommandLine};
 use tsrs_vfs::{FS, cachedvfs, trackingvfs};
 
@@ -46,6 +48,9 @@ struct WatchCompilerHost {
 }
 
 impl CompilerHost for WatchCompilerHost {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.inner.pnp_api()
+    }
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -130,6 +135,11 @@ pub struct Watcher {
     // Created once per watch session (when enabled) and reused across cycles.
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
     content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
+    // The manifest read once when the watch started, when the project is installed with Yarn
+    // Plug'n'Play. Probing for it per host build would stat the project's ancestors on every cycle,
+    // and an idle watch must not touch the file system.
+    pnp_api: Option<Arc<PnpApi>>,
+    manifest_paths: Option<[String; 2]>,
 
     program: Option<P<tsrs_incremental::Program>>,
     extended_config_cache: Arc<ExtendedConfigCache>,
@@ -177,6 +187,7 @@ impl tsc::Watcher for Watcher {
 pub(crate) fn run_watcher(
     ctx: &Context,
     sys: &'static dyn System,
+    pnp_api: Option<Arc<PnpApi>>,
     config: P<ParsedCommandLine>,
     compiler_options_from_command_line: P<CompilerOptions>,
     command_line_raw: Option<CompilerOptionsValue>,
@@ -201,6 +212,8 @@ pub(crate) fn run_watcher(
     tsrs_compiler::bind_in_file_regions();
     let mut w = Box::new(Watcher {
         sys,
+        manifest_paths: pnp_api.as_ref().map(|api| api.manifest_paths()),
+        pnp_api,
         shared_program_data: None,
         free_replaced: None,
         signature_job: None,
@@ -328,12 +341,19 @@ impl Watcher {
     }
 
     fn new_compiler_host(&self, fs: Arc<dyn FS>) -> Arc<dyn CompilerHost> {
-        new_compiler_host(
+        // A watched project that Yarn installed with Plug'n'Play resolves through its manifest, and
+        // the packages the manifest points at are read out of their archives.
+        let (fs, pnp_api): (Arc<dyn FS>, Option<Arc<PnpApi>>) = match &self.pnp_api {
+            Some(pnp_api) => (Arc::new(tsrs_pnp::pnpvfs_from(fs)), Some(Arc::clone(pnp_api))),
+            None => (fs, None),
+        };
+        new_compiler_host_with_pnp_api(
             self.sys.get_current_directory(),
             fs,
             self.sys.default_library_path(),
             Some(Arc::clone(&self.extended_config_cache)
                 as Arc<dyn tsoptions::ExtendedConfigCache + Send>),
+            pnp_api,
             Some(crate::execute::get_trace_from_sys(self.sys, self.testing)),
             self.content_mapper_project.clone(),
         )
@@ -415,6 +435,10 @@ impl Watcher {
             let dir = tspath::get_directory_path(&fs.realpath(cfg_path));
             desired_dirs.entry(dir).or_insert(false);
         }
+        if let Some([loader, _]) = &self.manifest_paths {
+            let dir = tspath::get_directory_path(loader);
+            desired_dirs.entry(fs.realpath(&dir)).or_insert(false);
+        }
         // For no-config CLI mode, also watch the CLI-specified files' directories
         if self.config.config_file.is_none() {
             for file_name in self.config.file_names() {
@@ -491,7 +515,16 @@ impl Watcher {
         let (mut changed_paths, overflow) = wm.drain_events();
         let has_events = !changed_paths.is_empty() || overflow;
 
-        let manifest_changed = self.content_mapper_manifest_changed(&changed_paths);
+        let pnp_changed = self.manifest_paths.as_ref().is_some_and(|paths| {
+            overflow || paths.iter().any(|path| changed_paths.contains_key(path))
+        });
+        if pnp_changed {
+            let [loader, _] = self.manifest_paths.as_ref().unwrap();
+            let directory = tspath::get_directory_path(loader);
+            self.pnp_api = tsrs_pnp::pnp::init_pnp_api(self.sys.fs(), &directory).map(Arc::new);
+            self.config_modified = true;
+        }
+        let manifest_changed = pnp_changed || self.content_mapper_manifest_changed(&changed_paths);
         if self.recheck_ts_config(manifest_changed) {
             return;
         }
@@ -1261,13 +1294,13 @@ impl Watcher {
 
     fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
         let extended_config_cache = Arc::new(ExtendedConfigCache::default());
-        let host = crate::execute::parse_config_host(self.sys);
+        let host = crate::execute::SysParseConfigHost::for_watch(self.sys, self.pnp_api.clone());
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
                 &self.config_file_name,
                 Some(&self.compiler_options_from_command_line),
                 self.command_line_raw.as_ref(),
-                host,
+                &host,
                 Some(&*extended_config_cache),
             )
         });

@@ -490,10 +490,11 @@ impl FileLoader {
         let mut type_resolutions_in_file = ModeAwareCache::default();
         let mut type_resolutions_trace = Vec::new();
         let mut p_diagnostics = Vec::new();
-        let automatic_type_directive_names = module::get_automatic_type_directive_names(
+        let automatic_type_directive_names = module::get_automatic_type_directive_names_with_pnp(
             &self.opts.config.compiler_options().unwrap(),
             self.host.get_current_directory(),
             self.host.fs(),
+            self.host.pnp_api(),
         );
         for name in automatic_type_directive_names {
             if ctx.is_canceled() {

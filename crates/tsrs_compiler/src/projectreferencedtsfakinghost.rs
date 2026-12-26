@@ -4,6 +4,7 @@ use tsrs_core::tspath::{self, Path};
 use tsrs_core::{P, Tristate};
 use tsrs_module::symlinks::{KnownDirectoryLink, KnownSymlinks};
 use tsrs_module::{self as module, ResolutionHost};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::{Entries, FS, FileInfo, cachedvfs};
 
 use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
@@ -11,6 +12,7 @@ use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
 struct ProjectReferenceDtsFakingHost {
     current_directory: String,
     fs: cachedvfs::FS<ProjectReferenceDtsFakingVfs>,
+    host: &'static dyn ResolutionHost,
 }
 
 // projectreferencedtsfakinghost.go:22
@@ -21,6 +23,7 @@ pub(crate) fn new_project_reference_dts_faking_host(
     // Create a new host that will fake the dts files
     Box::leak(Box::new(ProjectReferenceDtsFakingHost {
         current_directory: host.get_current_directory().to_string(),
+        host,
         fs: cachedvfs::from(ProjectReferenceDtsFakingVfs {
             host,
             project_reference_file_mapper: references,
@@ -38,6 +41,11 @@ impl ResolutionHost for ProjectReferenceDtsFakingHost {
     // projectreferencedtsfakinghost.go:40
     fn get_current_directory(&self) -> &str {
         &self.current_directory
+    }
+
+    // projectreferencedtsfakinghost.go:47
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.host.pnp_api()
     }
 }
 
@@ -69,6 +77,10 @@ impl FS for ProjectReferenceDtsFakingVfs {
     fn read_file(&self, path: &str) -> Option<String> {
         // Dont need to override as we cannot mimick read file
         self.host.fs().read_file(path)
+    }
+
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.host.fs().read_file_bytes(path)
     }
 
     // projectreferencedtsfakinghost.go:76

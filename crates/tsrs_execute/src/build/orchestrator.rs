@@ -1514,7 +1514,11 @@ impl Orchestrator {
         task: &BuildTask,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> bool {
-        if changed.contains_key(&self.to_path(&task.config)) {
+        if changed.contains_key(&self.to_path(&task.config))
+            || self.host().pnp_project(&self.to_path(&task.config)).is_some_and(|project| {
+                project.api.manifest_paths().iter().any(|p| changed.contains_key(&self.to_path(p)))
+            })
+        {
             return true;
         }
         let Some(resolved) = task.resolved_opt() else {
@@ -1619,6 +1623,12 @@ impl Orchestrator {
         for config in order {
             let task = self.get_task(&self.to_path(&config));
             desired_dirs.set(&fs.realpath(&tspath::get_directory_path(&task.config)), false);
+            if let Some(project) = self.host().pnp_project(&self.to_path(&config)) {
+                desired_dirs.set(
+                    &fs.realpath(&tspath::get_directory_path(&project.api.get_manifest_path())),
+                    false,
+                );
+            }
             let Some(resolved) = task.resolved_opt() else {
                 continue;
             };
@@ -1953,6 +1963,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         orchestrator: OnceLock::new(),
         host: compiler_host,
         cached_fs,
+        pnp: Mutex::default(),
         extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
         source_files: ParseCache::default(),
         config_times: Mutex::new(FxHashMap::default()),

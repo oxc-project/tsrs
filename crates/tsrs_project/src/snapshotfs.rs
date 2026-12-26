@@ -88,6 +88,9 @@ impl FS for CachedLayeredFileSystem {
     fn read_file(&self, path: &str) -> Option<String> {
         self.fs.read_file(path)
     }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
+    }
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.fs.write_file(path, data)
     }
@@ -1291,6 +1294,11 @@ impl FS for SourceFS {
     // snapshotfs.go:861
     fn read_file(&self, path: &str) -> Option<String> {
         self.get_file(path).map(|fh| fh.content().to_string())
+    }
+
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.track(path);
+        self.source_ref().fs().read_file_bytes(path)
     }
 
     // snapshotfs.go:884

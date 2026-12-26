@@ -8,6 +8,7 @@ use tsrs_core::P;
 use tsrs_core::context::{Context, locale_from_context};
 use tsrs_core::tspath::Path;
 use tsrs_diagnostics::Message;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::ParsedCommandLine;
 use tsrs_vfs::FS;
 
@@ -38,6 +39,8 @@ pub struct HostBuilder {
 pub struct CompilerHostImpl {
     current_directory: String,
     pub(crate) session_options: Arc<SessionOptions>,
+    /// The Yarn Plug'n'Play API for the project's file system, when it is installed that way.
+    pnp_api: Option<Arc<PnpApi>>,
 
     pub(crate) source_fs: Arc<SourceFS>,
     config_file_registry: RwLock<Option<Arc<ConfigFileRegistry>>>,
@@ -57,10 +60,12 @@ pub fn new_compiler_host(
     project: &Project,
     builder: &ProjectCollectionBuilder,
     logger: LogTree,
+    pnp_api: Option<Arc<PnpApi>>,
 ) -> Arc<CompilerHostImpl> {
     Arc::new(CompilerHostImpl {
         current_directory: current_directory.to_string(),
         session_options: Arc::clone(&builder.session_options),
+        pnp_api,
 
         source_fs: Arc::new(new_source_fs(
             true,
@@ -143,6 +148,9 @@ impl CompilerHost for CompilerHostImpl {
     }
 
     // compilerhost.go:86
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
+    }
     fn get_current_directory(&self) -> &str {
         &self.current_directory
     }

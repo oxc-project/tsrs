@@ -8,6 +8,7 @@ use tsrs_core::tspath::{self, Path};
 use tsrs_core::{P, ScriptKind};
 use tsrs_ls::lsutil;
 use tsrs_lsproto as lsproto;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::FS;
 
 use crate::extendedconfigcache::{ExtendedConfigCache, new_extended_config_cache};
@@ -30,6 +31,8 @@ use crate::watch::{
 // SnapshotHost owns the services shared by a collection of immutable snapshots.
 pub struct SnapshotHost {
     pub(crate) options: Arc<SessionOptions>,
+    /// The Yarn Plug'n'Play API for `fs` when the project is installed that way.
+    pub(crate) pnp_api: Option<Arc<PnpApi>>,
     pub(crate) to_path: ToPath,
     pub(crate) fs: Arc<dyn FS>,
 
@@ -117,6 +120,7 @@ pub fn new_snapshot_host(init: &SessionInit) -> Arc<SnapshotHost> {
 
     Arc::new(SnapshotHost {
         options: Arc::clone(&init.options),
+        pnp_api: init.pnp_api.clone(),
         to_path,
         fs: Arc::clone(&init.fs),
         parse_cache,
@@ -251,12 +255,17 @@ impl SnapshotHost {
                     PatternsAndIgnored { patterns_inside_workspace: patterns, ..Default::default() }
                 }),
             )),
+            self.pnp_api.clone(),
         ))
     }
 
     /// `fs` as a shared handle (a Go `vfs.FS` is a reference), for an LSP-attached API session.
     pub fn shared_fs(&self) -> Arc<dyn FS> {
         Arc::clone(&self.fs)
+    }
+
+    pub fn shared_pnp_api(&self) -> Option<Arc<PnpApi>> {
+        self.pnp_api.clone()
     }
 
     // snapshothost.go:184

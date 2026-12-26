@@ -11,6 +11,7 @@ use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics::Message;
 use tsrs_incremental::{BuildInfo, BuildInfoReader};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, ParseConfigHost, ParsedCommandLine};
 use tsrs_vfs::FS;
 
@@ -20,11 +21,39 @@ use crate::tsc::ExtendedConfigCache;
 
 pub type MTimeCache = Arc<SyncMap<Path, Option<SystemTime>>>;
 
+/// A solution can reference workspaces from different Yarn installations and ordinary
+/// projects. Share one manifest and archive cache per installation, never a process default.
+#[derive(Default)]
+pub struct PnpProjects {
+    by_directory: FxHashMap<String, Arc<PnpProject>>,
+    by_config: FxHashMap<Path, Arc<PnpProject>>,
+}
+
+pub struct PnpProject {
+    pub(crate) api: Arc<PnpApi>,
+    pub(crate) compiler: Arc<dyn CompilerHost>,
+}
+
+impl ParseConfigHost for PnpProject {
+    fn fs(&self) -> &dyn FS {
+        self.compiler.fs()
+    }
+
+    fn get_current_directory(&self) -> &str {
+        self.compiler.get_current_directory()
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        Some(&self.api)
+    }
+}
+
 pub struct HostImpl {
     pub(crate) orchestrator: OnceLock<&'static Orchestrator>,
     pub(crate) host: Arc<dyn CompilerHost>,
     // The caching filesystem under `host` (Go `o.host.host.FS().(*cachedvfs.FS)`), cleared by `resetCaches`.
     pub(crate) cached_fs: Arc<tsrs_vfs::cachedvfs::FS<Arc<dyn tsrs_vfs::FS>>>,
+    pub(crate) pnp: Mutex<PnpProjects>,
 
     // Caches that last only for build cycle and then cleared out
     pub(crate) extended_config_cache: Mutex<Arc<ExtendedConfigCache>>,
@@ -52,6 +81,81 @@ pub struct HostImpl {
 }
 
 impl HostImpl {
+    fn load_pnp_project(&self, file_name: &str, path: &Path) -> Option<Arc<PnpProject>> {
+        let directory = tsrs_pnp::pnp::manifest_directory(
+            self.cached_fs.as_ref(),
+            &tspath::get_directory_path(file_name),
+        )?;
+        let mut projects = self.pnp.lock().unwrap();
+        let project = if let Some(existing) = projects.by_directory.get(&directory) {
+            Arc::clone(existing)
+        } else {
+            let (fs, api) = tsrs_pnp::pnp::init_pnp_project(
+                Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&self.cached_fs),
+                &directory,
+            )?;
+            let compiler = tsrs_compiler::new_compiler_host(
+                self.host.get_current_directory(),
+                fs,
+                self.host.default_library_path(),
+                None,
+                None,
+                None,
+            );
+            let project = Arc::new(PnpProject { api, compiler });
+            projects.by_directory.insert(directory, Arc::clone(&project));
+            project
+        };
+        projects.by_config.insert(path.clone(), Arc::clone(&project));
+        Some(project)
+    }
+
+    pub(crate) fn pnp_project(&self, path: &Path) -> Option<Arc<PnpProject>> {
+        self.pnp.lock().unwrap().by_config.get(path).cloned()
+    }
+
+    pub(crate) fn forget_config(&self, path: &Path) {
+        self.resolved_references.delete(path);
+        let mut projects = self.pnp.lock().unwrap();
+        if projects.by_config.remove(path).is_some() {
+            projects.by_directory.clear();
+        }
+    }
+
+    // host.go:55
+    pub(crate) fn get_source_file_with(
+        &self,
+        compiler: &dyn CompilerHost,
+        opts: SourceFileParseOptions,
+    ) -> Option<P<SourceFile>> {
+        if let Some(cache) = &self.watch_source_files {
+            return self.get_watch_source_file(compiler, cache, opts);
+        }
+        if tspath::is_declaration_file_name(&opts.file_name)
+            || tspath::file_extension_is(&opts.file_name, tspath::EXTENSION_JSON)
+        {
+            // Cache dts and json files as they will be reused
+            return self.source_files.load_or_store(
+                &opts,
+                |opts| {
+                    if !self.o().frees_built_programs() {
+                        return compiler.get_source_file(opts.clone());
+                    }
+                    // tsrs-only: every project that reads the file shares it, so it must outlive the program that
+                    // parsed it, which is freed once built (`BuildTask::free_built_program`): a region of its own,
+                    // where it is bound and its lazily filled data goes too. Kept for the build, as the cache is.
+                    let size = compiler
+                        .fs()
+                        .stat(&opts.file_name)
+                        .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
+                    self.watch_file_regions.parse(size, || compiler.get_source_file(opts.clone()))
+                },
+                false, /* allowZero */
+            );
+        }
+        compiler.get_source_file(opts)
+    }
+
     // tsrs-only: Go's watch mode reparses every file each cycle (`resetCaches` drops the parse cache, which keeps only
     // declaration and JSON files within a cycle). A watch session here keeps every parsed file and reuses it while the
     // file's text is unchanged, as the non-build watcher does (watcher.rs `watchCompilerHost`): the same text and
@@ -64,6 +168,7 @@ impl HostImpl {
     // whole seconds keeps the time.
     fn get_watch_source_file(
         &self,
+        compiler: &dyn CompilerHost,
         cache: &Mutex<
             FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
         >,
@@ -79,13 +184,13 @@ impl HostImpl {
         // Before reading: a write after this stat changes the time or the count again, and the next read compares the
         // file.
         let writes = self.watch_writes.lock().unwrap().get(&opts.path).copied().unwrap_or(0);
-        let info = self.host.fs().stat(&opts.file_name);
+        let info = compiler.fs().stat(&opts.file_name);
         let mod_time = info.as_ref().and_then(tsrs_vfs::FileInfo::mod_time);
         if let Some((file, cached_time, cached_writes)) = cached {
             if mod_time.is_some() && mod_time == cached_time && writes == cached_writes {
                 return Some(file);
             }
-            match self.host.fs().read_file(&opts.file_name) {
+            match compiler.fs().read_file(&opts.file_name) {
                 Some(text) if text == file.text() => {
                     cache.lock().unwrap().insert(opts, (file, mod_time, writes));
                     return Some(file);
@@ -99,7 +204,7 @@ impl HostImpl {
         }
         let size = info.as_ref().map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
         let file =
-            self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))?;
+            self.watch_file_regions.parse(size, || compiler.get_source_file(opts.clone()))?;
         cache.lock().unwrap().insert(opts, (file, mod_time, writes));
         Some(file)
     }
@@ -209,33 +314,7 @@ impl CompilerHost for HostImpl {
 
     // host.go:55
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
-        if let Some(cache) = &self.watch_source_files {
-            return self.get_watch_source_file(cache, opts);
-        }
-        if tspath::is_declaration_file_name(&opts.file_name)
-            || tspath::file_extension_is(&opts.file_name, tspath::EXTENSION_JSON)
-        {
-            // Cache dts and json files as they will be reused
-            return self.source_files.load_or_store(
-                &opts,
-                |opts| {
-                    if !self.o().frees_built_programs() {
-                        return self.host.get_source_file(opts.clone());
-                    }
-                    // tsrs-only: every project that reads the file shares it, so it must outlive the program that
-                    // parsed it, which is freed once built (`BuildTask::free_built_program`): a region of its own,
-                    // where it is bound and its lazily filled data goes too. Kept for the build, as the cache is.
-                    let size = self
-                        .host
-                        .fs()
-                        .stat(&opts.file_name)
-                        .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-                    self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))
-                },
-                false, /* allowZero */
-            );
-        }
-        self.host.get_source_file(opts)
+        self.get_source_file_with(&*self.host, opts)
     }
 
     // host.go:62
@@ -278,13 +357,18 @@ impl CompilerHost for HostImpl {
                     _ => None,
                 };
                 let this: &'static HostImpl = o.host();
+                let project = self.load_pnp_project(file_name, path);
+                let parse_host: &dyn ParseConfigHost = match project.as_deref() {
+                    Some(project) => project,
+                    None => this,
+                };
                 let extended_config_cache = self.extended_config_cache.lock().unwrap().clone();
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
                     file_name,
                     path.clone(),
                     Some(&o.opts.command.compiler_options),
                     command_line_raw.as_ref(),
-                    this,
+                    parse_host,
                     Some(&*extended_config_cache),
                 );
                 let config_time = config_start.elapsed();

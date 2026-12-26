@@ -2550,8 +2550,12 @@ fn parse_src_compiler() -> ParsedCommandLine {
     );
     let tsconfig_file_name = tspath::combine_paths(&compiler_dir, &["tsconfig.json"]);
     let fs = tsrs_vfs::osvfs::fs();
-    let host: &'static VfsParseConfigHost =
-        P::new(VfsParseConfigHost { vfs: fs, current_directory: compiler_dir.clone() }).get();
+    let host: &'static VfsParseConfigHost = P::new(VfsParseConfigHost {
+        vfs: fs,
+        current_directory: compiler_dir.clone(),
+        pnp_api: None,
+    })
+    .get();
     let json_text = fs.read_file(&tsconfig_file_name).unwrap();
     let config_file = new_tsconfig_source_file_from_file_path(
         &tsconfig_file_name,
@@ -2815,8 +2819,11 @@ fn test_parse_json_config_file_content_single_threaded_reads_directories_seriall
             },
         )
     };
-    let host =
-        VfsParseConfigHost { vfs: P::new(fs).get(), current_directory: "/project".to_string() };
+    let host = VfsParseConfigHost {
+        vfs: P::new(fs).get(),
+        current_directory: "/project".to_string(),
+        pnp_api: None,
+    };
 
     let parsed = parse_json_config_file_content(
         CompilerOptionsValue::Object(OrderedMap::default()),
@@ -2956,7 +2963,7 @@ fn smoke_parse_project_from_env() {
     let dir = tspath::normalize_slashes(&dir);
     let fs = tsrs_vfs::osvfs::fs();
     let host: &'static VfsParseConfigHost =
-        P::new(VfsParseConfigHost { vfs: fs, current_directory: dir.clone() }).get();
+        P::new(VfsParseConfigHost { vfs: fs, current_directory: dir.clone(), pnp_api: None }).get();
     let start = std::time::Instant::now();
     let (parsed, errors) = get_parsed_command_line_of_config_file(
         &tspath::combine_paths(&dir, &["tsconfig.json"]),
@@ -2998,10 +3005,89 @@ fn test_parse_config_borrows_host() {
         ))
         .get(),
         current_directory: "/".to_string(),
+        pnp_api: None,
     };
     let cache = MemoCache::default();
     let parsed = parse_config_with_cache(&host, "/tsconfig.json", &cache);
     let codes: Vec<_> = parsed.errors.iter().map(|d| d.code()).collect();
     assert!(codes.is_empty(), "unexpected diagnostics: {codes:?}");
     assert!(parsed.compiler_options().unwrap().strict.is_true());
+}
+
+// Probes the resolver with the same host the parse path uses, so a failure names which of the two
+// resolutions the config's `extends` goes through.
+struct ResolveProbe<'a> {
+    host: &'a VfsParseConfigHost,
+}
+
+impl tsrs_module::ResolutionHost for ResolveProbe<'_> {
+    fn fs(&self) -> &dyn tsrs_vfs::FS {
+        tsrs_tsoptions::tsconfigparsing::ParseConfigHost::fs(self.host)
+    }
+
+    fn get_current_directory(&self) -> &str {
+        tsrs_tsoptions::tsconfigparsing::ParseConfigHost::get_current_directory(self.host)
+    }
+
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.host.pnp_api.as_deref()
+    }
+}
+// A config that extends a package: the package is only reachable through the manifest Yarn wrote in
+// place of a node_modules tree, so the inherited options prove the parse host resolved through it.
+#[test]
+fn extends_a_package_through_the_manifest() {
+    let host = new_vfs_parse_config_host(
+        &[
+            (
+                "/.pnp.cjs",
+                "const RAW_RUNTIME_STATE = '{\"dependencyTreeRoots\": [{\"name\": \"project\", \"reference\": \"workspace:.\"}], \"enableTopLevelFallback\": false, \"fallbackPool\": [], \"fallbackExclusionList\": [], \"packageRegistryData\": [[\"\", [[\"\", {\"packageLocation\": \"./\", \"packageDependencies\": [[\"config-package\", \"npm:1.0.0\"]], \"linkType\": \"SOFT\"}]]], [\"config-package\", [[\"npm:1.0.0\", {\"packageLocation\": \"./configs/config-package/\", \"packageDependencies\": [], \"linkType\": \"HARD\"}]]]]}';",
+            ),
+            (
+                "/tsconfig.json",
+                "{\"files\": [\"/src/index.ts\"], \"extends\": \"config-package/tsconfig.json\", \"compilerOptions\": {\"strict\": true}}",
+            ),
+            ("/src/index.ts", "export {};"),
+            ("/configs/config-package/package.json", "{\"name\": \"config-package\"}"),
+            (
+                "/configs/config-package/tsconfig.json",
+                "{\"compilerOptions\": {\"target\": \"es5\"}}",
+            ),
+        ],
+        "/",
+        true, /*useCaseSensitiveFileNames*/
+    );
+
+    let api = host.pnp_api.as_ref().expect("the manifest was not found for the parse host");
+    assert_eq!(
+        api.resolve_to_unqualified("config-package", "/").unwrap(),
+        "/configs/config-package",
+        "the manifest did not declare the package the config extends"
+    );
+    let probe = ResolveProbe { host };
+    let resolved =
+        tsrs_module::resolve_config("config-package/tsconfig.json", "/tsconfig.json", &probe);
+    assert_eq!(
+        resolved.resolved_file_name, "/configs/config-package/tsconfig.json",
+        "the resolver did not resolve the package config through the manifest"
+    );
+
+    let cache = MemoCache::default();
+    let parsed = parse_config_with_cache(host, "/tsconfig.json", &cache);
+    let messages: Vec<String> = parsed
+        .errors
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                "{}: {:?} in {}",
+                diagnostic.code(),
+                diagnostic.message(),
+                diagnostic.file().map_or_default(|file| file.file_name().to_string())
+            )
+        })
+        .collect();
+    assert!(messages.is_empty(), "{messages:?}");
+    let options = parsed.compiler_options().unwrap();
+    assert_eq!(options.target, ScriptTarget::ES5);
+    assert!(options.strict.is_true());
 }

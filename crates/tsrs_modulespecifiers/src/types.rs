@@ -13,6 +13,7 @@ use tsrs_ast::{Node, SourceFile, Symbol};
 use tsrs_core::tspath::Path;
 use tsrs_core::{P, ResolutionMode};
 use tsrs_module::packagejson;
+use tsrs_pnp::pnpapi::PnpApi;
 
 use crate::*;
 
@@ -58,6 +59,11 @@ pub struct ModulePath {
 /// come from the supertrait `outputpaths.OutputPathsHost` (Go passes the host to `outputpaths` functions).
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
+    /// The Yarn Plug'n'Play API the specifiers resolve through, when the project is installed that
+    /// way: a package the manifest places in an archive is named by the manifest's package name.
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        None
+    }
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
     fn get_symlink_cache(&self) -> P<KnownSymlinks>;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model

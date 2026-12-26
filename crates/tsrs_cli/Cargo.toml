@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 tsrs_core.workspace = true
 tsrs_vfs.workspace = true
+tsrs_pnp.workspace = true
 tsrs_compiler.workspace = true
 tsrs_lsp.workspace = true
 tsrs_api.workspace = true
@@ -30,6 +31,7 @@ libc.workspace = true
 
 [dev-dependencies]
 tsrs_incremental.workspace = true
+zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

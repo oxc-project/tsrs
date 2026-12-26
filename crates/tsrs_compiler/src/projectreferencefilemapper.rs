@@ -5,6 +5,7 @@ use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, Path};
 use tsrs_core::{CompilerOptions, P};
 use tsrs_module::{self as module, ResolutionHost, ResolvedProjectReference};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 use tsrs_vfs::FS;
 
@@ -47,6 +48,10 @@ impl ResolutionHost for CompilerResolutionHost {
 
     fn get_current_directory(&self) -> &str {
         self.0.get_current_directory()
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.0.pnp_api()
     }
 }
 

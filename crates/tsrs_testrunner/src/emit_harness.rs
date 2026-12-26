@@ -48,6 +48,9 @@ impl FS for OutputRecorderFS {
     fn read_file(&self, path: &str) -> Option<String> {
         self.fs.read_file(path)
     }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
+    }
     // recorderfs.go:21
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.fs.write_file(path, data)?;
@@ -591,6 +594,7 @@ fn prepare_declaration_compilation_context(
         let dts_files = if into_input { &mut *decl_input_files } else { &mut *decl_other_files };
         if tspath::is_declaration_file_name(&file.unit_name)
             || tspath::has_json_file_extension(&file.unit_name)
+            || tsrs_pnp::pnp::is_pnp_loader_file(&file.unit_name)
         {
             dts_files.push(file.clone());
         } else if let Some(source) = program.get_source_file(&file.unit_name)

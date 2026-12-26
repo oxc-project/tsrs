@@ -15,6 +15,7 @@ use tsrs_ls::lsutil::UserPreferences;
 use tsrs_ls::sourcemap::ECMALineInfo;
 use tsrs_lsproto as lsproto;
 use tsrs_module::{Resolver, ResolverOptions};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::Mapper;
 use tsrs_vfs::{FS, vfsmatch};
 
@@ -47,6 +48,9 @@ use crate::watch::WatchedFiles;
 // programs), the `Arc` only keeps the memory alive (docs/LSP.md "Threading model").
 pub struct Snapshot {
     host: Arc<SnapshotHost>,
+    /// The manifest this snapshot resolves through, already refreshed when the snapshot replaced an
+    /// install (Go `snapshot.go`'s `pnpApi`).
+    pub(crate) pnp_api: Option<Arc<PnpApi>>,
     pub(crate) id: u64,
     pub(crate) parent_id: u64,
     ref_count: AtomicU32,
@@ -76,6 +80,10 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn shared_pnp_api(&self) -> Option<Arc<PnpApi>> {
+        self.pnp_api.clone()
+    }
+
     // snapshot.go:62
     pub(crate) fn content_mapper_watch_state(&self) -> (Vec<String>, Arc<Set<Path>>) {
         self.content_mapper_watch_state
@@ -113,11 +121,13 @@ impl SnapshotHost {
         user_preferences: UserPreferences,
         auto_imports: Option<Arc<autoimport::Registry>>,
         auto_imports_watch: Option<Arc<WatchedFiles<FxHashMap<Path, String>>>>,
+        pnp_api: Option<Arc<PnpApi>>,
     ) -> Snapshot {
         let overlays = snapshot_overlays(&fs);
         let line_map_fs = Arc::clone(&fs);
         Snapshot {
             host: Arc::clone(self),
+            pnp_api,
             id,
             parent_id: 0,
             ref_count: AtomicU32::new(1),
@@ -687,6 +697,21 @@ impl Snapshot {
             custom_config_file_name.clone_from(&new_config.custom_config_file_name);
         }
 
+        // A total invalidation (a replaced file system, or returning to the session host) re-reads
+        // the manifest, so a new snapshot never resolves to the locations an edited manifest moved.
+        let mut pnp_api = self.pnp_api.clone();
+        if let Some(pnp_api_value) = &store.pnp_api
+            && change.file_changes.invalidate_all
+        {
+            match pnp_api_value.refreshed() {
+                Ok(refreshed) => pnp_api = Some(Arc::new(refreshed)),
+                Err(error) => {
+                    pnp_api = None;
+                    logger.logf(format_args!("Failed to refresh PnP manifest: {error}"));
+                }
+            }
+        }
+
         let new_snapshot_id = store.next_snapshot_id();
         let project_collection_builder = new_project_collection_builder(
             ctx,
@@ -705,6 +730,7 @@ impl Snapshot {
             Arc::clone(&store.content_mapped_parse_cache),
             Arc::clone(&store.extended_config_cache),
             store.content_mapper_host.clone(),
+            pnp_api.clone(),
             client,
         );
 
@@ -874,6 +900,7 @@ impl Snapshot {
             Arc::clone(&fs),
             &store.options.current_directory,
             Arc::clone(&store.to_path),
+            pnp_api.clone(),
         );
         let mut open_files: FxHashMap<Path, String> = FxHashMap::default();
         // pure map inserts; Go ranges the map too
@@ -888,8 +915,12 @@ impl Snapshot {
             prepare_auto_imports_file_name = change.resource_request.auto_imports.file_name();
         }
         let old_auto_imports = match &self.auto_imports {
-            Some(auto_imports) => Arc::clone(auto_imports),
-            None => {
+            Some(auto_imports)
+                if !(store.pnp_api.is_some() && change.file_changes.invalidate_all) =>
+            {
+                Arc::clone(auto_imports)
+            }
+            _ => {
                 autoimport::new_registry(Arc::clone(&store.to_path), self.user_preferences.clone())
             }
         };
@@ -923,6 +954,7 @@ impl Snapshot {
             config,
             Some(auto_imports),
             auto_imports_watch,
+            pnp_api,
         );
         new_snapshot.parent_id = self.id;
         new_snapshot.project_collection = project_collection;
@@ -1107,6 +1139,10 @@ impl tsrs_ls::Host for Snapshot {
     // snapshot.go:270
     fn use_case_sensitive_file_names(&self) -> bool {
         self.fs.fs.use_case_sensitive_file_names()
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
     }
 
     // snapshot.go:285

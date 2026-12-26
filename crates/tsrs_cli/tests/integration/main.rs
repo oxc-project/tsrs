@@ -21,6 +21,7 @@ mod buildinfo_name_config_drive_stem;
 mod buildinfo_root_empty_array_omitted;
 mod buildinfo_tsrs_version;
 mod buildinfo_tuple_array_length;
+mod checker_cost_cache;
 mod cli_option_name_unicode_lowercase;
 mod common_source_dir_config_dir;
 mod dead_return_inference;

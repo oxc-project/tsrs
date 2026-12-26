@@ -1201,13 +1201,37 @@ impl ObjectLiteralDiscriminator {
                 prop_type = c.get_context_free_type_of_expression(prop.name().unwrap());
             }
         } else {
-            prop_type = c.undefined_type;
+            return c.is_undefined_assignable_to(t);
         }
         prop_type.distributed_iter().into_iter().any(|s| c.is_type_assignable_to(s, t))
     }
 }
 
 impl Checker {
+    /// `is_type_assignable_to(undefined, target)`. tsrs-only: the answer is kept for a union of object and primitive types.
+    /// Discriminating a contextual union asks it about every optional member that an object literal or JSX element
+    /// leaves out, and they share their contextual unions. For such a union the answer depends only on the kinds of its
+    /// constituents, and only the first comparison writes to the relation cache.
+    fn is_undefined_assignable_to(&mut self, target: P<Type>) -> bool {
+        const DECIDED_BY_KIND: TypeFlags = TypeFlags::Object
+            .union(TypeFlags::Primitive)
+            .union(TypeFlags::NonPrimitive)
+            .difference(TypeFlags::TemplateLiteral.union(TypeFlags::StringMapping));
+
+        let undefined = self.undefined_type;
+        if !target.flags().intersects(TypeFlags::Union) {
+            return self.is_type_assignable_to(undefined, target);
+        }
+        if let Some(&assignable) = self.undefined_assignable_to_union.get(&target) {
+            return assignable;
+        }
+        let assignable = self.is_type_assignable_to(undefined, target);
+        if target.types().iter().all(|t| DECIDED_BY_KIND.contains(t.flags())) {
+            self.undefined_assignable_to_union.insert(target, assignable);
+        }
+        assignable
+    }
+
     // checker.go:31244
     fn discriminate_contextual_type_by_object_members(
         &mut self,

@@ -135,6 +135,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-t3code-instantiation](perf-t3code-instantiation.md)
 - [perf-tsgo-can1357-speedups](perf-tsgo-can1357-speedups.md)
 - [perf-union-inference](perf-union-inference.md)
+- [perf-undefined-discriminants](perf-undefined-discriminants.md)
 - [perf-union-type-facts](perf-union-type-facts.md)
 
 ### Checker scheduling and parallelism

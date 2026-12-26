@@ -699,12 +699,20 @@ impl Speculation<'_> {
         {
             let last = gate.submit(
                 ReadJob { file_name, path, metadata, options },
-                |job| parser.read(&job.options.file_name),
+                // Once cancelled, the queue is emptied without reading; `parse_read` drops the jobs.
+                |job| {
+                    if self.cancel.is_canceled() {
+                        return None;
+                    }
+                    parser.read(&job.options.file_name)
+                },
                 |job, text| {
                     scope.spawn(move |scope| {
                         let _regions =
                             crate::programregions::enter(self.ctx.opts.regions.as_deref());
+                        let job_start = festats::enabled().then(std::time::Instant::now);
                         self.parse_read(scope, job, text);
+                        Self::count_job(job_start);
                     });
                 },
             );
@@ -715,7 +723,13 @@ impl Speculation<'_> {
             let file = parser.parse_source_file(options);
             self.finish(scope, file_name, path, metadata, file);
         }
-        if let Some(start) = job_start {
+        Self::count_job(job_start);
+    }
+
+    fn count_job(start: Option<std::time::Instant>) {
+        use tsrs_core::festats::{self, Cat};
+
+        if let Some(start) = start {
             let wall = start.elapsed().as_nanos() as u64;
             festats::add(Cat::JobWall, wall);
             festats::add_max(Cat::JobMax, wall);
@@ -724,6 +738,10 @@ impl Speculation<'_> {
     }
 
     fn parse_read<'s>(&'s self, scope: &rayon::Scope<'s>, job: ReadJob, text: Option<String>) {
+        // fileloader.go:426: a cancelled load parses no new file.
+        if self.cancel.is_canceled() {
+            return;
+        }
         let ReadJob { file_name, path, metadata, options } = job;
         let file = text.and_then(|text| self.ctx.source_file_parser().parse_text(options, text));
         self.finish(scope, file_name, path, metadata, file);

@@ -26,6 +26,9 @@ parses the last one itself.
 Only files found by the walk ahead go through it, only on macOS, and only while more than 512 of them are waiting to be
 loaded, as below a barrel file. Without that condition small projects loaded about 1 ms (1-3%) slower.
 
+Only the plain command-line check uses it: `--watch`, `--build`, the linter and the language server have compiler hosts of their
+own, which cache or place parsed files themselves and do not offer `reads_apart`.
+
 ## Numbers
 
 Fat-LTO release builds with the same settings, interleaved pairs after a warm-up, default checkers.

@@ -8,12 +8,13 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// Files go through the gate only while more than this many wait to be loaded, as below a barrel file. With less to do
-/// the workers that leave their read to others run out of work, and small projects loaded about 1 ms slower.
+/// Files go through the gate only while more than this many wait to be loaded, as below a barrel file.
+///
+/// With less to do the workers that leave their read to others run out of work, and small projects loaded about 1 ms slower.
 pub const MIN_BACKLOG: usize = 512;
 
 /// Workers that read at once. Of 2, 3, 4 and 6, 3 loaded mui-docs fastest on a 10-core M4.
-const READERS: usize = 3;
+pub const READERS: usize = 3;
 
 pub struct ReadGate<T> {
     state: Mutex<State<T>>,
@@ -24,16 +25,21 @@ struct State<T> {
     waiting: VecDeque<T>,
 }
 
+impl<T> Default for ReadGate<T> {
+    fn default() -> Self {
+        ReadGate { state: Mutex::new(State { readers: 0, waiting: VecDeque::new() }) }
+    }
+}
+
 impl<T> ReadGate<T> {
     /// `None` where concurrent reads were not measured to slow each other down.
     pub(crate) fn for_this_system() -> Option<Self> {
-        cfg!(target_os = "macos")
-            .then(|| ReadGate { state: Mutex::new(State { readers: 0, waiting: VecDeque::new() }) })
+        cfg!(target_os = "macos").then(Self::default)
     }
 
     /// Reads `job` and then the jobs that queued up meanwhile, or queues `job` for a current reader. `hand_off` gets every
     /// job read but the last one, which is returned for the caller to go on with.
-    pub(crate) fn submit<R>(
+    pub fn submit<R>(
         &self,
         mut job: T,
         read: impl Fn(&T) -> R,

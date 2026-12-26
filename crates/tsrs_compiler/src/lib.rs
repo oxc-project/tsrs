@@ -19,7 +19,7 @@ mod programregions;
 pub mod projectreferencedtsfakinghost;
 pub mod projectreferencefilemapper;
 mod projectreferenceparser;
-mod readgate;
+pub mod readgate;
 mod sharedgraph;
 mod splitcheck;
 

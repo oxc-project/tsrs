@@ -632,6 +632,28 @@ impl SourceFileParser<'_> {
         self.host.get_source_file(parse_options)
     }
 
+    // Whether `parse_source_file` of this file is `parse_text` of its text (`CompilerHost::reads_apart`).
+    pub(crate) fn reads_apart(&self, parse_options: &SourceFileParseOptions) -> bool {
+        let config =
+            self.project_references.get_content_mapper_config_for_source(&parse_options.path).get();
+        config.get_content_mapper_for_file_name(&parse_options.file_name).is_none()
+            && self.host.reads_apart(&parse_options.file_name)
+    }
+
+    pub(crate) fn read(&self, file_name: &str) -> Option<String> {
+        tsrs_core::festats::timed(tsrs_core::festats::Cat::Read, || {
+            self.host.fs().read_file(file_name)
+        })
+    }
+
+    pub(crate) fn parse_text(
+        &self,
+        parse_options: SourceFileParseOptions,
+        text: String,
+    ) -> Option<P<SourceFile>> {
+        self.host.get_source_file_from_text(parse_options, text)
+    }
+
     // parseContentMappedFile produces a content-mapped virtual source file via the host's content
     // mapper, preserving the original file name and retaining the untransformed text on the
     // source file. Content mapper extensions only reach the parser when content mappers are configured.

@@ -18,6 +18,19 @@ pub trait CompilerHost: Send + Sync {
     fn get_current_directory(&self) -> &str;
     fn trace(&self, msg: &'static Message, args: &[&dyn Display]);
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>>;
+    // tsrs-only: whether `get_source_file` is `get_source_file_from_text` of what `fs().read_file` returns, so that the
+    // loader may read a file and parse it in separate jobs (readgate.rs).
+    fn reads_apart(&self, _file_name: &str) -> bool {
+        false
+    }
+    // Only called when `reads_apart`.
+    fn get_source_file_from_text(
+        &self,
+        opts: SourceFileParseOptions,
+        _text: String,
+    ) -> Option<P<SourceFile>> {
+        self.get_source_file(opts)
+    }
     // GetContentMappedSourceFile produces the source file for a content-mapped (foreign) file by running
     // the given mapper's transform on the file's content. The caller resolves the mapper (and owns the
     // failure accounting), so implementations must use it as-is. It returns nil if the file cannot be read,
@@ -144,6 +157,19 @@ impl CompilerHost for CompilerHostImpl {
         let text = tsrs_core::festats::timed(tsrs_core::festats::Cat::Read, || {
             self.fs().read_file(&opts.file_name)
         })?;
+        self.get_source_file_from_text(opts, text)
+    }
+
+    fn reads_apart(&self, file_name: &str) -> bool {
+        tsrs_vfs::bundled::embedded_file(file_name).is_none()
+    }
+
+    fn get_source_file_from_text(
+        &self,
+        opts: SourceFileParseOptions,
+        text: String,
+    ) -> Option<P<SourceFile>> {
+        let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         // tsrs-only: the CLI's `--noEmit` check parses each file that may be a leaf into a region of its own, freed
         // once the file is checked if it is one (fileregions.rs).
         if crate::fileregions::wants_region(&opts.file_name, script_kind) {

@@ -365,9 +365,9 @@ impl Checker {
         let mut mapper = None;
         if let Some(inference_context) = inference_context {
             if rest_type.is_some_and(|r| r.flags().intersects(TypeFlags::TypeParameter)) {
-                mapper = inference_context.non_fixing_mapper();
+                mapper = inference_context.get().non_fixing_mapper();
             } else {
-                mapper = inference_context.mapper();
+                mapper = inference_context.get().mapper();
             }
         }
         let source_signature = if mapper.is_some() {

@@ -143,6 +143,21 @@ impl FS for OsFS {
         os_fs_realpath(path)
     }
 
+    // Where `realpath` is `walk_symlinks`, which asks the system about every component of the path.
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        let mut path = real_directory();
+        if !path.ends_with('/') {
+            path.push('/');
+        }
+        path.push_str(name);
+        if path.contains('\\') || tspath::is_network_path(&path) {
+            return None;
+        }
+        let is_link = fs::symlink_metadata(&path).ok()?.file_type().is_symlink();
+        (!is_link).then_some(path)
+    }
+
     fn write_file(&self, path: &str, content: &str) -> Result<(), String> {
         Self::write_file_ensuring_dir(path, content, false)
     }

@@ -158,6 +158,7 @@ Every note is listed once below by subject. The links above are suggested starti
 
 - [perf-front-end-fixed-costs](perf-front-end-fixed-costs.md)
 - [perf-frontend-64](perf-frontend-64.md)
+- [perf-realpath-per-directory](perf-realpath-per-directory.md)
 - [perf-jsdoc-parser](perf-jsdoc-parser.md)
 - [perf-parse](perf-parse.md)
 - [perf-parse-heap-faults](perf-parse-heap-faults.md)

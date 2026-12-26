@@ -1,0 +1,4 @@
+{
+    "compilerOptions": { "strict": true, "target": "esnext", "noEmit": true, "types": [] },
+    "files": ["classes.ts", "compare.ts", "read.ts"]
+}

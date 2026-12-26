@@ -710,6 +710,56 @@ fn schedule_programs(
     (workers, order, per_program)
 }
 
+// tsgolint's patches/0003 makes parseOwnConfigOfJsonSourceFile return an empty raw config with the first root parse
+// diagnostic as its error before converting the config; CreateProgram then reports that error. The shared compiler
+// keeps the unpatched Go behavior, so the lint engine applies the same early return for a config with parse errors.
+fn parse_lint_config_file(
+    config_path: &str,
+    host: &ConfigHost,
+) -> (Option<ParsedCommandLine>, Vec<P<TsDiagnostic>>) {
+    let (config, diagnostics) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+        config_path,
+        host.existing_options.as_ref(),
+        None,
+        host,
+        Some(&*host.shared),
+    );
+    if !diagnostics.is_empty() {
+        return (config, diagnostics);
+    }
+    let Some(config) = config else {
+        return (None, diagnostics);
+    };
+    let Some(parse_diagnostic) =
+        config.config_file.and_then(|file| file.source_file.diagnostics().first().copied())
+    else {
+        return (Some(config), diagnostics);
+    };
+    let (file_name, path) = config.config_file.map_or_else(
+        || {
+            let file_name = tspath::get_normalized_absolute_path(config_path, host.cwd.as_str());
+            let path =
+                tspath::to_path(&file_name, &host.cwd, host.fs().use_case_sensitive_file_names());
+            (file_name, path)
+        },
+        |file| (file.source_file.file_name().to_string(), file.source_file.path().clone()),
+    );
+    let empty_config =
+        tsrs_tsoptions::new_tsconfig_source_file_from_file_path(&file_name, path, "{}");
+    let mut config = tsrs_tsoptions::parse_json_source_file_config_file_content(
+        empty_config,
+        host,
+        &tspath::get_directory_path(&file_name),
+        host.existing_options.as_ref(),
+        None,
+        &file_name,
+        &[],
+        Some(&*host.shared),
+    );
+    config.errors = vec![parse_diagnostic];
+    (Some(config), diagnostics)
+}
+
 /// Lints one tsconfig program into `writer`: its config errors, or its files.
 #[expect(clippy::too_many_arguments, reason = "the request state each program reads")]
 fn lint_program(
@@ -730,15 +780,7 @@ fn lint_program(
     // Dropped after the program: nothing that outlives a program points into its loader regions.
     let regions = RequestRegions::default();
     let (config, diagnostics) = discovered.map_or_else(
-        || {
-            tsrs_tsoptions::get_parsed_command_line_of_config_file(
-                config_path,
-                host.existing_options.as_ref(),
-                None,
-                host,
-                Some(&*host.shared),
-            )
-        },
+        || parse_lint_config_file(config_path, host),
         |config| (Some(config), Vec::new()),
     );
     let has_direct_files = files.iter().any(|(_, candidate)| !candidate);
@@ -1345,19 +1387,11 @@ fn find_tsconfig_match(
             let config_path_key =
                 tspath::to_path(&path, &host.cwd, host.fs.use_case_sensitive_file_names());
             let config = configs.entry(config_path_key).or_insert_with(|| {
-                let (config, diagnostics) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
-                    &path,
-                    host.existing_options.as_ref(),
-                    None,
-                    host,
-                    Some(&*host.shared),
-                );
+                let (config, diagnostics) = parse_lint_config_file(&path, host);
                 if !diagnostics.is_empty() {
                     return None;
                 }
-                config.filter(|config| {
-                    config.config_file.is_none_or(|file| file.source_file.diagnostics().is_empty())
-                })
+                config
             });
             if let Some(config) = config {
                 if path == config_path {

@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "strict": true, "noEmit": true, "target": "es2022", "types": [] },
+  "files": ["big.ts", "next.ts"]
+}

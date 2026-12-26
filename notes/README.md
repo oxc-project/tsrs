@@ -271,6 +271,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-mimalloc-safe](perf-mimalloc-safe.md)
 - [perf-pgo](perf-pgo.md)
 - [perf-pgo-fast-training](perf-pgo-fast-training.md)
+- [perf-pgo-tovec-audit](perf-pgo-tovec-audit.md)
 - [perf-probes-2026-10-05](perf-probes-2026-10-05.md)
 - [perf-round2](perf-round2.md)
 - [perf-round2-followups](perf-round2-followups.md)

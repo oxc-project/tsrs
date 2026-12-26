@@ -134,6 +134,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-symbol-map-lookups](perf-symbol-map-lookups.md)
 - [perf-t3code-instantiation](perf-t3code-instantiation.md)
 - [perf-tsgo-can1357-speedups](perf-tsgo-can1357-speedups.md)
+- [perf-union-cache-default](perf-union-cache-default.md)
 - [perf-union-inference](perf-union-inference.md)
 - [perf-union-type-facts](perf-union-type-facts.md)
 

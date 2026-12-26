@@ -43,10 +43,35 @@ pub(crate) struct EffectMark {
 }
 
 /// tsrs-only (`--fast`): 2-hit steady-state memo entry that preserves steady-state instantiation counts.
+/// `depth` is the height of the instantiation stack the result was computed at without reaching the limit of 100
+/// (TS2589). A use at a greater height computes it again: it may reach the limit there.
 #[derive(Clone, Copy)]
 pub(crate) enum SteadyMemoEntry<T> {
     SeenOnce { result: T, instantiations: u32, epoch: u32 },
-    Steady { result: T, instantiations: u32, epoch: u32 },
+    Steady { result: T, instantiations: u32, epoch: u32, depth: u32 },
+}
+
+impl<T: Copy + PartialEq> SteadyMemoEntry<T> {
+    /// The entry after one more computation: steady if the one before gave the same and this one was `repeatable` (it
+    /// created nothing that it returned). A steady entry stays steady at the greater depth that made it compute again.
+    pub(crate) fn after(
+        prev: Option<Self>,
+        result: T,
+        instantiations: u32,
+        epoch: u32,
+        depth: u32,
+        repeatable: bool,
+    ) -> Self {
+        let before = prev.map(|entry| match entry {
+            Self::SeenOnce { result, instantiations, epoch }
+            | Self::Steady { result, instantiations, epoch, .. } => (result, instantiations, epoch),
+        });
+        if repeatable && before == Some((result, instantiations, epoch)) {
+            Self::Steady { result, instantiations, epoch, depth }
+        } else {
+            Self::SeenOnce { result, instantiations, epoch }
+        }
+    }
 }
 
 impl Checker {
@@ -2534,21 +2559,10 @@ impl Checker {
         let instantiations =
             self.total_instantiation_count.saturating_sub(mark.total_instantiation_count);
         let epoch = self.members_reset_epoch;
-        let entry = if let Some(SteadyMemoEntry::SeenOnce {
-            result: prev_res,
-            instantiations: prev_insts,
-            epoch: prev_epoch,
-        }) = prev
-            && prev_res == result
-            && prev_epoch == epoch
-            && self.members_resolving_gen == start_gen
-            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count)
-            && instantiations == prev_insts
-        {
-            SteadyMemoEntry::Steady { result, instantiations, epoch }
-        } else {
-            SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
-        };
+        let repeatable = self.members_resolving_gen == start_gen
+            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count);
+        let depth = self.instantiation_stack.len() as u32;
+        let entry = SteadyMemoEntry::after(prev, result, instantiations, epoch, depth, repeatable);
         self.index_type_memo.insert(key, entry);
     }
 
@@ -2565,8 +2579,9 @@ impl Checker {
             && self.instantiation_count < 5_000_000;
         let key = Self::index_type_memo_key(t, index_flags);
         let prev = if can_read { self.index_type_memo.get(&key).copied() } else { None };
-        if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
+        if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch, depth }) = prev
             && epoch == self.members_reset_epoch
+            && self.instantiation_stack.len() <= depth as usize
             && self.instantiation_count.saturating_add(instantiations) < 5_000_000
         {
             self.instantiation_count += instantiations;
@@ -2646,8 +2661,9 @@ impl Checker {
                 index_flags & (IndexFlags::StringsOnly | IndexFlags::NoIndexSignatures),
             );
             let prev = self.index_type_memo.get(&key).copied();
-            if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
+            if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch, depth }) = prev
                 && epoch == self.members_reset_epoch
+                && self.instantiation_stack.len() <= depth as usize
                 && self.instantiation_count.saturating_add(instantiations) < 5_000_000
             {
                 self.instantiation_count += instantiations;

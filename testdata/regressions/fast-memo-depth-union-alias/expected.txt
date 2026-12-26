@@ -1,0 +1,1 @@
+a.ts(11,18): error TS2589: Type instantiation is excessively deep and possibly infinite.

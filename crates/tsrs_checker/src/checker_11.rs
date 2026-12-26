@@ -1706,9 +1706,14 @@ impl Checker {
         }
         let idx = (self.members_resolving - 1) as usize;
         let scoped = self.resolving_alias_memo.get(idx).and_then(|map| map.get(&key).copied());
-        if let Some(crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }) =
-            scoped
+        if let Some(crate::checker_13::SteadyMemoEntry::Steady {
+            result,
+            instantiations,
+            epoch,
+            depth,
+        }) = scoped
             && epoch == self.members_reset_epoch
+            && self.instantiation_stack.len() <= depth as usize
             && self.instantiation_count.saturating_add(instantiations) < 5_000_000
         {
             self.instantiation_count += instantiations;
@@ -1752,21 +1757,17 @@ impl Checker {
         if self.resolving_alias_memo.len() <= idx {
             self.resolving_alias_memo.resize_with(idx + 1, FxHashMap::default);
         }
-        let entry = if let Some(crate::checker_13::SteadyMemoEntry::SeenOnce {
-            result: prev_res,
-            instantiations: prev_insts,
-            epoch: prev_epoch,
-        }) = prev
-            && prev_res == result
-            && prev_epoch == epoch
-            && self.members_resolving_gen == start_gen
-            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count)
-            && instantiations == prev_insts
-        {
-            crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }
-        } else {
-            crate::checker_13::SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
-        };
+        let repeatable = self.members_resolving_gen == start_gen
+            && (self.type_count == mark.type_count || result.id.0 <= mark.type_count);
+        let depth = self.instantiation_stack.len() as u32;
+        let entry = crate::checker_13::SteadyMemoEntry::after(
+            prev,
+            result,
+            instantiations,
+            epoch,
+            depth,
+            repeatable,
+        );
         self.resolving_alias_memo[idx].insert(key, entry);
     }
 
@@ -1781,13 +1782,14 @@ impl Checker {
             if let Some(result) = hit {
                 return result;
             }
-            Some((
-                key,
-                prev,
-                self.effect_mark(),
-                self.members_resolving,
-                self.members_resolving_gen,
-            ))
+            // Results the mapper already has hide how deep this instantiation goes and what it costs without them.
+            let is_cold = self
+                .find_active_mapper(m)
+                .is_none_or(|index| self.active_type_mappers_caches[index].is_empty());
+            is_cold.then(|| {
+                let mark = self.effect_mark();
+                (key, prev, mark, self.members_resolving, self.members_resolving_gen)
+            })
         } else {
             None
         };
@@ -1842,13 +1844,14 @@ impl Checker {
             if let Some(result) = hit {
                 return result;
             }
-            Some((
-                key,
-                prev,
-                self.effect_mark(),
-                self.members_resolving,
-                self.members_resolving_gen,
-            ))
+            // Results the mapper already has hide how deep this instantiation goes and what it costs without them.
+            let is_cold = self
+                .find_active_mapper(m)
+                .is_none_or(|index| self.active_type_mappers_caches[index].is_empty());
+            is_cold.then(|| {
+                let mark = self.effect_mark();
+                (key, prev, mark, self.members_resolving, self.members_resolving_gen)
+            })
         } else {
             None
         };

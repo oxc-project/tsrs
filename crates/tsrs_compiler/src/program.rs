@@ -532,6 +532,11 @@ impl Program {
 // exactly, as before (single-threaded runs with `node bench/bench.mjs count` use 1).
 const PARSE_THREAD_CAP: usize = 32;
 
+/// `RAYON_NUM_THREADS`, if it is a positive integer.
+pub fn rayon_num_threads() -> Option<usize> {
+    std::env::var("RAYON_NUM_THREADS").ok()?.parse().ok().filter(|&n| n > 0)
+}
+
 /// Runs worker jobs on the calling thread for threadless targets.
 ///
 /// `tsrs_core::NO_THREADS` targets: a one-thread pool on the calling thread (`use_current_thread`), on which
@@ -548,15 +553,11 @@ pub fn worker_pool() -> &'static rayon::ThreadPool {
                 .build()
                 .unwrap();
         }
-        let threads = std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|&n| n > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map_or(1, std::num::NonZero::get)
-                    .min(PARSE_THREAD_CAP)
-            });
+        let threads = rayon_num_threads().unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, std::num::NonZero::get)
+                .min(PARSE_THREAD_CAP)
+        });
         build_worker_pool(threads)
     })
 }

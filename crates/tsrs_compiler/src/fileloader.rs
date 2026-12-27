@@ -1996,10 +1996,11 @@ impl FileLoader {
         lib_file: Option<P<LibFile>>,
         normalized: Option<(String, Path)>,
     ) {
-        let (normalized_file_path, mut path) = match normalized {
-            Some((normalized_file_path, path)) => (normalized_file_path, path),
-            None => (tspath::normalize_path(&ref_.file_name), Path::default()),
-        };
+        let (normalized_file_path, mut path) = normalized.unwrap_or_else(|| {
+            let normalized_file_path = tspath::normalize_path(&ref_.file_name);
+            let path = self.to_path(&normalized_file_path);
+            (normalized_file_path, path)
+        });
         // A reference to a file that already has a task shares that task's strings (one copy per file name, as Go's
         // strings are shared); the values are equal either way.
         let mut shared_name: Option<std::sync::Arc<str>> = None;

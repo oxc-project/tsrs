@@ -2555,10 +2555,16 @@ impl Checker {
     #[inline(never)]
     fn get_index_type_for_union_type(&mut self, t: P<Type>, index_flags: IndexFlags) -> P<Type> {
         let fast = !tsrs_core::compat::go_compatible_history();
-        if !fast || t.types().len() < 16 {
+        let intersect_index_types = |c: &mut Self| {
             let types: Vec<P<Type>> =
-                t.types().iter().map(|&m| self.get_index_type_ex(m, index_flags)).collect();
-            return self.get_intersection_type(&types);
+                t.types().iter().map(|&m| c.get_index_type_ex(m, index_flags)).collect();
+            c.get_intersection_type(&types)
+        };
+        if t.types().len() < 16 {
+            return intersect_index_types(self);
+        }
+        if !fast {
+            return self.keyof_memoized(t, index_flags, intersect_index_types);
         }
         let can_read = self.member_tables_resolving == 0
             && self.instantiation_stack.len() < 50
@@ -2602,6 +2608,61 @@ impl Checker {
         t: P<Type>,
         index_flags: IndexFlags,
     ) -> P<Type> {
+        let type_parameter = self.get_type_parameter_from_mapped_type(t);
+        let constraint_type = self.get_constraint_type_from_mapped_type(t);
+        let name_type =
+            self.get_name_type_from_mapped_type(t.as_mapped_type().target.get().unwrap_or(t));
+        if name_type.is_none() && !index_flags.intersects(IndexFlags::NoIndexSignatures) {
+            // no mapping and no filtering required, just quickly bail to returning the constraint in the common case
+            return constraint_type;
+        }
+        let compute = |c: &mut Self| {
+            c.get_index_type_for_mapped_type_uncached(
+                t,
+                index_flags,
+                type_parameter,
+                constraint_type,
+                name_type,
+            )
+        };
+        let memo_flags = index_flags & (IndexFlags::StringsOnly | IndexFlags::NoIndexSignatures);
+        if tsrs_core::compat::go_compatible_history() {
+            return self.keyof_memoized(t, memo_flags, compute);
+        }
+        let mut memo_ctx = None;
+        if self.member_tables_resolving == 0
+            && self.instantiation_stack.len() < 50
+            && self.instantiation_count < 5_000_000
+        {
+            let key = Self::index_type_memo_key(t, memo_flags);
+            let prev = self.index_type_memo.get(&key).copied();
+            if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
+                && epoch == self.members_reset_epoch
+                && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+            {
+                self.instantiation_count += instantiations;
+                self.total_instantiation_count += instantiations;
+                return result;
+            }
+            if self.members_resolving == 0 {
+                memo_ctx = Some((key, prev, self.effect_mark(), self.members_resolving_gen));
+            }
+        }
+        let result = compute(self);
+        if let Some((key, prev, mark, start_gen)) = memo_ctx {
+            self.record_index_type_memo(key, prev, mark, start_gen, result);
+        }
+        result
+    }
+
+    fn get_index_type_for_mapped_type_uncached(
+        &mut self,
+        t: P<Type>,
+        index_flags: IndexFlags,
+        type_parameter: P<Type>,
+        constraint_type: P<Type>,
+        name_type: Option<P<Type>>,
+    ) -> P<Type> {
         fn add_member_for_key_type(
             c: &mut Checker,
             key_types: &mut Vec<P<Type>>,
@@ -2627,37 +2688,6 @@ impl Checker {
             ));
         }
 
-        let type_parameter = self.get_type_parameter_from_mapped_type(t);
-        let constraint_type = self.get_constraint_type_from_mapped_type(t);
-        let name_type =
-            self.get_name_type_from_mapped_type(t.as_mapped_type().target.get().unwrap_or(t));
-        if name_type.is_none() && !index_flags.intersects(IndexFlags::NoIndexSignatures) {
-            // no mapping and no filtering required, just quickly bail to returning the constraint in the common case
-            return constraint_type;
-        }
-        let mut memo_ctx = None;
-        if !tsrs_core::compat::go_compatible_history()
-            && self.member_tables_resolving == 0
-            && self.instantiation_stack.len() < 50
-            && self.instantiation_count < 5_000_000
-        {
-            let key = Self::index_type_memo_key(
-                t,
-                index_flags & (IndexFlags::StringsOnly | IndexFlags::NoIndexSignatures),
-            );
-            let prev = self.index_type_memo.get(&key).copied();
-            if let Some(SteadyMemoEntry::Steady { result, instantiations, epoch }) = prev
-                && epoch == self.members_reset_epoch
-                && self.instantiation_count.saturating_add(instantiations) < 5_000_000
-            {
-                self.instantiation_count += instantiations;
-                self.total_instantiation_count += instantiations;
-                return result;
-            }
-            if self.members_resolving == 0 {
-                memo_ctx = Some((key, prev, self.effect_mark(), self.members_resolving_gen));
-            }
-        }
         let mut key_types: Vec<P<Type>> = Vec::new();
         // Calling getApparentType on the `T` of a `keyof T` in the constraint type of a generic mapped type can
         // trigger a circularity. For example, `T extends { [P in keyof T & string as Captitalize<P>]: any }` is
@@ -2708,18 +2738,14 @@ impl Checker {
         } else {
             self.get_union_type(&key_types)
         };
-        let result = if result.flags().intersects(TypeFlags::Union)
+        if result.flags().intersects(TypeFlags::Union)
             && constraint_type.flags().intersects(TypeFlags::Union)
             && get_type_list_key(result.types()) == get_type_list_key(constraint_type.types())
         {
             constraint_type
         } else {
             result
-        };
-        if let Some((key, prev, mark, start_gen)) = memo_ctx {
-            self.record_index_type_memo(key, prev, mark, start_gen, result);
         }
-        result
     }
 
     // checker.go:27393

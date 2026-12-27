@@ -224,10 +224,17 @@ jobs:
 
       # Linux: --emit-relocs keeps the relocations BOLT needs to move code (the code itself is unchanged), and the
       # test runners are built too so that the BOLT step can run the gates on BOLT-optimized binaries.
+      # Apple silicon: only --watch uses the two frameworks, so they are loaded at its first call instead of at every
+      # start. Not on Intel, where ld's helper does not save the xmm registers: FSEventStreamCreate takes a double. Safe
+      # only while tsrs calls functions of the frameworks and reads none of their constants.
+      # ld warns that it ignores this for our macOS 11 target, but sets it anyway.
       - name: cargo build
         shell: bash
         env:
-          RUSTFLAGS: -Cprofile-use=${{ steps.profile.outputs.path }}${{ runner.os == 'Linux' && ' -Clink-arg=-Wl,--emit-relocs' || '' }}
+          RUSTFLAGS: >-
+            -Cprofile-use=${{ steps.profile.outputs.path }}
+            ${{ runner.os == 'Linux' && '-Clink-arg=-Wl,--emit-relocs' || '' }}
+            ${{ matrix.target == 'aarch64-apple-darwin' && '-Clink-arg=-Wl,-delay_framework,CoreFoundation -Clink-arg=-Wl,-delay_framework,CoreServices' || '' }}
           CFLAGS: ${{ runner.os == 'macOS' && '-fno-profile-use' || '' }}
         run: |
           targets=(-p tsrs_cli)

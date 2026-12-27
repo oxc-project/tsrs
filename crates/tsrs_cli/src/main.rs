@@ -7,6 +7,22 @@ static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 use tsrs_cli::{api, lsp, signals};
 use tsrs_execute::{execute, sys, tsc};
 
+/// Replaces musl's, for the whole binary. Defined here because a library's symbol can lose to the one in libc.a.
+///
+/// # Safety
+///
+/// `tsrs_cli::memmove::memmove`'s.
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn memmove(
+    dest: *mut std::ffi::c_void,
+    src: *const std::ffi::c_void,
+    n: usize,
+) -> *mut std::ffi::c_void {
+    // SAFETY: the caller's.
+    unsafe { tsrs_cli::memmove::memmove(dest, src, n) }
+}
+
 // TSRS_MEM_SPLIT (tsrs_core::memsplit): mimalloc's view of its heap, every page of every thread.
 #[cfg(not(feature = "system-alloc"))]
 fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {

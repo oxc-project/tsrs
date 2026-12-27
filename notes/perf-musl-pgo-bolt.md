@@ -77,12 +77,12 @@ x86-64:
 Five more projects on x86-64 (xstate-main, Compiler, Compiler-Unions, drizzle-orm, playwright) take 13.6-16.8% fewer
 instructions, with identical output at 1 and 4 checkers.
 
-## lobehub gets slower on aarch64
+## musl's `memmove` on aarch64
 
-On all 22 catalog projects on aarch64 (instructions, 1 thread; identical output with 1 and 4 checkers), 21 drop by
-10-17% and lobehub rises by 13.6%. Its wall time rises by about 2% (7.98 to 8.16 s, medians of 4 alternating rounds
-with default checkers). glibc's PGO + BOLT binary takes 6.84 s. On x86-64 lobehub gains like the rest: 12.4% fewer
-instructions, 10.30 to 8.84 s.
+With musl's own `memmove`, 21 of the 22 catalog projects drop by 10-17% on aarch64 (instructions, 1 thread; identical
+output with 1 and 4 checkers) and lobehub rises by 13.6%. Its wall time rises by about 2% (7.98 to 8.16 s, medians of
+4 alternating rounds with default checkers), while glibc's PGO + BOLT binary takes 6.84 s. On x86-64 lobehub gains
+like the rest: 12.4% fewer instructions, 10.30 to 8.84 s.
 
 The cause is gcc in place of zig, not PGO or BOLT: without a profile, lobehub takes 172.5 G instructions linked by gcc
 and 133.5 G linked by zig (151.6 G after PGO and BOLT). The musl that rustc bundles has a C `memmove` on aarch64 that
@@ -90,8 +90,11 @@ copies one byte at a time unless both pointers have the same alignment modulo 8.
 4-byte handles never does, and lobehub has unions with thousands of members. Before BOLT, `memmove` is 40 of 159 G
 instructions there.
 
-Tried, not part of this change: a `memmove` in `tsrs_cli` for aarch64 musl that copies 32 bytes per step. It takes
-lobehub to 6.99 s and 119.4 G instructions, 10.6% below the zig build, with the same output on all 22 projects.
+So the aarch64 musl binary exports its own (`crates/tsrs_cli/src/memmove.rs`), which copies 32 bytes per step. On an
+m8g.4xlarge, against the same build without it, lobehub goes from 8.40 to 7.20 s (medians of 6 alternating runs) and
+from 152.0 to 120.0 G instructions. The other 21 projects stay within 0.3%, and output is identical on all 22. It is
+defined in `main.rs` because the linker takes an object out of a library only for a symbol that is already missing:
+without LTO it can pass over ours and later take the one in libc.a.
 
 ## Reproducing
 

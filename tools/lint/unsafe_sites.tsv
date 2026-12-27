@@ -145,11 +145,19 @@ crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode;
 crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)
+crates/tsrs_cli/src/main.rs	memmove	block	boundary	the caller's.	keep	C contract; replaces musl's symbol in the aarch64 musl binary
+crates/tsrs_cli/src/main.rs	memmove	extern	boundary		keep	C contract; replaces musl's symbol in the aarch64 musl binary
 crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling thread's heap; no arguments to get wrong.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_collect	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	block	boundary	`mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	visit	block	boundary	mimalloc passes a valid area and our `arg`, a `HeapStats`.	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/memmove.rs	copy_ends	block	boundary	the caller's; both values lie inside the `n` bytes. `MaybeUninit` keeps padding and pointers intact.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_ends	fn	boundary		keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_short	block	boundary	the caller's; each type is at most `n` bytes long and at least half of it.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_short	fn	boundary		keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	memmove	block	boundary	every range lies inside the caller's `n` bytes, and the direction keeps bytes that are still to be read.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	memmove	fn	boundary	`src` must be valid for reading `n` bytes and `dest` for writing them.	keep	reads and writes inside the range its caller vouches for
 crates/tsrs_cli/src/signals.rs	console_ctrl_handler	extern	boundary	Windows ends the process once the handler returns from a close, logoff or shutdown event	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	exit_with_signal	block	boundary	signal, sigemptyset, sigaddset, pthread_sigmask and raise take a signal number and local values only.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_handler` has the signature Windows calls and stays valid for the process.	keep	OS, FFI or allocator call

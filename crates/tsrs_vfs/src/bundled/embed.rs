@@ -132,6 +132,11 @@ impl<T: FS> FS for WrappedFS<T> {
         self.fs.realpath(path)
     }
 
+    // cachedvfs asks only about paths that are not bundled (they do not start with a slash).
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        self.fs.realpath_in(real_directory, name)
+    }
+
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         assert!(split_path(path).is_none(), "cannot write to embedded file system");
         self.fs.write_file(path, data)

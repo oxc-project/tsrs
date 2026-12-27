@@ -4,7 +4,8 @@
 #
 #   pgo-guard.sh <release tsrs> <reference tsrs> <work dir>
 #
-# The reference is the musl build of the same commit (release profile, no PGO or BOLT). The workload is generated:
+# The reference is a glibc build of the same commit (release profile, no PGO or BOLT), also for the musl binaries.
+# The workload is generated:
 # intersections of large string-literal unions, which copy long type lists (`intersect_unions_of_primitive_types`).
 # PGO trains on short lists, and 7.1.0-beta.tsrs6's linux-arm64 binary checked this 5.4x slower than a plain build.
 # Each binary runs ROUNDS times (default 5), alternating, single-threaded; both must print the same output. Fails

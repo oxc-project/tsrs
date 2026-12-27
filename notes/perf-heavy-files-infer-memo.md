@@ -81,7 +81,7 @@ it wrote.
   looked up and measured, so the many short walks pay one hash-set lookup. Without the marker the memo cost +0.1-0.2%
   instructions on projects where it never hits (xstate, webpack, mui-docs in the first probe); with it, -0.04% to
   -0.4% there.
-- **Modes:** on by default, off under `--checkerAssignment go` (like the union front cache). `TSRS_INFER_MEMO=shadow`
+- **Modes:** on by default, at first off under `--checkerAssignment go` (see "On in every mode"). `TSRS_INFER_MEMO=shadow`
   walks every hit again from the same starting state and panics unless the walk has no effects, ends in the stored
   outcome and height, and reports no flag the hit did not replay; `=0` / `=1`; `TSRS_INFER_MEMO_STATS=1`; `TSRS_INFER_MEMO_MIN_STEPS` (docs/DEBUGGING.md).
 

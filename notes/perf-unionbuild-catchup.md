@@ -64,5 +64,6 @@ Screen-build ranking (not release): 1 alone 0.9960 (lobehub 0.927), through 2 0.
 - `remove_subtypes_inner`'s per-pair key-type lookup (Compiler-Unions): a parallel array instead of the hash map is
   worth about 1.5% there and ~0.07% geomean, for more code.
 - lobehub's remaining union sorting (indexed access over the large key union, `compare_string_literal_types` and
-  `memcmp`) repeats in default mode because the union front cache is off there by policy.
+  `memcmp`) repeated in default mode because the union front cache was off there by policy. It has been on
+  there since 2026-12-26 (notes/perf-union-cache-default.md).
 - `create_union_or_intersection_property` (mikro-orm 10.9% inclusive) is mostly symbol-table search, another lane.

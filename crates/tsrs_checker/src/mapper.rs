@@ -297,6 +297,13 @@ impl TypeMapper {
         self.second.get() & ESCAPED != 0
     }
 
+    /// Whether the mapper may be used after the call that created it returns: it escaped, or it is frozen in a shared
+    /// graph, where the escape bit cannot be written.
+    #[inline]
+    pub(crate) fn outlives_creator(&self) -> bool {
+        self.escaped() || tsrs_core::sharedgraph::frozen(self)
+    }
+
     #[inline]
     fn set_escaped(&self) {
         self.second.set(self.second.get() | ESCAPED);

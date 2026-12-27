@@ -994,6 +994,16 @@ impl Region {
         Region::new_in(first_chunk, true, true)
     }
 
+    /// Like `new_in_large_slabs`, for a region that usually stays much smaller than a large slab. On Windows a whole
+    /// slab is committed up front, so it uses standard slabs instead.
+    pub fn new_small_long_lived(first_chunk: usize) -> Region {
+        if cfg!(windows) {
+            Region::new(first_chunk)
+        } else {
+            Region::new_in_large_slabs(first_chunk)
+        }
+    }
+
     fn new_in(first_chunk: usize, registered: bool, large_slabs: bool) -> Region {
         Region(Arc::new_cyclic(|weak| RegionInner {
             arena: Box::new(Arena::with_first_chunk(

@@ -142,6 +142,7 @@ pub(crate) use relater_1::*;
 mod deadreturn;
 pub(crate) mod flow;
 mod infermemo;
+mod keyofmemo;
 mod relater_2;
 mod sharedresults;
 mod unioncache;

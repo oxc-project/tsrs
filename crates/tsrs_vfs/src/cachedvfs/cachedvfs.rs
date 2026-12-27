@@ -74,6 +74,19 @@ impl<T: VFS> FS<T> {
     fn enabled(&self) -> bool {
         self.enabled.load(Ordering::SeqCst)
     }
+
+    /// The real path of `path` from its directory's, which is cached: a name that is not a link is where its directory is
+    /// (tsrs-only, notes/perf-realpath-per-directory.md).
+    fn realpath_by_directory(&self, path: &str) -> Option<String> {
+        if !self.enabled() || !path.starts_with('/') {
+            return None;
+        }
+        let (directory, name) = path.rsplit_once('/')?;
+        if directory.is_empty() || matches!(name, "" | "." | "..") {
+            return None;
+        }
+        self.fs.realpath_in(&|| self.realpath(directory), name)
+    }
 }
 
 impl<T: VFS> VFS for FS<T> {
@@ -136,7 +149,7 @@ impl<T: VFS> VFS for FS<T> {
             return ret;
         }
 
-        let ret = self.fs.realpath(path);
+        let ret = self.realpath_by_directory(path).unwrap_or_else(|| self.fs.realpath(path));
 
         if self.enabled() {
             self.realpath_cache.store(path, ret.clone());

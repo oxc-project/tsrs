@@ -1137,6 +1137,8 @@ pub struct Checker {
     pub(crate) union_front_cache: crate::unioncache::UnionFrontCache,
     /// `TSRS_INFER_MEMO` (infermemo.rs; on by default in every mode).
     pub(crate) infer_memo: crate::infermemo::InferMemo,
+    /// `keyof` results under Go-compatible history (`keyofmemo.rs`).
+    pub(crate) keyof_memo: crate::keyofmemo::KeyofMemo,
     /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
     pub(crate) dead_return_budget: Option<u32>,
     /// `TSRS_SHARED_RESULTS` (sharedresults.rs; off by default, a research prototype).
@@ -1206,6 +1208,8 @@ pub struct Checker {
     pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey, P<Type>>,
     pub(crate) enum_nan_literal_types: FxHashMap<P<Symbol>, P<Type>>,
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
+    /// `is_undefined_assignable_to` (`checker_15.rs`).
+    pub(crate) undefined_assignable_to_union: FxHashMap<P<Type>, bool>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
     pub(crate) indexed_access_union_memo: FxHashMap<(P<Type>, P<Type>, u32), Option<P<Type>>>,
     /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
@@ -1736,6 +1740,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
         union_front_cache: crate::unioncache::UnionFrontCache::new(),
         infer_memo: crate::infermemo::InferMemo::new(),
+        keyof_memo: crate::keyofmemo::KeyofMemo::default(),
         dead_return_budget: crate::deadreturn::dead_return_budget(),
         shared_results,
         shared_track,
@@ -1791,6 +1796,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_literal_types: FxHashMap::default(),
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
+        undefined_assignable_to_union: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
         index_type_memo: FxHashMap::default(),
         generic_mapped_memo: FxHashMap::default(),
@@ -2306,6 +2312,7 @@ impl Checker {
             census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
             union_front_cache: crate::unioncache::UnionFrontCache::new(),
             infer_memo: crate::infermemo::InferMemo::new(),
+            keyof_memo: crate::keyofmemo::KeyofMemo::default(),
             dead_return_budget: crate::deadreturn::dead_return_budget(),
             shared_results,
             shared_track,
@@ -2358,6 +2365,7 @@ impl Checker {
             node_file_cache: Vec::new(),
             placed_symbols: Vec::new(),
             last_emit_module_format: None,
+            undefined_assignable_to_union: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),
             generic_mapped_memo: FxHashMap::default(),

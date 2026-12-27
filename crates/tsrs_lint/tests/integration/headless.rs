@@ -1514,11 +1514,13 @@ fn a_json_file_outside_any_tsconfig_uses_the_inferred_program() {
 
 #[test]
 fn unrelated_invalid_config_does_not_capture_excluded_files() {
-    for config in [
-        r#"{"compilerOptions":{"badOption":true},"files":["b.ts"]}"#,
-        r#"{"files":[]}"#,
-        r#"{"compilerOptions":"#,
-        r#"{"files":["a.ts"],"compilerOptions":"#,
+    // A config with a syntax error counts as `{}`, which includes every file below it.
+    for (config, expected) in [
+        (r#"{"compilerOptions":{"badOption":true},"files":["b.ts"]}"#, "TS2322"),
+        (r#"{"files":[]}"#, "TS2322"),
+        (r#"{"compilerOptions":"#, "tsconfig-error"),
+        (r#"{"files":["b.ts"],"compilerOptions":"#, "tsconfig-error"),
+        (r#"true {"files":[]}"#, "tsconfig-error"),
     ] {
         let base = std::env::current_dir().unwrap().join("target/lint-invalid-config");
         let file = base.join("a.ts").to_string_lossy().into_owned();
@@ -1556,7 +1558,58 @@ fn unrelated_invalid_config_does_not_capture_excluded_files() {
         assert_eq!(frames.len(), 1, "{frames:?}");
         let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
         let Value::Object(message) = &diagnostic["message"] else { panic!() };
-        assert_eq!(message["id"], Value::String("TS2322".into()));
+        assert_eq!(message["id"], Value::String(expected.into()), "{config}");
+    }
+}
+
+// https://github.com/oxc-project/tsrs/issues/1533: with default options, a.ts passes and the rule reports b.ts.
+#[test]
+fn tsconfig_syntax_error_is_reported_instead_of_linting_with_default_options() {
+    let base = std::env::current_dir().unwrap().join("target/lint-tsconfig-syntax-error");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("a.ts"), "export const first: string = ['a'][0];").unwrap();
+    std::fs::write(
+        base.join("b.ts"),
+        "export const live = (s: { [id: string]: { live: boolean } }) => s.x?.live !== true;",
+    )
+    .unwrap();
+    let files = ["a.ts", "b.ts"]
+        .map(|name| Value::String(base.join(name).to_string_lossy().into_owned()))
+        .to_vec();
+    let payload = type_check_payload_with_rule(files, "no-unnecessary-boolean-literal-compare");
+    for (comma, expected) in [("", "tsconfig.json tsconfig-error"), (",", "a.ts TS2322")] {
+        let options = format!(r#""strict": true{comma} "noUncheckedIndexedAccess": true"#);
+        std::fs::write(
+            base.join("tsconfig.json"),
+            format!(r#"{{ "compilerOptions": {{ {options} }} }}"#),
+        )
+        .unwrap();
+        assert_eq!(reported_ids(&payload, &[], "lint-tsconfig-syntax-error"), [expected]);
+    }
+}
+
+// As `{}`, the referenced project is not `composite`, whatever its broken config says (TS6306).
+#[test]
+fn a_syntax_error_in_a_referenced_tsconfig_is_reported() {
+    let base = std::env::current_dir().unwrap().join("target/lint-referenced-syntax-error");
+    std::fs::create_dir_all(base.join("lib")).unwrap();
+    std::fs::write(base.join("lib/l.ts"), "export const l = 1;").unwrap();
+    std::fs::write(base.join("a.ts"), "import { l } from './lib/l'; export const a: string = l;")
+        .unwrap();
+    std::fs::write(
+        base.join("tsconfig.json"),
+        r#"{ "files": ["a.ts"], "references": [{ "path": "./lib" }] }"#,
+    )
+    .unwrap();
+    let payload =
+        type_check_payload(vec![Value::String(base.join("a.ts").to_string_lossy().into_owned())]);
+    for (comma, expected) in [("", "tsconfig.json tsconfig-error"), (",", "a.ts TS2322")] {
+        std::fs::write(
+            base.join("lib/tsconfig.json"),
+            format!(r#"{{ "compilerOptions": {{ "composite": true{comma} "strict": true }} }}"#),
+        )
+        .unwrap();
+        assert_eq!(reported_ids(&payload, &[], "lint-referenced-syntax-error"), [expected]);
     }
 }
 

@@ -242,9 +242,23 @@ impl CompilerHost for Host {
         if let Some(config) = self.shared.references.load(file_name) {
             return config;
         }
-        let config =
-            self.shared.keep(0, || self.host.get_resolved_project_reference(file_name, path));
+        let host = ReferenceConfigHost(&*self.host);
+        let config = self
+            .shared
+            .keep(0, || parse_config(file_name, None, &host, &self.shared).0.map(P::new));
         self.shared.references.load_or_store(file_name.into(), config).0
+    }
+}
+
+// What `Host` parses the configs of referenced projects with.
+struct ReferenceConfigHost<'a>(&'a dyn CompilerHost);
+
+impl ParseConfigHost for ReferenceConfigHost<'_> {
+    fn fs(&self) -> &dyn FS {
+        self.0.fs()
+    }
+    fn get_current_directory(&self) -> &str {
+        self.0.get_current_directory()
     }
 }
 
@@ -715,6 +729,52 @@ fn schedule_programs(
     (workers, order, per_program)
 }
 
+// As in tsgolint (patches/0003), a config with a syntax error counts as `{}` with that error: linting its files with
+// default options would report, and fix, code that is fine under the real ones.
+fn parse_config(
+    config_path: &str,
+    options: Option<&CompilerOptions>,
+    host: &dyn ParseConfigHost,
+    shared: &Shared,
+) -> (Option<ParsedCommandLine>, Vec<P<TsDiagnostic>>) {
+    let cwd = host.get_current_directory();
+    let name = tspath::get_normalized_absolute_path(config_path, cwd);
+    let path = tspath::to_path(&name, cwd, host.fs().use_case_sensitive_file_names());
+    let Some(text) = host.fs().read_file(&name) else {
+        // Reports the read error.
+        return tsrs_tsoptions::get_parsed_command_line_of_config_file_path(
+            &name,
+            path,
+            options,
+            None,
+            host,
+            Some(shared),
+        );
+    };
+    let parse = |text: &str| {
+        tsrs_tsoptions::new_tsconfig_source_file_from_file_path(&name, path.clone(), text)
+    };
+    let mut file = parse(&text);
+    let error = file.source_file.diagnostics().first().copied();
+    if error.is_some() {
+        file = parse("{}");
+    }
+    let mut config = tsrs_tsoptions::parse_json_source_file_config_file_content(
+        file,
+        host,
+        &tspath::get_directory_path(&name),
+        options,
+        None,
+        &name,
+        &[],
+        Some(shared),
+    );
+    if let Some(error) = error {
+        config.errors = vec![error];
+    }
+    (Some(config), Vec::new())
+}
+
 /// Lints one tsconfig program into `writer`: its config errors, or its files.
 #[expect(clippy::too_many_arguments, reason = "the request state each program reads")]
 fn lint_program(
@@ -735,15 +795,7 @@ fn lint_program(
     // Dropped after the program: nothing that outlives a program points into its loader regions.
     let regions = RequestRegions::default();
     let (config, diagnostics) = discovered.map_or_else(
-        || {
-            tsrs_tsoptions::get_parsed_command_line_of_config_file(
-                config_path,
-                host.existing_options.as_ref(),
-                None,
-                host,
-                Some(&*host.shared),
-            )
-        },
+        || parse_config(config_path, host.existing_options.as_ref(), host, &host.shared),
         |config| (Some(config), Vec::new()),
     );
     let has_direct_files = files.iter().any(|(_, candidate)| !candidate);
@@ -1699,19 +1751,9 @@ fn find_tsconfig_match(
             let config_path_key =
                 tspath::to_path(&path, &host.cwd, host.fs.use_case_sensitive_file_names());
             let config = configs.entry(config_path_key).or_insert_with(|| {
-                let (config, diagnostics) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
-                    &path,
-                    host.existing_options.as_ref(),
-                    None,
-                    host,
-                    Some(&*host.shared),
-                );
-                if !diagnostics.is_empty() {
-                    return None;
-                }
-                config.filter(|config| {
-                    config.config_file.is_none_or(|file| file.source_file.diagnostics().is_empty())
-                })
+                let (config, diagnostics) =
+                    parse_config(&path, host.existing_options.as_ref(), host, &host.shared);
+                config.filter(|_| diagnostics.is_empty())
             });
             if let Some(config) = config {
                 if path == config_path {

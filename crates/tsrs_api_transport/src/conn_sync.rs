@@ -150,40 +150,14 @@ impl SyncConn {
     }
 
     fn handle_request(&self, msg: &Message, depth: u32) -> Result<(), TransportError> {
-        match msg.method.as_str() {
-            METHOD_GET_SERVER_TIMING => {
-                let snapshot = server_timing_snapshot(self.timing.as_ref());
-                let json = serde_json::to_vec(&snapshot).expect("timing serializes");
-                return self.write_response(msg, &Ok(Response::Json(json)), depth);
-            }
-            METHOD_RESET_SERVER_TIMING => {
-                if let Some(t) = &self.timing {
-                    t.reset();
-                }
-                return self.write_response(msg, &Ok(Response::null()), depth);
-            }
-            _ => {}
-        }
-        let start = self.timing.as_ref().map(|_| Instant::now());
         let cx = RequestContext {
             cancel: self.cancel.clone(),
             depth,
             callbacks: Arc::clone(&self.callbacks),
             state: std::sync::Arc::default(),
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            crate::reentrancy::with_request(&cx, || {
-                self.handler.handle_request(&cx, &msg.method, msg.params_bytes())
-            })
-        }));
-        if let (Some(t), Some(start)) = (&self.timing, start) {
-            t.record(&msg.method, start.elapsed());
-        }
-        let result = match outcome {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(err)) => Err(ResponseError { code: err.code, message: err.message }),
-            Err(payload) => Err(ResponseError::internal(panic_message(&*payload))),
-        };
+        let result =
+            run_request(&*self.handler, self.timing.as_ref(), &cx, &msg.method, msg.params_bytes());
         self.write_response(msg, &result, depth)
     }
 
@@ -259,6 +233,41 @@ impl SyncConn {
     fn notify(&self, method: &str, params: Option<&[u8]>) -> Result<(), TransportError> {
         let mut io = self.lock();
         io.writer.write_notification(method, params)
+    }
+}
+
+/// ipc.handleRequest for the synchronous connections: the timing methods, or the handler with panics as errors.
+pub(crate) fn run_request(
+    handler: &dyn Handler,
+    timing: Option<&TimingCollector>,
+    cx: &RequestContext,
+    method: &str,
+    params: &[u8],
+) -> Result<Response, ResponseError> {
+    match method {
+        METHOD_GET_SERVER_TIMING => {
+            let snapshot = server_timing_snapshot(timing);
+            return Ok(Response::Json(serde_json::to_vec(&snapshot).expect("timing serializes")));
+        }
+        METHOD_RESET_SERVER_TIMING => {
+            if let Some(t) = timing {
+                t.reset();
+            }
+            return Ok(Response::null());
+        }
+        _ => {}
+    }
+    let start = timing.map(|_| Instant::now());
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        crate::reentrancy::with_request(cx, || handler.handle_request(cx, method, params))
+    }));
+    if let (Some(t), Some(start)) = (timing, start) {
+        t.record(method, start.elapsed());
+    }
+    match outcome {
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(err)) => Err(ResponseError { code: err.code, message: err.message }),
+        Err(payload) => Err(ResponseError::internal(panic_message(&*payload))),
     }
 }
 

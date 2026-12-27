@@ -8,6 +8,7 @@
 pub mod base64;
 pub mod callbackfs;
 pub mod conn_async;
+pub mod conn_reactor;
 pub mod conn_sync;
 pub mod handler;
 pub mod jsonrpc;
@@ -21,9 +22,11 @@ pub mod transport;
 
 pub use callbackfs::{CallbackConfig, CallbackFs};
 pub use conn_async::AsyncConn;
+pub use conn_reactor::ReactorConn;
 pub use conn_sync::{ConnOptions, SyncConn};
 pub use handler::{AfterCancelStop, Caller, CancellationToken, Handler, RequestContext};
 pub use message::{ApiError, Id, Message, Response, ResponseError, TransportError};
+pub use msgpack::MessageType;
 pub use protocol::WireProtocol;
 pub use reentrancy::{
     ContentionWait, Holder, RequestScope, blocking_may_deadlock, current_request, lock_for_request,

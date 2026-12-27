@@ -30,6 +30,8 @@ const VERBATIM_FILES = ["tsconfig.base.json", "tsconfig.json", "tsconfig.dev.jso
 // Deliberate tsrs changes to upstream sources, documented in each patch header and in npm/README.md.
 const PATCHES = {
     "src/api/async/client.ts": "async-client-connection-loss.patch",
+    "src/wasm/transport.ts": "wasm-transport-client-calls.patch",
+    "src/wasm/wasi.ts": "wasm-wasi-host-imports.patch",
     "vendor/vscode-jsonrpc/package.json": "vscode-jsonrpc-msgpack-version.patch",
 };
 
@@ -91,7 +93,8 @@ function editTest(rel, text, packageName) {
     }
     if (rel === "test/sync/api.testUtils.ts" || rel === "test/async/api.testUtils.ts") {
         // TS_API_TEST_WASM runs the suites on upstream's WebAssembly build (test/wasm.ts, the separate
-        // @typescript/typescript-wasip1-wasm package), which tsrs does not build; the suites use the native API.
+        // @typescript/typescript-wasip1-wasm package). Here they use the native API; notes/wasm-build.md, "The API
+        // module", says how to run them on tsrs's module.
         edits.push([/^import \{ withWasm \} from "\.\.\/wasm\.ts";\r?\n/gm, "", 1]);
         edits.push([/^export const API = process\.env\.TS_API_TEST_WASM \? withWasm\(NativeAPI\) : NativeAPI;(\r?)$/gm, "export const API = NativeAPI;$1", 1]);
     }

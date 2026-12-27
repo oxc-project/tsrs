@@ -191,7 +191,7 @@ sides.
 
 ## Not supported
 
-`--watch` (refused as natively), `--lsp`, `--api`, JSON diagnostics with `--build`, `--checkerCostCache` (refused),
+`--watch` (refused as natively), `--lsp`, `--api` (the API is a module of its own, below), JSON diagnostics with `--build`, `--checkerCostCache` (refused),
 more than one checker or builder (accepted; everything runs on one thread), `--locale` (ignored natively too),
 programs over 4 GiB of linear memory.
 
@@ -203,7 +203,59 @@ programs over 4 GiB of linear memory.
   only 4-aligned. Use `u64` words, as `TypeMapper` and `P::pack` do.
 - A new thread spawn needs a `tsrs_core::NO_THREADS` (or `single_threaded`) path: on `wasm32-wasip1`
   `std::thread::spawn` returns `Unsupported`, and a panic cannot be caught.
-- `cargo check -p tsrs_wasm --target wasm32-wasip1 --locked` (with `build.warnings=deny`) is in CI.
+- `cargo check -p tsrs_wasm -p tsrs_wasm_api --target wasm32-wasip1 --locked` must pass; CI does not run it.
+
+## The API module
+
+`crates/tsrs_wasm_api` builds `tsrs-api.wasm`: the server of `tsrs --api` behind the exports of upstream's reactor
+(`tsc/cmd/tsc/wasmapi_wasip1.go`, `tsc/internal/api/wasmreactor`), driven by upstream's client (`tsrs/wasm`).
+
+| question | choice | reason |
+|---|---|---|
+| Module | Its own, beside `tsrs.wasm` | One module for both is 2,647,494 bytes in brotli, 28% more for people who only check. |
+| Callbacks | The import `tsrs_host.call_client`; the client replies through `send_message` before it returns | Go parks a goroutine and returns the call from `receive_message`. Rust cannot suspend its stack on this target. So a custom module resolver that returns a promise fails (file system callbacks are synchronous upstream too). JSPI or Asyncify would lift that. |
+| Panics | The hook calls `tsrs_host.panic`, which throws the message | The target's prebuilt std aborts on a panic. The client already treats a throwing export as the end of the instance. |
+| Timers | `run_expired_timers` before each top-level request | The checker pool drops idle checkers on a timer thread natively. |
+| Files | `memfs.rs`, a port of upstream's `memfs.go` | Unlike Go, tsrs asks for directories with a trailing separator, so keys drop it. |
+| Client | Two patches (`npm/sdk/patches/wasm-*.patch`) | The two imports, and answering a callback inside one. Upstream's module runs with the patched client too. |
+
+Sizes in bytes (rustc 1.101.0, binaryen 133, opt-level s; gzip -9, brotli quality 11):
+
+| module | raw | gzip | brotli |
+|---|---:|---:|---:|
+| `tsrs.wasm` (unchanged) | 10,301,089 | 3,052,271 | 2,065,448 |
+| **`tsrs-api.wasm`** | **12,296,730** | **3,849,226** | **2,614,302** |
+| both in one | 12,427,117 | 3,901,452 | 2,647,494 |
+| upstream's `tsc.wasm`, 7.1.2 | 53,672,775 | 13,555,109 | 9,885,365 |
+
+Time in ms on an m8g.4xlarge, Node 26.15: medians of 5 processes (upstream's module: 1), over plain copies of three
+catalog projects, without their symlinks. "First" opens the project and asks for all semantic diagnostics, "repeat" asks
+again, "edit" changes one file and asks again. Native is `tsrs --api` with its default threads.
+
+| project | files | engine | copy files in | first | repeat | edit |
+|---|---:|---|---:|---:|---:|---:|
+| Compiler (small) | 43 | tsrs-api.wasm | 10 | 697 | 0.8 | 361 |
+|  |  | native tsrs |  | 214 | 0.9 | 185 |
+|  |  | upstream's `tsc.wasm` | 30 | 4,299 | 3.2 | 2,800 |
+| date-fns | 2,074 | tsrs-api.wasm | 25 | 1,077 | 4.4 | 452 |
+|  |  | native tsrs |  | 290 | 8.9 | 228 |
+|  |  | upstream's `tsc.wasm` | 77 | 7,885 | 41 | 4,541 |
+| webpack (medium) | 1,737 | tsrs-api.wasm | 42 | 4,015 | 25 | 2,816 |
+|  |  | native tsrs |  | 1,646 | 28 | 1,561 |
+|  |  | upstream's `tsc.wasm` | 93 | 32,703 | 174 | 27,574 |
+
+Compiling the module takes 13 ms and creating an instance 5 to 7 ms (upstream's: 45 and 104 to 114). The three
+engines report identical diagnostics, before and after the edit. All ran on Node's default stack, and webpack also ran
+in a module worker of headless Chromium 160. A vscode checkout (10,517 files) took 25 s against 12 s natively, with the
+same diagnostics and 3.1 GB of memory (one run). Linear memory starts at 93 MiB (80 of it the shadow stack) and stayed
+at 145 MiB through 300 edits of a one-file project.
+
+Checks: `npm/tsrs/test/tsrs/wasm.test.ts` compares the module with native. Upstream's suites run on it through their own
+`test/wasm.ts` (copy it from `ts-ref`, point `wasmURL` at the module, undo `editTest`'s `TS_API_TEST_WASM` edit): sync
+450 of 451, generators 45 of 45, async 456 of 462. The rest are 5 promise-returning module resolvers and the content
+mapper test that upstream skips on WebAssembly, in each client. That is 203 of the 205 methods that answer natively; the
+other two are only sent inside batches. Create an instance per API there: upstream's helper reuses them, and a test whose
+callback fails on purpose ends its instance.
 
 ## Reproduce
 
@@ -216,6 +268,9 @@ tools/wasm/gate.sh                        # BENCH_SOLUTIONS / BENCH_SUITE point 
 node tools/wasm/bench.mjs --native target/release/tsrs --wasm s=npm/tsrs-wasm/tsrs.wasm \
   --project "webpack=<dir>:-p . --noEmit --incremental false --pretty false" [--ts-rust <repo>=<module>]
 node npm/tsrs-wasm/examples/browser/serve.mjs   # the browser example
+tools/wasm/build.sh api                   # the API module
+(cd npm/tsrs && TSRS_BINARY=../../target/release/tsrs node --conditions @typescript/source --test test/tsrs/wasm.test.ts)
+TSRS_BINARY=target/release/tsrs vp run wasm:api-bench --wasm tsrs=npm/tsrs-wasm/tsrs-api.wasm <tsconfig.json>...
 ```
 
 ## Follow-ups (each needs its own measurement)

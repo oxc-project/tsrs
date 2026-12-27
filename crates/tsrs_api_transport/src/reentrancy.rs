@@ -80,7 +80,7 @@ impl CallbackState {
     }
 
     /// Client calls in flight on the connection (attributed or not).
-    fn waiting_on_client(&self) -> usize {
+    pub(crate) fn waiting_on_client(&self) -> usize {
         self.waiting.load(Ordering::SeqCst)
     }
 

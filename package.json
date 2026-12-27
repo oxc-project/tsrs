@@ -115,6 +115,7 @@
     "wasm:gate": "bash tools/wasm/gate.sh",
     "wasm:diff": "node tools/wasm/diff.mjs",
     "wasm:bench": "node tools/wasm/bench.mjs",
+    "wasm:api-bench": "node --conditions=@typescript/source tools/wasm/api-bench.mjs",
     "npm:build": "node npm/build.mjs",
     "sdk:sync": "node npm/sdk/sync-upstream.mjs",
     "sdk:coverage": "node npm/sdk/method-coverage.mjs",

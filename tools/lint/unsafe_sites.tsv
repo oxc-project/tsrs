@@ -467,4 +467,9 @@ crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator c
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host staged exactly `n` bytes for this call; `fs_take` copies them into `out`, which has `n` bytes.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/lib.rs	run_with_output	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
+crates/tsrs_wasm_api/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
+crates/tsrs_wasm_api/src/host.rs	call	block	boundary	the import takes no arguments; it re-enters the exports, and no borrow of their state is held here.	keep	OS, FFI or allocator call
+crates/tsrs_wasm_api/src/host.rs	throw	block	boundary	the host reads `message.len()` bytes at `message.as_ptr()` before it throws.	keep	OS, FFI or allocator call
+crates/tsrs_wasm_api/src/lib.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
+crates/tsrs_wasm_api/src/lib.rs	typescript_initialize	block	boundary	the host calls this once, before any other export, and does not call `_initialize` itself.	keep	wasi-libc start function
 tasks/definitelytyped/src/runner.rs	run_worker	block	boundary	the child was started as a new Unix process group. The negative	keep	kill of the child's process group

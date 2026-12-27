@@ -44,9 +44,14 @@ fn is_callback_name(name: &str) -> bool {
 /// A failed or invalid filesystem callback unwinds with a String payload (Go: panic(...) recovered by
 /// the connection); the connection reports it to the client as `panic: <message>`. `resume_unwind`
 /// skips the panic hook, so an expected callback failure (e.g. the client disconnecting while a callback
-/// is pending) does not print a panic report to stderr, matching Go's silent recover.
+/// is pending) does not print a panic report to stderr, matching Go's silent recover. The WebAssembly build cannot
+/// unwind: there the panic hook gives the host the message.
 fn fail(message: impl Into<String>) -> ! {
-    std::panic::resume_unwind(Box::new(message.into()))
+    let message = message.into();
+    #[cfg(panic = "abort")]
+    panic!("{message}");
+    #[cfg(not(panic = "abort"))]
+    std::panic::resume_unwind(Box::new(message))
 }
 
 /// Parses the `--callbacks` list (comma-separated by the CLI). Unknown names are an error

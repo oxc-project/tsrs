@@ -32,6 +32,9 @@ interface StreamingTextDecoder {
     ): string;
 }
 
+// tsrs patch (npm/sdk/patches/wasm-wasi-host-imports.patch): how each instance's transport answers a callback.
+export const clientCallHandlers: WeakMap<object, () => void> = new WeakMap();
+
 const errnoSuccess = 0;
 const errnoBadFileDescriptor = 8;
 const errnoInvalidArgument = 28;
@@ -273,9 +276,18 @@ function createWasiHost(options: InstantiateWasmOptions): {
         sock_accept: unsupported,
     };
 
+    // tsrs patch (npm/sdk/patches/wasm-wasi-host-imports.patch): tsrs's module imports these two; upstream's does not.
+    const tsrsHost = {
+        call_client: () => clientCallHandlers.get(instance!.exports)!(),
+        panic(messagePointer: number, messageLength: number) {
+            throw new Error(new TextDecoder().decode(new Uint8Array(getMemory().buffer, messagePointer >>> 0, messageLength)));
+        },
+    };
+
     return {
         imports: {
             wasi_snapshot_preview1: wasi,
+            tsrs_host: tsrsHost,
         },
         initialize(value) {
             instance = value;

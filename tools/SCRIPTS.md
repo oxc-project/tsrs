@@ -249,6 +249,7 @@ Seeded fuzz and mutation generators use a deterministic JavaScript PRNG, so a se
 | `vp run wasm:gate` | `bash tools/wasm/gate.sh` |
 | `vp run wasm:diff` | `node tools/wasm/diff.mjs` |
 | `vp run wasm:bench` | `node tools/wasm/bench.mjs` |
+| `vp run wasm:api-bench` | `node --conditions=@typescript/source tools/wasm/api-bench.mjs` |
 | `vp run wasm:serve-example` | `node npm/tsrs-wasm/examples/browser/serve.mjs` |
 
 ## npm

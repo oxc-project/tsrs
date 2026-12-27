@@ -201,7 +201,7 @@ The [npm release workflow](../.github/workflows/release.yml):
    on GNU, BOLT-optimizes them and runs the conformance and fourslash gates on the
    BOLT-optimized binaries (`.github/scripts/bolt.sh`); smoke-runs the native ones (`--version`, exit code 2 on a type
    error) and the installed package (`npm/sdk/smoke-consumer.mjs`);
-   musl x64/arm64 uses static release builds with Zig 0.13.0 and cargo-zigbuild 0.24.0;
+   musl x64/arm64 uses static builds linked with gcc, also PGO- and BOLT-optimized, but without those two gates;
 3. builds the WebAssembly module (`tools/wasm/build.sh`, binaryen 133), runs `pnpm test` in `npm/tsrs-wasm`, packs
    `@tsrs/wasm` with `npm/build.mjs --wasm`, installs that tarball and runs it (`--version` must name the
    release version, exit code 2 on a type error), and uploads it as the `npm-wasm` artifact;

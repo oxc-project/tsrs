@@ -63,7 +63,7 @@ starting another experiment.
 | Emit scratch lifetimes | [Per-file emit regions](mem-emit-regions.md) |
 | Shared checker graphs, an opt-in experiment | [Shared-graph design and measurements](spike-shared-graph.md) |
 | Persisting parse and bind results, a deferred design | [Persisted front end](../docs/PERSISTED_FRONTEND.md) |
-| Release build optimization | [PGO](perf-pgo.md), [build configuration](perf-build-level.md) and [the linux-arm64 PGO copy loop](perf-arm64-pgo-bolt.md) |
+| Release build optimization | [PGO](perf-pgo.md), [build configuration](perf-build-level.md), [the linux-arm64 PGO copy loop](perf-arm64-pgo-bolt.md) and [the musl binaries](perf-musl-pgo-bolt.md) |
 | Decimal number parsing | [Rust decimal parsing](rust-decimal-parsing.md) |
 
 ## Correctness and ownership
@@ -273,6 +273,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-icount-hillclimb](perf-icount-hillclimb.md)
 - [perf-icount-round4](perf-icount-round4.md)
 - [perf-mimalloc-safe](perf-mimalloc-safe.md)
+- [perf-musl-pgo-bolt](perf-musl-pgo-bolt.md)
 - [perf-pgo](perf-pgo.md)
 - [perf-pgo-fast-training](perf-pgo-fast-training.md)
 - [perf-probes-2026-10-05](perf-probes-2026-10-05.md)

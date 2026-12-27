@@ -15,9 +15,9 @@ pub(crate) fn wrap_fs<T: FS>(fs: T) -> T {
 static LIB_PATH: OnceLock<String> = OnceLock::new();
 
 /// Makes `lib_path` the source libraries, as Go's tests get them (`testing.Testing()`). Tests call it before
-/// anything reads `lib_path`.
-pub fn use_testing_lib_path() {
-    let _ = LIB_PATH.set(super::testing_lib_path());
+/// anything reads `lib_path`, and pass the folder: a path compiled into this crate would differ in every checkout.
+pub fn use_testing_lib_path(path: String) {
+    let _ = LIB_PATH.set(path);
 }
 
 fn executable_lib_path() -> String {

@@ -3,6 +3,11 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+// Whether the `tsrs` these tests start reuses build info it wrote itself: only when build.rs named a tsrs commit.
+fn reuses_own_build_info() -> bool {
+    !env!("TSRS_SOURCE_COMMIT").is_empty()
+}
+
 mod api_contentmapper;
 mod api_cwd_rooted;
 mod api_memory_test;
@@ -74,6 +79,7 @@ mod shared_results_default;
 mod shared_results_diagnostics;
 mod shared_results_reuse;
 mod show_config;
+mod source_commit_test;
 mod sourcemap_mid_character_position;
 mod split_check;
 mod symbol_name_literal_clone;

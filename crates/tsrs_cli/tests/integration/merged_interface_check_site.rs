@@ -171,7 +171,7 @@ fn incremental_merged_interface_sites_follow_history_changes() {
             "unchanged history must preserve build info"
         );
         // A build that names no tsrs commit reuses no build info, so it writes the same file again.
-        if tsrs_incremental::reuses_own_build_info() {
+        if crate::reuses_own_build_info() {
             assert_eq!(
                 std::fs::metadata(&info).unwrap().modified().unwrap(),
                 modified,
@@ -295,7 +295,7 @@ fn incremental_merged_interface_sites_follow_package_export_aliases() {
             "unchanged build info: {mode:?}"
         );
         // A build that names no tsrs commit reuses no build info, so it writes the same file again.
-        if tsrs_incremental::reuses_own_build_info() {
+        if crate::reuses_own_build_info() {
             assert_eq!(
                 std::fs::metadata(dir.join("tsconfig.tsbuildinfo")).unwrap().modified().unwrap(),
                 modified,

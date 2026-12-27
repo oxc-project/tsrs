@@ -536,6 +536,7 @@ fn global_file_order_changed() {
 // and empty ones.
 #[test]
 fn build_info_compiler_options_cached_round_trip() {
+    crate::name_source_commit();
     let strings = |values: &[&str]| Some(values.iter().map(|&v| v.to_string()).collect::<Vec<_>>());
     for empty in [false, true] {
         let mut paths = OrderedMap::default();

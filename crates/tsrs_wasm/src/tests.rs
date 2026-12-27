@@ -221,3 +221,32 @@ fn build_with_json_is_refused() {
     );
     assert_eq!(reply, b"[]");
 }
+
+// Regression: the module names no tsrs commit, or one that its build script did not find, so `.tsbuildinfo` files are
+// never reused or are reused by a module built from another commit.
+#[test]
+fn build_info_names_the_commit_of_the_module() {
+    let _guard = setup(&[("/p/a.ts", "export const a = 1;\n")]);
+    let args = ["a.ts", "--incremental", "--outDir", "out", "--tsBuildInfoFile", "a.tsbuildinfo"];
+    let (status, _, stdout) = run_captured("/p", 0, &args);
+    assert_eq!((status, stdout.as_str()), (0, ""));
+    let files = host::test_host::FILES.lock().unwrap();
+    let info = String::from_utf8(files["/p/a.tsbuildinfo"].clone()).unwrap();
+    drop(files);
+
+    // The commit of the tsrs checkout these tests run in. A source archive or a copy in another repository has none.
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()?;
+        out.status.success().then(|| String::from_utf8(out.stdout).unwrap().trim().to_string())
+    };
+    let is_tsrs = git(&["cat-file", "blob", "HEAD:Cargo.toml"])
+        .is_some_and(|workspace| workspace.contains("[workspace.metadata.typescript]"));
+    let head = if is_tsrs { git(&["rev-parse", "HEAD"]).unwrap() } else { String::new() };
+    assert_eq!(env!("TSRS_SOURCE_COMMIT"), head);
+    let suffix = head.get(..12).map_or(".unknown".to_string(), |head| format!(".git.{head}"));
+    assert!(info.contains(&format!("{suffix}\"")), "{suffix} is not in {info}");
+}

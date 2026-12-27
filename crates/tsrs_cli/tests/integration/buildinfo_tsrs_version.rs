@@ -127,7 +127,7 @@ fn identities(dir: &Path) -> Identities {
     let other_commit = format!("{build}.git.000000000000");
     let other_release = current.replacen(RELEASE, "7.1.0-beta.tsrs0", 1);
     let mut rechecked = vec![Some(other_commit), Some(other_release), None];
-    let reused = if tsrs_incremental::reuses_own_build_info() {
+    let reused = if crate::reuses_own_build_info() {
         match checkout_head() {
             Some(head) => assert_eq!(current, format!("{build}.git.{}", &head[..12]), "{version}"),
             None => assert!(current.starts_with(&format!("{build}.git.")), "{current}"),
@@ -222,7 +222,7 @@ fn incremental_diagnostics_use_go_json_replacements_only_after_cache_reuse() {
     let info = std::fs::read_to_string(dir.join("tsconfig.tsbuildinfo")).unwrap();
     assert!(info.contains(r#""messageArgs":["������","{}"]"#));
     assert!(info.contains(r#""messageArgs":["./���"]"#));
-    if tsrs_incremental::reuses_own_build_info() {
+    if crate::reuses_own_build_info() {
         let cached = fresh.replace("Property '�'", "Property '������'").replace("'./�'", "'./���'");
         assert_eq!(tsrs(&dir, &["-p", "."]), (status, cached));
     }

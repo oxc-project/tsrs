@@ -5,6 +5,8 @@
 // `json::marshal` produces Go's exact bytes in Go-compatible history. Unmarshaling follows the Go
 // `UnmarshalJSON` fallbacks; opt-in modes add a performance-policy marker and canonical-cache proof.
 
+use std::sync::OnceLock;
+
 use rustc_hash::FxHashMap;
 use tsrs_ast::RepopulateDiagnosticKind;
 use tsrs_core::collections::OrderedMap;
@@ -638,7 +640,7 @@ impl BuildInfoResolvedRoot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfo {
     pub version: String,
-    // tsrs: the build that wrote the file (`TSRS_VERSION`). tsgo never writes it.
+    // tsrs: the build that wrote the file (`tsrs_version`). tsgo never writes it.
     pub tsrs_version: String,
 
     // Common between incremental and tsc -b buildinfo for non incremental programs
@@ -677,12 +679,40 @@ pub struct BuildInfo {
     pub semantic_errors: bool,
 }
 
-// This tsrs build: its release, the TypeScript commit it ports and the tsrs commit (build.rs). Build info written by
-// any other build, or by tsgo, is not reused.
-pub const TSRS_VERSION: &str = env!("TSRS_BUILD_VERSION");
+// This crate's own identity (build.rs): complete in a published crate, whose package records its tsrs commit, and
+// ending in `.unknown` in a checkout.
+const PACKAGED_VERSION: &str = env!("TSRS_BUILD_VERSION");
+
+#[deprecated(
+    since = "7.1.1",
+    note = "use `tsrs_version()`: in a checkout, only the running program knows the tsrs commit"
+)]
+pub const TSRS_VERSION: &str = PACKAGED_VERSION;
 
 // Ends the identity of a build that cannot name its tsrs commit (build/identity.rs).
 const UNKNOWN_BUILD: &str = ".unknown";
+
+static BUILD_VERSION: OnceLock<String> = OnceLock::new();
+
+// This tsrs build: its release, the TypeScript commit it ports and the tsrs commit. Build info written by any other
+// build, or by tsgo, is not reused. It never changes within a process: the first call fixes it.
+pub fn tsrs_version() -> &'static str {
+    BUILD_VERSION.get_or_init(|| PACKAGED_VERSION.to_string())
+}
+
+// Names the tsrs commit of a program built from a checkout, found by its build script
+// (crates/tsrs_cli/build/source_commit.rs), before the program reads or writes build info. A program that names none
+// reuses no build info. Returns whether `tsrs_version` now names `commit`: not for anything but a full Git commit id,
+// not after `tsrs_version` was read or another commit named, and not in a published crate, which knows its own commit.
+pub fn set_source_commit(commit: &str) -> bool {
+    let is_commit =
+        matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit());
+    let Some(build) = PACKAGED_VERSION.strip_suffix(UNKNOWN_BUILD).filter(|_| is_commit) else {
+        return false;
+    };
+    let version = format!("{build}.git.{}", &commit[..12]);
+    *BUILD_VERSION.get_or_init(|| version.clone()) == version
+}
 
 // Why a build rejects a build info's version (`BuildInfo::version_mismatch`).
 #[derive(Debug, PartialEq, Eq)]
@@ -698,7 +728,7 @@ pub enum VersionMismatch<'a> {
 // Whether this build reuses build info it wrote itself. A build that cannot name its tsrs commit, such as one from a
 // source archive, reuses none, so a test of reuse from a file expects a fresh check from it.
 pub fn reuses_own_build_info() -> bool {
-    !TSRS_VERSION.ends_with(UNKNOWN_BUILD)
+    !tsrs_version().ends_with(UNKNOWN_BUILD)
 }
 
 impl BuildInfo {
@@ -964,7 +994,7 @@ impl BuildInfo {
     // buildInfo.go:500. tsrs also requires its own build: another one on the same TypeScript version can report
     // different diagnostics for unchanged files, so its cached diagnostics are not reused.
     pub fn is_valid_version(&self) -> bool {
-        self.version == tsrs_core::version() && self.written_by(TSRS_VERSION)
+        self.version == tsrs_core::version() && self.written_by(tsrs_version())
     }
 
     // Whether the tsrs build `build` wrote this file. A build whose identity ends in `.unknown` could not name its tsrs
@@ -973,7 +1003,7 @@ impl BuildInfo {
         self.tsrs_version == build && !build.ends_with(UNKNOWN_BUILD)
     }
 
-    // What `--build --verbose` reports when `is_valid_version` fails for the tsrs build `build` (`TSRS_VERSION`).
+    // What `--build --verbose` reports when `is_valid_version` fails for the tsrs build `build` (`tsrs_version`).
     pub fn version_mismatch<'a>(&'a self, build: &'a str) -> VersionMismatch<'a> {
         if self.version != tsrs_core::version() {
             VersionMismatch::Differs(&self.version, tsrs_core::version())

@@ -86,7 +86,7 @@ impl TestFs {
                 build_info.version = tsrs_core::version().to_string();
                 // tsrs: the baselines have no `tsrsVersion` (the write below drops it); this build wrote the file.
                 if build_info.tsrs_version.is_empty() {
-                    build_info.tsrs_version = tsrs_incremental::TSRS_VERSION.to_string();
+                    build_info.tsrs_version = tsrs_incremental::tsrs_version().to_string();
                 }
                 contents = build_info.marshal();
             }
@@ -103,7 +103,7 @@ impl TestFs {
                         // Change it to harnessutil.FakeTSVersion
                         build_info.version = FAKE_TS_VERSION.to_string();
                         // tsrs: and drop this build's `tsrsVersion`, which Go's baselines do not have.
-                        if build_info.tsrs_version == tsrs_incremental::TSRS_VERSION {
+                        if build_info.tsrs_version == tsrs_incremental::tsrs_version() {
                             build_info.tsrs_version.clear();
                         }
                         data = build_info.marshal();
@@ -206,6 +206,11 @@ impl TestSys {
         env: FxHashMap<String, String>,
         output_is_tty: bool,
     ) -> TestSys {
+        // tsrs: these tests reuse build info, which a build that names no tsrs commit never does.
+        assert!(
+            tsrs_incremental::set_source_commit(&"0".repeat(40)),
+            "another test read the tsrs version before naming a commit"
+        );
         TestSys {
             current_write: Mutex::new(String::new()),
             program_baselines: Mutex::new(String::new()),

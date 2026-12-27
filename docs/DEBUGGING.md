@@ -385,17 +385,17 @@ them with the memo on, off and in shadow mode.
 in input order, the reduction mode and the alias (symbol and type arguments), at most 8 words. A call is stored only if
 it created no type other than the union it returns, instantiated nothing, took neither the template-literal nor the
 constrained-type-variable reduction, and did not return `errorType` (the TS2590 path); the module comment has the
-argument for why a hit then returns exactly what the uncached call would. On with `--fast`, off under
-`--checkerAssignment go`. Diagnostics, `.types`/`.symbols` output and the `Types`/`Instantiations` counters are the
+argument for why a hit then returns exactly what the uncached call would. On in every mode, Go-compatible history
+included (notes/perf-union-cache-default.md). Diagnostics, `.types`/`.symbols` output and the `Types`/`Instantiations` counters are the
 same either way.
 
 | variable | values | effect |
 | --- | --- | --- |
-| `TSRS_UNION_CACHE` | unset (off in Go history, on in fast mode), `0`/`off`, `1`/`on` (on in every mode), `shadow` | `shadow` also computes the uncached answer at every hit and panics if it is a different type (the panic names the input type ids, the reduction and both answers) |
+| `TSRS_UNION_CACHE` | unset or `1`/`on` (on in every mode), `0`/`off`, `shadow` | `shadow` also computes the uncached answer at every hit and panics if it is a different type (the panic names the input type ids, the reduction and both answers) |
 | `TSRS_UNION_CACHE_STATS` | `1` | at exit, one line on stderr: lookups, hits, stores, why misses were not stored, calls that bypass the cache (shadow mode prints it too) |
 | `TSRS_UNION_CACHE_BITS` | default `10` | log2 of the table size. Larger tables hit slightly more often (2^12: 0.03% fewer instructions) but cost up to 2 MiB of RSS per checker (an allocation above mimalloc's medium size) |
 
-The indexed-access memo has the same history-dependent default: off in Go history, on in canonical history.
+The indexed-access memo has a history-dependent default: off in Go history, on in canonical history.
 `TSRS_IA_MEMO=0` / `off` disables it, `1` / `on` enables it in either mode, and `shadow` checks cached answers
 against an uncached evaluation ([implementation](../crates/tsrs_checker/src/unioncache.rs)).
 

@@ -815,17 +815,17 @@ impl OverlayFS {
                             ));
                         }
                     }
-                    // Go then sets version, hash and matchesDiskText on that overlay in place.
+                    // Go then sets version, hash and matchesDiskText on that overlay in place. `new_overlay` has set
+                    // them, unless no entry had a text.
                     if !change.changes.is_empty() {
-                        let mut next = new_overlay(
-                            current.base.file_name.clone(),
-                            current.base.content.clone(),
-                            change.version,
-                            current.kind,
-                        );
-                        next.base.hash = hash_string_128(&next.base.content);
-                        next.matches_disk_text = false;
-                        current = Arc::new(next);
+                        if o.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, &current)) {
+                            current = Arc::new(new_overlay(
+                                current.base.file_name.clone(),
+                                current.base.content.clone(),
+                                change.version,
+                                current.kind,
+                            ));
+                        }
                         new_overlays.insert(path.clone(), Arc::clone(&current));
                     }
                     o = Some(current);

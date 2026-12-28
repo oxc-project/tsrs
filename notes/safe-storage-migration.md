@@ -1,5 +1,82 @@
 # Safe storage migration
 
+## Borrowed slices, parser initialization and worker lookup
+
+The compiler creates parsed identifiers with their source range and context
+flags in place. Token nodes have no children to reparent. The parser still
+consumes the pending error flag once. With the pinned compiler baselines,
+normal, fast and forced lazy parsing with publication checks completed all
+15,854 variants each with the same three, five and three known differences.
+All 260 regressions passed under arena poisoning and publication checks.
+
+Packed strings now borrow the same representation as byte slices. Short
+byte slices may start at an odd address. The plain-pointer build stores
+shared references in ordinary graph handles. The only raw read in its
+atomic decoder takes the invariant storage for the exact published value.
+The source audit at `783992760` counted 133 sites and eight manual thread
+traits. All twelve pointer cases passed strict-provenance Miri. Both
+pointer modes produced the expected results for 94 rustc checks each.
+
+The memory report tracks graph chunks until their owners drop. With
+`TSRS_MEM_SPLIT=1`, VS Code retained about 954 MiB in the file graph and
+403 MiB in checker graphs at the end of checking. The old scratch regions
+reported zero bytes of leaf data. The compiler had moved that data into
+borrowed graph storage. Releasing a registration cannot invalidate an
+outstanding handle, reference or slice.
+
+### Nine-project comparisons
+
+These are independent experiments on the Apple M3 Max, with full debug
+symbols and stripping disabled in release. The order rotated across three
+binaries. Each project and mode had one warmup per binary, two measured
+single-checker runs for retired instructions and three measured default
+runs for peak RSS and elapsed time. The output and status agreed on all
+189 invocations of each comparison. Percentages summarize the median of
+the per-project changes. Short elapsed-time runs can vary substantially.
+
+The packed string change alone against version 126 measured +0.01% in
+instructions, −0.02% in RSS and −0.35% in elapsed time. Removing scratch
+routing from file allocation measured −0.01%, −0.10% and +0.20%. A
+prototype storing worker tables inline made short-lived graphs larger
+and showed no consistent elapsed-time benefit.
+
+The parser experiment (version 136 against version 126) measured −0.21%,
++0.15% and −1.46%. Instructions fell on seven projects and peak RSS rose
+on eight. The creation hook integration case covers both original source
+slices and escaped names.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.24 → 72.66 (+0.58%) | 2147.8 → 2150.9 (+0.15%) | 927.2 → 911.8 (−1.66%) |
+| xstate-main | 5.59 → 5.49 (−1.76%) | 224.5 → 224.5 (+0.01%) | 120.6 → 121.4 (+0.66%) |
+| webpack | 9.44 → 9.45 (+0.06%) | 423.5 → 426.6 (+0.73%) | 147.9 → 145.7 (−1.46%) |
+| Compiler | 1.52 → 1.52 (−0.04%) | 75.4 → 75.5 (+0.04%) | 63.3 → 60.7 (−3.98%) |
+| Compiler-Unions | 2.51 → 2.50 (−0.25%) | 79.8 → 79.9 (+0.16%) | 93.1 → 91.4 (−1.76%) |
+| supabase-studio | 40.89 → 40.77 (−0.28%) | 1422.1 → 1428.0 (+0.41%) | 837.8 → 852.4 (+1.74%) |
+| mikro-orm | 37.86 → 37.86 (−0.00%) | 1446.4 → 1439.3 (−0.49%) | 630.0 → 623.7 (−1.00%) |
+| drizzle-orm | 1.51 → 1.51 (−0.21%) | 92.2 → 92.4 (+0.15%) | 46.4 → 46.3 (−0.27%) |
+| date-fns | 2.87 → 2.86 (−0.42%) | 133.8 → 134.8 (+0.75%) | 117.3 → 112.7 (−3.90%) |
+
+Version 139 moved the first allocation of a worker into one cold function.
+This build includes the file allocation and native reference changes and
+predates the parser change. Against version 131, the first build with
+graph memory reporting, instructions fell on nine projects, RSS on eight
+and time on six. Medians were −0.83%, −0.36% and −1.27%. A separate
+comparison against version 126 measured −0.04%, +0.04% and −1.21%.
+The comparison below uses version 131 as the baseline.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.30 → 72.66 (−0.86%) | 2143.9 → 2147.4 (+0.16%) | 914.4 → 902.0 (−1.35%) |
+| xstate-main | 5.55 → 5.50 (−0.97%) | 224.5 → 223.9 (−0.28%) | 119.9 → 118.9 (−0.84%) |
+| webpack | 9.64 → 9.45 (−1.96%) | 425.3 → 423.7 (−0.39%) | 150.0 → 148.1 (−1.27%) |
+| Compiler | 1.53 → 1.52 (−0.83%) | 75.6 → 75.3 (−0.37%) | 62.3 → 62.4 (+0.17%) |
+| Compiler-Unions | 2.51 → 2.51 (−0.35%) | 80.0 → 79.7 (−0.37%) | 95.5 → 90.4 (−5.33%) |
+| supabase-studio | 41.12 → 40.84 (−0.68%) | 1427.1 → 1423.5 (−0.26%) | 848.0 → 826.1 (−2.58%) |
+| mikro-orm | 38.22 → 37.90 (−0.82%) | 1448.0 → 1439.9 (−0.56%) | 609.6 → 593.8 (−2.59%) |
+| drizzle-orm | 1.53 → 1.51 (−1.12%) | 92.5 → 92.2 (−0.32%) | 45.7 → 45.7 (+0.18%) |
+| date-fns | 2.91 → 2.89 (−0.58%) | 134.6 → 134.2 (−0.36%) | 116.6 → 117.6 (+0.82%) |
+
 ## Thread arenas and the binding audit
 
 Version 125 gives the permanent thread arenas graph-owned roots. The

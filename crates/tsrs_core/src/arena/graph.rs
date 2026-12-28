@@ -62,25 +62,33 @@ impl<T> GraphArena<T> {
     // worker table. An ordinary graph uses one table for both kinds of record.
     #[inline]
     fn private(&self) -> &RecordArena {
-        self.private.get_or_init(Default::default).get_or(|| {
-            let mut records = RecordArena::new(self.first_chunk);
-            let arena = &mut records.storage.arena;
-            if !self.label.is_empty() && crate::memsplit::enabled() {
-                arena.graph = Some(crate::memsplit::GraphWorker::new(
-                    self.label,
-                    arena.start.get().addr(),
-                    arena.capacity(),
-                ));
-            }
-            arena.track_drops = self.process.get().is_none();
-            records
-        })
+        self.private
+            .get_or_init(Default::default)
+            .get_or(|| new_worker(self.first_chunk, self.label, self.process.get().is_none()))
     }
 
     #[inline]
     pub fn writer(&self) -> RecordWriter<'_, T> {
         RecordWriter { arena: &self.private().storage.arena, records: PhantomData }
     }
+}
+
+// Keep the exceptional path for a thread's first allocation out of the
+// common path that looks up an existing worker.
+#[cold]
+#[inline(never)]
+fn new_worker(first_chunk: usize, label: &'static str, track_drops: bool) -> RecordArena {
+    let mut records = RecordArena::new(first_chunk);
+    let arena = &mut records.storage.arena;
+    if !label.is_empty() && crate::memsplit::enabled() {
+        arena.graph = Some(crate::memsplit::GraphWorker::new(
+            label,
+            arena.start.get().addr(),
+            arena.capacity(),
+        ));
+    }
+    arena.track_drops = track_drops;
+    records
 }
 
 /// A batch of short-lived graphs can share chunks for dropless records and

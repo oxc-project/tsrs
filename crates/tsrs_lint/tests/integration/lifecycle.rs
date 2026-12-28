@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use tsrs_core::json::{self, Value};
 use tsrs_lint::engine::{self, Options};
 use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
+use tsrs_vfs::osvfs;
 
 struct BrokenWriter;
 
@@ -460,4 +461,50 @@ fn freeing_leaf_files_keeps_the_frames_of_every_program() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Lints `file` with `rule`, with `text` as the source override `key`, and returns the output.
+fn lint_override(rule: &str, file: &str, key: String, text: &str) -> Vec<u8> {
+    let payload = Payload {
+        configs: vec![Config {
+            file_paths: vec![file.to_owned()],
+            rules: vec![ConfiguredRule { name: rule.into(), ..Default::default() }],
+        }],
+        source_overrides: std::iter::once((key, text.to_owned())).collect(),
+        report_semantic: false,
+        report_syntactic: false,
+    };
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let mut output = Vec::new();
+            engine::run(&payload, Options::default(), &cwd, &mut output).unwrap();
+            output
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn source_overrides_match_any_spelling_of_a_path() {
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-override-spelling")
+        .to_string_lossy()
+        .replace('\\', "/");
+    std::fs::create_dir_all(format!("{base}/src")).unwrap();
+    let file = format!("{base}/src/a.ts");
+    std::fs::write(&file, "export const x = 1;\n").unwrap();
+    let mut spellings =
+        vec![file.clone(), format!("{base}/./src/a.ts"), format!("{base}\\src\\a.ts")];
+    if !osvfs::fs().use_case_sensitive_file_names() {
+        spellings.push(format!("{base}/SRC/A.ts"));
+    }
+    for key in spellings {
+        let output = lint_override("await-thenable", &file, key.clone(), "export {}; await 123;");
+        assert!(String::from_utf8_lossy(&output).contains("await"), "{key}");
+    }
+    std::fs::remove_dir_all(&base).unwrap();
 }

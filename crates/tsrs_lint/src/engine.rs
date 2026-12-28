@@ -12,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{Diagnostic as TsDiagnostic, SourceFile, SourceFileParseOptions};
 use tsrs_compiler::{CompilerHost, Context, Program, ProgramOptions};
 use tsrs_contentmapper as contentmapper;
+use tsrs_core::collections::OrderedMap;
 use tsrs_core::json::Value;
 use tsrs_core::tspath;
 use tsrs_core::{
@@ -285,13 +286,73 @@ impl ParseConfigHost for ConfigHost {
     }
 }
 
+/// The request's `source_overrides`, found by any spelling of their paths, as tsgolint's `overlayFS` finds them.
+struct SourceOverrides {
+    // By canonical path: the normalized path as the client spelled it, and the text.
+    files: BTreeMap<String, (String, String)>,
+    use_case_sensitive_file_names: bool,
+}
+
+impl SourceOverrides {
+    fn new(
+        overrides: &OrderedMap<String, String>,
+        use_case_sensitive_file_names: bool,
+    ) -> SourceOverrides {
+        let files = overrides
+            .iter()
+            .map(|(path, text)| {
+                let path = tspath::normalize_path(path);
+                let key = tspath::get_canonical_file_name(&path, use_case_sensitive_file_names);
+                (key, (path, text.clone()))
+            })
+            .collect();
+        SourceOverrides { files, use_case_sensitive_file_names }
+    }
+
+    fn canonical(&self, path: &str) -> String {
+        tspath::get_canonical_file_name(path, self.use_case_sensitive_file_names)
+    }
+
+    fn get(&self, path: &str) -> Option<&str> {
+        if self.files.is_empty() {
+            return None;
+        }
+        self.files.get(&self.canonical(path)).map(|(_, text)| text.as_str())
+    }
+
+    /// The paths of the files below `directory`, relative to it.
+    fn below(&self, directory: &str) -> impl Iterator<Item = &str> {
+        let prefix = if self.files.is_empty() {
+            String::new()
+        } else {
+            let directory = tspath::normalize_path(directory);
+            self.canonical(&format!("{}/", directory.trim_end_matches('/')))
+        };
+        // Lowercasing can change a path's length, so the separators find where the directory ends in the original.
+        let separators = prefix.matches('/').count();
+        self.files.iter().filter(move |(key, _)| key.starts_with(&prefix)).map(
+            move |(_, (path, _))| {
+                let (separator, _) = path.match_indices('/').nth(separators - 1).unwrap();
+                &path[separator + 1..]
+            },
+        )
+    }
+
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        a == b || !self.use_case_sensitive_file_names && self.canonical(a) == self.canonical(b)
+    }
+}
+
 pub fn run(
     payload: &Payload,
     options: Options,
     cwd: &str,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
-    let overrides = Arc::new(payload.source_overrides.clone());
+    let overrides = Arc::new(SourceOverrides::new(
+        &payload.source_overrides,
+        osvfs::fs().use_case_sensitive_file_names(),
+    ));
     let read_overrides = Arc::clone(&overrides);
     let directory_overrides = Arc::clone(&overrides);
     let entries_overrides = Arc::clone(&overrides);
@@ -302,11 +363,11 @@ pub fn run(
         osvfs::fs(),
         wrapvfs::Replacements {
             file_exists: Some(Box::new(move |path| {
-                overrides.contains_key(path) || osvfs::fs().file_exists(path)
+                overrides.get(path).is_some() || osvfs::fs().file_exists(path)
             })),
             read_file: Some(Box::new(move |path| {
                 if let Some(source) = read_overrides.get(path) {
-                    return Some(source.clone());
+                    return Some(source.to_owned());
                 }
                 // Source files are cached parsed and bound in `Shared::files`; keep raw reads only for configs/JSON.
                 if !tspath::file_extension_is(path, tspath::EXTENSION_JSON) {
@@ -320,31 +381,26 @@ pub fn run(
                 source
             })),
             directory_exists: Some(Box::new(move |path| {
-                if !directory_overrides.is_empty() {
-                    let prefix = format!("{}/", tspath::normalize_path(path).trim_end_matches('/'));
-                    if directory_overrides.keys().any(|file| file.starts_with(&prefix)) {
-                        return true;
-                    }
-                }
-                osvfs::fs().directory_exists(path)
+                directory_overrides.below(path).next().is_some()
+                    || osvfs::fs().directory_exists(path)
             })),
             get_accessible_entries: Some(Box::new(move |path| {
                 let mut entries = osvfs::fs().get_accessible_entries(path);
-                if !entries_overrides.is_empty() {
-                    let prefix = format!("{}/", tspath::normalize_path(path).trim_end_matches('/'));
-                    for file in entries_overrides.keys() {
-                        if let Some(relative) = file.strip_prefix(&prefix) {
-                            if let Some((directory, _)) = relative.split_once('/') {
-                                entries.directories.push(directory.into());
-                            } else {
-                                entries.files.push(relative.into());
-                            }
-                        }
+                let mut added = false;
+                for relative in entries_overrides.below(path) {
+                    let (names, name) = match relative.split_once('/') {
+                        Some((directory, _)) => (&mut entries.directories, directory),
+                        None => (&mut entries.files, relative),
+                    };
+                    // An entry on disk keeps its spelling.
+                    if !names.iter().any(|existing| entries_overrides.same_name(existing, name)) {
+                        names.push(name.into());
+                        added = true;
                     }
+                }
+                if added {
                     entries.files.sort_unstable();
-                    entries.files.dedup();
                     entries.directories.sort_unstable();
-                    entries.directories.dedup();
                 }
                 entries
             })),
@@ -362,7 +418,7 @@ pub fn run(
                 )
             })),
             realpath: Some(Box::new(move |path| {
-                if realpath_overrides.contains_key(path) {
+                if realpath_overrides.get(path).is_some() {
                     path.into()
                 } else {
                     osvfs::fs().realpath(path)

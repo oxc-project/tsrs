@@ -57,6 +57,27 @@ fn edit_of_a_jsx_file_keeps_the_jsx_runtime() {
     );
 }
 
+// A reparsed `@this` tag adds a parameter whose name has no position. The binder reports a second `this` parameter on
+// that name; the server exited there.
+#[test]
+fn a_second_this_parameter_next_to_a_this_tag_is_reported() {
+    let tsconfig = r#"{ "compilerOptions": { "allowJs": true, "checkJs": true, "noEmit": true, "types": [] }, "files": ["a.js"] }"#;
+    let (before, after) = diagnostics_after_edits(
+        "this-tag",
+        &[
+            ("tsconfig.json", tsconfig),
+            ("a.js", "/** @this {{ e: number }} */\nfunction C(x, this) {\n}\n"),
+        ],
+        "a.js",
+        "javascript",
+        2,
+        1,
+    );
+
+    assert!(before.contains("\"code\":2300"), "no duplicate identifier: {before}");
+    assert!(after.contains("Cannot find name 'c'"), "the edit's error is missing: {after}");
+}
+
 /// Writes `files` to a temporary project, opens `open` in `tsrs --lsp` (with `TSRS_ARENA_POISON=1`), `edits`
 /// times inserts an undeclared identifier `c` as a new line before line `line` (0-based), and returns the
 /// file's diagnostics before the first edit and after the last.

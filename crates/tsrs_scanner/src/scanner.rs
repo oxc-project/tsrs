@@ -42,7 +42,8 @@ use tsrs_ast::{
     SourceFileLike, TokenFlags,
 };
 use tsrs_core::{
-    ArenaStringBuilder, LanguageVariant, P, ScriptTarget, TextRange, UTF16Offset, alloc_str, jsnum,
+    ArenaStringBuilder, LanguageVariant, P, ScriptTarget, TextPos, TextRange, UTF16Offset,
+    alloc_str, jsnum,
     stringutil::{self, Rune},
 };
 use tsrs_diagnostics as diagnostics;
@@ -3841,7 +3842,11 @@ pub fn get_error_range_for_node(source_file: P<SourceFile>, node: P<Node>) -> Te
             node.pos().expect_source("parsed nodes have source positions"),
         );
     };
-    let mut pos = error_node.pos().expect_source("parsed nodes have source positions");
+    let TextPos::Source(pos) = error_node.pos() else {
+        // A reparsed JSDoc `@this` parameter's name has no position (Go: -1, which `SkipTrivia` returns as it is).
+        return error_node.loc();
+    };
+    let mut pos = pos.get();
     if !ast::node_is_missing(Some(error_node)) && !ast::is_jsx_text(error_node) {
         pos = skip_trivia(source_file.text(), pos);
     }

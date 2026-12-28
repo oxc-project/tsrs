@@ -66,3 +66,25 @@ fn recursive_indexed_access_short_circuits_only_in_fast_mode() {
     let count = |line: &str| line.split_whitespace().last().unwrap().parse::<u64>().unwrap();
     assert!(count(&fast) < count(&reference), "{fast} vs {reference}");
 }
+
+#[test]
+fn changing_union_traversal_invalidates_incremental_diagnostics() {
+    let info = std::env::temp_dir().join(format!("tsrs-union-{}.tsbuildinfo", std::process::id()));
+    let _ = std::fs::remove_file(&info);
+    let check = |mode: &[&str]| {
+        let mut args =
+            vec!["--singleThreaded", "--incremental", "--tsBuildInfoFile", info.to_str().unwrap()];
+        args.extend_from_slice(mode);
+        instantiations("recursive-indexed-access", &args)
+    };
+    // Both configurations use canonical history and eager members.
+    let locality = ["--checkerAssignment", "locality"];
+    let fast = ["--fast", "--noLazyMembers"];
+    let (first, expected) = check(&locality);
+    let (second, _) = check(&fast);
+    let (third, _) = check(&locality);
+    let _ = std::fs::remove_file(info);
+    assert_eq!(first, expected);
+    assert_ne!(second, "Instantiations: 0");
+    assert_eq!(third, expected);
+}

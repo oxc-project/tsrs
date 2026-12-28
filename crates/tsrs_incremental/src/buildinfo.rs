@@ -703,11 +703,21 @@ pub fn reuses_own_build_info() -> bool {
 
 impl BuildInfo {
     pub(crate) fn performance_mode(canonical: bool) -> &'static str {
-        match (canonical, tsrs_core::lazymembers::enabled()) {
-            (false, false) => "",
-            (false, true) => "lazy",
-            (true, false) => "canonical",
-            (true, true) => "canonical,lazy",
+        // Explicit assignment and lazy-member overrides can match the fast preset
+        // while leaving union traversal in Go's order.
+        match (
+            canonical,
+            tsrs_core::lazymembers::enabled(),
+            tsrs_core::compat::fast_union_traversal(),
+        ) {
+            (false, false, false) => "",
+            (false, true, false) => "lazy",
+            (true, false, false) => "canonical",
+            (true, true, false) => "canonical,lazy",
+            (false, false, true) => "fast-union",
+            (false, true, true) => "lazy,fast-union",
+            (true, false, true) => "canonical,fast-union",
+            (true, true, true) => "canonical,lazy,fast-union",
         }
     }
 

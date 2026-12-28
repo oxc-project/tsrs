@@ -832,8 +832,7 @@ impl Relater {
                     && stripped_types.is_empty()
                     && indexed.flags().intersects(TypeFlags::IndexedAccess)
                     && conditional.flags().intersects(TypeFlags::Conditional)
-                    && tsrs_core::fast::enabled()
-                    && !tsrs_core::compat::go_compatible_history() =>
+                    && tsrs_core::compat::fast_union_traversal() =>
             {
                 reversed = [*conditional, *indexed];
                 &reversed[..]

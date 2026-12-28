@@ -3,7 +3,6 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 use rustc_hash::FxHashMap;
 
-use tsrs_core::P;
 use tsrs_core::collections::{OrderedMap, SyncMap, new_ordered_map_with_size_hint};
 use tsrs_core::semver;
 use tsrs_core::tspath::{self, Path};
@@ -153,30 +152,30 @@ impl VersionPaths {
 
 #[derive(Debug)]
 pub struct InfoCacheEntry {
-    pub package_directory: &'static str,
+    pub package_directory: String,
     pub directory_exists: bool,
-    pub contents: Option<P<PackageJson>>,
+    pub contents: Option<Arc<PackageJson>>,
 }
 
 // Go's nil-receiver methods on `*InfoCacheEntry`.
 pub trait InfoCacheEntryExt {
     fn exists(&self) -> bool;
-    fn get_contents(&self) -> Option<P<PackageJson>>;
-    fn get_directory(&self) -> &'static str;
+    fn get_contents(&self) -> Option<&PackageJson>;
+    fn get_directory(&self) -> &str;
 }
 
-impl InfoCacheEntryExt for Option<P<InfoCacheEntry>> {
+impl<T: Deref<Target = InfoCacheEntry>> InfoCacheEntryExt for Option<T> {
     fn exists(&self) -> bool {
         matches!(self, Some(p) if p.contents.is_some())
     }
 
-    fn get_contents(&self) -> Option<P<PackageJson>> {
-        self.and_then(|p| p.contents)
+    fn get_contents(&self) -> Option<&PackageJson> {
+        self.as_deref().and_then(InfoCacheEntry::get_contents)
     }
 
-    fn get_directory(&self) -> &'static str {
+    fn get_directory(&self) -> &str {
         match self {
-            Some(p) => p.package_directory,
+            Some(p) => &p.package_directory,
             None => "",
         }
     }
@@ -187,8 +186,8 @@ impl InfoCacheEntry {
         self.contents.is_some()
     }
 
-    pub fn get_contents(&self) -> Option<P<PackageJson>> {
-        self.contents
+    pub fn get_contents(&self) -> Option<&PackageJson> {
+        self.contents.as_deref()
     }
 }
 
@@ -204,16 +203,16 @@ impl InfoCacheEntry {
 // shallow copy when they diverge.
 // See https://github.com/microsoft/TypeScript/pull/50740.
 pub(crate) fn with_package_directory(
-    p: P<InfoCacheEntry>,
+    p: Arc<InfoCacheEntry>,
     package_directory: &str,
-) -> P<InfoCacheEntry> {
+) -> Arc<InfoCacheEntry> {
     if p.package_directory == package_directory {
         return p;
     }
-    P::new(InfoCacheEntry {
-        package_directory: tsrs_core::alloc_str(package_directory),
+    Arc::new(InfoCacheEntry {
+        package_directory: package_directory.to_string(),
         directory_exists: p.directory_exists,
-        contents: p.contents,
+        contents: p.contents.clone(),
     })
 }
 
@@ -224,13 +223,10 @@ pub(crate) fn with_package_directory(
 // which is much cheaper than copying a sync.Map entry by entry.
 #[derive(Debug)]
 pub struct InfoCache {
-    base: FxHashMap<Path, P<InfoCacheEntry>>,
-    added: SyncMap<Path, P<InfoCacheEntry>>,
+    base: FxHashMap<Path, Arc<InfoCacheEntry>>,
+    added: SyncMap<Path, Arc<InfoCacheEntry>>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
-    // Clones copy entry pointers, so they keep the entries' allocation region alive together. The region is entered
-    // only to allocate an entry, never while reading files or waiting for loader jobs on another thread.
-    entries_region: Arc<OnceLock<tsrs_core::arena::Region>>,
 }
 
 pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bool) -> InfoCache {
@@ -239,7 +235,6 @@ pub fn new_info_cache(current_directory: &str, use_case_sensitive_file_names: bo
         added: SyncMap::default(),
         current_directory: current_directory.to_string(),
         use_case_sensitive_file_names,
-        entries_region: Arc::default(),
     }
 }
 
@@ -248,17 +243,9 @@ impl InfoCache {
         &self,
         package_json_path: &str,
         create: impl FnOnce() -> InfoCacheEntry,
-    ) -> P<InfoCacheEntry> {
-        let region = self
-            .entries_region
-            .get_or_init(|| tsrs_core::arena::Region::new_small_long_lived(4 << 10));
-        let _scope = region.enter();
-        // The file was read and parsed before taking the region lock. Another worker may have filled the cache;
-        // discard that worker's losing parsed value before allocating it in the arena.
-        if let Some(existing) = self.get(package_json_path) {
-            return existing;
-        }
-        self.set(package_json_path, P::new(create()))
+    ) -> Arc<InfoCacheEntry> {
+        // Another worker may have published its entry while this file was being read.
+        self.set(package_json_path, Arc::new(create()))
     }
 
     // cache.go:236
@@ -266,7 +253,7 @@ impl InfoCache {
     pub fn clone_cache(&self) -> InfoCache {
         let mut base = self.base.clone();
         self.added.range(|key, value| {
-            base.insert(key.clone(), *value);
+            base.insert(key.clone(), Arc::clone(value));
             true
         });
         InfoCache {
@@ -274,12 +261,11 @@ impl InfoCache {
             added: SyncMap::default(),
             current_directory: self.current_directory.clone(),
             use_case_sensitive_file_names: self.use_case_sensitive_file_names,
-            entries_region: Arc::clone(&self.entries_region),
         }
     }
 
     // cache.go:259
-    pub fn get(&self, package_json_path: &str) -> Option<P<InfoCacheEntry>> {
+    pub fn get(&self, package_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         // The key's text without the `Path` (an `Arc` per lookup; most lookups hit): borrowed from the argument
         // on a case-sensitive host, the lowercase copy elsewhere.
         let key = tspath::to_path_cow(
@@ -288,27 +274,27 @@ impl InfoCache {
             self.use_case_sensitive_file_names,
         );
         if let Some(value) = self.base.get::<str>(&key) {
-            return Some(*value);
+            return Some(Arc::clone(value));
         }
         self.added.load::<str>(&key)
     }
 
     // cache.go:268
-    pub fn set(&self, package_json_path: &str, info: P<InfoCacheEntry>) -> P<InfoCacheEntry> {
+    pub fn set(&self, package_json_path: &str, info: Arc<InfoCacheEntry>) -> Arc<InfoCacheEntry> {
         let key = tspath::to_path(
             package_json_path,
             &self.current_directory,
             self.use_case_sensitive_file_names,
         );
         if let Some(existing) = self.base.get(&key) {
-            return *existing;
+            return Arc::clone(existing);
         }
         let (actual, _) = self.added.load_or_store(key, info);
         actual
     }
 
     // cache.go:277
-    pub fn range(&self, mut f: impl FnMut(&Path, &P<InfoCacheEntry>) -> bool) {
+    pub fn range(&self, mut f: impl FnMut(&Path, &Arc<InfoCacheEntry>) -> bool) {
         #[expect(
             clippy::iter_over_hash_type,
             reason = "unspecified order, as in Go: Range ranges a Go map, and every caller sorts what it collects"

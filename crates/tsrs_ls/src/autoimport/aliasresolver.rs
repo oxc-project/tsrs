@@ -319,7 +319,7 @@ impl ModuleSpecifierGenerationHost for AliasResolver {
     }
 
     // aliasresolver.go:191
-    fn get_package_json_info(&self, _pkg_json_path: &str) -> Option<P<InfoCacheEntry>> {
+    fn get_package_json_info(&self, _pkg_json_path: &str) -> Option<Arc<InfoCacheEntry>> {
         panic!("unimplemented")
     }
 

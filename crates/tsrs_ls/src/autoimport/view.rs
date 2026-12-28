@@ -144,13 +144,11 @@ impl View {
         let mut allowed_packages: Option<Set<String>> = None;
         self.importing_file.path().get_directory_path().for_each_ancestor_directory(
             |dir_path| -> Option<()> {
-                if let Some(dir) = registry.directories.get(dir_path) {
-                    let pj = dir.package_json;
-                    if pj.exists() && pj.contents.unwrap().parseable {
-                        // Initialize to empty set if this is the first package.json we've seen
-                        let allowed = allowed_packages.get_or_insert_with(Set::new);
-                        add_package_json_dependencies(&pj.contents.unwrap(), allowed);
-                    }
+                let dir = registry.directories.get(dir_path)?;
+                let contents = dir.package_json.contents.as_deref()?;
+                if contents.parseable {
+                    let allowed = allowed_packages.get_or_insert_with(Set::new);
+                    add_package_json_dependencies(contents, allowed);
                 }
                 None
             },

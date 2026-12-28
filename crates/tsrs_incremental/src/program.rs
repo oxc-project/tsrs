@@ -670,14 +670,14 @@ impl Program {
         if !config.is_empty() {
             let mut entries = Vec::new();
             program.package_json_cache_entries(|_key, value| {
-                entries.push(*value);
+                entries.push(Arc::clone(value));
                 true
             });
             // The realpath calls are independent file system lookups, and both lists are sorted below, so they run on
             // the worker pool.
-            let resolve = |value: &P<tsrs_module::packagejson::InfoCacheEntry>| {
+            let resolve = |value: &Arc<tsrs_module::packagejson::InfoCacheEntry>| {
                 let mut package_json =
-                    tspath::combine_paths(value.package_directory, &["package.json"]);
+                    tspath::combine_paths(&value.package_directory, &["package.json"]);
                 if value.exists() || value.directory_exists {
                     package_json = program.host().fs().realpath(&package_json);
                 }
@@ -718,7 +718,7 @@ impl Program {
         let mut package_jsons = Vec::new();
         program.package_json_cache_entries(|_key, value| {
             let mut package_json =
-                tspath::combine_paths(value.package_directory, &["package.json"]);
+                tspath::combine_paths(&value.package_directory, &["package.json"]);
             if value.exists() || value.directory_exists {
                 package_json = program.host().fs().realpath(&package_json);
             }

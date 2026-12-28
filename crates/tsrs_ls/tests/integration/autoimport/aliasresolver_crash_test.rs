@@ -36,7 +36,7 @@ impl RegistryCloneHost for FakeCloneHost {
     fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Arc<Program>> {
         None
     }
-    fn get_package_json(&self, _file_name: &str) -> P<InfoCacheEntry> {
+    fn get_package_json(&self, _file_name: &str) -> Arc<InfoCacheEntry> {
         // Go returns nil; nothing in this test asks for a package.json.
         panic!("unexpected GetPackageJson")
     }

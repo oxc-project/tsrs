@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_compiler::Program;
+use tsrs_core::P;
 use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, Path};
-use tsrs_core::{P, alloc_str};
 use tsrs_ls::autoimport::{ProjectID, RegistryCloneHost};
 use tsrs_module::ResolutionHost;
 use tsrs_module::packagejson::{self, InfoCacheEntry, PackageJson};
@@ -130,32 +130,23 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
     }
 
     // autoimport.go:108
-    fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry> {
-        // !!! ref-counted shared cache
+    fn get_package_json(&self, file_name: &str) -> Arc<InfoCacheEntry> {
         let fh = self.fs.get_file(file_name);
         let package_directory = tspath::get_directory_path(file_name);
         let Some(fh) = fh else {
-            return P::new(InfoCacheEntry {
+            return Arc::new(InfoCacheEntry {
                 directory_exists: self.fs.directory_exists(&package_directory),
-                package_directory: alloc_str(&package_directory),
+                package_directory,
                 contents: None,
             });
         };
-        match packagejson::parse(fh.content()) {
-            Err(_) => P::new(InfoCacheEntry {
-                directory_exists: true,
-                package_directory: alloc_str(&tspath::get_directory_path(file_name)),
-                contents: Some(P::new(PackageJson::new(
-                    tsrs_module::packagejson::Fields::default(),
-                    false,
-                ))),
-            }),
-            Ok(fields) => P::new(InfoCacheEntry {
-                directory_exists: true,
-                package_directory: alloc_str(&tspath::get_directory_path(file_name)),
-                contents: Some(P::new(PackageJson::new(fields, true))),
-            }),
-        }
+        let fields = packagejson::parse(fh.content());
+        let parseable = fields.is_ok();
+        Arc::new(InfoCacheEntry {
+            directory_exists: true,
+            package_directory,
+            contents: Some(Arc::new(PackageJson::new(fields.unwrap_or_default(), parseable))),
+        })
     }
 
     // autoimport.go:152

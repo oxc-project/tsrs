@@ -293,7 +293,7 @@ pub struct ProgramData {
     pub(crate) opts: ProgramConfig,
     host: Arc<dyn CompilerHost>,
     resolution_host: Arc<dyn ResolutionHost>,
-    pub resolution_data: P<module::ResolutionData>,
+    pub resolution_data: Arc<module::ResolutionData>,
     pub(crate) include_processor: IncludeProcessor,
     module_resolution_error: Option<String>,
 
@@ -460,7 +460,7 @@ impl Program {
 
     pub fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String {
         match self.new_resolver().get_package_scope_for_path(dirname) {
-            Some(scoped) if scoped.exists() => scoped.package_directory.to_string(),
+            Some(scoped) if scoped.exists() => scoped.package_directory.clone(),
             _ => String::new(),
         }
     }
@@ -468,7 +468,7 @@ impl Program {
     pub fn get_package_json_info(
         &self,
         pkg_json_path: &str,
-    ) -> Option<P<tsrs_module::packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<tsrs_module::packagejson::InfoCacheEntry>> {
         let directory = tspath::get_directory_path(pkg_json_path);
         match self.new_resolver().get_package_scope_for_path(&directory) {
             Some(scoped) if scoped.exists() && scoped.package_directory == directory => {
@@ -479,7 +479,10 @@ impl Program {
     }
 
     fn new_resolver(&self) -> module::DefaultResolver<'_> {
-        module::ResolutionData::new_resolver(self.resolution_data, self.resolution_host.as_ref())
+        module::ResolutionData::new_resolver(
+            Arc::clone(&self.resolution_data),
+            self.resolution_host.as_ref(),
+        )
     }
 
     // GetRedirectTargets returns the list of file paths that redirect to the given path.
@@ -574,7 +577,7 @@ impl Program {
     // program.go:183
     pub fn package_json_cache_entries(
         &self,
-        f: impl FnMut(&Path, &P<tsrs_module::packagejson::InfoCacheEntry>) -> bool,
+        f: impl FnMut(&Path, &Arc<tsrs_module::packagejson::InfoCacheEntry>) -> bool,
     ) {
         self.resolution_data.package_json_cache_entries(f);
     }
@@ -3932,7 +3935,10 @@ impl Program {
                                         resolved_module.resolved_file_name,
                                     )
                                     && scope.exists()
-                                    && !scope.contents.is_some_and(|c| c.exports.is_present())
+                                    && !scope
+                                        .contents
+                                        .as_deref()
+                                        .is_some_and(|c| c.exports.is_present())
                                 {
                                     package_names.deep_import_packages.add(
                                         module::get_package_name_from_types_package_name(&name),
@@ -4016,7 +4022,7 @@ impl Program {
                 let package_json_name =
                     tspath::combine_paths(&meta.package_json_directory, &["package.json"]);
                 let info = self.get_package_json_info(&package_json_name);
-                let Some(contents) = info.and_then(|info| info.get_contents()) else {
+                let Some(contents) = info.as_deref().and_then(|info| info.get_contents()) else {
                     continue;
                 };
 

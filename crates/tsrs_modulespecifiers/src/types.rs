@@ -73,7 +73,10 @@ pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
     fn file_exists(&self, path: &str) -> bool;
 
     fn get_nearest_ancestor_directory_with_package_json(&self, dirname: &str) -> String;
-    fn get_package_json_info(&self, pkg_json_path: &str) -> Option<P<packagejson::InfoCacheEntry>>;
+    fn get_package_json_info(
+        &self,
+        pkg_json_path: &str,
+    ) -> Option<Arc<packagejson::InfoCacheEntry>>;
     fn get_default_resolution_mode_for_file(&self, file: P<SourceFile>) -> ResolutionMode;
     fn get_resolved_module_from_module_specifier(
         &self,

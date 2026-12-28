@@ -1,4 +1,5 @@
 use std::ops::Deref;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 use hashbrown::{Equivalent, HashMap};
@@ -319,13 +320,13 @@ pub struct ResolutionData {
     pub(crate) mapped_project_sources: Option<std::sync::Arc<crate::MappedProjectSources>>,
     pub(crate) content_mapper_file_matcher: Option<std::sync::Arc<dyn ContentMapperFileMatcher>>,
 
-    pub(crate) package_json_info_cache: P<InfoCache>,
+    pub(crate) package_json_info_cache: Arc<InfoCache>,
 }
 
-pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> P<ResolutionData> {
+pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> Arc<ResolutionData> {
     let package_json_info_cache = match opts.package_json_cache {
         Some(cache) => cache,
-        None => P::new(packagejson::new_info_cache(
+        None => Arc::new(packagejson::new_info_cache(
             opts.host.get_current_directory(),
             opts.host.fs().use_case_sensitive_file_names(),
         )),
@@ -338,7 +339,7 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> P<ResolutionData
             }
         }
     }
-    P::new(ResolutionData {
+    Arc::new(ResolutionData {
         all_content_mapper_extensions,
         mapped_project_sources: opts.mapped_project_sources,
         compiler_options: opts.compiler_options,
@@ -352,8 +353,8 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> P<ResolutionData
 
 impl ResolutionData {
     // Clone copies the package-json cache table without copying its entries.
-    pub fn clone_data(&self) -> P<ResolutionData> {
-        P::new(ResolutionData {
+    pub fn clone_data(&self) -> Arc<ResolutionData> {
+        Arc::new(ResolutionData {
             compiler_options: self.compiler_options,
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
@@ -361,15 +362,15 @@ impl ResolutionData {
             all_content_mapper_extensions: self.all_content_mapper_extensions.clone(),
             mapped_project_sources: self.mapped_project_sources.clone(),
             content_mapper_file_matcher: self.content_mapper_file_matcher.clone(),
-            package_json_info_cache: P::new(self.package_json_info_cache.clone_cache()),
+            package_json_info_cache: Arc::new(self.package_json_info_cache.clone_cache()),
         })
     }
 
-    pub fn package_json_cache_entries(&self, f: impl FnMut(&Path, &P<InfoCacheEntry>) -> bool) {
+    pub fn package_json_cache_entries(&self, f: impl FnMut(&Path, &Arc<InfoCacheEntry>) -> bool) {
         self.package_json_info_cache.range(f);
     }
 
-    pub fn new_resolver(data: P<Self>, host: &dyn ResolutionHost) -> DefaultResolver<'_> {
+    pub fn new_resolver(data: Arc<Self>, host: &dyn ResolutionHost) -> DefaultResolver<'_> {
         DefaultResolver::new_from_resolution_data(data, crate::ResolverHost::Borrowed(host))
     }
 }

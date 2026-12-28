@@ -374,7 +374,7 @@ impl RegistryBucket {
 #[derive(Clone)]
 pub struct Directory {
     name: String,
-    pub(crate) package_json: P<InfoCacheEntry>,
+    pub(crate) package_json: Arc<InfoCacheEntry>,
     has_node_modules: bool,
 }
 
@@ -383,7 +383,7 @@ impl Cloneable for Directory {
     fn clone_value(&self) -> Directory {
         Directory {
             name: self.name.clone(),
-            package_json: self.package_json,
+            package_json: Arc::clone(&self.package_json),
             has_node_modules: self.has_node_modules,
         }
     }
@@ -408,14 +408,6 @@ pub struct Registry {
 
     // specifierCache maps from importing file to target file to specifier.
     pub(crate) specifier_cache: Arc<FxHashMap<Path, SpecifierCache>>,
-
-    // Memory regions (docs/LSP.md "Memory plan"), not in Go: the regions holding the arena values this version
-    // refers to (its directories' package.json entries), shared with the older and newer versions that keep them.
-    #[expect(
-        dead_code,
-        reason = "never read: holding the regions keeps them alive as long as this version"
-    )]
-    regions: Vec<Region>,
 }
 
 // registry.go:360
@@ -429,7 +421,6 @@ pub fn new_registry(to_path: ToPath, preferences: UserPreferences) -> Arc<Regist
         unique_package_count: 0,
         entrypoints: Arc::default(),
         specifier_cache: Arc::default(),
-        regions: Vec::new(),
     })
 }
 
@@ -515,8 +506,7 @@ impl Registry {
     //
     // Memory regions (not in Go, where the GC collects an update's garbage): everything the update allocates in
     // the arena (module and alias resolvers, the extraction checkers' types and symbols, resolution caches) goes
-    // to a scratch region freed before this returns; the finished registry holds no reference into it. The
-    // package.json entries the new version keeps in `directories` go to a region of their own (`regions`).
+    // to a scratch region freed before this returns. Directories share owned package.json entries.
     pub fn clone_registry(
         &self,
         ctx: &Context,
@@ -627,21 +617,6 @@ impl Registry {
 
 const SCRATCH_REGION_FIRST_CHUNK: usize = 1 << 20;
 
-// The regions holding the package.json entries of `directories` (each entry was allocated in the package.json
-// region of the update that read it).
-fn regions_of_directories(directories: &SharedMap<Path, Directory>) -> Vec<Region> {
-    let mut regions: Vec<Region> = Vec::new();
-    for region in Region::containing_all(directories.values().map(|dir| dir.package_json.addr()))
-        .into_iter()
-        .flatten()
-    {
-        if !regions.iter().any(|r| r.ptr_eq(&region)) {
-            regions.push(region);
-        }
-    }
-    regions
-}
-
 // registry.go:433
 pub struct BucketStats {
     pub name: String,
@@ -684,7 +659,7 @@ pub trait RegistryCloneHost: ResolutionHost {
         path: &Path,
     ) -> (Option<ProjectID>, Option<std::sync::Arc<Program>>);
     fn get_program_for_project(&self, project_id: &ProjectID) -> Option<std::sync::Arc<Program>>;
-    fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry>;
+    fn get_package_json(&self, file_name: &str) -> Arc<InfoCacheEntry>;
     fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<SourceFile>>;
     fn dispose(&self);
 }
@@ -707,9 +682,6 @@ struct RegistryBuilder<'r> {
     unique_package_count: usize,
     entrypoints: EntrypointsBuilder,
 
-    // Memory regions, not in Go: where this update's new package.json entries for `directories` go (created on
-    // first use; see `clone_registry`).
-    package_json_region: Option<Region>,
     // Memory regions, not in Go: the scratch regions of the threads that extracted packages (`extract_packages`).
     extraction_regions: Vec<Region>,
 }
@@ -730,7 +702,6 @@ fn new_registry_builder(
         specifier_cache: dirty::new_map_builder(Arc::clone(&registry.specifier_cache), |v| v),
         unique_package_count: registry.unique_package_count,
         entrypoints: dirty::new_map_builder(Arc::clone(&registry.entrypoints), |v| v),
-        package_json_region: None,
         extraction_regions: Vec::new(),
     }
 }
@@ -757,7 +728,6 @@ impl RegistryBuilder<'_> {
     // registry.go:555
     fn build(&self) -> Registry {
         let directories = self.directories.finalize().0;
-        let regions = regions_of_directories(&directories);
         Registry {
             to_path: Arc::clone(&self.base.to_path),
             user_preferences: self.user_preferences.clone(),
@@ -767,15 +737,7 @@ impl RegistryBuilder<'_> {
             specifier_cache: self.specifier_cache.build(),
             unique_package_count: self.unique_package_count,
             entrypoints: self.entrypoints.build(),
-            regions,
         }
-    }
-
-    // Allocates `get_package_json`'s entry for `directories` in this update's package.json region.
-    fn get_directory_package_json(&mut self, package_json_file_name: &str) -> P<InfoCacheEntry> {
-        let region = self.package_json_region.get_or_insert_with(|| Region::new(0));
-        let _scope = region.enter();
-        self.host.get_package_json(package_json_file_name)
     }
 
     // registry.go:568
@@ -880,12 +842,10 @@ impl RegistryBuilder<'_> {
             let has_node_modules =
                 host.fs().directory_exists(&tspath::combine_paths(dir_name, &["node_modules"]));
             if let Some(entry) = b.directories.get(dir_path) {
-                // (Go reads the package.json inside the apply function; it is read first here so that the entry is
-                // allocated in this update's package.json region.)
                 if entry.value().is_some_and(|dir| {
                     package_json_changed || dir.has_node_modules != has_node_modules
                 }) {
-                    let package_json = b.get_directory_package_json(&package_json_file_name);
+                    let package_json = b.host.get_package_json(&package_json_file_name);
                     entry.change_if(
                         |dir| package_json_changed || dir.has_node_modules != has_node_modules,
                         |dir| {
@@ -895,7 +855,7 @@ impl RegistryBuilder<'_> {
                     );
                 }
             } else {
-                let package_json = b.get_directory_package_json(&package_json_file_name);
+                let package_json = b.host.get_package_json(&package_json_file_name);
                 b.directories.add(
                     dir_path.clone(),
                     Shared::new(Directory {
@@ -1257,7 +1217,7 @@ impl RegistryBuilder<'_> {
                         }
                         extractions.push(PackageExtraction {
                             realpath: pkg.realpath.clone(),
-                            package_json: Some(pkg.package_json),
+                            package_json: Some(Arc::clone(&pkg.package_json)),
                             package_name: pkg.package_name.clone(),
                             enable_directory_search: enable_dir_search,
                         });
@@ -1275,7 +1235,7 @@ impl RegistryBuilder<'_> {
                     }
                     extractions.push(PackageExtraction {
                         realpath: pkg.types_realpath.clone(),
-                        package_json: pkg.types_package_json,
+                        package_json: pkg.types_package_json.clone(),
                         package_name: pkg.package_name.clone(),
                         enable_directory_search: true, /*enableDirectorySearch*/
                     });
@@ -1304,7 +1264,7 @@ impl RegistryBuilder<'_> {
             }
             extractions.push(PackageExtraction {
                 realpath: pkg.types_realpath.clone(),
-                package_json: pkg.types_package_json,
+                package_json: pkg.types_package_json.clone(),
                 package_name: pkg.package_name.clone(),
                 enable_directory_search: true, /*enableDirectorySearch*/
             });
@@ -1794,7 +1754,7 @@ impl RegistryBuilder<'_> {
             let value = entry.value().unwrap();
             if value.package_json.exists() && dir_path.contains_path(&entry.key()) {
                 add_package_json_dependencies(
-                    &value.package_json.contents.unwrap(),
+                    value.package_json.contents.as_deref().unwrap(),
                     &mut dependencies,
                 );
             }
@@ -1820,9 +1780,9 @@ impl RegistryBuilder<'_> {
 // TypeScript entrypoints.
 struct DiscoveredPackage {
     package_name: String,
-    package_json: P<InfoCacheEntry>,
+    package_json: Arc<InfoCacheEntry>,
     realpath: String,
-    types_package_json: Option<P<InfoCacheEntry>>,
+    types_package_json: Option<Arc<InfoCacheEntry>>,
     types_realpath: String,
     is_local: bool, // true if realpath is within the workspace root
 }
@@ -1848,7 +1808,7 @@ struct PerPackageExtractionResult {
 // One package for `extract_packages`: the arguments of Go's `extractPackage` call and its extraction cache key.
 struct PackageExtraction {
     realpath: String,
-    package_json: Option<P<InfoCacheEntry>>,
+    package_json: Option<Arc<InfoCacheEntry>>,
     package_name: String,
     enable_directory_search: bool,
 }
@@ -1892,7 +1852,7 @@ impl RegistryBuilder<'_> {
                 dir_name,
                 &["node_modules", package_name, "package.json"],
             ));
-            let mut types_package_json: Option<P<InfoCacheEntry>> = None;
+            let mut types_package_json: Option<Arc<InfoCacheEntry>> = None;
             if *package_name != types_package_name {
                 let types_json = self.host.get_package_json(&tspath::combine_paths(
                     dir_name,
@@ -1904,11 +1864,11 @@ impl RegistryBuilder<'_> {
             }
             let mut realpath = String::new();
             if package_json.directory_exists {
-                realpath = self.host.fs().realpath(package_json.package_directory);
+                realpath = self.host.fs().realpath(&package_json.package_directory);
             }
             let mut types_realpath = String::new();
-            if let Some(t) = types_package_json {
-                types_realpath = self.host.fs().realpath(t.package_directory);
+            if let Some(t) = &types_package_json {
+                types_realpath = self.host.fs().realpath(&t.package_directory);
             }
             let is_local = !realpath.is_empty()
                 && !realpath.contains("/node_modules/")
@@ -1992,7 +1952,7 @@ impl RegistryBuilder<'_> {
         host: Arc<dyn RegistryCloneHost>,
         base: &Registry,
         ctx: &Context,
-        package_json: impl Into<Option<P<InfoCacheEntry>>>,
+        package_json: impl Into<Option<Arc<InfoCacheEntry>>>,
         package_name: &str,
         project_reference_outputs: &FxHashMap<Path, String>,
         file_exclude_patterns: Option<&SpecMatcher>,
@@ -2003,10 +1963,10 @@ impl RegistryBuilder<'_> {
             return None;
         }
         let (to_realpath, to_symlink) =
-            get_package_realpath_funcs(host.shared_fs(), package_json.package_directory);
+            get_package_realpath_funcs(host.shared_fs(), &package_json.package_directory);
         let resolver = Arc::new(get_module_resolver(host.as_ref(), Arc::clone(&to_realpath)));
         let mut package_entrypoints = resolver.get_entrypoints_from_package_json_info(
-            package_json,
+            &package_json,
             package_name,
             enable_directory_search,
         )?;

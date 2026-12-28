@@ -1153,7 +1153,6 @@ fn try_directory_with_package_json(
     }
 
     let version_paths_paths = package_json_content
-        .as_deref()
         .filter(|c| c.fields.types_versions.type_() == JSONValueType::Object)
         .and_then(|content| content.get_version_paths(None).get_paths());
     if let Some(paths) = version_paths_paths {

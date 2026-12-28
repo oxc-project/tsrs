@@ -1115,7 +1115,15 @@ impl LanguageService {
                         if package_json_info.exists() {
                             seen_package_scope.set(true);
                             exports_or_imports_lookup(
-                                Some(&package_json_info.unwrap().contents.unwrap().imports),
+                                Some(
+                                    &package_json_info
+                                        .as_deref()
+                                        .unwrap()
+                                        .contents
+                                        .as_deref()
+                                        .unwrap()
+                                        .imports,
+                                ),
                                 fragment,
                                 directory,
                                 false, /*isExports*/
@@ -1179,7 +1187,15 @@ impl LanguageService {
                             fragment_subpath += "/";
                         }
                         if exports_or_imports_lookup(
-                            Some(&package_json_info.unwrap().contents.unwrap().exports),
+                            Some(
+                                &package_json_info
+                                    .as_deref()
+                                    .unwrap()
+                                    .contents
+                                    .as_deref()
+                                    .unwrap()
+                                    .exports,
+                            ),
                             &fragment_subpath,
                             &package_directory,
                             true,  /*isExports*/
@@ -1418,7 +1434,8 @@ impl LanguageService {
                 let package_json_info =
                     self.get_program().get_package_json_info(&package_json_path);
                 if package_json_info.exists()
-                    && let Some(contents) = package_json_info.unwrap().contents
+                    && let Some(contents) =
+                        package_json_info.as_deref().unwrap().contents.as_deref()
                 {
                     contents.range_dependencies(|name, _version, _dependency_field| {
                         if !name.starts_with("@types/") {
@@ -1772,7 +1789,7 @@ impl LanguageService {
                 let package_json_path =
                     tspath::combine_paths(&package_json_directory, &["package.json"]);
                 let package_json_info = program.get_package_json_info(&package_json_path);
-                if let Some(contents) = package_json_info.and_then(|i| i.contents)
+                if let Some(contents) = package_json_info.as_deref().and_then(|i| i.get_contents())
                     && contents.types_versions.type_() == JSONValueType::Object
                 {
                     let version_paths = contents.get_version_paths(None);

@@ -110,7 +110,10 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for EmitHost {
         tsrs_modulespecifiers::ModuleSpecifierGenerationHost::get_nearest_ancestor_directory_with_package_json(&*self.program, dirname)
     }
 
-    fn get_package_json_info(&self, pkg_json_path: &str) -> Option<P<packagejson::InfoCacheEntry>> {
+    fn get_package_json_info(
+        &self,
+        pkg_json_path: &str,
+    ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         let _outer = tsrs_core::arena::escape_scratch();
         tsrs_modulespecifiers::ModuleSpecifierGenerationHost::get_package_json_info(
             &*self.program,

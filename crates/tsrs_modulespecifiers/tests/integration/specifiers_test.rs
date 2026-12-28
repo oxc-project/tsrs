@@ -1,5 +1,6 @@
 // Port of specifiers_test.go.
 
+use std::sync::Arc;
 use tsrs_ast::{Node, SourceFile};
 use tsrs_core::tspath::{self, Path};
 use tsrs_core::{CompilerOptions, P, RESOLUTION_MODE_NONE, ResolutionMode};
@@ -68,7 +69,7 @@ impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
     fn get_package_json_info(
         &self,
         _pkg_json_path: &str,
-    ) -> Option<P<packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         None
     }
     fn get_default_resolution_mode_for_file(&self, _file: P<SourceFile>) -> ResolutionMode {

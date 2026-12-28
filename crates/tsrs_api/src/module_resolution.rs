@@ -115,7 +115,7 @@ impl Resolver for StaticResolver<'_> {
     ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
         self.fallback.resolve_type_reference_directive(name, containing_file, mode, redirected)
     }
-    fn get_resolution_data(&self) -> P<ResolutionData> {
+    fn get_resolution_data(&self) -> Arc<ResolutionData> {
         self.fallback.get_resolution_data()
     }
 }
@@ -206,7 +206,7 @@ impl Resolver for SharedResolver {
     ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
         self.0.resolve_type_reference_directive(a, b, c, d)
     }
-    fn get_resolution_data(&self) -> P<ResolutionData> {
+    fn get_resolution_data(&self) -> Arc<ResolutionData> {
         self.0.get_resolution_data()
     }
 }
@@ -301,7 +301,7 @@ impl Resolver for CallbackResolver<'_> {
     ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
         self.fallback.resolve_type_reference_directive(name, containing_file, mode, redirected)
     }
-    fn get_resolution_data(&self) -> P<ResolutionData> {
+    fn get_resolution_data(&self) -> Arc<ResolutionData> {
         self.fallback.get_resolution_data()
     }
 }

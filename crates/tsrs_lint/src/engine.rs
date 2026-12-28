@@ -84,7 +84,7 @@ struct Shared {
     files: tsrs_core::collections::SyncMap<SourceFileParseOptions, Option<P<SourceFile>>>,
     files_in_flight: Mutex<FxHashMap<SourceFileParseOptions, Arc<Mutex<()>>>>,
     extended_configs: tsrs_core::collections::SyncMap<tspath::Path, P<ExtendedConfigCacheEntry>>,
-    package_json_cache: OnceLock<P<tsrs_module::packagejson::InfoCache>>,
+    package_json_cache: OnceLock<Arc<tsrs_module::packagejson::InfoCache>>,
     // Module resolutions, one cache per set of resolution inputs (`Shared::module_resolution_cache`).
     module_resolutions:
         tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache>>,
@@ -114,15 +114,17 @@ impl Shared {
         Some(value)
     }
 
-    fn package_json_cache(&self, cwd: &str, fs: &dyn FS) -> P<tsrs_module::packagejson::InfoCache> {
-        *self.package_json_cache.get_or_init(|| {
-            self.keep(0, || {
-                P::new(tsrs_module::packagejson::new_info_cache(
-                    cwd,
-                    fs.use_case_sensitive_file_names(),
-                ))
-            })
-        })
+    fn package_json_cache(
+        &self,
+        cwd: &str,
+        fs: &dyn FS,
+    ) -> Arc<tsrs_module::packagejson::InfoCache> {
+        Arc::clone(self.package_json_cache.get_or_init(|| {
+            Arc::new(tsrs_module::packagejson::new_info_cache(
+                cwd,
+                fs.use_case_sensitive_file_names(),
+            ))
+        }))
     }
 }
 
@@ -1215,7 +1217,7 @@ fn create_program(
         && config.compiler_options().unwrap().types.is_some();
     let shared = Arc::clone(shared);
     options.create_module_resolver = Some(Arc::new(move |mut resolver_options| {
-        resolver_options.package_json_cache = Some(package_json_cache);
+        resolver_options.package_json_cache = Some(Arc::clone(&package_json_cache));
         if let Some(references) = &shared_resolutions {
             resolver_options.shared_module_resolution_cache =
                 Some(shared.module_resolution_cache(&resolver_options, references));

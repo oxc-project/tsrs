@@ -4,7 +4,7 @@ use tsrs_module::types::*;
 use tsrs_module::util::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use tsrs_core::collections::new_ordered_map_with_size_hint;
@@ -368,7 +368,7 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     let mut package_json = None;
     resolver.get_resolution_data().package_json_cache_entries(|_, entry| {
         if entry.exists() {
-            package_json = Some(*entry);
+            package_json = Some(Arc::clone(entry));
             false
         } else {
             true
@@ -376,7 +376,7 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     });
     let package_json = package_json.expect("package JSON cache entry");
     let entrypoints =
-        resolver.get_entrypoints_from_package_json_info(package_json, "Pkg", true).unwrap();
+        resolver.get_entrypoints_from_package_json_info(&package_json, "Pkg", true).unwrap();
     assert_eq!(entrypoints.len(), 1);
     assert_eq!(entrypoints[0].module_specifier, SPECIFIER);
     let (resolved, _) =
@@ -489,7 +489,7 @@ fn test_resolution_data_caches() {
     assert_eq!(resolver.parsed_patterns_for_paths.size(), 1);
 
     let data = resolver.get_resolution_data();
-    let rebound = ResolutionData::new_resolver(data, old_host);
+    let rebound = ResolutionData::new_resolver(Arc::clone(&data), old_host);
     assert_eq!(rebound.module_resolution_cache.size(), 0);
     assert_eq!(rebound.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(rebound.parsed_patterns_for_paths.size(), 0);
@@ -498,10 +498,10 @@ fn test_resolution_data_caches() {
     assert_eq!(clone.module_resolution_cache.size(), 0);
     assert_eq!(clone.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(clone.parsed_patterns_for_paths.size(), 0);
-    assert_eq!(
-        clone.get_package_scope_for_path("/src/node_modules/pkg"),
-        resolver.get_package_scope_for_path("/src/node_modules/pkg")
-    );
+    assert!(Arc::ptr_eq(
+        &clone.get_package_scope_for_path("/src/node_modules/pkg").unwrap(),
+        &resolver.get_package_scope_for_path("/src/node_modules/pkg").unwrap()
+    ));
     assert!(clone.get_package_scope_for_path("/new").exists());
     assert!(!resolver.get_package_scope_for_path("/new").exists());
     assert!(!resolver.get_package_scope_for_path("/missing-first").exists());

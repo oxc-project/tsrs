@@ -396,7 +396,7 @@ pub fn get_compiler_options_with_redirect(
 
 // Config parsing can borrow a stack host. A resolver that outlives the caller owns a share of its host.
 pub struct DefaultResolver<'h> {
-    pub(crate) resolution_data: P<ResolutionData>,
+    pub(crate) resolution_data: Arc<ResolutionData>,
     host: ResolverHost<'h>,
     // reportDiagnostic: DiagnosticReporter
     pub module_resolution_cache: ModuleResolutionCache,
@@ -448,7 +448,7 @@ pub struct ResolverOptions<'h> {
     pub mapped_project_sources: Option<Arc<MappedProjectSources>>,
     /// Go `ContentMapperFileMatcher`: files of a registered extension that no mapper's include claims are skipped.
     pub content_mapper_file_matcher: Option<Arc<dyn ContentMapperFileMatcher>>,
-    pub package_json_cache: Option<P<InfoCache>>,
+    pub package_json_cache: Option<Arc<InfoCache>>,
     /// Resolutions shared with other programs whose `module_resolution_inputs_key` matches.
     pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
 }
@@ -495,7 +495,7 @@ impl<'h> DefaultResolver<'h> {
 
     // Go's `(*ResolutionData).NewResolver`.
     pub(crate) fn new_from_resolution_data(
-        d: P<ResolutionData>,
+        d: Arc<ResolutionData>,
         host: ResolverHost<'h>,
     ) -> DefaultResolver<'h> {
         DefaultResolver {
@@ -526,8 +526,8 @@ impl<'h> DefaultResolver<'h> {
         self.conditions_cache.load_or_store(key, conditions).0
     }
 
-    pub fn get_resolution_data(&self) -> P<ResolutionData> {
-        self.resolution_data
+    pub fn get_resolution_data(&self) -> Arc<ResolutionData> {
+        Arc::clone(&self.resolution_data)
     }
 
     fn new_trace_builder(&self) -> Option<Tracer> {
@@ -537,7 +537,7 @@ impl<'h> DefaultResolver<'h> {
         None
     }
 
-    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<P<InfoCacheEntry>> {
+    pub fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         ResolutionState::bare(self, self.compiler_options).get_package_scope_for_path(directory)
     }
 }
@@ -957,8 +957,8 @@ impl Resolver for DefaultResolver<'_> {
         )
     }
 
-    fn get_resolution_data(&self) -> P<ResolutionData> {
-        self.resolution_data
+    fn get_resolution_data(&self) -> Arc<ResolutionData> {
+        Arc::clone(&self.resolution_data)
     }
 }
 
@@ -1069,7 +1069,8 @@ impl<'r> ResolutionState<'r> {
                         let package_directory = node_module_package_root_for_file(&resolved.path);
                         if !package_directory.is_empty() {
                             let info = self.get_package_json_info(&package_directory);
-                            resolved.package_id = self.get_package_id(&resolved.path, info);
+                            resolved.package_id =
+                                self.get_package_id(&resolved.path, info.as_deref());
                         }
                         return self.create_resolved_type_reference_directive(
                             resolved_from_file,
@@ -1164,7 +1165,7 @@ impl<'r> ResolutionState<'r> {
                     let package_directory = node_module_package_root_for_file(&resolved.path);
                     if !package_directory.is_empty() {
                         let info = self.get_package_json_info(&package_directory);
-                        resolved.package_id = self.get_package_id(&resolved.path, info);
+                        resolved.package_id = self.get_package_id(&resolved.path, info.as_deref());
                     }
                     return resolved_from_file;
                 }
@@ -1181,7 +1182,7 @@ impl<'r> ResolutionState<'r> {
         None
     }
 
-    fn get_package_scope_for_path(&mut self, directory: &str) -> Option<P<InfoCacheEntry>> {
+    fn get_package_scope_for_path(&mut self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         let typings_location = self.resolver.typings_location.clone();
         tspath::for_each_ancestor_directory_stopping_at_global_cache(
             &typings_location,
@@ -1302,11 +1303,12 @@ impl<'r> ResolutionState<'r> {
             self.current_directory(),
         );
         let scope = self.get_package_scope_for_path(&directory_path);
-        if !scope.exists() || scope.unwrap().contents.unwrap().exports.is_falsy() {
+        let scope = scope.as_deref();
+        if !scope.exists() || scope.unwrap().contents.as_deref().unwrap().exports.is_falsy() {
             // !!! falsy check seems wrong?
             return continue_searching();
         }
-        let contents = scope.unwrap().contents.unwrap();
+        let contents = scope.unwrap().contents.as_deref().unwrap();
         let Some(name) = contents.name.get_value() else {
             return continue_searching();
         };
@@ -1369,19 +1371,20 @@ impl<'r> ResolutionState<'r> {
             self.current_directory(),
         );
         let scope = self.get_package_scope_for_path(&directory_path);
+        let scope = scope.as_deref();
         if !scope.exists() {
             trace!(self.tracer, diagnostics::DIRECTORY_0_HAS_NO_CONTAINING_PACKAGE_JSON_SCOPE_IMPORTS_WILL_NOT_RESOLVE, directory_path);
             return continue_searching();
         }
         let scope_entry = scope.unwrap();
-        let contents = scope_entry.contents.unwrap();
+        let contents = scope_entry.contents.as_deref().unwrap();
         if contents.imports.type_() != JSONValueType::Object {
             // !!! Old compiler only checks for undefined, but then assumes `imports` is an object if present.
             // Maybe should have a new diagnostic for imports of an invalid type. Also, array should be handled?
             trace!(
                 self.tracer,
                 diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_NO_IMPORTS_DEFINED,
-                scope_entry.package_directory
+                &scope_entry.package_directory
             );
             return continue_searching();
         }
@@ -1402,23 +1405,25 @@ impl<'r> ResolutionState<'r> {
             self.tracer,
             diagnostics::IMPORT_SPECIFIER_0_DOES_NOT_EXIST_IN_PACKAGE_JSON_SCOPE_AT_PATH_1,
             self.name,
-            scope_entry.package_directory
+            &scope_entry.package_directory
         );
         continue_searching()
     }
 
     fn load_module_from_exports(
         &mut self,
-        package_info: Option<P<InfoCacheEntry>>,
+        package_info: Option<&InfoCacheEntry>,
         ext: Extensions,
         subpath: &str,
     ) -> Option<Resolved> {
         // !!! This is ported exactly, but the falsy check seems wrong
-        if !package_info.exists() || package_info.unwrap().contents.unwrap().exports.is_falsy() {
+        if !package_info.exists()
+            || package_info.unwrap().contents.as_deref().unwrap().exports.is_falsy()
+        {
             return continue_searching();
         }
         let package_info = package_info.unwrap();
-        let contents = package_info.contents.unwrap();
+        let contents = package_info.contents.as_deref().unwrap();
         let exports = &contents.exports;
 
         if subpath == "." {
@@ -1465,7 +1470,7 @@ impl<'r> ResolutionState<'r> {
             self.tracer,
             diagnostics::EXPORT_SPECIFIER_0_DOES_NOT_EXIST_IN_PACKAGE_JSON_SCOPE_AT_PATH_1,
             subpath,
-            package_info.package_directory
+            &package_info.package_directory
         );
         continue_searching()
     }
@@ -1475,7 +1480,7 @@ impl<'r> ResolutionState<'r> {
         extensions: Extensions,
         module_name: &str,
         lookup_table: &OrderedMap<String, packagejson::ExportsOrImports>,
-        scope: P<InfoCacheEntry>,
+        scope: &InfoCacheEntry,
         is_imports: bool,
     ) -> Option<Resolved> {
         if !module_name.ends_with('/')
@@ -1560,7 +1565,7 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         extensions: Extensions,
         module_name: &str,
-        scope: P<InfoCacheEntry>,
+        scope: &InfoCacheEntry,
         is_imports: bool,
         target: &packagejson::ExportsOrImports,
         subpath: &str,
@@ -1571,7 +1576,7 @@ impl<'r> ResolutionState<'r> {
             JSONValueType::String => {
                 let target_string = target.as_string();
                 if !is_pattern && !subpath.is_empty() && !target_string.ends_with('/') {
-                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, scope.package_directory, module_name);
+                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, &scope.package_directory, module_name);
                     return continue_searching();
                 }
                 if !target_string.starts_with("./") {
@@ -1586,7 +1591,7 @@ impl<'r> ResolutionState<'r> {
                             format!("{target_string}{subpath}")
                         };
                         let scope_containing_directory =
-                            tspath::ensure_trailing_directory_separator(scope.package_directory);
+                            tspath::ensure_trailing_directory_separator(&scope.package_directory);
                         if let Some(t) = self.tracer.as_mut() {
                             t.write(
                                 &diagnostics::USING_0_SUBPATH_1_WITH_TARGET_2,
@@ -1602,7 +1607,7 @@ impl<'r> ResolutionState<'r> {
                         let name = std::mem::replace(&mut self.name, combined_lookup);
                         let containing_directory = std::mem::replace(
                             &mut self.containing_directory,
-                            scope.package_directory.to_string(),
+                            scope.package_directory.clone(),
                         );
                         let containing_directory_has_trailing_separator = std::mem::replace(
                             &mut self.containing_directory_has_trailing_separator,
@@ -1625,7 +1630,7 @@ impl<'r> ResolutionState<'r> {
                         }
                         return continue_searching();
                     }
-                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, scope.package_directory, module_name);
+                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, &scope.package_directory, module_name);
                     return continue_searching();
                 }
                 let parts = if tspath::path_is_relative(target_string) {
@@ -1635,14 +1640,14 @@ impl<'r> ResolutionState<'r> {
                 };
                 let parts_after_first = &parts[1..];
                 if parts_after_first.iter().any(|p| p == ".." || p == "." || p == "node_modules") {
-                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, scope.package_directory, module_name);
+                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, &scope.package_directory, module_name);
                     return continue_searching();
                 }
                 // TODO: Assert that `resolvedTarget` is actually within the package directory? That's what the spec says.... but I'm not sure we need
                 // to be in the business of validating everyone's import and export map correctness.
                 let subpath_parts = tspath::get_path_components(subpath, "");
                 if subpath_parts.iter().any(|p| p == ".." || p == "." || p == "node_modules") {
-                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, scope.package_directory, module_name);
+                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, &scope.package_directory, module_name);
                     return continue_searching();
                 }
 
@@ -1663,14 +1668,14 @@ impl<'r> ResolutionState<'r> {
                     format!("{target_string}{subpath}")
                 };
                 let final_path = resolve_path_for_module(
-                    scope.package_directory,
+                    &scope.package_directory,
                     &target_path,
                     tspath::has_trailing_directory_separator(&target_path),
                 );
                 let mut input_link = self.try_load_input_file_for_path(
                     &final_path,
                     subpath,
-                    &tspath::combine_paths(scope.package_directory, &["package.json"]),
+                    &tspath::combine_paths(&scope.package_directory, &["package.json"]),
                     is_imports,
                 );
                 if let Some(link) = input_link.as_mut() {
@@ -1733,7 +1738,7 @@ impl<'r> ResolutionState<'r> {
             }
             JSONValueType::Array => {
                 if target.as_array().is_empty() {
-                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, scope.package_directory, module_name);
+                    trace!(self.tracer, diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1, &scope.package_directory, module_name);
                     return continue_searching();
                 }
                 if let Some(result) = target.as_array().iter().find_map(|elem| {
@@ -1758,7 +1763,7 @@ impl<'r> ResolutionState<'r> {
                 trace!(
                     self.tracer,
                     diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1,
-                    scope.package_directory,
+                    &scope.package_directory,
                     module_name
                 );
                 continue_searching()
@@ -1767,7 +1772,7 @@ impl<'r> ResolutionState<'r> {
                 trace!(
                     self.tracer,
                     diagnostics::X_PACKAGE_JSON_SCOPE_0_EXPLICITLY_MAPS_SPECIFIER_1_TO_NULL,
-                    scope.package_directory,
+                    &scope.package_directory,
                     module_name
                 );
                 unresolved()
@@ -1776,7 +1781,7 @@ impl<'r> ResolutionState<'r> {
                 trace!(
                     self.tracer,
                     diagnostics::X_PACKAGE_JSON_SCOPE_0_HAS_INVALID_TYPE_FOR_TARGET_OF_SPECIFIER_1,
-                    scope.package_directory,
+                    &scope.package_directory,
                     module_name
                 );
                 continue_searching()
@@ -2071,7 +2076,7 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
 
-        let mut root_package_info: Option<P<InfoCacheEntry>> = None;
+        let mut root_package_info: Option<Arc<InfoCacheEntry>> = None;
         // First look for a nested package.json, as in `node_modules/foo/bar/package.json`
         let mut package_info = self.get_package_json_info(&candidate_directory);
         // But only if we're not respecting export maps (if we are, we might redirect around this location)
@@ -2080,7 +2085,14 @@ impl<'r> ResolutionState<'r> {
                 root_package_info = self.get_package_json_info(&package_directory);
             }
             if !root_package_info.exists()
-                || root_package_info.unwrap().contents.unwrap().exports.type_()
+                || root_package_info
+                    .as_deref()
+                    .unwrap()
+                    .contents
+                    .as_deref()
+                    .unwrap()
+                    .exports
+                    .type_()
                     == JSONValueType::NotPresent
             {
                 let from_file = self.load_module_from_file(ext, &candidate);
@@ -2091,10 +2103,10 @@ impl<'r> ResolutionState<'r> {
                 let mut from_directory = self.load_node_module_from_directory_worker(
                     ext,
                     &candidate_directory,
-                    package_info,
+                    package_info.as_deref(),
                 );
                 if let Some(d) = from_directory.as_mut() {
-                    d.package_id = self.get_package_id(&d.path, package_info);
+                    d.package_id = self.get_package_id(&d.path, package_info.as_deref());
                     return from_directory;
                 }
             }
@@ -2103,7 +2115,7 @@ impl<'r> ResolutionState<'r> {
         let loader = |r: &mut ResolutionState<'r>,
                       extensions: Extensions,
                       candidate: &str,
-                      package_info: Option<P<InfoCacheEntry>>|
+                      package_info: Option<&InfoCacheEntry>|
          -> Option<Resolved> {
             // Go `candidate.AsDirectoryPath()`: the path without the trailing separator of a directory-only candidate.
             let loader_candidate_directory =
@@ -2127,7 +2139,7 @@ impl<'r> ResolutionState<'r> {
             if rest.is_empty()
                 && package_info.exists()
                 && matches!(
-                    package_info.unwrap().contents.unwrap().exports.type_(),
+                    package_info.unwrap().contents.as_deref().unwrap().exports.type_(),
                     JSONValueType::NotPresent | JSONValueType::Null
                 )
                 && r.esm_mode
@@ -2153,11 +2165,12 @@ impl<'r> ResolutionState<'r> {
                 package_info = self.get_package_json_info(&package_directory);
             }
         }
+        let package_info = package_info.as_deref();
         if let Some(info) = package_info {
             self.resolved_package_directory = true;
             if self.features.intersects(NodeResolutionFeatures::Exports)
                 && info.exists()
-                && !info.contents.unwrap().exports.is_falsy()
+                && !info.contents.as_deref().unwrap().exports.is_falsy()
             {
                 // package exports are higher priority than file/directory/typesVersions lookups and (and, if there's exports present*, blocks them)
                 // *Well, weirdly enough a top-level `"exports": null` does NOT block fallback resolution.
@@ -2546,7 +2559,7 @@ impl<'r> ResolutionState<'r> {
                     let package_directory = node_module_package_root_for_file(&resolved.path);
                     if !package_directory.is_empty() {
                         let info = self.get_package_json_info(&package_directory);
-                        resolved.package_id = self.get_package_id(&resolved.path, info);
+                        resolved.package_id = self.get_package_id(&resolved.path, info.as_deref());
                     }
                 }
                 return resolved_from_file;
@@ -3077,24 +3090,24 @@ impl<'r> ResolutionState<'r> {
             package_info = self.get_package_json_info(candidate);
         }
 
-        self.load_node_module_from_directory_worker(extensions, candidate, package_info)
+        self.load_node_module_from_directory_worker(extensions, candidate, package_info.as_deref())
     }
 
     fn load_node_module_from_directory_worker(
         &mut self,
         ext: Extensions,
         candidate: &str,
-        package_info: Option<P<InfoCacheEntry>>,
+        package_info: Option<&InfoCacheEntry>,
     ) -> Option<Resolved> {
         let mut package_file = String::new();
         let mut version_paths = None;
-        if let Some(info) = package_info.as_deref()
+        if let Some(info) = package_info
             && let Some(contents) = info.contents.as_deref()
         {
             version_paths = Some(self.get_version_paths(contents));
             if tspath::compare_paths(
                 candidate,
-                info.package_directory,
+                &info.package_directory,
                 &ComparePathsOptions {
                     use_case_sensitive_file_names: self.fs().use_case_sensitive_file_names(),
                     current_directory: String::new(),
@@ -3129,7 +3142,7 @@ impl<'r> ResolutionState<'r> {
             let save_candidate_ending_is_from_config = r.candidate_ending_is_from_config;
             r.candidate_ending_is_from_config = true;
             if package_info.exists()
-                && package_info.unwrap().contents.unwrap().type_.value != "module"
+                && package_info.unwrap().contents.as_deref().unwrap().type_.value != "module"
             {
                 r.esm_mode = false;
             }
@@ -3277,32 +3290,32 @@ impl<'r> ResolutionState<'r> {
     fn get_package_file(
         &mut self,
         extensions: Extensions,
-        package_info: Option<P<InfoCacheEntry>>,
+        package_info: Option<&InfoCacheEntry>,
     ) -> Option<String> {
         if !package_info.exists() {
             return None;
         }
         let package_info = package_info.unwrap();
-        let contents = package_info.contents.unwrap();
+        let contents = package_info.contents.as_deref().unwrap();
         if self.is_config_lookup {
             return self.get_package_json_path_field(
                 "tsconfig",
                 &contents.tsconfig,
-                package_info.package_directory,
+                &package_info.package_directory,
             );
         }
         if extensions.intersects(Extensions::Declaration) {
             if let Some(package_file) = self.get_package_json_path_field(
                 "typings",
                 &contents.typings,
-                package_info.package_directory,
+                &package_info.package_directory,
             ) {
                 return Some(package_file);
             }
             if let Some(package_file) = self.get_package_json_path_field(
                 "types",
                 &contents.types,
-                package_info.package_directory,
+                &package_info.package_directory,
             ) {
                 return Some(package_file);
             }
@@ -3311,13 +3324,13 @@ impl<'r> ResolutionState<'r> {
             return self.get_package_json_path_field(
                 "main",
                 &contents.main,
-                package_info.package_directory,
+                &package_info.package_directory,
             );
         }
         None
     }
 
-    fn get_package_json_info(&mut self, package_directory: &str) -> Option<P<InfoCacheEntry>> {
+    fn get_package_json_info(&mut self, package_directory: &str) -> Option<Arc<InfoCacheEntry>> {
         // The package.json path in a scratch string: the lookup walks every ancestor directory of a candidate,
         // and a hit (most lookups) keeps nothing of the path.
         with_path_buffer(PathBuffer::PackageJson, |package_json_path| {
@@ -3330,7 +3343,7 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         package_directory: &str,
         package_json_path: &str,
-    ) -> Option<P<InfoCacheEntry>> {
+    ) -> Option<Arc<InfoCacheEntry>> {
         if let Some(existing) =
             InfoCache::get(&self.resolver.package_json_info_cache, package_json_path)
         {
@@ -3362,9 +3375,9 @@ impl<'r> ResolutionState<'r> {
             let result =
                 self.resolver.package_json_info_cache.get_or_insert_with(package_json_path, || {
                     InfoCacheEntry {
-                        package_directory: tsrs_core::alloc_str(package_directory),
+                        package_directory: package_directory.to_string(),
                         directory_exists: true,
-                        contents: Some(P::new(PackageJson::new(
+                        contents: Some(Arc::new(PackageJson::new(
                             parsed.unwrap_or_default(),
                             parseable,
                         ))),
@@ -3377,7 +3390,7 @@ impl<'r> ResolutionState<'r> {
         }
         self.resolver.package_json_info_cache.get_or_insert_with(package_json_path, || {
             InfoCacheEntry {
-                package_directory: tsrs_core::alloc_str(package_directory),
+                package_directory: package_directory.to_string(),
                 directory_exists,
                 contents: None,
             }
@@ -3388,17 +3401,17 @@ impl<'r> ResolutionState<'r> {
     fn get_package_id(
         &mut self,
         resolved_file_name: &str,
-        package_info: Option<P<InfoCacheEntry>>,
+        package_info: Option<&InfoCacheEntry>,
     ) -> PackageId {
         if package_info.exists() {
             let package_info = package_info.unwrap();
-            let package_json_content = package_info.contents.unwrap();
+            let package_json_content = package_info.contents.as_deref().unwrap();
             if let Some(name) = package_json_content.name.get_value()
                 && let Some(version) = package_json_content.version.get_value()
             {
                 let mut sub_module_name = "";
                 if let Some(relative) =
-                    relative_to_directory(resolved_file_name, package_info.package_directory)
+                    relative_to_directory(resolved_file_name, &package_info.package_directory)
                 {
                     sub_module_name = tsrs_core::alloc_str(relative);
                 }
@@ -3417,16 +3430,16 @@ impl<'r> ResolutionState<'r> {
 
     fn read_package_json_peer_dependencies(
         &mut self,
-        package_json_info: P<InfoCacheEntry>,
+        package_json_info: &InfoCacheEntry,
     ) -> String {
-        let contents = package_json_info.contents.unwrap();
+        let contents = package_json_info.contents.as_deref().unwrap();
         let peer_dependencies = &contents.peer_dependencies;
         let ok = self.validate_package_json_field("peerDependencies", peer_dependencies);
         if !ok || peer_dependencies.value.is_empty() {
             return String::new();
         }
         trace!(self.tracer, diagnostics::X_PACKAGE_JSON_HAS_A_PEER_DEPENDENCIES_FIELD);
-        let package_directory = self.real_path(package_json_info.package_directory);
+        let package_directory = self.real_path(&package_json_info.package_directory);
         // resolver.go:2066: split at the last whole `node_modules` component, so `node_modules_x` does not match.
         let Some((_, node_modules)) =
             tspath::split_at_last_component(&package_directory, "node_modules")
@@ -3441,7 +3454,8 @@ impl<'r> ResolutionState<'r> {
             let peer_package_json =
                 self.get_package_json_info(&resolve_path_for_module(&node_modules, name, true));
             if peer_package_json.exists() {
-                let peer_contents = peer_package_json.unwrap().contents.unwrap();
+                let peer_contents =
+                    peer_package_json.as_deref().unwrap().contents.as_deref().unwrap();
                 let version = &peer_contents.version.value;
                 builder.push('+');
                 builder.push_str(name);
@@ -3918,7 +3932,7 @@ impl DefaultResolver<'_> {
     // resolver.go:2161
     pub fn get_entrypoints_from_package_json_info(
         &self,
-        package_json: P<InfoCacheEntry>,
+        package_json: &InfoCacheEntry,
         package_name: &str,
         enable_directory_search: bool,
     ) -> Option<Vec<ResolvedEntrypoint>> {
@@ -3927,17 +3941,17 @@ impl DefaultResolver<'_> {
         let mut state = ResolutionState::bare(self, self.compiler_options);
         state.extensions = extensions;
         state.features = features;
-        let dynamic_package = tspath::is_encoded_dynamic_file_name(package_json.package_directory);
+        let dynamic_package = tspath::is_encoded_dynamic_file_name(&package_json.package_directory);
         let source_package_name = if dynamic_package {
             tspath::dynamic_uri_path_to_module_specifier(package_name)
         } else {
             package_name.to_string()
         };
-        if package_json.exists() && package_json.contents.unwrap().exports.is_present() {
+        if package_json.exists() && package_json.contents.as_deref().unwrap().exports.is_present() {
             let entrypoints = state.load_entrypoints_from_export_map(
                 package_json,
                 &source_package_name,
-                &package_json.contents.unwrap().exports,
+                &package_json.contents.as_deref().unwrap().exports,
             );
             return Some(entrypoints);
         }
@@ -3945,7 +3959,7 @@ impl DefaultResolver<'_> {
         let mut result: Vec<ResolvedEntrypoint> = Vec::new();
         let main_resolution = state.load_node_module_from_directory_worker(
             extensions,
-            package_json.package_directory,
+            &package_json.package_directory,
             Some(package_json),
         );
 
@@ -3963,7 +3977,7 @@ impl DefaultResolver<'_> {
             let other_files = tsrs_vfs::vfsmatch::read_directory(
                 self.host.fs(),
                 self.host.get_current_directory(),
-                package_json.package_directory,
+                &package_json.package_directory,
                 &extensions.array(),
                 &["node_modules"],
                 &["**/*"],
@@ -3987,7 +4001,7 @@ impl DefaultResolver<'_> {
                 }
 
                 let mut relative = tspath::get_relative_path_from_directory(
-                    package_json.package_directory,
+                    &package_json.package_directory,
                     file,
                     &compare_paths_options,
                 );
@@ -4041,7 +4055,7 @@ impl ResolutionState<'_> {
     // resolver.go:2237
     fn load_entrypoints_from_export_map(
         &mut self,
-        package_json: P<InfoCacheEntry>,
+        package_json: &InfoCacheEntry,
         package_name: &str,
         exports: &packagejson::ExportsOrImports,
     ) -> Vec<ResolvedEntrypoint> {
@@ -4103,7 +4117,7 @@ impl ResolutionState<'_> {
     // resolver.go:2245 (Go's recursive closure `loadEntrypointsFromTargetExports`)
     fn load_entrypoints_from_target_exports(
         &mut self,
-        package_json: P<InfoCacheEntry>,
+        package_json: &InfoCacheEntry,
         package_name: &str,
         entrypoints: &mut Vec<ResolvedEntrypoint>,
         subpath: &str,
@@ -4118,7 +4132,7 @@ impl ResolutionState<'_> {
                     return;
                 }
                 let dynamic_package =
-                    tspath::is_encoded_dynamic_file_name(package_json.package_directory);
+                    tspath::is_encoded_dynamic_file_name(&package_json.package_directory);
                 let include_patterns = if dynamic_package {
                     ["**/*".to_string()]
                 } else {
@@ -4132,7 +4146,7 @@ impl ResolutionState<'_> {
                 let files = tsrs_vfs::vfsmatch::read_directory(
                     self.resolver.host.fs(),
                     self.resolver.host.get_current_directory(),
-                    package_json.package_directory,
+                    &package_json.package_directory,
                     &self.extensions.array(),
                     &[] as &[&str],
                     &include_patterns,
@@ -4140,7 +4154,7 @@ impl ResolutionState<'_> {
                 );
                 entrypoints.extend(files.iter().filter_map(|file| {
                     let mut logical_file = tspath::get_relative_path_from_directory(
-                        package_json.package_directory,
+                        &package_json.package_directory,
                         file,
                         &ComparePathsOptions {
                             use_case_sensitive_file_names: case_sensitive,
@@ -4188,7 +4202,7 @@ impl ResolutionState<'_> {
                     return;
                 }
                 let resolved_target =
-                    tspath::resolve_path(package_json.package_directory, &[exports_str]);
+                    tspath::resolve_path(&package_json.package_directory, &[exports_str]);
                 let result = self.load_file_name_from_package_json_field(
                     self.extensions,
                     &resolved_target,

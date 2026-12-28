@@ -190,7 +190,7 @@ pub(crate) fn process_all_program_files(
     ctx: &Context,
     opts: &ProgramOptions,
     single_threaded: bool,
-) -> Result<(ProcessedFiles, P<module::ResolutionData>, Option<String>), ContextError> {
+) -> Result<(ProcessedFiles, Arc<module::ResolutionData>, Option<String>), ContextError> {
     let _regions = crate::programregions::enter(opts.regions.as_deref());
     let compiler_options = opts.config.compiler_options().unwrap();
     let root_files = opts.config.file_names();
@@ -1080,8 +1080,8 @@ pub(crate) fn source_file_meta_data(
     let mut package_json_type = String::new();
     let mut package_json_directory = String::new();
     if let Some(scope) = package_json_scope.filter(|s| s.exists()) {
-        package_json_directory = scope.package_directory.to_string();
-        if let Some(value) = scope.contents.unwrap().fields.type_.get_value()
+        package_json_directory.clone_from(&scope.package_directory);
+        if let Some(value) = scope.contents.as_deref().unwrap().fields.type_.get_value()
             && (!tspath::file_extension_is_one_of(
                 file_name,
                 &[

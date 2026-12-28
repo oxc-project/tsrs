@@ -541,7 +541,7 @@ fn program_hosts_and_factories() {
         ),
         Some(resolved_type_ref)
     );
-    assert_ne!(cloned.resolution_data, p.resolution_data);
+    assert!(!Arc::ptr_eq(&cloned.resolution_data, &p.resolution_data));
     assert!(cloned.get_package_json_info("/probe/package.json").is_some());
     assert!(
         p.get_package_json_info("/probe/package.json").is_none(),

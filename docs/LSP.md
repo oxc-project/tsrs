@@ -209,8 +209,8 @@ for server data; see [the memory design](../notes/lsp-mem.md) and
 | types, signatures, links, transient symbols, synthetic nodes of a program's checkers | until nothing refers to the checker or its data | **checker region** per pooled checker: the holder's allocation target while it is created and while it is held; a disposed checker (idle timeout, cancellation) is freed once the requests that held it are done, or with the pool when its data may outlive them (see below) |
 | `Program` (file lists, maps, resolution data; cloned per edit by `ReuseProgram`) | GC | **shared program** held by each project version. The program data retains the version and file regions. The processed files retain the full build’s base region across updates. Checkers share the program data without owning their own pool. |
 | auto-import registry update scratch (module and alias resolvers, extraction checkers, resolution caches) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
-| auto-import registry versions (buckets, indexes, entrypoints: heap; directories' package.json entries: arena) | GC | heap values by Rust ownership; the package.json entries an update reads for `directories` go to a **package.json region** of that update, held by every registry version whose directories still refer into it (`Registry::regions`) |
-| package.json cache entries of a program's resolution data (copied to its clones) | GC | the original cache's region when added while that region is the allocation target (the full build); otherwise the thread arena (`arena::enter_table_owner`) |
+| auto-import registry versions | GC | Each directory shares its package.json entry with the versions that still use it. Dropping the last reference releases the entry. |
+| package.json cache entries in resolution data | GC | Each cache clone copies the table and shares the entries through `Arc`. An entry owns its directory and shares parsed contents with entries for other spellings of that directory. |
 | symlinked directories and files the project-reference dts-faking host learns (the host is shared by every version cloned from a full build) | GC | the thread arena (`arena::enter_table_owner`; the host's table is on the heap): a module specifier lookup can add one while a checker or a later version's region is the target |
 | request-scoped results (lsproto values, strings) | GC | ordinary Rust ownership |
 
@@ -230,12 +230,11 @@ scope is dropped (scopes nest; `with_arena` reads one thread-local pointer, as b
 own. It keeps typed reuse tokens for initialized records and a drop list of the values allocated in it whose type needs drop, and freeing it
 runs those drops, so heap memory owned by links and tables goes too. Lazily filled data of a shared object is routed
 to the object's own region (`arena::enter_owner(addr)`: `SourceFile`'s JSDoc cache, line and position maps, name
-table, identifier set, token cache, declaration map; a command line's rootDir errors); the program's symlink cache goes
-to the full build's loader regions, which its clones share (`ProgramOptions::regions`); process-wide statics allocate in the thread arena (`arena::enter_thread_arena`).
-Entries of a table that later versions share or copy and any thread may fill (the resolution data's package.json
-cache, the dts-faking host's symlinks) use `arena::enter_table_owner`: the current target if the table lives in it,
-else the thread arena, without waiting for a region another thread has entered (parse workers fill the cache while
-the building thread holds the full build's region). Regions bump upwards and their chunks are carved from per-thread
+table, identifier set, token cache, declaration map; a command line's rootDir errors; the program's symlink cache
+goes to the full build's region); process-wide statics allocate in the thread arena (`arena::enter_thread_arena`).
+The dts-faking host uses `arena::enter_table_owner` for its shared symlink table. This selects the current
+target if the table lives there and the thread arena otherwise. It avoids waiting for a region another
+thread has entered. Regions bump upwards and their chunks are carved from per-thread
 slabs, and a file region is trimmed after binding: tens of thousands of file regions would otherwise each cost a
 partly used page.
 

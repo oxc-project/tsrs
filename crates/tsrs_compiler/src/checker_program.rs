@@ -1,6 +1,7 @@
 // `impl checker.Program for *compiler.Program` (the Go assertion `var _ checker.Program = (*Program)(nil)`).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
 use tsrs_ast::{Diagnostic, Node, SourceFile, SourceFileMetaData};
 use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode};
@@ -209,7 +210,10 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
         Program::get_nearest_ancestor_directory_with_package_json(self, dirname)
     }
 
-    fn get_package_json_info(&self, pkg_json_path: &str) -> Option<P<packagejson::InfoCacheEntry>> {
+    fn get_package_json_info(
+        &self,
+        pkg_json_path: &str,
+    ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         Program::get_package_json_info(self, pkg_json_path)
     }
 

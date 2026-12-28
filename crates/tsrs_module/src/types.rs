@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
@@ -35,7 +36,7 @@ pub trait Resolver: Send + Sync {
         resolution_mode: ResolutionMode,
         redirected_reference: Option<&dyn ResolvedProjectReference>,
     ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>);
-    fn get_resolution_data(&self) -> P<ResolutionData>;
+    fn get_resolution_data(&self) -> Arc<ResolutionData>;
 }
 
 // Four-byte alignment lets a key and a compressed result handle share a 16-byte bucket.

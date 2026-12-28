@@ -4,16 +4,16 @@ use std::sync::{Mutex, Weak};
 use tsrs_lsproto as lsproto;
 use tsrs_lsproto::{LogVerbosity, MessageType};
 
-use crate::server::Server;
+use crate::server::ClientOutput;
 
 // logger.go:13. Go's nil-receiver checks (`if l == nil`) have no counterpart: the server always has a logger.
 pub struct LoggerImpl {
-    server: Weak<Server>,
+    server: Weak<ClientOutput>,
     mu: Mutex<LogVerbosity>,
 }
 
 // logger.go:19
-pub fn new_logger(server: Weak<Server>) -> LoggerImpl {
+pub fn new_logger(server: Weak<ClientOutput>) -> LoggerImpl {
     LoggerImpl { server, mu: Mutex::new(LogVerbosity::INFO) }
 }
 

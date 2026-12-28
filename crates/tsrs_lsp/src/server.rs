@@ -72,16 +72,19 @@ pub type SpawnFunc = Arc<
 pub fn new_server(opts: ServerOptions) -> Arc<Server> {
     assert!(!opts.cwd.is_empty(), "Cwd is required");
 
-    Arc::new_cyclic(|weak: &Weak<Server>| Server {
-        r: Mutex::new(Some(opts.in_)),
-        w: Mutex::new(opts.out),
+    let output = Arc::new(ClientOutput {
         background_ctx: OnceLock::new(),
         stderr: Mutex::new(opts.err),
-        logger: Arc::new(new_logger(Weak::clone(weak))),
         init_started: AtomicBool::new(false),
         client_seq: AtomicU64::new(0),
-        request_queue: new_dynamic_queue(),
         outgoing_queue: new_dynamic_queue(),
+    });
+    Arc::new(Server {
+        r: Mutex::new(Some(opts.in_)),
+        w: Mutex::new(opts.out),
+        logger: Arc::new(new_logger(Arc::downgrade(&output))),
+        output,
+        request_queue: new_dynamic_queue(),
         pending_client_requests: Mutex::new(FxHashMap::default()),
         pending_server_requests: Mutex::new(FxHashMap::default()),
         cwd: opts.cwd,
@@ -229,19 +232,77 @@ pub fn to_writer(w: impl Write + Send + 'static) -> Box<dyn Writer> {
     Box::new(LspWriter { w: lsproto::new_base_writer(w) })
 }
 
-// server.go:171 (Go's watcherID field is never used)
-pub struct Server {
-    r: Mutex<Option<Box<dyn Reader>>>,
-    w: Mutex<Box<dyn Writer>>,
+/// Output shared by the server, its logger and progress reporting.
+/// Background reporters can hold a weak reference without borrowing the project graph.
+pub struct ClientOutput {
     pub background_ctx: OnceLock<Context>,
-
     stderr: Mutex<Box<dyn Write + Send>>,
-
-    logger: Arc<LoggerImpl>,
     pub init_started: AtomicBool,
     client_seq: AtomicU64,
-    request_queue: DynamicQueue<Arc<RequestMessage>>,
     pub(crate) outgoing_queue: DynamicQueue<Message>,
+}
+
+impl ClientOutput {
+    // The server's lifecycle context (Go `s.backgroundCtx`, set by Run).
+    pub(crate) fn background_ctx(&self) -> Context {
+        self.background_ctx.get().cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn write_stderr_line(&self, message: &str) {
+        let mut stderr = self.stderr.lock().unwrap();
+        let _ = writeln!(stderr, "{message}");
+        let _ = stderr.flush();
+    }
+
+    // server.go:1090
+    // sendClientRequestFireAndForget sends a request to the client without waiting for a response.
+    // The response, if any, will be silently ignored by the read loop since no pending channel is registered.
+    // This means any error returned by the client will not be observed. Use only for requests where the
+    // response value is not needed (e.g., the client always returns null).
+    pub(crate) fn send_client_request_fire_and_forget<Req: Json, Resp: Json>(
+        &self,
+        info: &lsproto::RequestInfo<Req, Resp>,
+        params: Req,
+    ) -> Result<(), Error> {
+        let id = jsonrpc::new_id_string(&format!(
+            "ts{}",
+            self.client_seq.fetch_add(1, Ordering::SeqCst) + 1
+        ));
+        let req = info.new_request_message(Some(id), params);
+        self.send(req.message())
+    }
+
+    // server.go:1129
+    pub(crate) fn send_notification<Params: Json>(
+        &self,
+        info: &lsproto::NotificationInfo<Params>,
+        params: Params,
+    ) -> Result<(), Error> {
+        self.send(info.new_notification_message(params).message())
+    }
+
+    // server.go:1138
+    // send writes a message to the outgoing queue, respecting context cancellation.
+    fn send(&self, msg: Message) -> Result<(), Error> {
+        self.outgoing_queue.put(&self.background_ctx(), msg).map_err(Error::from)
+    }
+}
+
+impl std::ops::Deref for Server {
+    type Target = ClientOutput;
+    fn deref(&self) -> &Self::Target {
+        &self.output
+    }
+}
+
+// server.go:171 (Go's watcherID field is never used)
+pub struct Server {
+    output: Arc<ClientOutput>,
+    r: Mutex<Option<Box<dyn Reader>>>,
+    w: Mutex<Box<dyn Writer>>,
+
+    logger: Arc<LoggerImpl>,
+    request_queue: DynamicQueue<Arc<RequestMessage>>,
     pending_client_requests: Mutex<FxHashMap<ID, PendingClientRequest>>,
     pending_server_requests: Mutex<FxHashMap<ID, ResponseChan>>,
 
@@ -418,17 +479,6 @@ static DEFAULT_CLIENT_CAPABILITIES: LazyLock<Arc<lsproto::ResolvedClientCapabili
 type AsyncWorkImpl = Box<dyn FnOnce() -> Result<(), Error> + Send>;
 
 impl Server {
-    // The server's lifecycle context (Go `s.backgroundCtx`, set by Run).
-    pub(crate) fn background_ctx(&self) -> Context {
-        self.background_ctx.get().cloned().unwrap_or_default()
-    }
-
-    pub(crate) fn write_stderr_line(&self, message: &str) {
-        let mut stderr = self.stderr.lock().unwrap();
-        let _ = writeln!(stderr, "{message}");
-        let _ = stderr.flush();
-    }
-
     // Go `s.clientCapabilities` (zero until initialize).
     fn client_capabilities(&self) -> &lsproto::ResolvedClientCapabilities {
         match self.client_capabilities.get() {
@@ -1581,24 +1631,6 @@ impl Server {
         }
     }
 
-    // server.go:1090
-    // sendClientRequestFireAndForget sends a request to the client without waiting for a response.
-    // The response, if any, will be silently ignored by the read loop since no pending channel is registered.
-    // This means any error returned by the client will not be observed. Use only for requests where the
-    // response value is not needed (e.g., the client always returns null).
-    pub(crate) fn send_client_request_fire_and_forget<Req: Json, Resp: Json>(
-        &self,
-        info: &lsproto::RequestInfo<Req, Resp>,
-        params: Req,
-    ) -> Result<(), Error> {
-        let id = jsonrpc::new_id_string(&format!(
-            "ts{}",
-            self.client_seq.fetch_add(1, Ordering::SeqCst) + 1
-        ));
-        let req = info.new_request_message(Some(id), params);
-        self.send(req.message())
-    }
-
     // server.go:1096
     fn send_result(&self, id: Option<&ID>, result: &impl Json) -> Result<(), Error> {
         self.send_response(ResponseMessage {
@@ -1625,24 +1657,13 @@ impl Server {
         })
     }
 
-    // server.go:1129
-    pub(crate) fn send_notification<Params: Json>(
-        &self,
-        info: &lsproto::NotificationInfo<Params>,
-        params: Params,
-    ) -> Result<(), Error> {
-        self.send(info.new_notification_message(params).message())
-    }
-
     // server.go:1133
     fn send_response(&self, resp: ResponseMessage) -> Result<(), Error> {
         self.send(resp.message())
     }
 
-    // server.go:1138
-    // send writes a message to the outgoing queue, respecting context cancellation.
     pub fn send(&self, msg: Message) -> Result<(), Error> {
-        self.outgoing_queue.put(&self.background_ctx(), msg).map_err(Error::from)
+        self.output.send(msg)
     }
 
     // server.go:1144
@@ -1855,9 +1876,10 @@ impl Server {
         }
         let _ = self.client_capabilities.set(Arc::new(params.capabilities.resolve()));
         if self.client_capabilities().window.work_done_progress {
-            let _ = self
-                .project_progress
-                .set(new_project_loading_progress(Arc::downgrade(self), self.progress_delay));
+            let _ = self.project_progress.set(new_project_loading_progress(
+                Arc::downgrade(&self.output),
+                self.progress_delay,
+            ));
         }
 
         // Go logs json.MarshalIndent(&s.clientCapabilities, "", "\t"); the Resolved* views have no JSON codec in

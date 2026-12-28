@@ -8,7 +8,7 @@ use tsrs_diagnostics::Message;
 use tsrs_lsproto as lsproto;
 
 use crate::dynamic_queue::wait_until;
-use crate::server::Server;
+use crate::server::ClientOutput;
 
 // progress.go:13. Go's `args []any` are stringified when the event is created (they cross threads).
 pub struct ProgressEvent {
@@ -35,7 +35,7 @@ pub trait ProgressReporter: Send + Sync {
 // progress.go:34
 // serverProgressReporter adapts *Server to the progressReporter interface.
 struct ServerProgressReporter {
-    server: Weak<Server>,
+    server: Weak<ClientOutput>,
 }
 
 impl ProgressReporter for ServerProgressReporter {
@@ -126,7 +126,7 @@ pub struct ProjectLoadingProgress {
 
 // progress.go:76
 pub(crate) fn new_project_loading_progress(
-    server: Weak<Server>,
+    server: Weak<ClientOutput>,
     delay: Duration,
 ) -> Arc<ProjectLoadingProgress> {
     new_project_loading_progress_from_reporter(Arc::new(ServerProgressReporter { server }), delay)

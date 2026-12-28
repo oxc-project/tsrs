@@ -372,6 +372,18 @@ impl DotNotation {
         {
             return;
         }
+        // A bracket that a content mapper wrote is not the user's bracket notation, such as the `['default']` that the
+        // Vue mapper writes for `<slot />`. The user cannot write it in dot notation. A key in brackets that the user
+        // wrote is reported, even if the mapper changed its spelling.
+        if context.segments.is_some() {
+            let bracket = element.question_dot_token().map_or_else(
+                || element.expression.end().expect_source("parsed element access"),
+                |question_dot| question_dot.end().expect_source("parsed optional access"),
+            );
+            if !context.is_original_text(token_range(context, bracket)) {
+                return;
+            }
+        }
         let fixes = if context.options.fix {
             let object_range = trim_node_range(context.source_file, element.expression);
             let argument_range = trim_node_range(context.source_file, element.argument_expression);

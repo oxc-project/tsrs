@@ -113,7 +113,11 @@ tsrs_cli = { version = "7.1.0", path = "crates/tsrs_cli" }
 tsrs_lint = { version = "7.1.0", path = "crates/tsrs_lint" }
 tsrs_fswatch = { version = "7.1.0", path = "crates/tsrs_fswatch" }
 
+# The edit-build-test loop (notes/dev-loop-build.md). Unoptimized binaries run the conformance suite 7 times slower and
+# time six tests out. "off" also skips the ThinLTO pass that `lto = false` runs within each optimized crate.
 [profile.dev]
+opt-level = 1
+lto = "off"
 debug = false
 
 # Optimized correctness binaries without release LTO, keeping the debug assertions and overflow checks that local

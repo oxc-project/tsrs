@@ -49,6 +49,34 @@ fn borrowed_records_own_buffers_and_form_cycles() {
 }
 
 #[test]
+fn graph_adopts_owned_values_and_source_buffers() {
+    use std::sync::Arc;
+    use tsrs_core::arena::GraphArena;
+
+    let witness = Arc::new(());
+    {
+        let graph = GraphArena::<u32>::new(4096);
+        let source = String::from("let π = 3.14;");
+        let original = source.as_ptr();
+        let (text, retained) = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let storage = graph.local();
+                    (storage.alloc_string(source), storage.alloc_owned(Arc::clone(&witness)))
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(text.as_ptr(), original);
+        assert_eq!(text, "let π = 3.14;");
+        assert!(Arc::ptr_eq(&retained, &witness));
+        assert_eq!(Arc::strong_count(&witness), 2);
+        assert_eq!(graph.local().alloc_string(String::with_capacity(64)), "");
+    }
+    assert_eq!(Arc::strong_count(&witness), 1);
+}
+
+#[test]
 fn parallel_graph_retains_records_after_workers_exit() {
     use std::sync::{Arc, Barrier};
     use tsrs_core::arena::GraphArena;

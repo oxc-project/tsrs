@@ -1088,6 +1088,23 @@ impl<T> RecordArena<T> {
         self.writer().alloc_vec(items)
     }
 
+    /// Store a value that owns its data alongside the graph's borrowed records.
+    /// A destructor can run on another thread after all graph borrows end.
+    #[inline]
+    pub fn alloc_owned<U: Send + 'static>(&self, value: U) -> crate::ArenaPtr<'_, U> {
+        crate::ArenaPtr::from_allocation(self.storage.arena.allocate(value))
+    }
+
+    /// Keep a source buffer without copying its bytes. The arena drops the
+    /// string when all readers are done, including readers on scoped threads.
+    #[inline]
+    pub fn alloc_string(&self, text: String) -> &str {
+        if text.is_empty() {
+            return "";
+        }
+        self.storage.arena.allocate(text).get().as_str()
+    }
+
     /// The record can borrow other values, but cannot run code during teardown.
     /// This includes records containing cells that do not implement Copy.
     #[inline]

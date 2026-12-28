@@ -484,3 +484,52 @@ export declare class C implements NS.Bar { b: string }",
         );
     }
 }
+
+#[test]
+fn watch_diagnostics_leave_no_types_in_the_program_checker_graph() {
+    use crate::program_test::{config_for, host_for};
+
+    let source = "interface Array<T> {}
+interface Boolean {}
+interface CallableFunction {}
+interface Function {}
+interface IArguments {}
+interface NewableFunction {}
+interface Number {}
+interface Object {}
+interface RegExp {}
+interface String {}
+interface Box<T> { value: T }
+const bad: Box<number> = { value: 'not a number' };";
+    for (extra, incremental, scoped) in [
+        (r#""noEmit":true"#, false, true),
+        (r#""noEmit":true,"incremental":true"#, true, true),
+        (r#""declaration":true"#, false, false),
+        (r#""noEmit":true,"declaration":true"#, false, false),
+    ] {
+        let config = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config);
+        let json = format!(r#"{{"compilerOptions":{{"noLib":true,{extra}}},"files":["a.ts"]}}"#);
+        let files = [("/src/tsconfig.json", json.as_str()), ("/src/a.ts", source)];
+        let ctx = Context::default();
+        let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+        options.checker_regions = true;
+        options.single_threaded = tsrs_core::Tristate::True;
+        let program = new_program(db, &ctx, options).unwrap();
+        let file = program.get_source_file("/src/a.ts").unwrap();
+        assert_eq!(program.get_global_diagnostics(&ctx), []);
+        let storage = db.checker.local_records();
+        let before = storage.used_bytes();
+        let types = program.type_count();
+        let reports = if incremental {
+            program.get_semantic_diagnostics_for_incremental(&ctx, &[file]).remove(&file).unwrap()
+        } else {
+            program.get_semantic_diagnostics(&ctx, None)
+        };
+        assert_eq!(reports.len(), 1, "{extra}");
+        assert_eq!(reports[0].code(), 2322);
+        assert_eq!(reports[0].file(), Some(file));
+        assert!(program.type_count() > types, "{extra}");
+        assert_eq!(storage.used_bytes() == before, scoped, "{extra}");
+    }
+}

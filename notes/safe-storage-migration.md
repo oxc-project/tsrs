@@ -1,5 +1,25 @@
 # Safe storage migration
 
+## No-emit watch and build diagnostics
+
+A watch session and a build keep a file graph across programs. Putting the
+whole semantic pass there also kept every type produced by that pass.
+The built-in pool now uses a local checker graph for semantic passes that
+need neither emit nor declarations when the program opts into checker
+regions. Incremental checks retain assignment and file order so a deferred
+global still belongs to the file that discovered it. Shared-graph forks
+still borrow their seed. Other passes still use their assigned checkers.
+
+After global diagnostics the single-threaded integration case records
+the program checker's used bytes. Both the ordinary and incremental
+no-emit paths finish with zero additional bytes there. Both declaration
+controls grow the retained checker graph. All four report TS2322 at
+the file after the batch ends and include the work in the type count.
+The pinned Go compiler reports the same error in all four configurations.
+This check measures the semantic records in that graph alone. The slot
+still owns its initialization, and parsed files, symbols and diagnostics
+remain in the session graph.
+
 ## Reusing the compressed pointer reservation
 
 The allocator keeps the original reservation mapped for its entire

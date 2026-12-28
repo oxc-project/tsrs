@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::checkerpool::{Checker, CheckerHandle, CheckerPool, Context};
+use crate::checkerpool::{Checker, CheckerHandle, CheckerPool, Context, DiagnosticPass};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
@@ -87,9 +87,9 @@ pub struct ProgramOptions<'db> {
     /// tsrs-only: use virtual four-checker reporting sites and their incremental cache proof. API builds
     /// disable this to retain per-file diagnostics and Go-shaped build info; external pools opt out too.
     pub canonical_diagnostics: bool,
-    /// tsrs-only: each checker of the built-in pool allocates in a region of its own, which program teardown gives
-    /// back (watch mode, which replaces its program every cycle, and `tsc -b`, which frees each project's program once
-    /// it is built). One-shot checks drop their checkers and leave arena allocations in thread storage.
+    /// Use per-slot scratch storage for watch and build. For semantic checks
+    /// without emit or declarations the pool can release the batch's types
+    /// after collecting diagnostics. The program keeps its file records.
     pub checker_regions: bool,
     /// Loader state shared by the program and outstanding resolution requests.
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
@@ -1630,15 +1630,19 @@ impl<'db> Program<'db> {
              + Sync
          ),
     ) -> Vec<Vec<P<'db, Diagnostic<'db>>>> {
-        self.collect_checker_diagnostics_from_files_ex(ctx, source_files, false, collect)
+        self.collect_checker_diagnostics_from_files_ex(
+            ctx,
+            source_files,
+            DiagnosticPass::Other,
+            collect,
+        )
     }
 
-    // `allow_steal`: files may move between checkers while they are checked (checkerPool::for_each_checker_group_do_ex).
     fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
         &self,
         ctx: &Context,
         source_files: &[P<'db, SourceFile<'db>>],
-        allow_steal: bool,
+        pass: DiagnosticPass,
         collect: &(impl Fn(&Context, &mut Checker<'db, '_>, P<'db, SourceFile<'db>>) -> T + Sync),
     ) -> Vec<T> {
         let diagnostics: Vec<Mutex<T>> =
@@ -1648,8 +1652,7 @@ impl<'db> Program<'db> {
                 ctx,
                 source_files,
                 self.single_threaded(),
-                allow_steal,
-                allow_steal.then_some(ctx),
+                pass,
                 |c, file_index, file| {
                     *diagnostics[file_index].lock().unwrap() = collect(ctx, c, file);
                 },
@@ -3259,8 +3262,9 @@ impl<'db> Program<'db> {
             }
             (false, diagnostics)
         };
+        let pass = if incremental { DiagnosticPass::Incremental } else { DiagnosticPass::Semantic };
         let mut results =
-            self.collect_checker_diagnostics_from_files_ex(ctx, files, !incremental, &collect);
+            self.collect_checker_diagnostics_from_files_ex(ctx, files, pass, &collect);
         if results.iter().any(|(raw, _)| *raw)
             && let Some(pool) = pool
         {

@@ -226,10 +226,23 @@ fn run_parallel_group(count: usize, task: &(dyn Fn(usize) + Sync)) {
 type FileAction<'a, 'db, 'cx> =
     dyn Fn(&mut PooledChecker<'db, 'cx>, usize, P<'db, SourceFile<'db>>) + Sync + 'a;
 
+// Only a whole-program semantic pass may move or split files. Incremental
+// diagnostics keep file order for attributing newly discovered globals.
+// Other diagnostics may be followed by emit on the same checker.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiagnosticPass {
+    Semantic,
+    Incremental,
+    Other,
+}
+
 #[derive(Clone, Copy)]
 enum FilePass<'a, 'db> {
     Retained(&'a FileAction<'a, 'db, 'db>),
-    Diagnostics(&'a (dyn Fn(&mut PooledChecker<'db, '_>, usize, P<'db, SourceFile<'db>>) + Sync)),
+    Diagnostics(
+        DiagnosticPass,
+        &'a (dyn Fn(&mut PooledChecker<'db, '_>, usize, P<'db, SourceFile<'db>>) + Sync),
+    ),
 }
 
 // Keep the callback and the checker on the same borrow when sharing the queue loop.
@@ -1130,37 +1143,22 @@ impl<'db> CheckerPoolImpl<'db> {
         single_threaded: bool,
         cb: impl Fn(&mut PooledChecker<'db, 'db>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) {
-        self.for_each_checker_group_do_inner(
-            ctx,
-            files,
-            single_threaded,
-            false,
-            None,
-            FilePass::Retained(&cb),
-        );
+        self.for_each_checker_group_do_inner(ctx, files, single_threaded, FilePass::Retained(&cb));
     }
 
-    // `allow_steal`: the pass may move files between checkers (stealing_enabled). Passes whose later stages rely on
-    // checker affinity (such as declaration diagnostics or emit) keep it off so files stay on the checker that checked
-    // them; `for_each_checker_group_do_with_post` lets the linter follow a stealing pass with per-checker work before
-    // releasing each checker. `split_ctx`: with stealing, heavy declaration files may be checked in pieces on several
-    // checkers before `cb` runs for them (splitcheck.rs); only passes whose `cb` collects semantic diagnostics pass it.
     pub(crate) fn for_each_checker_group_do_ex(
         &self,
         ctx: &Context,
         files: &[P<'db, SourceFile<'db>>],
         single_threaded: bool,
-        allow_steal: bool,
-        split_ctx: Option<&Context>,
+        pass: DiagnosticPass,
         cb: impl Fn(&mut PooledChecker<'db, '_>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) {
         self.for_each_checker_group_do_inner(
             ctx,
             files,
             single_threaded,
-            allow_steal,
-            split_ctx,
-            FilePass::Diagnostics(&cb),
+            FilePass::Diagnostics(pass, &cb),
         );
     }
 
@@ -1170,8 +1168,6 @@ impl<'db> CheckerPoolImpl<'db> {
         ctx: &Context,
         files: &[P<'db, SourceFile<'db>>],
         single_threaded: bool,
-        allow_steal: bool,
-        split_ctx: Option<&Context>,
         pass: FilePass<'_, 'db>,
     ) {
         if ctx.is_canceled() {
@@ -1185,6 +1181,14 @@ impl<'db> CheckerPoolImpl<'db> {
         let state = self.create_checkers();
         let assignment = self.assignment(state);
         let n = state.checkers.len();
+        let allow_steal = matches!(pass, FilePass::Diagnostics(DiagnosticPass::Semantic, _));
+        let scoped = program.checker_regions
+            && program.options().no_emit.is_true()
+            && !program.options().get_emit_declarations()
+            && matches!(
+                pass,
+                FilePass::Diagnostics(DiagnosticPass::Semantic | DiagnosticPass::Incremental, _)
+            );
         let file_times = file_times_path().is_some();
         let cost_cache = checker_cost_cache_path().is_some() && n > 1;
         // Each checker's positions in `files`, in the order of `files` (visit_order).
@@ -1226,11 +1230,10 @@ impl<'db> CheckerPoolImpl<'db> {
             })
         };
         // Positions from `files.len()` on are the queued pieces of split files (`piece_items`).
-        let split = match split_ctx {
-            Some(_) if steal && splitcheck::split_config().enabled => {
-                plan_splits(program, files, &mut positions, &active, file_weight, touched)
-            }
-            _ => SplitPlan::default(),
+        let split = if steal && splitcheck::split_config().enabled {
+            plan_splits(program, files, &mut positions, &active, file_weight, touched)
+        } else {
+            SplitPlan::default()
         };
         let weight = |i: u32| match split.item_weight(files.len(), i) {
             Some(w) => w,
@@ -1368,7 +1371,7 @@ impl<'db> CheckerPoolImpl<'db> {
                     {
                         let piece_start = file_times.then(std::time::Instant::now);
                         let cpu_start = if file_times { thread_cpu_seconds() } else { 0.0 };
-                        split.files[s].run_queued_piece(checker, split_ctx.unwrap(), k);
+                        split.files[s].run_queued_piece(checker, ctx, k);
                         if let Some(piece_start) = piece_start {
                             record_time(
                                 split.files[s].file,
@@ -1394,7 +1397,7 @@ impl<'db> CheckerPoolImpl<'db> {
                         if cost_cache || file_times { thread_cpu_seconds() } else { 0.0 };
                     let split_file = split.split_of.get(&(i as u32)).map(|&s| &split.files[s]);
                     if let Some(split_file) = split_file {
-                        split_file.run_owner(checker, split_ctx.unwrap());
+                        split_file.run_owner(checker, ctx);
                         // A checker cancelled while it checked a piece must not check the file's rest (its diagnostics
                         // query would panic, as the next file's would: Go's loop stops before it).
                         if ctx.is_canceled() {
@@ -1455,13 +1458,14 @@ impl<'db> CheckerPoolImpl<'db> {
                 }
                 false
             };
-            if let FilePass::Diagnostics(action) = pass
-                && recycle
+            if let FilePass::Diagnostics(_, action) = pass
+                && (recycle || scoped)
                 && !state.shared_graph
             {
-                // Global diagnostics ran on the slot's initial checker. The no-emit
-                // pass only exports diagnostics and counters. Each batch owns its
-                // semantic graph, even when the worker exits by unwinding.
+                // A no-emit watch update or build can drop semantic records at the
+                // end of the pass, even without memory pressure. Only diagnostics
+                // and counters cross the batch boundary. The slot still handles
+                // global diagnostics. Shared graph forks must retain their seed.
                 let mut first = true;
                 loop {
                     let storage = tsrs_checker::CheckerStorage::new(program.db.config);
@@ -1491,7 +1495,7 @@ impl<'db> CheckerPoolImpl<'db> {
                 }
             } else {
                 let action: &FileAction<'_, 'db, 'db> = match pass {
-                    FilePass::Diagnostics(action) => action,
+                    FilePass::Diagnostics(_, action) => action,
                     FilePass::Retained(action) => action,
                 };
                 loop {

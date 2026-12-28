@@ -732,3 +732,38 @@ fn build_info_compiler_options_cached_round_trip() {
         );
     }
 }
+
+#[test]
+fn unchanged_diagnostics_survive_the_previous_program() {
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let ctx = Context::default();
+    let path = Path::from("/src/e.ts");
+    let before = with(&[("/src/e.ts", Some("export const e = missing;\n"))]);
+    let previous = incremental(db, compiler_program(db, &before), None);
+    let diagnostics = previous.get_semantic_diagnostics(&ctx, None);
+    let original =
+        diagnostics.iter().find(|d| d.file().is_some_and(|f| f.path() == &path)).copied().unwrap();
+    assert_eq!(original.code(), 2304);
+    let cached =
+        Arc::downgrade(&previous.snapshot.semantic_diagnostics_per_file.load(&path).unwrap());
+    // As in Go's repopulateDiagnosticsOfFile, the unrelated edit does not
+    // change this file's diagnostic chain. Only the new snapshot survives.
+    let after = with(&[
+        ("/src/e.ts", Some("export const e = missing;\n")),
+        ("/src/d.ts", Some("export const d = 2;\n")),
+    ]);
+    let current = incremental(db, compiler_program(db, &after), Some(previous));
+    let entry = current.snapshot.semantic_diagnostics_per_file.load(&path).unwrap();
+    assert!(Arc::ptr_eq(&cached.upgrade().unwrap(), &entry));
+    assert!(current.get_semantic_diagnostics(&ctx, None).contains(&original));
+
+    let fixed = with(&[("/src/e.ts", Some("export const e = 1;\n"))]);
+    let next = incremental(db, compiler_program(db, &fixed), Some(current));
+    assert!(
+        !next
+            .get_semantic_diagnostics(&ctx, None)
+            .iter()
+            .any(|d| d.file().is_some_and(|f| f.path() == &path))
+    );
+}

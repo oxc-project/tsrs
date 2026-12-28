@@ -78,19 +78,7 @@ impl<'db> OrchestratorResult<'db> {
         match &o.watch_status_reporter {
             Some(watch_status_reporter) => {
                 let errors = self.errors.as_ref().map_or(0, Vec::len);
-                watch_status_reporter(if errors == 1 {
-                    new_compiler_diagnostic(
-                        db,
-                        &diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES,
-                        &[],
-                    )
-                } else {
-                    new_compiler_diagnostic(
-                        db,
-                        &diagnostics::FOUND_0_ERRORS_WATCHING_FOR_FILE_CHANGES,
-                        &[&errors],
-                    )
-                });
+                watch_status_reporter.report_error_count(errors);
             }
             None => {
                 if let Some(options) = &o.summary_options {
@@ -152,7 +140,7 @@ pub struct Orchestrator<'db> {
 
     summary_options: Option<FormattingOptions>,
     // Watch mode: the status lines ("Found N errors. Watching for file changes.") and the directory watches.
-    watch_status_reporter: Option<DiagnosticReporter<'db, 'db>>,
+    watch_status_reporter: Option<tsc::WatchStatusReporter<'db>>,
     wm: Arc<WatchManager>,
     // tsrs-only, watch mode: frees the programs the tasks replace and the files nothing refers to (watchmem.rs). Other
     // CLI builds: the programs of the built tasks (`frees_built_programs`).
@@ -809,11 +797,7 @@ impl<'db> Orchestrator<'db> {
         let _close_content_mapper_host =
             tsc::ContentMapperCloser { host: close_host, project: None };
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
-            watch_status_reporter(new_compiler_diagnostic(
-                db,
-                &diagnostics::STARTING_COMPILATION_IN_WATCH_MODE,
-                &[],
-            ));
+            watch_status_reporter.report(&diagnostics::STARTING_COMPILATION_IN_WATCH_MODE, &[]);
         }
         {
             let _region = self.enter_api_region();
@@ -1402,11 +1386,8 @@ impl<'db> Orchestrator<'db> {
             return;
         }
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
-            watch_status_reporter(new_compiler_diagnostic(
-                db,
-                &diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION,
-                &[],
-            ));
+            watch_status_reporter
+                .report(&diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION, &[]);
         }
         if needs_config_update {
             self.generate_graph_reusing_old_tasks(db, ctx);

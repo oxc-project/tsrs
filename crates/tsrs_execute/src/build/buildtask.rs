@@ -892,13 +892,8 @@ impl<'db> BuildTask<'db> {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
                 program_options.suggestions = false;
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
-                // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
-                // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.
-                // One-shot CLI builds keep only formatted output and an owned summary (`finish_diagnostics`).
                 let frees = watch || orchestrator.frees_built_programs();
                 program_options.checker_regions = frees;
-                program_options.checker_diagnostic_regions =
-                    frees && orchestrator.opts.testing.is_none();
                 regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));
                 program_options.regions.clone_from(&regions);
                 if orchestrator.builder_count() > 1 {

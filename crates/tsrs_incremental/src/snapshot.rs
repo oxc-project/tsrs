@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tsrs_core::FrozenCell;
 
 use tsrs_ast::{
-    self as ast, Diagnostic, DiagnosticExt, RepopulateDiagnosticInfo, RepopulateDiagnosticKind,
-    SourceFile,
+    self as ast, Diagnostic, RepopulateDiagnosticInfo, RepopulateDiagnosticKind, SourceFile,
 };
 use tsrs_compiler::Program as CompilerProgram;
 use tsrs_core::collections::{SyncMap, SyncSet};
@@ -499,38 +498,9 @@ pub struct Snapshot<'db> {
 
     // Used with testing to add text of hash for better comparison
     pub(crate) hash_with_text: bool,
-    // Own the diagnostics copied from preceding versions until the final reader leaves.
-    pub(crate) diagnostic_region: OnceLock<tsrs_core::arena::Region>,
 }
 
 impl<'db> Snapshot<'db> {
-    /// Replace shared cache entries only in the new snapshot. Mutating a shared
-    /// vector in place would leave the previous snapshot pointing into this one.
-    pub(crate) fn copy_diagnostics(&self, region: tsrs_core::arena::Region) {
-        let region = self.diagnostic_region.get_or_init(|| region);
-        let _scope = region.enter();
-        for map in [&self.semantic_diagnostics_per_file, &self.emit_diagnostics_per_file] {
-            let mut copies = Vec::new();
-            map.range(|path, cache| {
-                if let Some(diagnostics) = cache.diagnostics()
-                    && !diagnostics.is_empty()
-                {
-                    let copy = DiagnosticsOrBuildInfoDiagnosticsWithFileName {
-                        diagnostics: Mutex::new(Some(
-                            diagnostics.iter().map(|d| d.copy_deep()).collect(),
-                        )),
-                        build_info_diagnostics: cache.build_info_diagnostics.clone(),
-                    };
-                    copies.push((path.clone(), Arc::new(copy)));
-                }
-                true
-            });
-            for (path, cache) in copies {
-                map.store(path, cache);
-            }
-        }
-    }
-
     pub(crate) fn options(&self) -> P<'db, CompilerOptions> {
         self.options.get().unwrap()
     }

@@ -91,10 +91,6 @@ pub struct ProgramOptions<'db> {
     /// back (watch mode, which replaces its program every cycle, and `tsc -b`, which frees each project's program once
     /// it is built). One-shot checks drop their checkers and leave arena allocations in thread storage.
     pub checker_regions: bool,
-    /// tsrs-only, with `checker_regions`: the diagnostics each checker makes go to a region of its own, which
-    /// program teardown gives back too (checkerpool.rs `SlotChecker`): the caller copies those it keeps (watch
-    /// mode's snapshot, `tsrs_incremental` `Program::copy_diagnostics`).
-    pub checker_diagnostic_regions: bool,
     /// Loader regions shared by the program, its edited versions and resolution requests.
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     /// tsrs-only: the smallest loader round (files to parse at one dependency level) that goes to the worker pool;
@@ -143,7 +139,6 @@ impl<'db> ProgramOptions<'db> {
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
-            checker_diagnostic_regions: false,
             regions: None,
             min_parallel_round_files: 2,
             build_checkers: false,
@@ -190,7 +185,6 @@ impl<'db> ProgramOptions<'db> {
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
-            checker_diagnostic_regions: false,
             regions: config.regions.map(|_| Arc::default()),
             min_parallel_round_files: 2,
             build_checkers: false,
@@ -359,8 +353,6 @@ pub struct ProgramData<'db> {
     canonical_diagnostics: bool,
     // tsrs-only: `ProgramOptions::checker_regions`.
     pub(crate) checker_regions: bool,
-    // tsrs-only: `ProgramOptions::checker_diagnostic_regions`.
-    pub(crate) checker_diagnostic_regions: bool,
     // tsrs-only: `ProgramOptions::build_checkers`.
     pub(crate) build_checkers: bool,
     // tsrs-only: `ProgramOptions::work_stealing`.
@@ -807,7 +799,6 @@ pub fn new_program<'db>(
         checker_recycling: opts.checker_recycling,
         canonical_diagnostics: opts.canonical_diagnostics,
         checker_regions: opts.checker_regions,
-        checker_diagnostic_regions: opts.checker_diagnostic_regions,
         build_checkers: opts.build_checkers,
         work_stealing: opts.work_stealing,
         parallel_pool_drop: opts.parallel_pool_drop,
@@ -991,7 +982,6 @@ impl<'db> Program<'db> {
             checker_recycling: false,
             canonical_diagnostics: self.canonical_diagnostics,
             checker_regions: self.checker_regions,
-            checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
             work_stealing: self.work_stealing,
             parallel_pool_drop: self.parallel_pool_drop,

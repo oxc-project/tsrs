@@ -143,34 +143,61 @@ pub(crate) fn create_builder_status_reporter<'db, 'a>(
 
 // diagnostics.go:168 CreateWatchStatusReporter: clears the screen before a compilation starts, then writes the status
 // with its time stamp and a blank line.
-pub(crate) fn create_watch_status_reporter<'db, 'a>(
+pub(crate) fn create_watch_status_reporter<'a>(
     sys: SystemRef<'a>,
     options: &CompilerOptions,
     testing: Option<&'a dyn super::CommandLineTesting>,
-) -> DiagnosticReporter<'db, 'a> {
+) -> WatchStatusReporter<'a> {
     let format_opts = get_format_opts_of_sys(&*sys);
     let pretty = should_be_pretty(&*sys, Some(options));
-    let options = options.clone();
-    Box::new(move |diagnostic| {
+    WatchStatusReporter { sys, testing, format_opts, pretty, options: options.clone() }
+}
+
+pub(crate) struct WatchStatusReporter<'a> {
+    sys: SystemRef<'a>,
+    testing: Option<&'a dyn super::CommandLineTesting>,
+    format_opts: FormattingOptions,
+    pretty: bool,
+    options: CompilerOptions,
+}
+
+impl WatchStatusReporter<'_> {
+    pub(crate) fn report_error_count(&self, count: usize) {
+        if count == 1 {
+            self.report(&tsrs_diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES, &[]);
+        } else {
+            self.report(&tsrs_diagnostics::FOUND_0_ERRORS_WATCHING_FOR_FILE_CHANGES, &[&count]);
+        }
+    }
+
+    pub(crate) fn report(
+        &self,
+        message: &'static tsrs_diagnostics::Message,
+        args: &[&dyn std::fmt::Display],
+    ) {
+        // A watch session can run indefinitely. Only rendered text survives this call.
+        let db = tsrs_ast::FileStorage::named(4096, "watch status");
+        let diagnostic = tsrs_ast::new_compiler_diagnostic(&db, message, args);
+        let Self { sys, testing, format_opts, pretty, options } = self;
         if let Some(testing) = testing {
             testing.on_watch_status_report_start(&|t: &str| sys.write(t));
         }
         let mut out = Vec::new();
-        diagnosticwriter::try_clear_screen(&mut out, diagnostic, &options);
+        diagnosticwriter::try_clear_screen(&mut out, diagnostic, options);
         let time = sys.format_time_now();
-        if pretty {
+        if *pretty {
             diagnosticwriter::format_diagnostics_status_with_color_and_time(
                 &mut out,
                 &time,
                 diagnostic,
-                &format_opts,
+                format_opts,
             );
         } else {
             diagnosticwriter::format_diagnostics_status_and_time(
                 &mut out,
                 &time,
                 diagnostic,
-                &format_opts,
+                format_opts,
             );
         }
         out.extend_from_slice(format_opts.new_line.as_bytes());
@@ -182,7 +209,7 @@ pub(crate) fn create_watch_status_reporter<'db, 'a>(
         if let Some(testing) = testing {
             testing.on_watch_status_report_end(&|t: &str| sys.write(t));
         }
-    })
+    }
 }
 
 // diagnostics.go:149

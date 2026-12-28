@@ -242,71 +242,47 @@ struct Batch<'a, 'db, 'cx> {
 type CheckerSlot<'db> = Mutex<SlotChecker<'db>>;
 
 // The retained checker handles requests and the global diagnostic pass.
-// Regions track the shared seed and diagnostic routes. Recyclable batches
+// Diagnostics borrow the program's file graph. Recyclable batches
 // use a separate CheckerStorage so their semantic records can be released.
 pub struct SlotChecker<'db> {
     checker: PooledChecker<'db, 'db>,
     region: Option<tsrs_core::arena::Region>,
-    diagnostics: Option<tsrs_core::arena::Region>,
 }
 
 /// `SlotChecker::enter`.
-pub struct CheckerScope {
-    // Before the region's scope: the route applies while the region is the target.
-    _route: Option<tsrs_core::arena::DiagnosticRoute>,
-    _scope: tsrs_core::arena::ScratchScope,
-}
+pub type CheckerScope = tsrs_core::arena::ScratchScope;
 
 impl<'db> SlotChecker<'db> {
     fn new(program: &Program<'db>, in_region: bool) -> SlotChecker<'db> {
         if !in_region {
-            return SlotChecker {
-                checker: PooledChecker::new(new_checker(program)),
-                region: None,
-                diagnostics: None,
-            };
+            return SlotChecker { checker: PooledChecker::new(new_checker(program)), region: None };
         }
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
         tsrs_core::memsplit::register_region("checker", &region);
-        let diagnostics = program
-            .checker_diagnostic_regions
-            .then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
         let checker = {
             let _scope = region.enter_scratch();
-            // Merging the globals reports duplicate declarations.
-            let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
             new_checker(program)
         };
-        SlotChecker { checker: PooledChecker::new(checker), region: Some(region), diagnostics }
+        SlotChecker { checker: PooledChecker::new(checker), region: Some(region) }
     }
 
     // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
     // seed's graph instead of rebuilding it), else a fresh checker; in a region of its own either way.
-    // The retired checker's diagnostics stay with the slot: the pool's results refer to them.
     fn new_replacement(
         program: &Program<'db>,
         seed: Option<&crate::sharedgraph::Seed<'db>>,
-        diagnostics: Option<tsrs_core::arena::Region>,
     ) -> SlotChecker<'db> {
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
         let checker = {
             let _scope = region.enter_scratch();
-            let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
             let fork = seed.and_then(crate::sharedgraph::Seed::fork);
             fork.unwrap_or_else(|| new_checker(program))
         };
-        SlotChecker { checker: PooledChecker::new(checker), region: Some(region), diagnostics }
+        SlotChecker { checker: PooledChecker::new(checker), region: Some(region) }
     }
 
-    // Makes the checker's region the allocation target (and the thread's scratch region, so that lazily filled
-    // data of shared objects and diagnostics escape it: `arena::escape_scratch`) until the scope is dropped. The
-    // diagnostics go to the slot's diagnostics region if it has one.
     fn enter(&self) -> Option<CheckerScope> {
-        let scope = self.region.as_ref()?.enter_scratch();
-        Some(CheckerScope {
-            _route: self.diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics),
-            _scope: scope,
-        })
+        self.region.as_ref().map(tsrs_core::arena::Region::enter_scratch)
     }
 }
 
@@ -575,10 +551,13 @@ impl Drop for CheckerPoolImpl<'_> {
             return;
         }
         let Some(state) = self.state.get_mut() else { return };
-        if state.shared_graph || state.recycle || state.checkers.len() < 2
-            || state.checkers.iter_mut().any(|slot| {
-                !matches!(slot.get_mut(), Ok(s) if s.region.is_none() && s.diagnostics.is_none())
-            })
+        if state.shared_graph
+            || state.recycle
+            || state.checkers.len() < 2
+            || state
+                .checkers
+                .iter_mut()
+                .any(|slot| !matches!(slot.get_mut(), Ok(s) if s.region.is_none()))
         {
             return;
         }
@@ -1518,7 +1497,7 @@ impl<'db> CheckerPoolImpl<'db> {
                 loop {
                     let again = {
                         let _scope = guard.enter();
-                        let SlotChecker { checker, region, .. } = &mut *guard;
+                        let SlotChecker { checker, region } = &mut *guard;
                         run_batch(Batch { checker, action, region: region.as_ref() })
                     };
                     if !again {
@@ -1571,13 +1550,11 @@ impl<'db> CheckerPoolImpl<'db> {
     // diagnostics of the files the old checker checked have been collected, and no later pass runs a checker over
     // them (the CLI's `--noEmit` check, as for leaf freeing).
     fn retire_checker(&self, state: &PoolWorkers<'db>, slot: &mut SlotChecker<'db>) {
-        let diagnostics = slot.diagnostics.take();
         let mut old = std::mem::replace(
             slot,
             SlotChecker::new_replacement(
                 &self.program.upgrade().expect("checker pool outlived program"),
                 state.seed.as_deref(),
-                diagnostics,
             ),
         );
         {

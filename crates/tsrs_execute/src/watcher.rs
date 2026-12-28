@@ -13,7 +13,6 @@ use tsrs_compiler::{
     CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host, new_program,
 };
 use tsrs_contentmapper as contentmapper;
-use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P};
@@ -123,7 +122,7 @@ pub struct Watcher<'db> {
     command_line_raw: Option<CompilerOptionsValue>,
     report_diagnostic: DiagnosticReporter<'db, 'db>,
     report_error_summary: DiagnosticsReporter<'db, 'db>,
-    report_watch_status: DiagnosticReporter<'db, 'db>,
+    report_watch_status: tsc::WatchStatusReporter<'db>,
     testing: Option<&'static dyn CommandLineTesting>,
 
     // Created once per watch session (when enabled) and reused across cycles.
@@ -293,11 +292,7 @@ impl<'db> Watcher<'db> {
         if self.testing.is_none() {
             wm.ensure_default_backend(&mut state);
         }
-        (self.report_watch_status)(new_compiler_diagnostic(
-            db,
-            &diagnostics::STARTING_COMPILATION_IN_WATCH_MODE,
-            &[],
-        ));
+        self.report_watch_status.report(&diagnostics::STARTING_COMPILATION_IN_WATCH_MODE, &[]);
         self.watch_set_dirty = true;
         if self.do_build(db, ctx, &mut state, true).is_err() {
             wm.force_overflow();
@@ -619,13 +614,8 @@ impl<'db> Watcher<'db> {
         // above leaves it running. Most such cycles are the events of the last build's own outputs, which come while
         // the job runs, and stopping it there left the placeholders until the next build.
         self.stop_signature_job();
-        self.report_status(|| {
-            new_compiler_diagnostic(
-                db,
-                &diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION,
-                &[],
-            )
-        });
+        self.report_watch_status
+            .report(&diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION, &[]);
         if self.do_build(db, ctx, &mut state, false).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
@@ -749,7 +739,7 @@ impl<'db> Watcher<'db> {
                 }
                 self.record_config_mtimes();
                 self.config_modified = false;
-                self.report_error_count(db, result.diagnostics.len());
+                self.report_watch_status.report_error_count(result.diagnostics.len());
                 self.free_replaced_program();
                 self.start_signature_job(cached);
                 if let Some(testing) = self.testing {
@@ -791,12 +781,7 @@ impl<'db> Watcher<'db> {
         }
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
-        program_options.suggestions = false;
-        // Each cycle replaces the program; its checkers' regions are freed with it (`install_program`), and what the
-        // file loader allocates with the data the programs updated from it share.
         program_options.checker_regions = true;
-        // The harness reads diagnostics of programs that are freed (`install_program`).
-        program_options.checker_diagnostic_regions = self.testing.is_none();
         let regions = Arc::new(tsrs_compiler::ProgramRegions::default());
         program_options.regions = Some(Arc::clone(&regions));
         let program = match new_program(db, ctx, program_options) {
@@ -844,7 +829,7 @@ impl<'db> Watcher<'db> {
             }
             // tsrs-only: the build's diagnostics and status line still go out (Go returns here and prints neither);
             // the status line also flushes the output, which would otherwise hold the error until the next cycle.
-            self.report_error_count(db, result.diagnostics.len());
+            self.report_watch_status.report_error_count(result.diagnostics.len());
             return Err(err);
         }
         self.watch_set_dirty = false;
@@ -861,7 +846,7 @@ impl<'db> Watcher<'db> {
         if first {
             self.queue_files_changed_during_build(ctx);
         }
-        self.report_error_count(db, result.diagnostics.len());
+        self.report_watch_status.report_error_count(result.diagnostics.len());
         self.free_replaced_program();
         self.start_signature_job(cached);
         if let Some(testing) = self.testing {
@@ -890,35 +875,6 @@ impl<'db> Watcher<'db> {
             .iter()
             .filter_map(|cfg_path| fs.stat(cfg_path).map(|s| (cfg_path.clone(), s.mod_time())))
             .collect();
-    }
-
-    fn report_error_count(&self, db: tsrs_compiler::ProgramDb<'db>, error_count: usize) {
-        self.report_status(|| {
-            if error_count == 1 {
-                new_compiler_diagnostic(
-                    db,
-                    &diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES,
-                    &[],
-                )
-            } else {
-                new_compiler_diagnostic(
-                    db,
-                    &diagnostics::FOUND_0_ERRORS_WATCHING_FOR_FILE_CHANGES,
-                    &[&error_count],
-                )
-            }
-        });
-    }
-
-    // tsrs-only: reports a status message made in a region freed right after (the reporter writes it out and keeps
-    // nothing); the two of each cycle would otherwise stay in the thread arena.
-    fn report_status(&self, make: impl FnOnce() -> P<'db, tsrs_ast::Diagnostic<'db>>) {
-        let region = Region::new_scratch(4 << 10);
-        let diagnostic = {
-            let _route = region.route_diagnostics();
-            make()
-        };
-        (self.report_watch_status)(diagnostic);
     }
 
     fn try_update_program(&mut self, host: Arc<dyn CompilerHost<'db> + 'db>) -> bool {
@@ -1290,7 +1246,7 @@ impl<'db> Watcher<'db> {
                 (self.report_diagnostic)(e);
             }
             self.config_has_errors = true;
-            self.report_error_count(db, error_count);
+            self.report_watch_status.report_error_count(error_count);
             return None;
         }
         self.extended_config_cache = extended_config_cache;

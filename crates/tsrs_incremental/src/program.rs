@@ -54,21 +54,9 @@ pub fn new_program<'db>(
     nested_emit_now: Option<fn() -> Instant>,
     testing: bool,
 ) -> Arc<Program<'db>> {
-    // Reused diagnostics can point into the previous checker's region. Copy
-    // them while the previous version is pinned. The harness keeps its old
-    // snapshot and intentionally compares identity instead.
-    let copy = !testing
-        && old_program.as_ref().is_some_and(|old| {
-            old.program.as_ref().is_some_and(|previous| !Arc::ptr_eq(previous, &program))
-        });
-    let region = copy.then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
-    let snapshot = {
-        let _route = region.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
-        program_to_snapshot(&program, old_program.as_deref(), testing)
-    };
-    if let Some(region) = region {
-        snapshot.copy_diagnostics(region);
-    }
+    // Diagnostics borrow the same file graph as both snapshots. Reuse the
+    // cached handles when an unchanged file survives an incremental update.
+    let snapshot = program_to_snapshot(&program, old_program.as_deref(), testing);
     let testing_data = if testing {
         let testing_data = TestingData {
             old_snapshot: old_program.map(|p| Arc::clone(&p.snapshot)),

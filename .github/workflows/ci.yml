@@ -122,11 +122,11 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
-          # GitHub keeps per repository.
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
           cache: false
 
-      # The scenarios depend only on the pinned commit and the dump tool.
+      # The scenarios depend on the pinned commit and the dump tool, not on the runner's Go patch release.
       - name: Restore Go scenarios
         id: scenarios-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -249,7 +249,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The Go oracle's build takes about two minutes and depends only on the pinned commit.
+      # The Go oracle's build takes about two minutes. The pinned commit decides its behavior; a cached one keeps the
+      # Go patch release that built it.
       - id: harness-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -264,8 +265,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
-          # GitHub keeps per repository.
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
           cache: false
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
@@ -357,8 +358,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
-          # GitHub keeps per repository.
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
           cache: false
 
       - name: Go Fourslash gate checks

@@ -2,37 +2,37 @@ use std::path::Path;
 
 use super::{Result, regressions, selection};
 
-// Approximate seconds per item on the 8-vCPU CI runner (medians of five runs with restored projects, 2026-12-28),
+// Approximate seconds per item on the 8-vCPU CI runner (medians of 6-15 runs with restored projects, 2026-12-28),
 // used only to balance shards. Every project and fixture runs in exactly one shard whatever its weight; unlisted
 // items get the default.
 const PROJECT_SECONDS: &[(&str, u32)] = &[
     ("lobehub", 210),
-    ("vscode", 78),
-    ("sentry", 66),
-    ("mikro-orm", 49),
-    ("mui-docs", 49),
+    ("vscode", 69),
+    ("sentry", 68),
     ("t3code-server", 47),
-    ("supabase-studio", 44),
-    ("opencode-core", 43),
-    ("formbricks-web", 39),
-    ("cal-diy", 33),
-    ("next-packages-next", 21),
+    ("mikro-orm", 46),
+    ("supabase-studio", 42),
+    ("opencode-core", 42),
+    ("formbricks-web", 40),
+    ("mui-docs", 35),
+    ("cal-diy", 32),
+    ("next-packages-next", 19),
     ("next-root", 12),
-    ("webpack", 10),
-    ("storybook", 10),
-    ("xstate-main", 9),
+    ("webpack", 9),
+    ("storybook", 9),
     ("nuxt", 8),
-    ("playwright", 8),
-    ("typeorm", 8),
-    ("drizzle-orm", 7),
+    ("drizzle-orm", 8),
+    ("playwright", 7),
+    ("xstate-main", 6),
+    ("typeorm", 6),
     ("Compiler-Unions", 4),
     ("date-fns", 3),
     ("Compiler", 3),
 ];
 const DEFAULT_PROJECT_SECONDS: u32 = 40;
 const FIXTURE_SECONDS: &[(&str, u32)] = &[
-    ("conditional-instantiation-limit-at", 18),
-    ("conditional-instantiation-limit-under", 17),
+    ("conditional-instantiation-limit-at", 17),
+    ("conditional-instantiation-limit-under", 18),
     ("instantiation-count-call-argument", 20),
     ("instantiation-count-nested-declaration", 13),
 ];

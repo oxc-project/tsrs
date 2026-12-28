@@ -106,8 +106,12 @@ response: Broken pipe" from the mapper end in `shut_down`; 0 failures in 20 runs
 
 ## 2026-12-28: CI caches and determinism shards
 
-- The repository was over GitHub's 10 GB cache limit. Every merge-queue branch saved a 215 MB `setup-go` cache, evicting
-  the determinism projects, and a shard without them spends 60-90 s preparing them. `setup-go` no longer caches in CI;
-  the Go oracle (114 s) and the tsctests scenarios (57 s), which depend only on the pinned commit, are cached instead.
-- With restored projects, lobehub alone takes about 210 s and everything else about 780 s, so five determinism shards
-  finish as soon as six did. Checking sooner than that means splitting lobehub's runs.
+- The repository is over GitHub's 10 GB cache limit. The six determinism shards' projects alone take 12 GB, so some
+  are always evicted, and a shard without its projects spends 60-90 s or more preparing them. `setup-go` added to that
+  with a 215 MB cache for every merge-queue branch and no longer caches in CI, which reduces the evictions but cannot
+  end them. Moving the projects to a Namespace cache volume would.
+- The Go oracle and the tsctests scenarios depend only on the pinned commit and are now cached. They took about 114 s
+  and 57 s, but only when the `setup-go` cache was missing: 1 and 5 of 16 runs. With it they took 1-4 s.
+- Five shards instead of six were tried and rejected: without restored projects the four mixed shards took 315-480 s,
+  against 188-275 s per shard with six. Revisit once the projects are restored reliably; lobehub alone takes about 210
+  s.

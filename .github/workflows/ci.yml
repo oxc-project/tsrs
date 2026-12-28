@@ -122,8 +122,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
-          # caches GitHub keeps per repository.
+          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
+          # GitHub keeps per repository.
           cache: false
 
       # The scenarios depend only on the pinned commit and the dump tool.
@@ -264,8 +264,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
-          # caches GitHub keeps per repository.
+          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
+          # GitHub keeps per repository.
           cache: false
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
@@ -323,7 +323,7 @@ jobs:
     runs-on: *required-linux-runner
     timeout-minutes: 60
     env:
-      # Match the runner's cache directory so setup-go restores and saves its build cache.
+      # The runner's cache directory; target persists on the Namespace cache volume.
       GOCACHE: ${{ github.workspace }}/target/go-fourslash/go-cache
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -357,8 +357,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
-          # caches GitHub keeps per repository.
+          # Each merge-queue branch would save its own 215 MB, adding to the evictions from the 10 GB of caches
+          # GitHub keeps per repository.
           cache: false
 
       - name: Go Fourslash gate checks
@@ -471,9 +471,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Shards share the organization's Namespace concurrency with oxc; more shards queue when it is busy. The
-        # longest project (lobehub) fills one shard, so a sixth would not finish the check sooner.
-        shard: [1, 2, 3, 4, 5]
+        # Shards share the organization's Namespace concurrency with oxc; more shards queue when it is busy.
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:

@@ -64,7 +64,7 @@ impl OutputPathsHost for EmitHost {
 }
 
 impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for EmitHost {
-    fn get_symlink_cache(&self) -> P<KnownSymlinks> {
+    fn get_symlink_cache(&self) -> &KnownSymlinks {
         let _outer = tsrs_core::arena::escape_scratch();
         tsrs_modulespecifiers::ModuleSpecifierGenerationHost::get_symlink_cache(&*self.program)
     }

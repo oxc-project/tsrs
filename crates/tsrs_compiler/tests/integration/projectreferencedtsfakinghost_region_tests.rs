@@ -47,11 +47,17 @@ fn symlinked_directory_first_seen_in_a_region_is_not_kept_there() {
         .flatten()
         .expect("the link is recorded");
     assert_eq!(link.real_path.as_str(), "/lib/src/deep/");
-    assert!(!in_region(link.addr()), "directory link allocated in the region");
+    assert!(!in_region(Arc::as_ptr(&link).addr()), "directory link allocated in the region");
     let set = vfs
         .known_symlinks
         .directories_by_realpath()
         .load(&link.real_path)
         .expect("the realpath's symlink set is recorded");
-    assert!(!in_region(set.addr()), "symlink set allocated in the region");
+    assert!(!in_region(Arc::as_ptr(&set).addr()), "symlink set allocated in the region");
+    drop(region);
+    drop(vfs);
+    assert_eq!(Arc::strong_count(&link), 1);
+    assert_eq!(Arc::strong_count(&set), 1);
+    assert_eq!(link.real_path.as_str(), "/lib/src/deep/");
+    assert_eq!(set.size(), 1);
 }

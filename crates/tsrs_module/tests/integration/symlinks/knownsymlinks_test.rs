@@ -1,5 +1,5 @@
 use tsrs_core::tspath::{self, Path};
-use tsrs_core::{P, RESOLUTION_MODE_NONE, ResolutionMode};
+use tsrs_core::{RESOLUTION_MODE_NONE, ResolutionMode};
 
 use tsrs_module::symlinks::knownsymlinks::*;
 use tsrs_module::types::{ResolvedModule, ResolvedTypeReferenceDirective};
@@ -16,14 +16,14 @@ fn test_set_directory() {
     let cache = new_known_symlink("/test/dir", true);
     let symlink_path =
         tspath::to_path("/test/symlink", "/test/dir", true).ensure_trailing_directory_separator();
-    let real_directory = P::new(KnownDirectoryLink {
+    let real_directory = KnownDirectoryLink {
         symlink: String::new(),
         real: "/real/path/".to_string(),
         real_path: tspath::to_path("/real/path", "/test/dir", true)
             .ensure_trailing_directory_separator(),
-    });
+    };
 
-    cache.set_directory("/test/symlink", symlink_path.clone(), Some(real_directory));
+    cache.set_directory("/test/symlink", symlink_path.clone(), Some(real_directory.clone()));
 
     // Check that directory was stored
     let stored =
@@ -49,12 +49,12 @@ fn test_known_directory_link_preserves_child_spelling() {
     cache.set_directory(
         symlink,
         symlink_path.clone(),
-        Some(P::new(KnownDirectoryLink {
+        Some(KnownDirectoryLink {
             symlink: String::new(),
             real: "/Real/Package/".to_string(),
             real_path: tspath::to_path("/Real/Package", "/test/dir", false)
                 .ensure_trailing_directory_separator(),
-        })),
+        }),
     );
     let link = cache.directories().load(&symlink_path).unwrap().unwrap();
     assert_eq!(
@@ -212,16 +212,16 @@ fn test_known_symlinks_thread_safety() {
                 let c = char::from_u32(id).unwrap();
                 let symlink_path = tspath::to_path(&format!("/test/symlink{c}"), "/test/dir", true)
                     .ensure_trailing_directory_separator();
-                let real_directory = P::new(KnownDirectoryLink {
+                let real_directory = KnownDirectoryLink {
                     symlink: String::new(),
                     real: format!("/real/path{c}/"),
                     real_path: tspath::to_path(&format!("/real/path{c}"), "/test/dir", true)
                         .ensure_trailing_directory_separator(),
-                });
+                };
                 cache.set_directory(
                     &format!("/test/symlink{c}"),
                     symlink_path.clone(),
-                    Some(real_directory),
+                    Some(real_directory.clone()),
                 );
 
                 // Read back

@@ -211,7 +211,7 @@ for server data; see [the memory design](../notes/lsp-mem.md) and
 | auto-import registry update scratch (module and alias resolvers, extraction checkers, resolution caches) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
 | auto-import registry versions | GC | Each directory shares its package.json entry with the versions that still use it. Dropping the last reference releases the entry. |
 | package.json cache entries in resolution data | GC | Each cache clone copies the table and shares the entries through `Arc`. An entry owns its directory and shares parsed contents with entries for other spellings of that directory. |
-| symlinked directories and files the project-reference dts-faking host learns (the host is shared by every version cloned from a full build) | GC | the thread arena (`arena::enter_table_owner`; the host's table is on the heap): a module specifier lookup can add one while a checker or a later version's region is the target |
+| Symlinks in the program and project reference host | GC | Updated programs share their cache through an `Arc`. The project reference host owns its own cache. Each table owns the paths and shares directory links and reverse lookup sets with readers. |
 | request-scoped results (lsproto values, strings) | GC | ordinary Rust ownership |
 
 Each `SourceFileLease` holds one parse-cache reference. Its `source_file()`
@@ -230,11 +230,8 @@ scope is dropped (scopes nest; `with_arena` reads one thread-local pointer, as b
 own. It keeps typed reuse tokens for initialized records and a drop list of the values allocated in it whose type needs drop, and freeing it
 runs those drops, so heap memory owned by links and tables goes too. Lazily filled data of a shared object is routed
 to the object's own region (`arena::enter_owner(addr)`: `SourceFile`'s JSDoc cache, line and position maps, name
-table, identifier set, token cache, declaration map; a command line's rootDir errors; the program's symlink cache
-goes to the full build's region); process-wide statics allocate in the thread arena (`arena::enter_thread_arena`).
-The dts-faking host uses `arena::enter_table_owner` for its shared symlink table. This selects the current
-target if the table lives there and the thread arena otherwise. It avoids waiting for a region another
-thread has entered. Regions bump upwards and their chunks are carved from per-thread
+table, identifier set, token cache, declaration map; a command line's rootDir errors). Process-wide statics allocate in the thread arena
+(`arena::enter_thread_arena`). Regions bump upwards and their chunks are carved from per-thread
 slabs, and a file region is trimmed after binding: tens of thousands of file regions would otherwise each cost a
 partly used page.
 

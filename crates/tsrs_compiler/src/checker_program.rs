@@ -175,7 +175,7 @@ impl tsrs_checker::Program for Program {
 // `OutputPathsHost` is implemented in program.rs); the node builder reaches it through
 // `checker::Program::as_module_specifier_generation_host`.
 impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
-    fn get_symlink_cache(&self) -> P<KnownSymlinks> {
+    fn get_symlink_cache(&self) -> &KnownSymlinks {
         Program::get_symlink_cache(self)
     }
 

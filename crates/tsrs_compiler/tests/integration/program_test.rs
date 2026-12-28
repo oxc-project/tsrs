@@ -384,6 +384,39 @@ fn reused_program_keeps_loader_alive_until_last_version_drops() {
     assert!(original_host.upgrade().is_none());
 }
 
+#[test]
+fn reused_program_shares_and_releases_symlink_indexes() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1;"),
+    ];
+    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    options.single_threaded = tsrs_core::Tristate::True;
+    let first = new_program(&Context::default(), options).unwrap();
+    let cache = first.get_symlink_cache();
+    let link = Path::from("/src/node_modules/pkg/");
+    let real = Path::from("/src/packages/pkg/");
+    let file = Path::from("/src/packages/pkg/a.ts");
+    cache.process_resolution("/src/node_modules/pkg/a.ts", file.as_str());
+    let directory = Arc::downgrade(&cache.directories().load(&link).unwrap().unwrap());
+    let directories = Arc::downgrade(&cache.directories_by_realpath().load(&real).unwrap());
+    let files_by_path = Arc::downgrade(&cache.files_by_realpath().load(&file).unwrap());
+    let edited = [files[0], ("/src/a.ts", "export const a = 2;")];
+    let (next, _, reused) =
+        first.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
+    assert!(reused);
+    let next = next.unwrap();
+    assert!(std::ptr::eq(cache, next.get_symlink_cache()));
+    drop(first);
+    assert_eq!(directory.upgrade().unwrap().real_path, real);
+    assert_eq!(directories.upgrade().unwrap().size(), 1);
+    assert!(files_by_path.upgrade().unwrap().has(&"/src/node_modules/pkg/a.ts".to_string()));
+    drop(next);
+    assert!(directory.upgrade().is_none());
+    assert!(directories.upgrade().is_none());
+    assert!(files_by_path.upgrade().is_none());
+}
+
 // A pool outside the built-in one: hands out checkers through `CheckerHandle::external` and takes them back on
 // release, like the project system's pool.
 struct TestPool {

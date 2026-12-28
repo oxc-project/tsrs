@@ -17,7 +17,7 @@ struct MockModuleSpecifierGenerationHost {
     current_dir: String,
     content_mapper_extensions: Vec<String>,
     use_case_sensitive_file_names: bool,
-    symlink_cache: Option<P<KnownSymlinks>>,
+    symlink_cache: Option<KnownSymlinks>,
 }
 
 impl OutputPathsHost for MockModuleSpecifierGenerationHost {
@@ -42,8 +42,8 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
 }
 
 impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
-    fn get_symlink_cache(&self) -> P<KnownSymlinks> {
-        self.symlink_cache.unwrap()
+    fn get_symlink_cache(&self) -> &KnownSymlinks {
+        self.symlink_cache.as_ref().unwrap()
     }
     fn get_global_typings_cache_location(&self) -> String {
         String::new()
@@ -95,7 +95,7 @@ fn project_host() -> MockModuleSpecifierGenerationHost {
     MockModuleSpecifierGenerationHost {
         current_dir: "/project".to_string(),
         use_case_sensitive_file_names: true,
-        symlink_cache: Some(P::new(new_known_symlink("/project", true))),
+        symlink_cache: Some(new_known_symlink("/project", true)),
         ..Default::default()
     }
 }
@@ -177,10 +177,10 @@ fn test_get_each_file_name_of_module_with_symlinks() {
         real_path: tspath::to_path("/real/path", "/project", true)
             .ensure_trailing_directory_separator(),
     };
-    host.symlink_cache.unwrap().set_directory(
+    host.symlink_cache.as_ref().unwrap().set_directory(
         "/project/symlink",
         symlink_path,
-        Some(P::new(real_directory)),
+        Some(real_directory),
     );
 
     let result =

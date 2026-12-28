@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use tsrs_core::Tristate;
 use tsrs_core::tspath::{self, Path};
-use tsrs_core::{P, Tristate};
 use tsrs_module::symlinks::{KnownDirectoryLink, KnownSymlinks};
 use tsrs_module::{self as module, ResolutionHost};
 use tsrs_vfs::{Entries, FS, FileInfo, cachedvfs};
@@ -160,18 +160,14 @@ impl ProjectReferenceDtsFakingVfs {
             // not symlinked
             return;
         }
-        // The host lives with the project reference file mapper, which every program version cloned from this build
-        // shares; a lookup can come from a checker or a later version's region (docs/LSP.md "Memory management").
-        let _owner =
-            tsrs_core::arena::enter_table_owner(std::ptr::from_ref(&self.known_symlinks) as usize);
         self.known_symlinks.set_directory(
             directory,
             directory_path,
-            Some(P::new(KnownDirectoryLink {
+            Some(KnownDirectoryLink {
                 symlink: String::new(),
                 real: tspath::ensure_trailing_directory_separator(&real_directory),
                 real_path,
-            })),
+            }),
         );
     }
 
@@ -234,11 +230,6 @@ impl ProjectReferenceDtsFakingVfs {
                         file_or_directory,
                         self.host.get_current_directory(),
                     );
-                    // As in `handle_directory_could_be_symlink`.
-                    let _owner = tsrs_core::arena::enter_table_owner(std::ptr::from_ref(
-                        &self.known_symlinks,
-                    )
-                        as usize);
                     self.known_symlinks.set_file(
                         &absolute_path,
                         file_or_directory_path.clone(),

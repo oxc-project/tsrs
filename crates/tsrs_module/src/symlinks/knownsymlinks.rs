@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use tsrs_ast::SourceFile;
 use tsrs_core::collections::{SyncMap, SyncSet};
 use tsrs_core::tspath::{self, Path};
@@ -31,10 +33,10 @@ impl KnownDirectoryLink {
 
 #[derive(Debug, Default)]
 pub struct KnownSymlinks {
-    directories: SyncMap<Path, Option<P<KnownDirectoryLink>>>,
-    directories_by_realpath: SyncMap<Path, P<SyncSet<String>>>,
+    directories: SyncMap<Path, Option<Arc<KnownDirectoryLink>>>,
+    directories_by_realpath: SyncMap<Path, Arc<SyncSet<String>>>,
     files: SyncMap<Path, String>,
-    files_by_realpath: SyncMap<Path, P<SyncSet<String>>>,
+    files_by_realpath: SyncMap<Path, Arc<SyncSet<String>>>,
     pub cwd: String,
     pub use_case_sensitive_file_names: bool,
 }
@@ -45,11 +47,11 @@ impl KnownSymlinks {
     }
 
     // Gets a map from symlink to realpath. Keys have trailing directory separators.
-    pub fn directories(&self) -> &SyncMap<Path, Option<P<KnownDirectoryLink>>> {
+    pub fn directories(&self) -> &SyncMap<Path, Option<Arc<KnownDirectoryLink>>> {
         &self.directories
     }
 
-    pub fn directories_by_realpath(&self) -> &SyncMap<Path, P<SyncSet<String>>> {
+    pub fn directories_by_realpath(&self) -> &SyncMap<Path, Arc<SyncSet<String>>> {
         &self.directories_by_realpath
     }
 
@@ -59,7 +61,7 @@ impl KnownSymlinks {
     }
 
     // Gets a map from realpath to symlinks
-    pub fn files_by_realpath(&self) -> &SyncMap<Path, P<SyncSet<String>>> {
+    pub fn files_by_realpath(&self) -> &SyncMap<Path, Arc<SyncSet<String>>> {
         &self.files_by_realpath
     }
 
@@ -67,19 +69,18 @@ impl KnownSymlinks {
         &self,
         symlink: &str,
         symlink_path: Path,
-        real_directory: Option<P<KnownDirectoryLink>>,
+        real_directory: Option<KnownDirectoryLink>,
     ) {
-        let real_directory = real_directory.map(|real_directory| {
-            let mut link = (*real_directory).clone();
+        let real_directory = real_directory.map(|mut link| {
             link.symlink = tspath::ensure_trailing_directory_separator(symlink);
-            P::new(link)
+            Arc::new(link)
         });
-        if let Some(real_directory) = real_directory
+        if let Some(real_directory) = &real_directory
             && self.directories.load(&symlink_path).is_none()
         {
             let (set, _) = self
                 .directories_by_realpath
-                .load_or_store(real_directory.real_path.clone(), P::new(SyncSet::default()));
+                .load_or_store(real_directory.real_path.clone(), Arc::default());
             set.add(symlink.to_string());
         }
         self.directories.store(symlink_path, real_directory);
@@ -89,8 +90,7 @@ impl KnownSymlinks {
         if self.files.load(&symlink_path).is_none() {
             let realpath_path =
                 tspath::to_path(realpath, &self.cwd, self.use_case_sensitive_file_names);
-            let (set, _) =
-                self.files_by_realpath.load_or_store(realpath_path, P::new(SyncSet::default()));
+            let (set, _) = self.files_by_realpath.load_or_store(realpath_path, Arc::default());
             set.add(symlink.to_string());
         }
         self.files.store(symlink_path, realpath.to_string());
@@ -158,7 +158,7 @@ impl KnownSymlinks {
                 self.set_directory(
                     &common_original,
                     symlink_path.ensure_trailing_directory_separator(),
-                    Some(P::new(KnownDirectoryLink {
+                    Some(KnownDirectoryLink {
                         symlink: String::new(),
                         real: tspath::ensure_trailing_directory_separator(&common_resolved),
                         real_path: tspath::to_path(
@@ -167,7 +167,7 @@ impl KnownSymlinks {
                             self.use_case_sensitive_file_names,
                         )
                         .ensure_trailing_directory_separator(),
-                    })),
+                    }),
                 );
             }
         }

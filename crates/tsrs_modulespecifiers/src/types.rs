@@ -59,7 +59,7 @@ pub struct ModulePath {
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
-    fn get_symlink_cache(&self) -> P<KnownSymlinks>;
+    fn get_symlink_cache(&self) -> &KnownSymlinks;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
     fn get_global_typings_cache_location(&self) -> String;
 

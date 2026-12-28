@@ -281,7 +281,7 @@ impl OutputPathsHost for AliasResolver {
 
 impl ModuleSpecifierGenerationHost for AliasResolver {
     // aliasresolver.go:143
-    fn get_symlink_cache(&self) -> P<KnownSymlinks> {
+    fn get_symlink_cache(&self) -> &KnownSymlinks {
         panic!("unimplemented")
     }
 

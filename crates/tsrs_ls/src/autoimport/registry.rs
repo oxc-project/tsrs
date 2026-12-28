@@ -1513,7 +1513,7 @@ fn is_ignored_file(program: &Program, file: P<SourceFile>) -> bool {
 fn has_symlink_to_node_modules(
     file_path: &Path,
     project_root_path: &Path,
-    symlink_cache: Option<P<KnownSymlinks>>,
+    symlink_cache: Option<&KnownSymlinks>,
 ) -> bool {
     let Some(symlink_cache) = symlink_cache else {
         return false;

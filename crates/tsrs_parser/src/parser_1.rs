@@ -238,9 +238,6 @@ pub fn parse_source_file<'db>(
     source_text: &str,
     script_kind: ScriptKind,
 ) -> P<'db, SourceFile<'db>> {
-    // A public parse returns a complete file. Keep its tree together with
-    // the descriptor, source bytes and diagnostics across scratch release.
-    let _outer = tsrs_core::arena::escape_scratch();
     parse_source_file_static(db, opts, alloc_str(db, source_text), script_kind)
 }
 
@@ -278,7 +275,6 @@ pub fn parse_source_file_embedded<'db>(
     source_text: &'db str,
     script_kind: ScriptKind,
 ) -> P<'db, SourceFile<'db>> {
-    let _outer = tsrs_core::arena::escape_scratch();
     parse_source_file_static(db, opts, source_text, script_kind)
 }
 
@@ -293,10 +289,7 @@ fn parse_source_file_static<'db>(
             crate::jsdoc::init();
             let mut p = new_parser(db);
             p.initialize_state_static(opts, source_text, script_kind);
-            p.identifier_source = {
-                let _outer = tsrs_core::arena::escape_scratch();
-                ast::IdentifierSource::new(db, source_text)
-            };
+            p.identifier_source = ast::IdentifierSource::new(db, source_text);
             p.next_token();
             if p.script_kind == ScriptKind::JSON {
                 return p.parse_json_text();
@@ -376,11 +369,8 @@ impl<'db> Parser<'db> {
             statements = self.new_node_list(new_text_range(pos, end), &[statement]);
             eof = self.parse_expected_token(Kind::EndOfFile);
         }
-        let node = {
-            // Keep the header with the text, as in parse_source_file_worker.
-            let _outer = tsrs_core::arena::escape_scratch();
-            self.factory.new_source_file(self.opts.clone(), self.source_text, statements, eof)
-        };
+        let node =
+            self.factory.new_source_file(self.opts.clone(), self.source_text, statements, eof);
         node.as_source_file().identifier_source.set(self.identifier_source);
         let node = self.finish_node(node, pos);
         let result = node.as_source_file_p();
@@ -767,12 +757,8 @@ impl<'db> Parser<'db> {
             statements.append(&mut self.reparse_list);
         }
         let statement_list = self.new_node_list(new_text_range(pos, end), &statements);
-        let node = {
-            // tsrs-only: the `SourceFile` outlives a scratch region the file is parsed in (fileregions.rs in
-            // tsrs_compiler frees a checked file's tree, not the file); a no-op outside one.
-            let _outer = tsrs_core::arena::escape_scratch();
-            self.factory.new_source_file(self.opts.clone(), self.source_text, statement_list, eof)
-        };
+        let node =
+            self.factory.new_source_file(self.opts.clone(), self.source_text, statement_list, eof);
         node.as_source_file().identifier_source.set(self.identifier_source);
         let node = self.finish_node(node, pos);
         let mut result = node.as_source_file_p();
@@ -1030,16 +1016,12 @@ impl<'db> Parser<'db> {
 
         let loc = source_file.statements.loc.get();
         let list = self.new_node_list(loc, &statements);
-        let result = {
-            // See parse_source_file_worker.
-            let _outer = tsrs_core::arena::escape_scratch();
-            self.factory.new_source_file(
-                source_file.parse_options().clone(),
-                self.source_text,
-                list,
-                source_file.end_of_file_token,
-            )
-        };
+        let result = self.factory.new_source_file(
+            source_file.parse_options().clone(),
+            self.source_text,
+            list,
+            source_file.end_of_file_token,
+        );
         result.as_source_file().identifier_source.set(self.identifier_source);
         for s in &statements {
             s.set_parent(Some(result)); // force (re)set parent to reparsed source file

@@ -161,18 +161,14 @@ impl<'db> Symbol<'db> {
 
     /// A symbol table's stand-in for `target` stored under `name`, another name than the target's (Go
     /// `SymbolFlagsNameProxy`). It is internal to `SymbolTable`, which returns `target` for it, and it gets no id: it
-    /// is never seen outside the table. It is allocated in the current allocation target when the table at `table`
-    /// lives there, and in the thread's own (never freed) arena otherwise (`enter_table_owner`), so it never dies
-    /// before the table.
+    /// is never seen outside the table. Its name and target borrow the same graph as the table.
     #[cold]
     #[inline(never)]
     fn new_name_proxy(
         db: crate::Db<'db>,
         name: &'db str,
         target: P<'db, Symbol<'db>>,
-        table: usize,
     ) -> P<'db, Symbol<'db>> {
-        let _owner = tsrs_core::arena::enter_table_owner(table);
         // Read back by SymbolMapEntry::proxy_target.
         Symbol::alloc(
             db,
@@ -688,10 +684,9 @@ impl<'db> SymbolMapEntry<'db> {
         key: &'db str,
         symbol: P<'db, Symbol<'db>>,
         print: KeyPrint,
-        table: usize,
     ) -> SymbolMapEntry<'db> {
         let mut e = SymbolMapEntry { stored: symbol, metadata: print.0 };
-        e.set_symbol(db, key, symbol, table);
+        e.set_symbol(db, key, symbol);
         e
     }
 
@@ -712,18 +707,12 @@ impl<'db> SymbolMapEntry<'db> {
     }
 
     #[inline]
-    fn set_symbol(
-        &mut self,
-        db: crate::Db<'db>,
-        key: &'db str,
-        symbol: P<'db, Symbol<'db>>,
-        table: usize,
-    ) {
+    fn set_symbol(&mut self, db: crate::Db<'db>, key: &'db str, symbol: P<'db, Symbol<'db>>) {
         if same_text(symbol.name(), key) {
             self.stored = symbol;
             self.metadata &= !Self::PROXY;
         } else {
-            self.stored = Symbol::new_name_proxy(db, key, symbol, table);
+            self.stored = Symbol::new_name_proxy(db, key, symbol);
             self.metadata |= Self::PROXY;
         }
     }
@@ -1017,7 +1006,6 @@ impl<'db> SymbolMap<'db> {
         key: HashedName<'db>,
         symbol: P<'db, Symbol<'db>>,
         replace: bool,
-        table: usize,
     ) -> Result<usize, (usize, P<'db, Symbol<'db>>)> {
         let HashedName { name, hash } = key;
         if let Some(entry) = self.find(name, hash) {
@@ -1027,16 +1015,16 @@ impl<'db> SymbolMap<'db> {
             }
             match self {
                 Self::Inline { tags, stored, .. } => {
-                    let e = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash), table);
+                    let e = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash));
                     tags[i] = e.handle().tag;
                     stored[i] = e.stored;
                 }
-                Self::Indexed { map, .. } => map.entries[i].set_symbol(db, name, symbol, table),
-                _ => self.linear_buffer().2[i].set_symbol(db, name, symbol, table),
+                Self::Indexed { map, .. } => map.entries[i].set_symbol(db, name, symbol),
+                _ => self.linear_buffer().2[i].set_symbol(db, name, symbol),
             }
             return Ok(i);
         }
-        let entry = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash), table);
+        let entry = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash));
         Ok(self.push(entry, hash))
     }
 
@@ -1477,7 +1465,7 @@ impl<'db> SymbolTable<'db> {
         {
             let mut map = table.get().0.borrow_mut();
             for (name, symbol) in entries {
-                let _ = map.insert(db, HashedName::new(name), symbol, true, table.addr());
+                let _ = map.insert(db, HashedName::new(name), symbol, true);
             }
         }
         table
@@ -1524,14 +1512,7 @@ impl<'db> SymbolTable<'db> {
         name: &'db str,
         symbol: P<'db, Symbol<'db>>,
     ) -> Result<usize, (usize, P<'db, Symbol<'db>>)> {
-        // The guarded map can be boxed. Proxy allocations follow the outer table.
-        self.0.borrow_mut().insert(
-            db,
-            HashedName::new(name),
-            symbol,
-            false,
-            std::ptr::from_ref(self).addr(),
-        )
+        self.0.borrow_mut().insert(db, HashedName::new(name), symbol, false)
     }
 
     /// A copy of the table as a value (shared graph: a checker's copy of a frozen table held inline).
@@ -1578,13 +1559,7 @@ impl<'db> SymbolTable<'db> {
 
     #[inline]
     pub fn set(&self, db: crate::Db<'db>, name: &'db str, symbol: P<'db, Symbol<'db>>) {
-        let _ = self.0.borrow_mut().insert(
-            db,
-            HashedName::new(name),
-            symbol,
-            true,
-            std::ptr::from_ref(self).addr(),
-        );
+        let _ = self.0.borrow_mut().insert(db, HashedName::new(name), symbol, true);
     }
 
     /// Cache a property under a previously hashed lookup key. Recursive calls
@@ -1600,7 +1575,7 @@ impl<'db> SymbolTable<'db> {
         let name =
             if same_text(name, key.name) { name } else { tsrs_core::alloc_str(db, key.name) };
         let key = HashedName { name, hash: key.hash };
-        let _ = self.0.borrow_mut().insert(db, key, symbol, true, std::ptr::from_ref(self).addr());
+        let _ = self.0.borrow_mut().insert(db, key, symbol, true);
     }
 
     pub fn delete(&self, name: &str) {

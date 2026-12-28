@@ -1156,8 +1156,6 @@ impl<'db> Program<'db> {
         let factory = NodeFactory::fresh(self.db);
         let processed = Arc::clone(&self.processed);
         for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
-            // In the file's memory: the nodes live as long as their parent.
-            let _owner = tsrs_core::arena::enter_owner(file.addr());
             let path = file.path();
             if let Some(&import) = processed.import_helpers_import_specifiers.get(path) {
                 let specifier =

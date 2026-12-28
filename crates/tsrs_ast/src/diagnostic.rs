@@ -212,8 +212,6 @@ impl<'db> Diagnostic<'db> {
         self.skipped_on_no_emit.set(true);
     }
     pub fn set_repopulate_info(&self, info: RepopulateDiagnosticInfo) {
-        // A later incremental build can read this record after the checker's scratch region is gone.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         self.repopulate_info.set(Some(P::new_owned(self.db, info)));
     }
 }
@@ -257,8 +255,6 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
         self,
         message_chain: &[P<'db, Diagnostic<'db>>],
     ) -> P<'db, Diagnostic<'db>> {
-        // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         self.message_chain.set(alloc_slice(self.db, message_chain));
         self
     }
@@ -267,8 +263,6 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
         self,
         message_chain: impl Into<Option<P<'db, Diagnostic<'db>>>>,
     ) -> P<'db, Diagnostic<'db>> {
-        // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         if let Some(message_chain) = message_chain.into() {
             let mut chain = self.message_chain.get().to_vec();
             chain.push(message_chain);
@@ -281,8 +275,6 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
         self,
         related_information: &[P<'db, Diagnostic<'db>>],
     ) -> P<'db, Diagnostic<'db>> {
-        // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         self.related_information.set(alloc_slice(self.db, related_information));
         self
     }
@@ -291,8 +283,6 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
         self,
         related_information: impl Into<Option<P<'db, Diagnostic<'db>>>>,
     ) -> P<'db, Diagnostic<'db>> {
-        // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         if let Some(related_information) = related_information.into() {
             let mut related = self.related_information.get().to_vec();
             related.push(related_information);
@@ -302,8 +292,6 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
     }
 
     fn clone_diagnostic(self) -> P<'db, Diagnostic<'db>> {
-        // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-        let _outer = tsrs_core::arena::escape_for_diagnostic();
         crate::store(
             self.db,
             Diagnostic {
@@ -458,7 +446,6 @@ fn diagnostic_with_message<'db>(
     message: DiagnosticMessage,
     args: &[&dyn fmt::Display],
 ) -> P<'db, Diagnostic<'db>> {
-    let _outer = tsrs_core::arena::escape_for_diagnostic();
     let view = message.view();
     crate::store(
         db,
@@ -496,8 +483,6 @@ pub fn new_diagnostic_from_serialized<'db, 'a>(
     reports_deprecated: bool,
     skipped_on_no_emit: bool,
 ) -> P<'db, Diagnostic<'db>> {
-    // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-    let _outer = tsrs_core::arena::escape_for_diagnostic();
     crate::store(
         db,
         Diagnostic {
@@ -559,8 +544,6 @@ pub fn new_external_diagnostic<'db>(
     code: i32,
     message_text: &str,
 ) -> P<'db, Diagnostic<'db>> {
-    // Diagnostics outlive a scratch region (one file's emit) they are reported in.
-    let _outer = tsrs_core::arena::escape_for_diagnostic();
     crate::store(
         db,
         Diagnostic {

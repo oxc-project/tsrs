@@ -253,9 +253,6 @@ impl<'db> LazyNodeList<'db> {
     fn force(&self, bind: bool) -> &'db [P<'db, Node<'db>>] {
         let file = crate::utilities_1::get_source_file_of_node(Some(self.owner()))
             .expect("a lazy list's file");
-        // The reader may be inside a scratch region or another allocation scope: the tree is shared and permanent.
-        let _escape = tsrs_core::arena::escape_scratch();
-        let _arena = tsrs_core::arena::enter_thread_arena();
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
         // Set before binding: the binder's own reads of the list (re-entrant, `FORCING` by this thread) see it.
         self.nodes.set(nodes).expect("lazy list already parsed");

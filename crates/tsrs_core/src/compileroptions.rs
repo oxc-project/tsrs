@@ -171,14 +171,12 @@ pub struct CompilerOptions {
     pub checkers: Option<i64>,
 }
 
-/// One default options object in the first caller's permanent thread arena.
+/// All sessions borrow the same empty options from a process-owned graph.
 pub fn empty_compiler_options() -> crate::P<'static, CompilerOptions> {
+    static OPTIONS: crate::arena::GraphArena<CompilerOptions> = crate::arena::GraphArena::new(4096);
     static EMPTY: std::sync::OnceLock<crate::P<'static, CompilerOptions>> =
         std::sync::OnceLock::new();
-    *EMPTY.get_or_init(|| {
-        let _scope = crate::arena::enter_thread_arena();
-        crate::P::new_permanent(crate::CompilerOptions::default())
-    })
+    *EMPTY.get_or_init(|| OPTIONS.writer().alloc(CompilerOptions::default()))
 }
 
 impl CompilerOptions {

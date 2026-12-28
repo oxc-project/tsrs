@@ -2369,7 +2369,6 @@ impl<'db> SourceFile<'db> {
         if let Some(t) = self.indexes.get().and_then(|indexes| indexes.name_table.get()) {
             return t;
         }
-        let _region = self.owner_region();
         self.indexes().name_table.get_or_init(|| {
             fn walk<'db>(
                 node: P<'db, Node<'db>>,
@@ -2411,20 +2410,11 @@ impl<'db> SourceFile<'db> {
         if let Some(ids) = self.indexes.get().and_then(|indexes| indexes.identifiers.get()) {
             return ids.keys().contains(name);
         }
-        let _region = self.owner_region();
         self.indexes()
             .identifiers
             .get_or_init(|| collect_identifiers_for_source_file(self))
             .keys()
             .contains(name)
-    }
-
-    // Lazily filled shared data of the file lives in the file's own region in the language server (docs/LSP.md
-    // "Memory plan for a long-lived server"), not in the region of whichever checker fills it. Take the scope before
-    // any lock of the cache it fills (lock order: region, then cache). No-op without regions (CLI).
-    #[inline]
-    fn owner_region(&self) -> Option<tsrs_core::arena::RegionScope> {
-        tsrs_core::arena::enter_owner(std::ptr::from_ref::<SourceFile<'db>>(self) as usize)
     }
 
     pub fn file_name(&self) -> &str {
@@ -2531,7 +2521,6 @@ impl<'db> SourceFile<'db> {
             }
         }
         // Slow path: parse and cache under write lock
-        let _region = self.owner_region();
         let mut cache = self.lazy_jsdoc_cache.write().unwrap();
         // Double-check after acquiring write lock
         if let Some(&jsdocs) = cache.get(&n) {
@@ -2874,7 +2863,6 @@ impl<'db> SourceFile<'db> {
         parent: P<'db, Node<'db>>,
         flags: TokenFlags,
     ) -> P<'db, Node<'db>> {
-        let _region = self.owner_region();
         let mut token_cache = self.indexes().token_cache.lock().unwrap();
         let loc = TextRange::new(pos, end);
         let key = TokenCacheKey { parent, loc };
@@ -2911,7 +2899,6 @@ impl<'db> SourceFile<'db> {
         if let Some(m) = self.indexes.get().and_then(|indexes| indexes.declaration_map.get()) {
             return m;
         }
-        let _region = self.owner_region();
         self.indexes().declaration_map.get_or_init(|| self.compute_declaration_map())
     }
 
@@ -2944,7 +2931,6 @@ impl<'db> SourceFile<'db> {
         if let Some(index) = slot.get() {
             return index;
         }
-        let _region = self.owner_region();
         slot.get_or_init(|| ApiNodeIndex { nodes: compute(), ..Default::default() })
     }
 
@@ -2957,7 +2943,6 @@ impl<'db> SourceFile<'db> {
         if let Some(m) = slot.get() {
             return m;
         }
-        let _region = self.owner_region();
         slot.get_or_init(compute)
     }
 

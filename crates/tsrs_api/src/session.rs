@@ -624,6 +624,19 @@ impl Session {
 }
 
 impl Handler for Session {
+    fn handle_nested_request(
+        &self,
+        method: &str,
+        params: &[u8],
+        depth: u32,
+    ) -> ApiResult<Response> {
+        // tsrs-only: a sync-mode request sent from a client callback runs on the thread of the request that made the
+        // callback, inside its arena region (`scratch`, a project's build). What this request stores in the session
+        // outlives that region.
+        let _outer = (depth > 0).then(tsrs_core::arena::enter_thread_arena);
+        self.handle_request(method, params)
+    }
+
     fn handle_request(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.dispatch(method, params)

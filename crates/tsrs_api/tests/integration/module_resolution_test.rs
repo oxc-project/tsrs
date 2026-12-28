@@ -1,6 +1,6 @@
 use crate::common::*;
 use std::sync::{Arc, Mutex};
-use tsrs_api::{ApiResult, ClientConn};
+use tsrs_api::{ApiResult, ClientConn, Handler, Response, Session};
 use tsrs_core::json::{self, Value};
 
 #[test]
@@ -279,6 +279,80 @@ fn failed_program_build_releases_callback_resolution_context() {
     );
     assert_eq!(e, format!("api: client error: in-progress snapshot {context} not found"));
     call(&s, "createSnapshot", &program(""));
+}
+
+/// Creates a module resolver from inside the client's `resolveModuleName` callback, as a sync-mode client can.
+struct NestedConn {
+    session: std::sync::Weak<Session>,
+    nested: Mutex<Option<String>>,
+}
+
+impl ClientConn for NestedConn {
+    fn call(&self, _method: &str, _params: &str) -> ApiResult<String> {
+        let mut nested = self.nested.lock().unwrap();
+        if nested.is_none() {
+            let Response::Json(resolver) = self.session.upgrade().unwrap().handle_nested_request(
+                "createModuleResolver",
+                r#"{"compilerOptions":{"moduleResolution":100},"moduleResolutions":{"fallback":"unresolved","entries":[{"moduleName":"foo","result":{"resolvedFileName":"/virtual/some/dir/foo.ts","packageId":{"name":"pkgname","subModuleName":"sub","version":"1.2.3","peerDependencies":""}}}]}}"#
+                    .as_bytes(),
+                1,
+            )?
+            else {
+                panic!("createModuleResolver answers with JSON")
+            };
+            *nested = Some(resolver);
+        }
+        Ok("null".to_string())
+    }
+}
+
+// The outer request's arena region is freed when it ends. A resolver that the nested request created stays usable.
+#[test]
+fn a_resolver_created_in_a_callback_outlives_the_outer_request() {
+    // Freed memory is overwritten, so a resolver left in it cannot answer.
+    if !crate::isolated::in_child_with_env(
+        "module_resolution_test::a_resolver_created_in_a_callback_outlives_the_outer_request",
+        &[("TSRS_ARENA_POISON", "1")],
+    ) {
+        return;
+    }
+    let dir = TempDir::new("mr-nested");
+    let s = session(&dir.dir(), false);
+    let conn = Arc::new(NestedConn { session: Arc::downgrade(&s), nested: Mutex::new(None) });
+    s.set_connection(Arc::<NestedConn>::clone(&conn));
+    let outer = call(
+        &s,
+        "createModuleResolver",
+        r#"{"compilerOptions":{},"resolveModuleNameCallback":"resolveCb"}"#,
+    );
+    let resolve = |resolver: &str, name: &str| {
+        call(
+            &s,
+            "resolveModuleName",
+            &format!(
+                r#"{{"resolver":{resolver},"moduleName":"{name}","containingDirectory":"/a"}}"#
+            ),
+        )
+    };
+    resolve(&json::marshal(&outer).unwrap(), "x");
+    let nested = conn.nested.lock().unwrap().clone().expect("the callback ran");
+    for i in 0..20 {
+        call(
+            &s,
+            "parseJsonConfigFileContent",
+            &format!(
+                r#"{{"json":{{"compilerOptions":{{"paths":{{"k{i}{}":["{}"]}}}}}},"configFileName":"/a/tsconfig.json"}}"#,
+                "y".repeat(300),
+                "v".repeat(400)
+            ),
+        );
+        let found = resolve(&nested, "foo");
+        assert_eq!(
+            str_of(get(&found, "resolvedModule.resolvedFileName")),
+            "/virtual/some/dir/foo.ts"
+        );
+        assert_eq!(str_of(get(&found, "resolvedModule.packageId.name")), "pkgname");
+    }
 }
 
 struct FakeConn {

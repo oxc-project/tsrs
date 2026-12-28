@@ -15,7 +15,6 @@ mod checker_test;
 mod common;
 mod config_memory_test;
 mod config_test;
-#[cfg(unix)]
 mod isolated;
 mod memory_test;
 mod merged_interface_test;

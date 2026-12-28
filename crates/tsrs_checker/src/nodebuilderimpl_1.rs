@@ -23,24 +23,15 @@ pub(crate) fn new_node_builder_impl(
     e: Rc<EmitContext>,
     id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
 ) -> Rc<NodeBuilderImpl> {
-    Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl>| {
-        let weak = std::rc::Weak::clone(this);
-        let visit: VisitFn = Rc::new(move |_v: &mut NodeVisitor, node: P<Node>| {
-            let b = weak.upgrade().expect("binding visitor used outside builder");
-            Some(b.checker_slot.with(|c| b.clone_binding_name(c, node)))
-        });
-        NodeBuilderImpl {
-            f: e.factory.as_node_factory().clone(),
-            e,
-            pc: new_pseudo_checker(ch.strict_null_checks),
-            links: tsrs_core::LinkStore::default(),
-            symbol_links: tsrs_core::LinkStore::default(),
-            ctx: RefCell::new(None),
-            clone_binding_name_visitor: visit,
-            id_to_symbol,
-            checker_slot: CheckerSlot::default(),
-            this: std::rc::Weak::clone(this),
-        }
+    Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl>| NodeBuilderImpl {
+        f: e.factory.as_node_factory().clone(),
+        e,
+        pc: new_pseudo_checker(ch.strict_null_checks),
+        links: tsrs_core::LinkStore::default(),
+        symbol_links: tsrs_core::LinkStore::default(),
+        ctx: RefCell::new(None),
+        id_to_symbol,
+        this: std::rc::Weak::clone(this),
     })
 }
 
@@ -2603,13 +2594,13 @@ impl NodeBuilderImpl {
             );
         }
 
-        let mut visitor = new_node_visitor(
-            Some(Rc::clone(&self.clone_binding_name_visitor)),
-            Some(self.f.clone()),
-            NodeVisitorHooks::default(),
-        );
-        let mut visited =
-            self.checker_slot.lend(c, || visitor.visit_each_child(Some(node))).unwrap();
+        let mut visited = node.visit_each_child(&mut BorrowedVisitor {
+            factory: &self.f,
+            visit: &mut |child| {
+                let _outer = tsrs_core::arena::escape_scratch_one_level();
+                Some(self.clone_binding_name(c, child))
+            },
+        });
 
         if is_binding_element(visited) {
             let binding_element = visited.as_binding_element();

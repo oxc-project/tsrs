@@ -89,20 +89,44 @@ fn visit_each_child_elision() {
     );
 }
 
+#[test]
+fn borrowed_visitor_flattens_and_removes_children_with_one_stack_borrow() {
+    let f = NodeFactory::default();
+    let first = f.new_empty_statement();
+    let second = f.new_return_statement(None);
+    let third = f.new_expression_statement(f.new_identifier("x"));
+    let block = f.new_block(f.new_node_list(vec![first, second, third]), false);
+    let pair = f.new_syntax_list(alloc_slice(&[second, first]));
+    let mut visited = Vec::new();
+    let result = block.visit_each_child(&mut BorrowedVisitor {
+        factory: &f,
+        visit: &mut |node| {
+            visited.push(node);
+            if node == second {
+                Some(pair)
+            } else if node == third {
+                None
+            } else {
+                Some(node)
+            }
+        },
+    });
+    assert_eq!(visited, [first, second, third]);
+    assert_eq!(block.as_block().statements().nodes(), &[first, second, third]);
+    assert_eq!(result.as_block().statements().nodes(), &[first, second, first]);
+}
+
 // deepclone_test.go:18
 fn get_children(node: P<Node>) -> Vec<P<Node>> {
-    let children = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let collected = Rc::clone(&children);
-    let mut visitor = new_node_visitor(
-        Some(Rc::new(move |_: &mut NodeVisitor, node: P<Node>| {
-            collected.borrow_mut().push(node);
-            Some(node)
-        })),
-        None,
-        NodeVisitorHooks::default(),
-    );
-    visitor.visit_each_child(Some(node));
-    children.take()
+    let mut children = Vec::new();
+    node.visit_each_child(&mut BorrowedVisitor {
+        factory: &NodeFactory::default(),
+        visit: &mut |child| {
+            children.push(child);
+            Some(child)
+        },
+    });
+    children
 }
 
 // deepclone_test.go:79 TestVisitEachChildJSDocParameterTagOrder

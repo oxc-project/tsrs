@@ -1,7 +1,7 @@
 //! Non-function declarations of nodebuilder.go, nodebuilderimpl.go and nodebuilderscopes.go (the node builder data
 //! model). See docs/CHECKER.md, "Node builder".
 
-use tsrs_ast::{NodeFactory, VisitFn};
+use tsrs_ast::NodeFactory;
 use tsrs_core::collections::{CopyOnWriteMap, CopyOnWriteSet};
 use tsrs_core::tspath::Path;
 
@@ -195,19 +195,9 @@ pub struct NodeBuilderImpl {
     // state
     pub(crate) ctx: RefCell<Option<Rc<NodeBuilderContext>>>,
 
-    // reusable visitor
-    /// Go's `cloneBindingNameVisitor` (visit callback `b.cloneBindingName`), kept as its callback: a `NodeVisitor`
-    /// holds nothing but the callback, the factory and hooks, and a visit re-enters it, so `clone_binding_name` builds
-    /// `new_node_visitor(Some(visit.clone()), Some(b.f.clone()), NodeVisitorHooks::default())` per call and runs it
-    /// under `b.checker_slot.lend(c, ..)`. Set by `new_node_builder_impl`.
-    pub(crate) clone_binding_name_visitor: VisitFn,
-
     // symbols for synthesized identifiers, needed for e.g. inlay hints
     pub(crate) id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
 
-    /// Rust only: lends the checker to visitor callbacks (`cloneBindingName`, `getExistingNodeTreeVisitor`), which
-    /// Go writes as closures over `b.ch`. See `CheckerSlot`.
-    pub(crate) checker_slot: CheckerSlot,
     /// Rust only: this builder's own handle, for closures that capture `b` (`b.as_rc()`). Set by `new_node_builder_impl`.
     pub(crate) this: std::rc::Weak<NodeBuilderImpl>,
 }

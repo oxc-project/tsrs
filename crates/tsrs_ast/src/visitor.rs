@@ -60,8 +60,18 @@ pub fn new_node_visitor(
     NodeVisitor(Rc::new(NodeVisitorData { visit, factory: factory.unwrap_or_default(), hooks }))
 }
 
-impl NodeVisitor {
-    pub fn visit_source_file(&mut self, node: P<Node>) -> P<Node> {
+/// Generated child walks can use either shared callbacks or a stack borrow.
+pub trait ChildVisitor: Sized {
+    fn factory(&self) -> &NodeFactory;
+    /// Get the callback without borrowing the visitor across the call. Shared
+    /// visitors clone their callback. A borrowed visitor can return a function
+    /// that uses the mutable receiver passed to it.
+    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<Self>>;
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn visit_source_file(&mut self, node: P<Node>) -> P<Node> {
         let visited = self.visit_node(Some(node)).unwrap();
         visited.as_source_file();
         visited
@@ -73,9 +83,9 @@ impl NodeVisitor {
     //   - If v.Visit is nil, then the output is the input.
     //   - If v.Visit returns nil, then the output is nil.
     //   - If v.Visit returns a SyntaxList Node, then the output is the only child of the SyntaxList Node.
-    pub fn visit_node(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_node(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         let node = node?;
-        let Some(visit) = self.visit.clone() else {
+        let Some(visit) = self.callback() else {
             return Some(node);
         };
         let mut visited = visit(self, node);
@@ -99,9 +109,9 @@ impl NodeVisitor {
     //   - If v.Visit is nil, then the output is the input.
     //   - If v.Visit returns nil, then the output is nil.
     //   - If v.Visit returns a SyntaxList Node, then the output is either the only child of the SyntaxList Node, or a Block containing the nodes in the list.
-    pub fn visit_embedded_statement(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_embedded_statement(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         let node = node?;
-        let Some(visit) = self.visit.clone() else {
+        let Some(visit) = self.callback() else {
             return Some(node);
         };
         let visited = visit(self, node)?;
@@ -116,14 +126,14 @@ impl NodeVisitor {
     //   - If v.Visit returns a different Node than the input, a new NodeList will be generated and returned.
     //   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new NodeList will be returned.
     //   - If this method returns a new NodeList for any reason, it will have the same Loc as the input NodeList.
-    pub fn visit_nodes(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_nodes(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
         let nodes = nodes?;
-        if self.visit.is_none() {
+        if !self.enabled() {
             return Some(nodes);
         }
         let (result, changed) = self.visit_slice(nodes.nodes());
         if changed {
-            let list = self.factory.new_node_list_from_static(result);
+            let list = self.factory().new_node_list_from_static(result);
             list.loc.set(nodes.loc.get());
             return Some(list);
         }
@@ -132,14 +142,14 @@ impl NodeVisitor {
 
     // Visits a ModifierList, possibly returning a new ModifierList in its place.
     // Same contract as visit_nodes.
-    pub fn visit_modifiers(&mut self, nodes: Option<P<ModifierList>>) -> Option<P<ModifierList>> {
+    fn visit_modifiers(&mut self, nodes: Option<P<ModifierList>>) -> Option<P<ModifierList>> {
         let nodes = nodes?;
-        if self.visit.is_none() {
+        if !self.enabled() {
             return Some(nodes);
         }
         let (result, changed) = self.visit_slice(nodes.list.nodes());
         if changed {
-            let list = self.factory.new_modifier_list(result.to_vec());
+            let list = self.factory().new_modifier_list(result.to_vec());
             list.list.loc.set(nodes.list.loc.get());
             return Some(list);
         }
@@ -152,8 +162,8 @@ impl NodeVisitor {
     //   - If v.Visit returns nil, the visited Node will be absent in the output.
     //   - If v.Visit returns a different Node than the input, a new slice will be generated and returned.
     //   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new slice will be returned.
-    pub fn visit_slice(&mut self, nodes: &'static [P<Node>]) -> (&'static [P<Node>], bool) {
-        let Some(visit) = self.visit.clone() else {
+    fn visit_slice(&mut self, nodes: &'static [P<Node>]) -> (&'static [P<Node>], bool) {
+        let Some(visit) = self.callback() else {
             return (nodes, false);
         };
         let mut i = 0;
@@ -176,7 +186,7 @@ impl NodeVisitor {
                     if i >= nodes.len() {
                         break;
                     }
-                    if let Some(visit) = self.visit.clone() {
+                    if let Some(visit) = self.callback() {
                         visited = visit(self, nodes[i]);
                     } else {
                         updated.extend_from_slice(&nodes[i..]);
@@ -192,9 +202,9 @@ impl NodeVisitor {
 
     // Visits each child of a Node, possibly returning a new Node of the same kind in its place.
     // Panics if visiting a non-nil required child returns nil.
-    pub fn visit_each_child(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_each_child(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         let node = node?;
-        if self.visit.is_none() {
+        if !self.enabled() {
             return Some(node);
         }
         Some(node.visit_each_child(self))
@@ -202,82 +212,45 @@ impl NodeVisitor {
 
     // Go's unexported helpers (visitNode, visitToken, ...), called from the generated visit_each_child.
 
-    pub(crate) fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
-        if let Some(hook) = self.hooks.visit_node.clone() {
-            return hook(node, self);
-        }
+    fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         self.visit_node(node)
     }
 
-    pub(crate) fn visit_embedded_statement_hooked(
-        &mut self,
-        node: Option<P<Node>>,
-    ) -> Option<P<Node>> {
-        if let Some(hook) = self.hooks.visit_embedded_statement.clone() {
-            return hook(node, self);
-        }
-        if let Some(hook) = self.hooks.visit_node.clone() {
-            let visited = hook(node, self);
-            return Some(self.lift_to_block(visited));
-        }
+    fn visit_embedded_statement_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         self.visit_embedded_statement(node)
     }
 
-    pub(crate) fn visit_iteration_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
-        if let Some(hook) = self.hooks.visit_iteration_body.clone() {
-            return hook(node, self);
-        }
+    fn visit_iteration_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         self.visit_embedded_statement_hooked(node)
     }
 
-    pub(crate) fn visit_function_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
-        if let Some(hook) = self.hooks.visit_function_body.clone() {
-            return hook(node, self);
-        }
+    fn visit_function_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         self.visit_node_hooked(node)
     }
 
-    pub(crate) fn visit_token_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
-        if let Some(hook) = self.hooks.visit_token.clone() {
-            return hook(node, self);
-        }
+    fn visit_token_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         self.visit_node(node)
     }
 
-    pub(crate) fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
-        if let Some(hook) = self.hooks.visit_nodes.clone() {
-            return hook(nodes, self);
-        }
+    fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
         self.visit_nodes(nodes)
     }
 
-    pub(crate) fn visit_modifiers_hooked(
+    fn visit_modifiers_hooked(
         &mut self,
         nodes: Option<P<ModifierList>>,
     ) -> Option<P<ModifierList>> {
-        if let Some(hook) = self.hooks.visit_modifiers.clone() {
-            return hook(nodes, self);
-        }
         self.visit_modifiers(nodes)
     }
 
-    pub(crate) fn visit_parameters_hooked(
-        &mut self,
-        nodes: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
-        if let Some(hook) = self.hooks.visit_parameters.clone() {
-            return hook(nodes, self);
-        }
+    fn visit_parameters_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
         self.visit_nodes_hooked(nodes)
     }
 
-    pub(crate) fn visit_top_level_statements_hooked(
+    fn visit_top_level_statements_hooked(
         &mut self,
         nodes: Option<P<NodeList>>,
     ) -> Option<P<NodeList>> {
-        if let Some(hook) = self.hooks.visit_top_level_statements.clone() {
-            return hook(nodes, self);
-        }
         self.visit_nodes_hooked(nodes)
     }
 
@@ -290,14 +263,115 @@ impl NodeVisitor {
         let node = if nodes.len() == 1 {
             nodes[0]
         } else {
-            let list = self.factory.new_node_list(nodes);
-            self.factory.new_block(list, true /*multiLine*/)
+            let list = self.factory().new_node_list(nodes);
+            self.factory().new_block(list, true /*multiLine*/)
         };
         assert!(
             node.kind() != Kind::SyntaxList,
             "The result of visiting and lifting a Node may not be SyntaxList"
         );
         node
+    }
+}
+
+impl ChildVisitor for NodeVisitor {
+    fn factory(&self) -> &NodeFactory {
+        &self.factory
+    }
+    fn enabled(&self) -> bool {
+        self.visit.is_some()
+    }
+    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<>> {
+        let visit = self.visit.clone()?;
+        Some(move |v: &mut Self, node| visit(v, node))
+    }
+
+    fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        if let Some(hook) = self.hooks.visit_node.clone() {
+            return hook(node, self);
+        }
+        self.visit_node(node)
+    }
+
+    fn visit_embedded_statement_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        if let Some(hook) = self.hooks.visit_embedded_statement.clone() {
+            return hook(node, self);
+        }
+        if let Some(hook) = self.hooks.visit_node.clone() {
+            let visited = hook(node, self);
+            return Some(self.lift_to_block(visited));
+        }
+        self.visit_embedded_statement(node)
+    }
+
+    fn visit_iteration_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        if let Some(hook) = self.hooks.visit_iteration_body.clone() {
+            return hook(node, self);
+        }
+        self.visit_embedded_statement_hooked(node)
+    }
+
+    fn visit_function_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        if let Some(hook) = self.hooks.visit_function_body.clone() {
+            return hook(node, self);
+        }
+        self.visit_node_hooked(node)
+    }
+
+    fn visit_token_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        if let Some(hook) = self.hooks.visit_token.clone() {
+            return hook(node, self);
+        }
+        self.visit_node(node)
+    }
+
+    fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+        if let Some(hook) = self.hooks.visit_nodes.clone() {
+            return hook(nodes, self);
+        }
+        self.visit_nodes(nodes)
+    }
+
+    fn visit_modifiers_hooked(
+        &mut self,
+        nodes: Option<P<ModifierList>>,
+    ) -> Option<P<ModifierList>> {
+        if let Some(hook) = self.hooks.visit_modifiers.clone() {
+            return hook(nodes, self);
+        }
+        self.visit_modifiers(nodes)
+    }
+
+    fn visit_parameters_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+        if let Some(hook) = self.hooks.visit_parameters.clone() {
+            return hook(nodes, self);
+        }
+        self.visit_nodes_hooked(nodes)
+    }
+
+    fn visit_top_level_statements_hooked(
+        &mut self,
+        nodes: Option<P<NodeList>>,
+    ) -> Option<P<NodeList>> {
+        if let Some(hook) = self.hooks.visit_top_level_statements.clone() {
+            return hook(nodes, self);
+        }
+        self.visit_nodes_hooked(nodes)
+    }
+}
+
+/// A synchronous child walk may borrow state directly from its caller.
+pub struct BorrowedVisitor<'a> {
+    pub factory: &'a NodeFactory,
+    pub visit: &'a mut dyn FnMut(P<Node>) -> Option<P<Node>>,
+}
+
+impl<'a> ChildVisitor for BorrowedVisitor<'a> {
+    fn factory(&self) -> &NodeFactory {
+        self.factory
+    }
+    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<'a>> {
+        Some(|v: &mut Self, node| (v.visit)(node))
     }
 }
 

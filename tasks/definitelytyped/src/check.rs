@@ -6,7 +6,8 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tsrs_ast::{
-    Kind, Node, NodeFactory, NodeVisitorHooks, SourceFileParseOptions, TokenFlags, new_node_visitor,
+    ChildVisitor as _, Kind, Node, NodeFactory, NodeVisitorHooks, SourceFileParseOptions,
+    TokenFlags, new_node_visitor,
 };
 use tsrs_core::{P, ScriptKind, tspath::Path as TsPath};
 

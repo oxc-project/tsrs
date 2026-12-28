@@ -1507,7 +1507,7 @@ impl Node {
 /// Operations which need the original node handle, including when the
 /// result is the unchanged input. A bare node borrow cannot mint a handle.
 pub trait NodeHandle {
-    fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node>;
+    fn visit_each_child(&self, v: &mut impl ChildVisitor) -> P<Node>;
     fn clone_node(&self, f: &NodeFactory) -> P<Node>;
     fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
     fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
@@ -1515,7 +1515,7 @@ pub trait NodeHandle {
 
 impl NodeHandle for P<Node> {
     #[inline]
-    fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node> {
+    fn visit_each_child(&self, v: &mut impl ChildVisitor) -> P<Node> {
         Node::visit_node_children(*self, v)
     }
 
@@ -2527,10 +2527,10 @@ impl SourceFile {
         visit_node_list(v, Some(self.statements)) || visit(v, Some(self.end_of_file_token))
     }
 
-    pub(crate) fn visit_each_child(&self, node: P<Node>, v: &mut NodeVisitor) -> P<Node> {
+    pub(crate) fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
         let statements = required_child(v.visit_top_level_statements_hooked(Some(self.statements)));
         let end_of_file_token = required_child(v.visit_token_hooked(Some(self.end_of_file_token)));
-        v.factory.update_source_file(node, statements, end_of_file_token)
+        v.factory().update_source_file(node, statements, end_of_file_token)
     }
 
     pub fn is_js(&self) -> bool {
@@ -3156,7 +3156,7 @@ pub(crate) fn for_each_child_jsdoc_parameter_or_property_tag<V: FnMut(P<Node>) -
 pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     node: &JSDocParameterOrPropertyTag,
     n: P<Node>,
-    v: &mut NodeVisitor,
+    v: &mut impl ChildVisitor,
 ) -> P<Node> {
     let tag_name = v.visit_node_hooked(Some(node.tag_name()));
     let (name, type_expression);
@@ -3170,7 +3170,7 @@ pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     let tag_name = required_child(tag_name);
     let name = required_child(name);
     let comment = v.visit_nodes_hooked(node.comment());
-    v.factory.update_jsdoc_parameter_or_property_tag(
+    v.factory().update_jsdoc_parameter_or_property_tag(
         n,
         tag_name,
         name,

@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
-use tsrs_ast::NodeHandle as _;
+use tsrs_ast::{ChildVisitor as _, NodeHandle as _};
 
 use tsrs_ast::{
     self as ast, Kind, ModifierList, Node, NodeFlags, NodeList, NodeVisitor, NodeVisitorHooks,

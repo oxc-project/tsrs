@@ -831,7 +831,7 @@ function header() {
     w("use crate::nodeflags::NodeFlags;");
     w("use crate::symbol::{Symbol, SymbolTable};");
     w("use crate::tokenflags::TokenFlags;");
-    w("use crate::visitor::{required_child, required_nilable_child, same_map_nodes, NodeVisitor};");
+    w("use crate::visitor::{required_child, required_nilable_child, same_map_nodes, ChildVisitor};");
     w();
 }
 
@@ -1105,7 +1105,7 @@ function genVisitEachChild(node: NodeType) {
     const children = members.filter(m => m.isChild());
     if (children.length === 0) return;
     w(`impl ${node.name} {`);
-    w(`    pub fn visit_each_child(&self, node: P<Node>, v: &mut NodeVisitor) -> P<Node> {`);
+    w(`    pub fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {`);
     if (node.handWrittenVisitor) {
         w(`        visit_each_child_${snake(node.name)}(self, node, v)`);
         w(`    }`);
@@ -1144,7 +1144,7 @@ function genVisitEachChild(node: NodeType) {
         else w(`        let ${local} = required_child(${call}(Some(${access})));`);
         args.push(local);
     }
-    w(`        v.factory.update_${snake(node.name)}(node, ${args.join(", ")})`);
+    w(`        v.factory().update_${snake(node.name)}(node, ${args.join(", ")})`);
     w(`    }`);
     w(`}`);
     w();
@@ -1328,7 +1328,7 @@ function genNodeImpl() {
     w();
 
     // visit_each_child dispatch
-    w(`    pub(crate) fn visit_node_children(node: P<Node>, v: &mut NodeVisitor) -> P<Node> {`);
+    w(`    pub(crate) fn visit_node_children(node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {`);
     w(`        match node.data_tag() {`);
     for (const n of nodes) {
         if (!hasForEachChild(n)) continue;

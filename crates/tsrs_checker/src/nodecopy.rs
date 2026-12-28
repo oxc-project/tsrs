@@ -318,8 +318,8 @@ impl NodeBuilderImpl {
         existing: P<Node>,
     ) -> Option<P<Node>> {
         let bound = self.create_recovery_boundary(c);
-        let mut v = get_existing_node_tree_visitor(c, self.as_rc(), Rc::clone(&bound)); // !!! TODO: Cache visitor and just reset bound+host builder? We try this for a *lot* of nodes.
-        let transformed = self.checker_slot.lend(c, || v.visit_node(Some(existing)));
+        let tree = ExistingNodeTree { b: self, bound: &bound, non_local_node: Cell::new(true) };
+        let transformed = tree.visitor(c).visit_node(Some(existing));
         if !self.finalize_boundary(c, &bound) {
             return None;
         }
@@ -421,109 +421,65 @@ impl NodeBuilderImpl {
 }
 
 // nodecopy.go:288
-pub fn get_existing_node_tree_visitor(
-    c: &Checker,
-    b: Rc<NodeBuilderImpl>,
-    bound: Rc<RecoveryBoundary>,
-) -> NodeVisitor {
-    // TODO: wrap all these closures into methods on an object so we can guarantee we reuse the same memory on each invocation by reusing/resetting the object
-    // instead of re-closing-over all of these each time we need a visitor. In theory the compiler could handle this, but in practice closure inlining hasn't been reliable
-    //
-    // Rust: Go's nested closures are the methods of `ExistingNodeTree` below (they close over `b`, `bound` and the
-    // visitor itself, which the Rust callbacks receive as `v`). The checker reaches the callbacks through
-    // `b.checker_slot` (see `CheckerSlot`); the caller lends it around `v.visit_node(..)`.
-    let _ = c;
-    let t = ExistingNodeTree { b: Rc::clone(&b), bound };
-    let non_local_node = Rc::new(Cell::new(true));
-    let visit: VisitFn = Rc::new(move |v: &mut NodeVisitor, node: P<Node>| {
-        t.b.checker_slot.with(|c| t.visit(c, v, node))
-    });
-    let visit_nodes: VisitNodesHook = {
-        let b = Rc::clone(&b);
-        let non_local_node = Rc::clone(&non_local_node);
-        Rc::new(move |nodes: Option<P<NodeList>>, v: &mut NodeVisitor| {
-            let mut res = v.visit_nodes(nodes);
-            if non_local_node.get()
-                && let Some(r) = res
-            {
-                // Remove position data from node lists originating in other files
-                let r = if Some(r) == nodes { nodes.unwrap().clone_list(&b.f) } else { r };
-                r.loc.set(TextRange::synthetic());
-                res = Some(r);
-            }
-            res
+/// State shared by all callbacks while copying one existing tree.
+struct ExistingNodeTree<'a> {
+    b: &'a NodeBuilderImpl,
+    bound: &'a RecoveryBoundary,
+    non_local_node: Cell<bool>,
+}
+
+struct ExistingVisitor<'a> {
+    tree: &'a ExistingNodeTree<'a>,
+    checker: &'a mut Checker,
+}
+
+impl<'a> ChildVisitor for ExistingVisitor<'a> {
+    fn factory(&self) -> &NodeFactory {
+        &self.tree.b.f
+    }
+
+    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<'a>> {
+        Some(|v: &mut Self, node| {
+            let _outer = tsrs_core::arena::escape_scratch_one_level();
+            v.tree.visit(v.checker, node)
         })
-    };
-    let factory = b.f.clone();
-    let visit_node: VisitNodeHook = Rc::new(move |node: Option<P<Node>>, v: &mut NodeVisitor| {
-        // Capture if the current node is in the current file so node lists knoww if they can keep positions or not
-        let old_non_local_node = non_local_node.get();
-        let enclosing_file = b.ctx().enclosing_file.get();
-        non_local_node.set(
-            enclosing_file.is_none()
-                || enclosing_file != ast::get_source_file_of_node(b.e.most_original(node)),
+    }
+
+    fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+        let result = self.visit_nodes(nodes)?;
+        if !self.tree.non_local_node.get() {
+            return Some(result);
+        }
+        // Position data from other source files cannot be reused.
+        let result = if Some(result) == nodes { result.clone_list(self.factory()) } else { result };
+        result.loc.set(TextRange::synthetic());
+        Some(result)
+    }
+
+    // The embedded-statement fallback also runs the locality hook before
+    // a removed statement or a list is lifted into a block.
+    fn visit_embedded_statement_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        let visited = self.visit_node_hooked(node);
+        Some(self.lift_to_block(visited))
+    }
+
+    fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+        let b = self.tree.b;
+        let file = b.ctx().enclosing_file.get();
+        let old = self.tree.non_local_node.replace(
+            file.is_none() || file != ast::get_source_file_of_node(b.e.most_original(node)),
         );
-        let res = v.visit_node(node);
-        non_local_node.set(old_non_local_node);
-        res
-    });
-    new_node_visitor(
-        Some(visit),
-        Some(factory),
-        NodeVisitorHooks {
-            visit_nodes: Some(visit_nodes),
-            visit_node: Some(visit_node),
-            ..Default::default()
-        },
-    )
+        let result = self.visit_node(node);
+        self.tree.non_local_node.set(old);
+        result
+    }
 }
 
-/// The closures of `getExistingNodeTreeVisitor`. `v` is Go's `visitor` (the existing-node visitor itself); every
-/// re-entry into it re-lends the checker (`visit_node`, `visit_nodes`, `visit_modifiers`, `visit_each_child`).
-#[derive(Clone)]
-struct ExistingNodeTree {
-    b: Rc<NodeBuilderImpl>,
-    bound: Rc<RecoveryBoundary>,
-}
-
-impl ExistingNodeTree {
-    fn visit_node(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: Option<P<Node>>,
-    ) -> Option<P<Node>> {
-        self.b.checker_slot.lend(c, || v.visit_node(node))
+impl ExistingNodeTree<'_> {
+    fn visitor<'a>(&'a self, checker: &'a mut Checker) -> ExistingVisitor<'a> {
+        ExistingVisitor { tree: self, checker }
     }
 
-    fn visit_nodes(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        nodes: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
-        self.b.checker_slot.lend(c, || v.visit_nodes(nodes))
-    }
-
-    fn visit_modifiers(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        nodes: Option<P<ModifierList>>,
-    ) -> Option<P<ModifierList>> {
-        self.b.checker_slot.lend(c, || v.visit_modifiers(nodes))
-    }
-
-    fn visit_each_child(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
-        self.b.checker_slot.lend(c, || v.visit_each_child(Some(node)))
-    }
-
-    /// `b.setTextRange(range, location)` with non-nil arguments (never returns nil).
     fn set_text_range(&self, c: &mut Checker, range_: P<Node>, location: P<Node>) -> P<Node> {
         self.b.set_text_range(c, range_, Some(location))
     }
@@ -540,30 +496,18 @@ impl ExistingNodeTree {
         node: P<Node>,
         sym: Option<P<Symbol>>,
     ) -> P<Node> {
-        let tree = self.clone();
-        let visitor_func: VisitFn = Rc::new(move |vis: &mut NodeVisitor, node: P<Node>| {
-            tree.b
-                .checker_slot
-                .with(|c| Some(tree.attach_symbol_visitor_func(c, vis, leftmost, sym, node)))
-        });
-        let mut vis = new_node_visitor(
-            Some(visitor_func),
-            Some(self.b.f.clone()),
-            NodeVisitorHooks::default(),
-        );
-        self.attach_symbol_visitor_func(c, &mut vis, leftmost, sym, node)
+        self.attach_symbol_visitor_func(c, leftmost, sym, node)
     }
 
     // visitorFunc of attachSymbolToLeftmostIdentifier
     fn attach_symbol_visitor_func(
         &self,
         c: &mut Checker,
-        vis: &mut NodeVisitor,
         leftmost: P<Node>,
         sym: Option<P<Symbol>>,
         node: P<Node>,
     ) -> P<Node> {
-        let b = &self.b;
+        let b = self.b;
         if node == leftmost {
             let mut name: Option<P<Node>> = None;
             if let Some(sym) = sym {
@@ -580,7 +524,13 @@ impl ExistingNodeTree {
             b.e.add_emit_flags(name, EmitFlags::NoAsciiEscaping);
             return name;
         }
-        let visited = b.checker_slot.lend(c, || node.visit_each_child(vis));
+        let visited = node.visit_each_child(&mut BorrowedVisitor {
+            factory: &b.f,
+            visit: &mut |child| {
+                let _outer = tsrs_core::arena::escape_scratch_one_level();
+                Some(self.attach_symbol_visitor_func(c, leftmost, sym, child))
+            },
+        });
         self.set_text_range(c, visited, node)
     }
 
@@ -590,7 +540,7 @@ impl ExistingNodeTree {
         node: P<Node>,
         override_enclosing: Option<P<Node>>,
     ) -> (bool, P<Node>, Option<P<Symbol>>) {
-        let b = &self.b;
+        let b = self.b;
         let mut enclosing_declaration = b.ctx().enclosing_declaration.get();
         if override_enclosing.is_some() {
             enclosing_declaration = override_enclosing;
@@ -713,49 +663,36 @@ impl ExistingNodeTree {
         )
     }
 
-    fn try_visit_indexed_access(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+    fn try_visit_indexed_access(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
         let result_object_type =
-            self.try_visit_simple_type_node(c, v, node.as_indexed_access_type_node().object_type)?;
-        let index_type =
-            self.visit_node(c, v, Some(node.as_indexed_access_type_node().index_type)).unwrap();
+            self.try_visit_simple_type_node(c, node.as_indexed_access_type_node().object_type)?;
+        let index_type = self
+            .visitor(c)
+            .visit_node(Some(node.as_indexed_access_type_node().index_type))
+            .unwrap();
         let updated =
             self.b.f.update_indexed_access_type_node(node, result_object_type, index_type);
         Some(self.set_text_range(c, updated, node))
     }
 
-    fn try_visit_key_of(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+    fn try_visit_key_of(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
         let to = node.as_type_operator_node();
-        let t = self.try_visit_simple_type_node(c, v, to.type_)?;
+        let t = self.try_visit_simple_type_node(c, to.type_)?;
         let updated = self.b.f.update_type_operator_node(node, to.operator, t);
         Some(self.set_text_range(c, updated, node))
     }
 
-    fn try_visit_type_query(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+    fn try_visit_type_query(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
         let expr_name_node = node.as_type_query_node().expr_name;
         let (introduces_error, expr_name, _) =
             self.track_existing_entity_name(c, expr_name_node, None);
         if !introduces_error {
-            let type_arguments = self.visit_nodes(c, v, node.type_argument_list());
+            let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
             let updated = self.b.f.update_type_query_node(node, expr_name, type_arguments);
             return Some(self.set_text_range(c, updated, node));
         }
 
-        let type_arguments = self.visit_nodes(c, v, node.type_argument_list());
+        let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
         let serialized_name = self.b.serialize_type_name(c, expr_name_node, true, type_arguments);
         if let Some(serialized_name) = serialized_name {
             return Some(self.set_text_range(c, serialized_name, expr_name_node));
@@ -763,13 +700,8 @@ impl ExistingNodeTree {
         None
     }
 
-    fn try_visit_type_reference(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
-        let b = &self.b;
+    fn try_visit_type_reference(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+        let b = self.b;
         if ast::is_const_type_reference(node) {
             return None;
         }
@@ -793,48 +725,42 @@ impl ExistingNodeTree {
         let type_name = node.as_type_reference_node().type_name;
         let (introduces_error, new_name, _) = self.track_existing_entity_name(c, type_name, None);
         if introduces_error {
-            let type_arguments = self.visit_nodes(c, v, node.type_argument_list());
+            let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
             let serialized_name = b.serialize_type_name(c, type_name, false, type_arguments);
             if let Some(serialized_name) = serialized_name {
                 return Some(self.set_text_range(c, serialized_name, type_name));
             }
             None
         } else {
-            let type_arguments = self.visit_nodes(c, v, node.type_argument_list());
+            let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
             let updated = b.f.update_type_reference_node(node, new_name, type_arguments);
             Some(self.set_text_range(c, updated, node))
         }
     }
 
-    fn try_visit_simple_type_node(
-        &self,
-        c: &mut Checker,
-        v: &mut NodeVisitor,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+    fn try_visit_simple_type_node(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
         let inner_node = ast::skip_parentheses(node);
         match inner_node.kind() {
-            Kind::TypeReference => return self.try_visit_type_reference(c, v, inner_node),
-            Kind::TypeQuery => return self.try_visit_type_query(c, v, inner_node),
-            Kind::IndexedAccessType => return self.try_visit_indexed_access(c, v, inner_node),
+            Kind::TypeReference => return self.try_visit_type_reference(c, inner_node),
+            Kind::TypeQuery => return self.try_visit_type_query(c, inner_node),
+            Kind::IndexedAccessType => return self.try_visit_indexed_access(c, inner_node),
             Kind::TypeOperator
                 if inner_node.as_type_operator_node().operator == Kind::KeyOfKeyword =>
             {
-                return self.try_visit_key_of(c, v, inner_node);
+                return self.try_visit_key_of(c, inner_node);
             }
             _ => {}
         }
-        self.visit_node(c, v, Some(node))
+        self.visitor(c).visit_node(Some(node))
     }
 
     fn visit_existing_node_tree_symbols_worker(
         &self,
         c: &mut Checker,
-        v: &mut NodeVisitor,
         node: P<Node>,
     ) -> Option<P<Node>> {
-        let b = &self.b;
-        let bound = &self.bound;
+        let b = self.b;
+        let bound = self.bound;
         let mut node = node;
         let factory = &b.f;
         // !!! TODO: the reparser *should* make all the jsdoc remapping logic here redundant,
@@ -844,7 +770,7 @@ impl ExistingNodeTree {
         // Begin JSDoc handling
         if node.kind() == Kind::JSDocTypeExpression {
             // Unwrap JSDocTypeExpressions
-            return self.visit_node(c, v, Some(node.as_jsdoc_type_expression().type_));
+            return self.visitor(c).visit_node(Some(node.as_jsdoc_type_expression().type_));
         }
         // !!! TODO: We don't _actually_ support jsdoc namepath types, emit `any` instead; verify we handle as gracefully as strada
         if node.kind() == Kind::JSDocAllType
@@ -858,26 +784,26 @@ impl ExistingNodeTree {
         // }
         if node.kind() == Kind::JSDocNullableType {
             let union_members = vec![
-                self.visit_node(c, v, Some(node.as_jsdoc_nullable_type().type_)).unwrap(),
+                self.visitor(c).visit_node(Some(node.as_jsdoc_nullable_type().type_)).unwrap(),
                 factory.new_literal_type_node(factory.new_keyword_expression(Kind::NullKeyword)),
             ];
             return Some(factory.new_union_type_node(factory.new_node_list(union_members)));
         }
         if node.kind() == Kind::JSDocOptionalType {
             let union_members = vec![
-                self.visit_node(c, v, Some(node.as_jsdoc_optional_type().type_)).unwrap(),
+                self.visitor(c).visit_node(Some(node.as_jsdoc_optional_type().type_)).unwrap(),
                 factory.new_keyword_type_node(Kind::UndefinedKeyword),
             ];
             return Some(factory.new_union_type_node(factory.new_node_list(union_members)));
         }
         if node.kind() == Kind::JSDocNonNullableType {
             // Unwrap
-            return self.visit_node(c, v, Some(node.as_jsdoc_non_nullable_type().type_));
+            return self.visitor(c).visit_node(Some(node.as_jsdoc_non_nullable_type().type_));
         }
         if node.kind() == Kind::JSDocVariadicType {
             // !!! TODO: verify this matches how jsdoc variadics are actually handled now?
             let element_type =
-                self.visit_node(c, v, Some(node.as_jsdoc_variadic_type().type_)).unwrap();
+                self.visitor(c).visit_node(Some(node.as_jsdoc_variadic_type().type_)).unwrap();
             return Some(factory.new_array_type_node(element_type));
         }
         if node.kind() == Kind::JSDocTypeLiteral {
@@ -893,7 +819,7 @@ impl ExistingNodeTree {
                     } else {
                         n.as_qualified_name().right // !!! TODO: without typesystem backup, doing this cast unguarded seems really suspect, even though it is what strada does
                     };
-                    let name = self.visit_node(c, v, Some(target_name));
+                    let name = self.visitor(c).visit_node(Some(target_name));
                     let should_be_optional = t.as_jsdoc_parameter_or_property_tag().is_bracketed
                         || t.type_expression()
                             .is_some_and(|te| te.kind() == Kind::JSDocOptionalType);
@@ -902,7 +828,7 @@ impl ExistingNodeTree {
                     } else {
                         None
                     };
-                    let ty = self.visit_node(c, v, t.type_expression()); // !!! TODO: alternate lookup locations for the type? serialize on demand if it doesn't serialze? strada does something funky here.
+                    let ty = self.visitor(c).visit_node(t.type_expression()); // !!! TODO: alternate lookup locations for the type? serialize on demand if it doesn't serialze? strada does something funky here.
 
                     Some(factory.new_property_signature_declaration(
                         None,
@@ -948,10 +874,10 @@ impl ExistingNodeTree {
         if ast::is_type_parameter_declaration(node) {
             let (_, new_name, _) = self.track_existing_entity_name(c, node.name().unwrap(), None);
             let tp = node.as_type_parameter_declaration();
-            let modifiers = self.visit_modifiers(c, v, node.modifiers());
-            let constraint = self.visit_node(c, v, tp.constraint);
-            let expression = self.visit_node(c, v, tp.expression);
-            let default_type = self.visit_node(c, v, tp.default_type);
+            let modifiers = self.visitor(c).visit_modifiers(node.modifiers());
+            let constraint = self.visitor(c).visit_node(tp.constraint);
+            let expression = self.visitor(c).visit_node(tp.expression);
+            let default_type = self.visitor(c).visit_node(tp.default_type);
             return Some(factory.update_type_parameter_declaration(
                 node,
                 modifiers,
@@ -962,7 +888,7 @@ impl ExistingNodeTree {
             ));
         }
         if ast::is_indexed_access_type_node(node) {
-            let result = self.try_visit_indexed_access(c, v, node);
+            let result = self.try_visit_indexed_access(c, node);
             if result.is_some() {
                 return result;
             }
@@ -970,7 +896,7 @@ impl ExistingNodeTree {
             return Some(node);
         }
         if ast::is_type_reference_node(node) {
-            let result = self.try_visit_type_reference(c, v, node);
+            let result = self.try_visit_type_reference(c, node);
             if result.is_some() {
                 return result;
             }
@@ -978,7 +904,7 @@ impl ExistingNodeTree {
             return Some(node);
         }
         if ast::is_type_query_node(node) {
-            let result = self.try_visit_type_query(c, v, node);
+            let result = self.try_visit_type_query(c, node);
             if result.is_some() {
                 return result;
             }
@@ -995,7 +921,7 @@ impl ExistingNodeTree {
                     return Some(node);
                 }
             } else if to.operator == Kind::KeyOfKeyword {
-                let result = self.try_visit_key_of(c, v, node);
+                let result = self.try_visit_key_of(c, node);
                 if result.is_some() {
                     return result;
                 }
@@ -1024,15 +950,15 @@ impl ExistingNodeTree {
             let original_spec = it.argument.as_literal_type_node().literal;
             let mut specifier = b.rewrite_module_specifier(c, node, original_spec);
             if original_spec == specifier {
-                specifier = self.visit_node(c, v, Some(specifier)).unwrap(); // visit node if not replaced
+                specifier = self.visitor(c).visit_node(Some(specifier)).unwrap(); // visit node if not replaced
             }
             let mut arg = it.argument;
             if specifier != original_spec {
                 arg = factory.new_literal_type_node(specifier);
             }
-            let attributes = self.visit_node(c, v, it.attributes);
-            let qualifier = self.visit_node(c, v, it.qualifier);
-            let type_arguments = self.visit_nodes(c, v, node.type_argument_list());
+            let attributes = self.visitor(c).visit_node(it.attributes);
+            let qualifier = self.visitor(c).visit_node(it.qualifier);
+            let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
             return Some(factory.update_import_type_node(
                 node,
                 it.is_type_of,
@@ -1049,7 +975,7 @@ impl ExistingNodeTree {
             if !ast::has_dynamic_name(node) {
                 // !!! TODO: This matches strada, but rather than recursing, this should probably fall down to later cases.
                 // Take a `["field"]` property declaration - it still needs a `: any` appended to it
-                return self.visit_each_child(c, v, node);
+                return self.visitor(c).visit_each_child(Some(node));
             }
             // !!! TODO: this condition matches strada, but it just seems wrong? Or at the very least extraordinarily approximate, and doesn't flag a builder error...
             let should_remove_declaration =
@@ -1071,7 +997,7 @@ impl ExistingNodeTree {
                 && node.type_node().is_none()
                 && node.initializer().is_none())
         {
-            let mut visited = self.visit_each_child(c, v, node).unwrap();
+            let mut visited = self.visitor(c).visit_each_child(Some(node)).unwrap();
             if visited == node {
                 visited = self.set_text_range(c, node.clone_node(factory), node);
             }
@@ -1187,7 +1113,7 @@ impl ExistingNodeTree {
             // !!! TODO: rewriting computed names based on evaluator/typecheck results?
             // strada's behavior seems hard to justify vs marking an error and moving on
             bound.mark_error(None);
-            return self.visit_each_child(c, v, node);
+            return self.visitor(c).visit_each_child(Some(node));
         }
         if ast::is_type_predicate_node(node) {
             let tp = node.as_type_predicate_node();
@@ -1205,8 +1131,8 @@ impl ExistingNodeTree {
             } else {
                 tp.parameter_name.clone_node(factory)
             };
-            let asserts_modifier = self.visit_node(c, v, tp.asserts_modifier);
-            let type_ = self.visit_node(c, v, tp.type_);
+            let asserts_modifier = self.visitor(c).visit_node(tp.asserts_modifier);
+            let type_ = self.visitor(c).visit_node(tp.type_);
             return Some(factory.update_type_predicate_node(
                 node,
                 asserts_modifier,
@@ -1216,14 +1142,14 @@ impl ExistingNodeTree {
         }
         if ast::is_conditional_type_node(node) {
             let ct = node.as_conditional_type_node();
-            let check_type = self.visit_node(c, v, Some(ct.check_type)).unwrap();
+            let check_type = self.visitor(c).visit_node(Some(ct.check_type)).unwrap();
             let infer_type_parameters = c.get_infer_type_parameters(node);
             let mut dispose =
                 b.enter_new_scope(c, Some(node), &[], &infer_type_parameters, None, None);
-            let extends_type = self.visit_node(c, v, Some(ct.extends_type)).unwrap();
-            let true_type = self.visit_node(c, v, Some(ct.true_type)).unwrap();
+            let extends_type = self.visitor(c).visit_node(Some(ct.extends_type)).unwrap();
+            let true_type = self.visitor(c).visit_node(Some(ct.true_type)).unwrap();
             dispose(c);
-            let false_type = self.visit_node(c, v, Some(ct.false_type)).unwrap();
+            let false_type = self.visitor(c).visit_node(Some(ct.false_type)).unwrap();
             return Some(factory.update_conditional_type_node(
                 node,
                 check_type,
@@ -1240,7 +1166,7 @@ impl ExistingNodeTree {
             || ast::is_mapped_type_node(node)
         {
             // make tuples/types/mappedtypes single line
-            let mut res = self.visit_each_child(c, v, node).unwrap();
+            let mut res = self.visitor(c).visit_each_child(Some(node)).unwrap();
             if res == node {
                 res = res.clone_node(factory);
                 res = self.set_text_range(c, res, node);
@@ -1266,13 +1192,13 @@ impl ExistingNodeTree {
             return Some(cl);
         }
 
-        self.visit_each_child(c, v, node)
+        self.visitor(c).visit_each_child(Some(node))
     }
 
     // The visit callback of getExistingNodeTreeVisitor.
-    fn visit(&self, c: &mut Checker, v: &mut NodeVisitor, node: P<Node>) -> Option<P<Node>> {
-        let b = &self.b;
-        let bound = &self.bound;
+    fn visit(&self, c: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+        let b = self.b;
+        let bound = self.bound;
         // If there was an error in a sibling node bail early, the result will be discarded anyway
         if bound.had_error.get() {
             return Some(node);
@@ -1297,7 +1223,7 @@ impl ExistingNodeTree {
             }
             exit = Some(b.enter_new_scope(c, Some(node), params, &type_params, None, None));
         }
-        let mut result = self.visit_existing_node_tree_symbols_worker(c, v, node);
+        let mut result = self.visit_existing_node_tree_symbols_worker(c, node);
         if let Some(mut exit) = exit {
             exit(c);
         }

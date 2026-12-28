@@ -299,7 +299,11 @@ async function runCases(binary, fixtures, cases, jobs) {
                 } else worker.send({ index: next, ...cases[next++] });
             };
             worker.on("message", ({ index, error }) => settle(index, error));
-            worker.on("error", (error) => settle(cases.length, error.message));
+            worker.on("error", (error) => {
+                settle(cases.length, error.message);
+                // A worker that never started has no exit event.
+                if (worker.pid === undefined) resolve();
+            });
             worker.on("exit", (code, signal) => {
                 const error = `case worker exited with ${signal ?? code}`;
                 if (!done) settle(cases.length, error);
@@ -348,7 +352,7 @@ function cli() {
     }
     if (positionals.length < 2) usageError("the following arguments are required: binary, baselines");
     if (positionals.length > 2) usageError(`unrecognized arguments: ${positionals.slice(2).join(" ")}`);
-    // More workers stop helping on Linux and slow macOS down: 18 workers took 370 s on APFS, 8 took 155 s.
+    // More workers do not help: 6, 8 and 10 all took 30 s on a 10-core arm64 Mac (2026-12-28).
     const jobs = values.jobs === undefined ? Math.min(os.availableParallelism(), 8) : Number(values.jobs);
     if (!Number.isInteger(jobs) || jobs < 1) usageError("--jobs must be a positive integer");
     const root = fs.realpathSync(positionals[1]),

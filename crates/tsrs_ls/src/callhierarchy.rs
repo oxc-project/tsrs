@@ -9,6 +9,7 @@ use tsrs_checker::Checker;
 use tsrs_compiler::Program;
 use tsrs_core::collections::{OrderedMap, Set};
 use tsrs_core::context::Context;
+use tsrs_core::stringutil;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, TextPos, TextRange};
 use tsrs_lsproto as lsproto;
@@ -678,7 +679,7 @@ impl LanguageService {
         }
 
         let mut item = lsproto::CallHierarchyItem {
-            name: name_text,
+            name: stringutil::js_string_for_json(&name_text).into_owned(),
             kind,
             uri: lsconv::file_name_to_document_uri(source_file.original_file_name()),
             range: span,
@@ -687,7 +688,7 @@ impl LanguageService {
         };
 
         if !container_name.is_empty() {
-            item.detail = Some(container_name);
+            item.detail = Some(stringutil::js_string_for_json(&container_name).into_owned());
         }
 
         Some(item)

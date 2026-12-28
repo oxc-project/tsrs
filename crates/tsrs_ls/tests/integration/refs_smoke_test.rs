@@ -22,7 +22,7 @@ use tsrs_ls::autoimport::{ProjectID, Registry};
 use tsrs_ls::lsconv::{self, Converters, compute_lsp_line_starts};
 use tsrs_ls::lsutil::{UserPreferences, new_default_user_preferences};
 use tsrs_ls::sourcemap::ECMALineInfo;
-use tsrs_ls::{Host, LanguageService, new_language_service};
+use tsrs_ls::{Host, LanguageService, new_language_service, provide_workspace_symbols};
 
 struct Dataset {
     a: &'static str,
@@ -160,7 +160,7 @@ impl CheckerPool for TestPool {
     }
 }
 
-fn setup(d: &Dataset) -> (LanguageService, Context) {
+fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
     let a_path = format!("/{}", d.a_name);
     let files = [("/tsconfig.json", d.tsconfig), (a_path.as_str(), d.a), ("/b.ts", d.b)];
     let fs: Arc<dyn FS> =
@@ -203,7 +203,7 @@ fn setup(d: &Dataset) -> (LanguageService, Context) {
                 .insert(file_name.to_string(), std::sync::Arc::clone(&line_map));
             Some(line_map)
         });
-    let host = Arc::new(TestHost { fs, converters });
+    let host = Arc::new(TestHost { fs, converters: Arc::clone(&converters) });
     let ls = new_language_service(ProjectID("/tsconfig.json".to_string()), program, host, "/b.ts");
     let mut caps = lsproto::ResolvedClientCapabilities {
         vs_supports_visual_studio_extensions: d.vs,
@@ -211,7 +211,7 @@ fn setup(d: &Dataset) -> (LanguageService, Context) {
     };
     caps.text_document.implementation.link_support = d.vs;
     let ctx = lsproto::with_client_capabilities(&Context::background(), Arc::new(caps));
-    (ls, ctx)
+    (ls, converters, ctx)
 }
 
 fn position_of(text: &str, marker: &str, off: usize) -> Value {
@@ -270,8 +270,15 @@ fn vs_references_and_implementation_links() {
     run(&Dataset { vs: true, ..dataset!("refs_smoke_vs") });
 }
 
+// Lone surrogates in rename placeholders, call hierarchy names and details, and workspace symbol names and containers:
+// tsgo sends U+FFFD for each of a surrogate's three bytes.
+#[test]
+fn lone_surrogate_names() {
+    run(&dataset!("refs_smoke_surrogates"));
+}
+
 fn run(d: &Dataset) {
-    let (ls, ctx) = setup(d);
+    let (ls, converters, ctx) = setup(d);
     let reqs = json::unmarshal(d.reqs).unwrap();
     let Value::Array(reqs) = reqs else { panic!() };
     let expected: Vec<&str> = d.expected.lines().collect();
@@ -362,6 +369,19 @@ fn run(d: &Dataset) {
                 } else {
                     to_line(&ls.provide_call_hierarchy_outgoing_calls(&ctx, &items[0]).unwrap())
                 }
+            }
+            "workspace/symbol" => {
+                let p: lsproto::WorkspaceSymbolParams = decode(&params);
+                to_line(
+                    &provide_workspace_symbols(
+                        &ctx,
+                        &[ls.get_program()],
+                        &converters,
+                        &new_default_user_preferences(),
+                        &p.query,
+                    )
+                    .unwrap(),
+                )
             }
             _ => panic!("unknown method {method}"),
         };

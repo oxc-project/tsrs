@@ -803,7 +803,7 @@ impl<'db> DefaultResolver<'db, '_> {
             .finish(db),
         );
         if !read_project_layout && let Some(shared) = &self.shared_module_resolution_cache {
-            shared.store(db, cache_key.clone(), &final_result);
+            shared.store(cache_key.clone(), final_result);
         }
         self.module_resolution_cache.set(cache_key, final_result);
 

@@ -1,6 +1,5 @@
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use hashbrown::{Equivalent, HashMap};
 use rustc_hash::FxBuildHasher;
@@ -11,8 +10,8 @@ use tsrs_core::{CompilerOptions, P, ResolutionMode};
 use crate::packagejson::{self, InfoCache, InfoCacheEntry};
 use crate::resolver::{DefaultResolver, ParsedPatterns, ResolverOptions, try_parse_patterns};
 use crate::types::{
-    ContentMapperFileMatcher, ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule,
-    ResolvedModuleBuilder, ResolvedProjectReference, ResolvedTypeReferenceDirective,
+    ContentMapperFileMatcher, ModeAwareCacheKey, ResolutionHost, ResolvedModule,
+    ResolvedProjectReference, ResolvedTypeReferenceDirective,
 };
 
 pub type ModeAwareCache<'db, T> = HashMap<ModeAwareCacheKey<'db>, T, FxBuildHasher>;
@@ -127,13 +126,10 @@ impl<'db> ModuleResolutionCache<'db> {
 
 /// Module resolutions shared by the programs of one request whose resolution inputs match.
 ///
-/// Programs match when their `module_resolution_inputs_key`s do, as in a lint request over many tsconfigs. A
-/// program's own cache lives in its loader regions and goes with it; entries here are copied into a region of this
-/// cache's own, so they outlive the program that resolved them and are freed with the cache.
+/// The cache and the resolvers borrow immutable entries from the same request graph.
 #[derive(Default)]
 pub struct SharedModuleResolutionCache<'db> {
     cache: ModuleResolutionCache<'db>,
-    entries_region: OnceLock<tsrs_core::arena::Region>,
 }
 
 impl<'db> SharedModuleResolutionCache<'db> {
@@ -156,46 +152,15 @@ impl<'db> SharedModuleResolutionCache<'db> {
         )
     }
 
-    /// Stores a copy of `resolved` in this cache's region. A resolution with diagnostics is not shared: its
-    /// diagnostics point into the resolving program's regions.
+    /// Keep diagnostics local to the program that reported them.
     pub(crate) fn store(
         &self,
-        db: tsrs_ast::Db<'db>,
         key: ModuleResolutionCacheKey,
-        resolved: &ResolvedModule<'db>,
+        resolved: P<'db, ResolvedModule<'db>>,
     ) {
-        if !resolved.resolution_diagnostics.is_empty() {
-            return;
+        if resolved.resolution_diagnostics.is_empty() {
+            self.cache.set(key, resolved);
         }
-        let region = self
-            .entries_region
-            .get_or_init(|| tsrs_core::arena::Region::new_small_long_lived(16 << 10));
-        // Entered only to copy the entry, never while resolving or reading files.
-        let _scope = region.enter();
-        let copy = |s: &'db str| if s.is_empty() { "" } else { tsrs_core::alloc_str(db, s) };
-        let entry = P::new(
-            db,
-            ResolvedModuleBuilder {
-                resolution_diagnostics: &[],
-                resolved_file_name: copy(resolved.resolved_file_name),
-                original_path: copy(resolved.original_path),
-                extension: copy(resolved.extension()),
-                resolved_using_ts_extension: resolved.resolved_using_ts_extension,
-                resolved_using_extra_extensions: resolved.resolved_using_extra_extensions,
-                package_id: PackageId {
-                    name: copy(resolved.package_id.name),
-                    sub_module_name: copy(resolved.package_id.sub_module_name),
-                    version: copy(resolved.package_id.version),
-                    peer_dependencies: copy(resolved.package_id.peer_dependencies),
-                },
-                is_external_library_import: resolved.is_external_library_import,
-                is_custom_resolution: resolved.is_custom_resolution,
-                alternate_result: copy(resolved.alternate_result),
-                unclaimed_content_mapper_file: copy(resolved.unclaimed_content_mapper_file),
-            }
-            .finish(db),
-        );
-        self.cache.set(key, entry);
     }
 }
 

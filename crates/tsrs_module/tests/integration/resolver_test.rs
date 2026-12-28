@@ -1187,3 +1187,40 @@ fn test_compound_extra_extension_module_suffixes() {
         assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
     }
 }
+
+#[test]
+fn shared_resolutions_keep_the_request_handle_after_a_resolver_drops() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let host = ResolutionHostStub {
+        fs: Box::new(vfstest::from_map(
+            [
+                (
+                    "/src/node_modules/pkg/package.json",
+                    r#"{"name":"pkg","version":"1.0.0","types":"index.d.ts"}"#,
+                ),
+                ("/src/node_modules/pkg/index.d.ts", "export const value: number;"),
+            ],
+            true,
+        )),
+        cwd: "/".to_owned(),
+    };
+    let shared = Arc::new(tsrs_module::SharedModuleResolutionCache::default());
+    let options = bundler_options(db);
+    let resolve = || {
+        let mut opts = ResolverOptions::new(&host, options);
+        opts.shared_module_resolution_cache = Some(Arc::clone(&shared));
+        let resolver = new_resolver(db, opts);
+        resolver
+            .resolve_module_name(db, "pkg", "/src/main.ts", ModuleKind::ES_NEXT, None)
+            .unwrap()
+            .0
+    };
+    let first = resolve();
+    assert_eq!(shared.size(), 1);
+    let second = resolve();
+    assert_eq!(first, second);
+    assert_eq!(second.resolved_file_name, "/src/node_modules/pkg/index.d.ts");
+    assert_eq!(second.extension(), ".d.ts");
+    assert_eq!(second.package_id.version, "1.0.0");
+    assert_eq!(second.resolution_diagnostics, []);
+}

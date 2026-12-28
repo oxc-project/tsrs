@@ -40,43 +40,8 @@ pub struct Options {
     pub run_external_code: bool,
 }
 
-#[derive(Default)]
-struct RequestRegions {
-    loaders: Arc<tsrs_compiler::ProgramRegions>,
-}
-
-#[derive(Default)]
-struct SharedRegions(Mutex<Vec<tsrs_core::arena::Region>>);
-
-impl Drop for SharedRegions {
-    fn drop(&mut self) {
-        let mut regions = std::mem::take(self.0.get_mut().unwrap());
-        if regions.len() <= 1 {
-            drop(regions);
-            return;
-        }
-        let pool = tsrs_compiler::worker_pool();
-        let workers = pool.current_num_threads();
-        if workers <= 1 {
-            drop(regions);
-            return;
-        }
-        let chunk_size = regions.len().div_ceil(workers);
-        let mut chunks = Vec::with_capacity(workers);
-        while !regions.is_empty() {
-            let split = regions.len().saturating_sub(chunk_size);
-            chunks.push(regions.split_off(split));
-        }
-        pool.scope(|scope| {
-            for chunk in chunks {
-                scope.spawn(move |_| drop(chunk));
-            }
-        });
-    }
-}
-
-/// What the programs of one request share, as the projects of a `tsc -b` do. Each value is made once, in a registered
-/// region of its own kept until the request ends, so what it fills lazily goes there too (`arena::enter_owner`).
+/// Programs borrow shared records from this request's graph. The caches hold the
+/// corresponding handles and can outlive any one program.
 struct Shared<'db> {
     db: tsrs_compiler::ProgramDb<'db>,
     // By the name asked for, which is absolute: a command line keeps the spelling it was parsed from.
@@ -90,31 +55,9 @@ struct Shared<'db> {
     module_resolutions:
         tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache<'db>>>,
     type_directives: Mutex<FxHashMap<String, TypeDirectives<'db>>>,
-    regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
 impl Shared<'_> {
-    fn keep<T>(&self, first_chunk: usize, make: impl FnOnce() -> T) -> T {
-        // Large slabs keep request-scoped data out of the standard slabs short-lived program regions share.
-        let region = tsrs_core::arena::Region::new_in_large_slabs(first_chunk);
-        let _scope = region.enter();
-        let value = make();
-        region.trim();
-        self.regions.0.lock().unwrap().push(region);
-        value
-    }
-
-    fn keep_option<T>(&self, first_chunk: usize, make: impl FnOnce() -> Option<T>) -> Option<T> {
-        let region = tsrs_core::arena::Region::new_in_large_slabs(first_chunk);
-        let value = {
-            let _scope = region.enter();
-            make()
-        }?;
-        region.trim();
-        self.regions.0.lock().unwrap().push(region);
-        Some(value)
-    }
-
     fn package_json_cache(
         &self,
         cwd: &str,
@@ -132,8 +75,7 @@ impl Shared<'_> {
 impl<'db> Shared<'db> {
     /// The module resolutions of the programs whose resolution inputs match these: the same
     /// `tsrs_module::module_resolution_inputs_key` and the same project references, whose redirects change what a
-    /// resolution finds. Their entries live in the cache's own region, so they outlive the program that resolved
-    /// them.
+    /// resolution finds.
     fn module_resolution_cache(
         &self,
         options: &tsrs_module::ResolverOptions<'db, '_>,
@@ -167,16 +109,14 @@ impl<'db> ExtendedConfigCache<'db> for Shared<'db> {
         if let Some(entry) = self.extended_configs.load(path) {
             return entry;
         }
-        let entry = self.keep(0, || {
-            tsrs_tsoptions::parse_extended_config(
-                self.db,
-                file_name,
-                path.clone(),
-                resolution_stack,
-                host,
-                Some(self),
-            )
-        });
+        let entry = tsrs_tsoptions::parse_extended_config(
+            self.db,
+            file_name,
+            path.clone(),
+            resolution_stack,
+            host,
+            Some(self),
+        );
         self.extended_configs.load_or_store(path.clone(), entry).0
     }
 }
@@ -205,9 +145,7 @@ impl<'db> CompilerHost<'db> for Host<'db> {
         self.host.trace(msg, args);
     }
     fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
-        // A program's own source files go to its loader regions and are freed with it, so a request over many
-        // disjoint projects never holds all of their trees at once. Only what a program reaches outside its roots
-        // (declarations, other projects' sources) is kept for the request.
+        // Only share declarations and files outside this program's own roots.
         if !tspath::is_declaration_file_name(&opts.file_name)
             && (self.keep_non_root_ts_local
                 || self.config.file_names_by_path().contains_key(&opts.path))
@@ -217,7 +155,7 @@ impl<'db> CompilerHost<'db> for Host<'db> {
         if let Some(file) = self.shared.files.load(&opts) {
             return file;
         }
-        // Singleflight per parse key so concurrent programs do not parse, bind, and retain duplicate regions.
+        // Singleflight per parse key so concurrent programs do not parse, bind, and retain duplicate trees.
         let slot = {
             let mut in_flight = self.shared.files_in_flight.lock().unwrap();
             if let Some(file) = self.shared.files.load(&opts) {
@@ -229,23 +167,12 @@ impl<'db> CompilerHost<'db> for Host<'db> {
         if let Some(file) = self.shared.files.load(&opts) {
             return file;
         }
-        // Text, tree and binder data take about 8 times the text (fileregions.rs).
-        let size = self
-            .fs()
-            .stat(&opts.file_name)
-            .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-        let file = self.shared.keep_option(
-            size.saturating_mul(10).saturating_add(4 << 10).min(64 << 20),
-            || {
-                // Never as a root of the asking program: a root may get a file region (fileregions.rs), which that
-                // program frees, and this file outlives it.
-                // Bound here, in its region: a program that bound it later would bind it in a region of its own.
-                tsrs_compiler::fileregions::parse_task(false, None, || {
-                    self.host.get_source_file(opts.clone())
-                })
-                .inspect(|&f| tsrs_binder::bind_source_file(f))
-            },
-        );
+        // A shared file can appear in later programs, so it cannot be
+        // registered as a leaf of the program doing this first parse.
+        let file = tsrs_compiler::fileregions::parse_task(false, None, || {
+            self.host.get_source_file(opts.clone())
+        })
+        .inspect(|&f| tsrs_binder::bind_source_file(f));
         self.shared.files.store(opts.clone(), file);
         self.shared.files_in_flight.lock().unwrap().remove(&opts);
         file
@@ -283,10 +210,7 @@ impl<'db> CompilerHost<'db> for Host<'db> {
         if let Some(config) = self.shared.references.load(file_name) {
             return config;
         }
-        let host = ReferenceConfigHost(&*self.host);
-        let config = self
-            .shared
-            .keep(0, || parse_config(file_name, None, &host, &self.shared).0.map(P::new));
+        let config = self.host.get_resolved_project_reference(file_name, path);
         self.shared.references.load_or_store(file_name.into(), config).0
     }
 }
@@ -314,7 +238,6 @@ impl<'db> ConfigHost<'db> {
                 package_json_cache: OnceLock::default(),
                 module_resolutions: tsrs_core::collections::SyncMap::default(),
                 type_directives: Mutex::default(),
-                regions: Mutex::default(),
             }),
         }
     }
@@ -476,10 +399,7 @@ pub fn run(
             .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
         ..ConfigHost::new(db, Arc::clone(&fs), cwd.into())
     };
-    let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-    // The inferred program's loader regions: each tsconfig program has its own.
-    let regions = RequestRegions::default();
-    run_in_region(db, payload, options, cwd, writer, fs, &host, &regions, &region)
+    run_request(db, payload, options, cwd, writer, fs, &host)
 }
 
 struct ProgramOwner<'db> {
@@ -531,8 +451,7 @@ impl Drop for ContentMappers {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "request context passed from run")]
-fn run_in_region<'db>(
+fn run_request<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     payload: &Payload,
     options: Options,
@@ -540,9 +459,6 @@ fn run_in_region<'db>(
     writer: &mut dyn Write,
     fs: Arc<dyn FS>,
     host: &ConfigHost<'db>,
-    regions: &RequestRegions,
-    request_region: &tsrs_core::arena::Region,
-    one_shot: bool,
 ) -> Result<(), String> {
     let mut file_configs = BTreeMap::new();
     let mut timings: BTreeMap<String, (u64, u64)> = BTreeMap::new();
@@ -561,7 +477,6 @@ fn run_in_region<'db>(
     // Run discovery inside `worker_pool` so `tsrs_vfs::vfsmatch`'s `rayon::scope` reuses it instead of spawning
     // rayon's global thread pool alongside it.
     tsrs_compiler::worker_pool().install(|| {
-        let _scope = request_region.enter();
         for path in file_configs.keys() {
             let resolved = tspath::get_normalized_absolute_path(path, cwd);
             match find_tsconfig_match(db, &resolved, host, &mut config_cache) {
@@ -623,17 +538,12 @@ fn run_in_region<'db>(
         schedule_programs(&programs, &program_root_counts, host.incremental.is_some());
     let next = AtomicUsize::new(0);
     let linted: Vec<Mutex<Option<Linted>>> = programs.iter().map(|_| Mutex::new(None)).collect();
-    // What a worker allocates outside its programs' loader regions, such as a tsconfig whose discovery parse it
-    // cannot reuse, goes to a scratch region of its own, kept until the request ends as the calling thread's is.
-    let scratch = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for i in 0..workers.min(programs.len()) {
             std::thread::Builder::new()
                 .name(format!("lint-program-{i}"))
                 .stack_size(512 << 20)
                 .spawn_scoped(scope, || {
-                    let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-                    let entered = region.enter();
                     loop {
                         // Only hands out distinct indices. Results reach the caller through the `linted` mutexes
                         // and the scope's join.
@@ -666,8 +576,6 @@ fn run_in_region<'db>(
                         *linted[index].lock().unwrap() =
                             Some((result, output, program_timings, dropped));
                     }
-                    drop(entered);
-                    scratch.lock().unwrap().push(region);
                 })
                 .expect("failed to spawn a lint thread");
         }
@@ -688,7 +596,6 @@ fn run_in_region<'db>(
         unmatched.sort();
     }
     if !unmatched.is_empty() {
-        let _scope = request_region.enter();
         let config = tsrs_tsoptions::new_parsed_command_line(
             P::new_owned(
                 db,
@@ -720,17 +627,8 @@ fn run_in_region<'db>(
             multi_program: false,
             min_parallel_round_files: 2,
         };
-        let program = create_program(
-            db,
-            config,
-            fs,
-            cwd,
-            cwd,
-            false,
-            unmatched_concurrency,
-            Arc::clone(&regions.loaders),
-            &shared,
-        );
+        let program =
+            create_program(db, config, fs, cwd, cwd, false, unmatched_concurrency, &shared);
         run_program(
             &program.program,
             &unmatched,
@@ -945,8 +843,6 @@ fn lint_program<'db>(
     timings: &mut BTreeMap<String, (u64, u64)>,
     unmatched: &mut Vec<String>,
 ) -> Result<(), String> {
-    // Dropped after the program: nothing that outlives a program points into its loader regions.
-    let regions = free_program.then(RequestRegions::default);
     let (config, diagnostics) = discovered.map_or_else(
         || {
             tsrs_tsoptions::get_parsed_command_line_of_config_file(
@@ -999,18 +895,6 @@ fn lint_program<'db>(
         &host.cwd,
         true,
         concurrency,
-        // The signatures that an incremental run stores are computed from the trees, after the files are linted.
-        // In `--incremental` mode, leaf regions also only free files that `run_program` lints, so creating per-file
-        // regions when a sparse program skips caching and lints fewer than 1/16 of its roots wastes VM mappings
-        // without freeing them early.
-        if session.is_some()
-            || (incremental.is_some() && files.len().saturating_mul(16) < root_file_count)
-        {
-            tsrs_compiler::LeafMode::Off
-        } else {
-            tsrs_compiler::fileregions::enabled_mode()
-        },
-        regions.as_ref().map(|r| Arc::clone(&r.loaders)),
         shared,
         false,
     );
@@ -1149,7 +1033,6 @@ fn create_program<'db>(
     request_cwd: &str,
     references: bool,
     concurrency: ProgramConcurrency,
-    loader_regions: Arc<tsrs_compiler::ProgramRegions>,
     shared: &Arc<Shared<'db>>,
 ) -> ProgramOwner<'db> {
     let (checkers, single_threaded) =
@@ -1175,7 +1058,6 @@ fn create_program<'db>(
         None,
         None,
     );
-    // Built here, not lazily inside a shared file's region.
     config.file_names_by_path();
     let mut host = Host {
         host,
@@ -1201,9 +1083,8 @@ fn create_program<'db>(
     options.single_threaded = single_threaded;
     options.min_parallel_round_files = concurrency.min_parallel_round_files;
     options.use_source_of_project_reference = references;
-    options.regions = Some(loader_regions);
+    options.regions = Some(Arc::default());
     options.leaf_files = tsrs_compiler::fileregions::enabled_mode();
-    // The checkers' memory goes back with the program, before the next program's is built.
     options.checker_regions = true;
     // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.
     let shared_resolutions = (share_module_resolution() && content_mappers.is_none()).then(|| {

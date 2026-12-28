@@ -324,6 +324,11 @@ impl InotifyBackend {
                 }
             }
             w.events.remove(&path);
+            // tsrs-only: a file moved or deleted while its writer has it open is closed under its new name or without
+            // an event, so nothing else would release the callbacks.
+            if !is_dir {
+                w.write_finished(&path);
+            }
             if is_self_event && path == w.dir {
                 w.events.set_error(err_watched_directory_removed());
             }

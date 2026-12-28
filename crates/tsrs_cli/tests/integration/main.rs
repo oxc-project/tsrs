@@ -44,6 +44,7 @@ mod invalid_utf8_argument;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod isolated;
 mod jsdoc_callback_strip_internal;
+mod jsx_numeric_entities;
 mod key_property_instantiation_budget;
 mod lazy_dts_build;
 mod lint_mode;

@@ -8,6 +8,12 @@ and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
 
+In the [version 84 comparison](#version-84-catalog-results), median peak
+RSS fell 1.57% against the original compiler. Instructions rose 0.85%
+and elapsed time rose 4.38%. The typed storage through version 87
+supports parallel allocation. Migration of the main graph and the
+no-regression target are still open.
+
 In the [version 81 comparison](#version-81-catalog-results), peak
 RSS fell 1.65% at the median against the original compiler. Retired
 instructions rose 1.05% and elapsed time rose 3.78%. The new borrowed
@@ -3103,6 +3109,110 @@ regions in both modes. The normal, fast and forced-lazy compiler
 results matched version 80, as did all 260 regression runs. The
 32-bit WASI core check, formatting, source lint and strict Clippy in
 both configurations passed.
+
+### Versions 83 and 84 borrowed links and declaration caches
+
+`34df9a066` makes a header link, a tagged link and both alternatives
+of a pointer pair carry the borrow of their referents. Publishing a
+link through a shared cell preserves that borrow. The core and AST
+suites passed 210 and 60 cases with compression, 204 and 60 without
+it. All 46 compile probes per mode and the Miri publication case
+passed. AST fields still select the static lifetime.
+
+In `8b367cade` the declaration builder owns its three lookup tables.
+Serialized types, module specifiers and synthesized scopes live with
+the builder. A replay retains a reference-counted entry and releases
+the table borrow before calling back into the builder. The editor
+shares identifier symbols within a single request and borrows the
+state of the import visitor on the stack. A compiler integration
+case checks the request boundary. The normal, fast and forced-lazy
+runs each compared all 15,854 compiler and conformance variants,
+with the same 3, 5 and 3 known differences. All 260 regression runs
+passed. The pinned Go fourslash harness passed 4,243 cases and skipped
+408.
+
+### Version 84 catalog results
+
+The three binaries are `9cb24ea7c20d`, `b4a56b7f2` and `8b367cade`,
+in that order. Each cell compares the last binary to the first two.
+The build settings and rotation follow version 81. Each project had
+one warmup per mode, three single-checker runs for retired instructions
+and six default-checker runs for peak RSS and elapsed time per binary.
+The last three default rounds reverse the order of the first three.
+All 726 invocations agreed on exit status and output within each project
+and mode.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +0.85% | 5/22 | -1.57% | 18/22 | +4.38% | 2/22 |
+| Version 82 | +0.01% | 9/22 | +0.01% | 10/22 | -0.07% | 11/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.34 / 70.79 / 70.69 (-0.91% / -0.13%) | 1875.9 / 1838.5 / 1844.8 (-1.66% / +0.34%) | 888.8 / 944.1 / 960.0 (+8.02% / +1.69%) |
+| xstate-main | 5.37 / 5.42 / 5.42 (+0.83% / -0.07%) | 223.4 / 215.7 / 216.2 (-3.22% / +0.25%) | 117.8 / 124.0 / 121.7 (+3.33% / -1.84%) |
+| webpack | 9.17 / 9.26 / 9.26 (+0.88% / -0.06%) | 439.6 / 428.6 / 424.9 (-3.34% / -0.85%) | 152.6 / 163.2 / 175.2 (+14.81% / +7.31%) |
+| mui-docs | 33.44 / 34.16 / 34.24 (+2.42% / +0.25%) | 1418.8 / 1391.8 / 1399.2 (-1.38% / +0.54%) | 1072.7 / 1084.6 / 1140.9 (+6.36% / +5.19%) |
+| Compiler | 1.49 / 1.50 / 1.49 (-0.07% / -0.17%) | 73.8 / 75.1 / 75.1 (+1.80% / +0.07%) | 63.0 / 62.7 / 63.6 (+1.02% / +1.47%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.48 (-2.06% / +0.01%) | 78.9 / 79.9 / 79.6 (+0.95% / -0.34%) | 92.2 / 94.6 / 91.3 (-0.94% / -3.44%) |
+| cal-diy | 27.25 / 27.50 / 27.51 (+0.97% / +0.04%) | 1541.7 / 1525.5 / 1520.4 (-1.38% / -0.33%) | 633.1 / 673.2 / 661.6 (+4.49% / -1.73%) |
+| formbricks-web | 35.97 / 36.48 / 36.49 (+1.45% / +0.02%) | 1709.0 / 1688.1 / 1684.3 (-1.45% / -0.23%) | 726.3 / 760.4 / 757.3 (+4.27% / -0.41%) |
+| supabase-studio | 39.93 / 40.60 / 41.50 (+3.94% / +2.23%) | 1417.8 / 1397.4 / 1397.5 (-1.43% / +0.01%) | 791.3 / 859.5 / 865.1 (+9.33% / +0.65%) |
+| t3code-server | 30.25 / 30.94 / 30.95 (+2.32% / +0.01%) | 1419.1 / 1396.0 / 1391.6 (-1.94% / -0.31%) | 634.3 / 675.9 / 667.8 (+5.28% / -1.20%) |
+| mikro-orm | 36.85 / 37.38 / 37.38 (+1.45% / +0.02%) | 1432.4 / 1432.4 / 1431.6 (-0.06% / -0.06%) | 580.8 / 621.1 / 621.3 (+6.97% / +0.03%) |
+| next-packages-next | 15.18 / 15.25 / 15.27 (+0.59% / +0.09%) | 577.0 / 556.8 / 559.0 (-3.11% / +0.40%) | 231.5 / 245.9 / 244.6 (+5.66% / -0.52%) |
+| next-root | 16.78 / 16.86 / 16.87 (+0.48% / +0.05%) | 436.9 / 418.0 / 418.1 (-4.30% / +0.02%) | 388.2 / 395.6 / 398.9 (+2.76% / +0.83%) |
+| storybook | 8.60 / 8.84 / 8.84 (+2.79% / +0.01%) | 425.6 / 414.5 / 414.1 (-2.70% / -0.08%) | 168.5 / 174.3 / 173.5 (+2.99% / -0.42%) |
+| nuxt | 8.79 / 8.82 / 8.82 (+0.39% / +0.02%) | 427.8 / 409.0 / 409.4 (-4.30% / +0.09%) | 188.6 / 194.4 / 193.7 (+2.67% / -0.38%) |
+| playwright | 6.51 / 6.55 / 6.55 (+0.65% / +0.01%) | 402.0 / 395.9 / 394.6 (-1.86% / -0.35%) | 120.3 / 129.8 / 127.7 (+6.16% / -1.61%) |
+| drizzle-orm | 1.54 / 1.52 / 1.52 (-1.12% / +0.20%) | 93.2 / 91.7 / 91.7 (-1.60% / -0.05%) | 45.6 / 45.0 / 45.8 (+0.45% / +1.63%) |
+| typeorm | 6.84 / 6.86 / 6.85 (+0.09% / -0.14%) | 226.6 / 227.4 / 227.6 (+0.47% / +0.09%) | 168.6 / 172.4 / 174.1 (+3.22% / +0.98%) |
+| date-fns | 3.14 / 2.90 / 2.90 (-7.67% / -0.26%) | 133.1 / 133.6 / 133.7 (+0.41% / +0.08%) | 131.0 / 116.4 / 116.5 (-11.05% / +0.13%) |
+| opencode-core | 21.77 / 22.11 / 22.11 (+1.55% / -0.01%) | 1598.6 / 1572.3 / 1574.1 (-1.53% / +0.12%) | 836.3 / 891.7 / 893.2 (+6.80% / +0.16%) |
+| lobehub | 154.85 / 156.51 / 156.50 (+1.07% / -0.01%) | 5737.1 / 5711.1 / 5706.4 (-0.54% / -0.08%) | 4030.3 / 4245.3 / 4238.4 (+5.16% / -0.16%) |
+| sentry | 72.75 / 74.15 / 73.93 (+1.63% / -0.29%) | 1914.6 / 1881.9 / 1882.8 (-1.66% / +0.04%) | 1186.7 / 1232.5 / 1219.1 (+2.74% / -1.08%) |
+
+A separate catalog run compared version 82 with the original compiler.
+Median instructions rose 0.89%, peak RSS fell 1.70% and elapsed time
+rose 4.81%. A candidate that verified a symbol record through a second
+load from the end of its allocation increased instructions on all 22
+projects by a median 0.69% against version 82. Peak RSS rose 0.01%
+and elapsed time fell 0.19%. A second candidate stored a Rust enum
+of typed AST payloads in the header and used a compact source range to
+keep the compressed header at 24 bytes. It increased instructions on
+all seven screening projects by a median 3.21% against version 82.
+Neither change landed.
+
+### Versions 85 through 87 graph allocation
+
+`180729247` makes the generic mapped and paged link stores borrow
+the arena that owns their records. Clearing or dropping an index leaves
+retained handles valid until the arena drops. The checker's specialized
+link pages are separate. In `9a97d555`, a record writer for a pair can
+split into writers for its two fields. Both borrow the same storage.
+Nested pairs support more record types without a separate chunk per
+type. Each destructor is registered for the actual value. Following
+[the distinction in rustc's arena design](https://rustc-dev-guide.rust-lang.org/memory.html),
+a separate allocation path accepts values without drop glue, including
+cells. A compile-time assertion rejects types needing destruction.
+
+In `61568d165`, [per-owner thread-local storage](https://docs.rs/thread_local/1.1.10/thread_local/struct.ThreadLocal.html)
+keeps chunks from every worker alive for the whole graph. A worker can
+borrow its allocator once. Writers stay local and Sync records can
+cross scoped threads. The graph tracks the drop requirements of its
+records even after the allocating thread exits. A new case builds a
+cycle across two waves of workers and checks that all references to a
+drop witness are released. The graph is a building block for the
+compiler migration. It does not own the main AST or checker graph yet.
+
+The core suites passed 213 cases with compressed handles and 207 with
+plain handles. All 77 compile probes behaved as expected in each mode.
+The probes include rejecting a borrowed worker result after its graph
+drops, sending a local writer and a destructor reading another record
+during teardown. Miri with strict provenance passed the worker case
+and the three focused writer and link store cases using plain pointers.
+Formatting, strict Clippy with default and all features, source checks
+and the WASI core check passed.
 
 ## Checker and symbol storage
 

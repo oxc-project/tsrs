@@ -1273,6 +1273,35 @@ fn region_releases_values_and_slices_on_another_thread() {
 }
 
 #[test]
+fn only_process_lifetime_storage_can_skip_destructor_lists() {
+    use std::sync::Arc;
+    use tsrs_core::arena::GraphArena;
+
+    static PROCESS: GraphArena<String> = GraphArena::new(4096);
+    PROCESS.process_lifetime();
+    let first = PROCESS.writer().alloc(String::from("first"));
+    let second = std::thread::spawn(|| {
+        let worker = PROCESS.writer().alloc_vec(vec![String::from("second"), String::new()]);
+        assert_eq!(PROCESS.local().destructor_bytes(), 0);
+        &worker[0]
+    })
+    .join()
+    .unwrap();
+    assert_eq!(first.as_str(), "first");
+    assert_eq!(second, "second");
+    assert_eq!(PROCESS.local().destructor_bytes(), 0);
+
+    let marker = Arc::new(());
+    {
+        let storage = GraphArena::new(4096);
+        let _ = storage.writer().alloc(Arc::clone(&marker));
+        assert!(storage.local().destructor_bytes() > 0);
+        assert_eq!(Arc::strong_count(&marker), 2);
+    }
+    assert_eq!(Arc::strong_count(&marker), 1);
+}
+
+#[test]
 fn mixed_alignment_across_chunks_keeps_live_records_and_accounts_for_padding() {
     use tsrs_core::arena::RecordArena;
 

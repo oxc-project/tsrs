@@ -25,6 +25,11 @@ impl<'db: 'cx, 'cx> std::ops::Deref for CheckerStorage<'db, 'cx> {
     }
 }
 impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
+    /// The CLI owns these two graphs for its only invocation.
+    pub fn process_lifetime(&'static self) {
+        self.config.files.process_lifetime();
+        self.data.process_lifetime();
+    }
     /// Borrow this worker's allocation records for memory accounting.
     pub fn local_records(&self) -> &tsrs_core::arena::RecordArena {
         self.data.local()

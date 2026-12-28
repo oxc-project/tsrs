@@ -19,12 +19,26 @@ pub struct GraphArena<T = ()> {
     private: OnceLock<Box<ThreadLocal<RecordArena>>>,
     buffer: Option<GraphBuffer>,
     first_chunk: usize,
+    process: OnceLock<()>,
     records: PhantomData<Mutex<T>>,
 }
 
 impl<T> GraphArena<T> {
     pub const fn new(first_chunk: usize) -> Self {
-        Self { private: OnceLock::new(), buffer: None, first_chunk, records: PhantomData }
+        Self {
+            private: OnceLock::new(),
+            buffer: None,
+            first_chunk,
+            process: OnceLock::new(),
+            records: PhantomData,
+        }
+    }
+
+    /// A static graph has no Drop call. Avoid queues of destructors that will
+    /// never run. This applies only to newly created worker arenas.
+    pub fn process_lifetime(&'static self) {
+        assert!(self.buffer.is_none(), "a graph buffer can outlive its private records");
+        let _ = self.process.set(());
     }
 
     /// A worker can cache this borrow across allocations. The allocator
@@ -41,7 +55,11 @@ impl<T> GraphArena<T> {
     // worker table. An ordinary graph uses one table for both kinds of record.
     #[inline]
     fn private(&self) -> &RecordArena {
-        self.private.get_or_init(Default::default).get_or(|| RecordArena::new(self.first_chunk))
+        self.private.get_or_init(Default::default).get_or(|| {
+            let mut records = RecordArena::new(self.first_chunk);
+            records.storage.arena.track_drops = self.process.get().is_none();
+            records
+        })
     }
 
     #[inline]

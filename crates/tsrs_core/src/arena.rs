@@ -108,8 +108,10 @@ pub struct Arena {
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
     /// First unused byte in the current chunk. Every arena grows towards `end`.
     ptr: Cell<*mut u8>,
-    /// Region chunks come from slabs and run their registered destructors.
+    /// Region chunks come from slabs.
     is_region: bool,
+    /// Only storage guaranteed to survive until process exit can skip this list.
+    track_drops: bool,
     start: Cell<*mut u8>,
     end: Cell<*mut u8>,
     /// Older chunks: (start, end, finger when the chunk was retired).
@@ -327,6 +329,7 @@ impl Arena {
             seed: OnceCell::new(),
             ptr: Cell::new(std::ptr::null_mut()),
             is_region,
+            track_drops: is_region,
             start: Cell::new(std::ptr::null_mut()),
             end: Cell::new(std::ptr::null_mut()),
             retired: RefCell::new(Vec::new()),
@@ -349,10 +352,10 @@ impl Arena {
     }
 
     /// Records `len` values of type `T` at `ptr` (just allocated in this arena) for dropping when the region is freed.
-    /// Does nothing in a thread's own arena (values there are never dropped).
+    /// Process-lifetime storage never runs destructors.
     #[inline]
     fn track_drop<T: Send>(&self, ptr: *mut T, len: usize) {
-        if std::mem::needs_drop::<T>() && self.is_region() && len != 0 {
+        if std::mem::needs_drop::<T>() && self.track_drops && len != 0 {
             self.drops.borrow_mut().push(ptr, len);
         }
     }
@@ -1101,6 +1104,11 @@ impl<T> RecordArena<T> {
     /// Reading the bump allocator's counter is constant time even for large graphs.
     pub fn allocated_bytes(&self) -> usize {
         self.storage.arena.capacity()
+    }
+
+    /// Heap capacity of the destructor lists, separate from the record chunks.
+    pub fn destructor_bytes(&self) -> usize {
+        self.storage.arena.drops.borrow().heap_bytes()
     }
 
     /// Whether this worker's occupied storage includes the given address.

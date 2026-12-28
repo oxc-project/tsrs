@@ -121,13 +121,13 @@ fn main() -> std::process::ExitCode {
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys = Arc::new(sys::new_system());
             tsrs_compiler::checkerpool::register_cli_driver();
-            let config = tsrs_compiler::ConfigStorage::new();
-            let db = tsrs_compiler::ProgramStorage::new(&config);
-            let result =
-                execute::command_line_shared(&db, ctx, Arc::<sys::OsSys>::clone(&sys), args);
-            tsc::System::flush(&*sys);
-            tsrs_compiler::dump_site_counts();
-            result.status as i32
+            with_command_graph(|db| {
+                let result =
+                    execute::command_line_shared(db, ctx, Arc::<sys::OsSys>::clone(&sys), args);
+                tsc::System::flush(&*sys);
+                tsrs_compiler::dump_site_counts();
+                result.status as i32
+            })
         });
     // TSRS_UNION_CACHE_STATS / TSRS_UNION_CACHE=shadow: the union front cache's totals.
     tsrs_compiler::Checker::union_cache_finish();
@@ -141,4 +141,16 @@ fn main() -> std::process::ExitCode {
     let _ = std::io::Write::flush(&mut std::io::stderr());
     // Return through the C runtime so LLVM's atexit handler writes PGO profiles on Windows too.
     std::process::ExitCode::from(status as u8)
+}
+
+// One compiler invocation owns the process. Keep the graph borrow local to
+// this invocation even though its storage survives until the process exits.
+fn with_command_graph<R>(run: impl for<'db> FnOnce(tsrs_compiler::ProgramDb<'db>) -> R) -> R {
+    use std::sync::LazyLock;
+    static CONFIG: LazyLock<tsrs_compiler::ConfigStorage<'static>> =
+        LazyLock::new(tsrs_compiler::ConfigStorage::new);
+    static STORAGE: LazyLock<tsrs_compiler::ProgramStorage<'static>> =
+        LazyLock::new(|| tsrs_compiler::ProgramStorage::new(&CONFIG));
+    STORAGE.checker.process_lifetime();
+    run(&STORAGE)
 }

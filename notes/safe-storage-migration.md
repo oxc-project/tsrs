@@ -1,5 +1,43 @@
 # Safe storage migration
 
+## Command lifetime and destructor lists
+
+Version 122 uses a static owner for the command-line invocation. Rust
+[does not drop static items at process exit](https://doc.rust-lang.org/reference/items/static-items.html).
+The owner can therefore skip the per-worker lists of record and slice
+destructors. The entry point still borrows the graph for the callback.
+The opt-in requires a static borrow of a private graph. A graph with a
+shared buffer cannot opt in. The language server, standalone API, and
+temporary diagnostic batches keep their normal destruction paths.
+
+The core integration case checks the capacity of both lists and the last
+strong reference to a marker in an ordinary graph. It passed under
+strict-provenance Miri. All 226 default, 220 plain-pointer and 230
+shared-graph core tests passed. All 168 CLI cases passed with a Git
+identity. Two cache cases failed on the unversioned archive as in the
+[earlier comparison](#earlier-comparisons).
+
+I compared versions 121 and 122 on eight catalog projects in the same
+release configuration as the full catalog. This run also included the
+checker-local mapper experiment. One warmup per mode preceded two
+single-checker instruction counts and three default-checker RSS and
+elapsed measurements per binary. All 168 interleaved invocations matched
+on exit status and output within each project and mode. Instructions
+and RSS fell on all eight, with medians of −0.36% and −2.04%. Elapsed
+time fell on six, with a median change of −2.09%. Both Compiler projects
+took longer in this short run.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.57 → 72.36 (−0.28%) | 2173.6 → 2147.2 (−1.22%) | 981.2 → 919.8 (−6.26%) |
+| xstate-main | 5.56 → 5.53 (−0.39%) | 228.1 → 223.9 (−1.82%) | 124.7 → 121.1 (−2.89%) |
+| webpack | 9.51 → 9.47 (−0.41%) | 436.0 → 424.6 (−2.62%) | 167.4 → 150.3 (−10.22%) |
+| Compiler | 1.53 → 1.52 (−0.33%) | 76.1 → 75.0 (−1.46%) | 61.4 → 63.9 (+4.04%) |
+| Compiler-Unions | 2.52 → 2.51 (−0.30%) | 80.5 → 80.1 (−0.50%) | 90.6 → 92.8 (+2.40%) |
+| mikro-orm | 39.07 → 39.00 (−0.19%) | 1465.1 → 1430.6 (−2.35%) | 647.4 → 639.6 (−1.20%) |
+| drizzle-orm | 1.52 → 1.51 (−0.64%) | 95.1 → 92.1 (−3.15%) | 46.5 → 45.9 (−1.30%) |
+| date-fns | 2.88 → 2.87 (−0.49%) | 136.4 → 133.3 (−2.26%) | 118.6 → 113.9 (−3.99%) |
+
 ## One allocation path
 
 Version 121 makes all chunks grow upward. Both a hot allocation and

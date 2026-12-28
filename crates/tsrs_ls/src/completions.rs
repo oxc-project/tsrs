@@ -620,7 +620,7 @@ impl<'db> LanguageService<'db> {
         // !!! see if incomplete completion list and continue or clean
 
         let mut checker_handle = self.get_program().get_type_checker_for_file(ctx, file);
-        let checker: &mut Checker<'db> = &mut checker_handle;
+        let checker: &mut Checker<'db, 'db> = &mut checker_handle;
 
         let string_completions = self.get_string_literal_completions(
             ctx,
@@ -732,7 +732,7 @@ impl<'db> LanguageService<'db> {
     pub(crate) fn get_completion_data(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
         file: P<'db, SourceFile<'db>>,
         position: u32,
         preferences: &UserPreferences,
@@ -1162,7 +1162,7 @@ impl<'db> LanguageService<'db> {
             }
         }
 
-        let mut contextual_type_or_constraint: Option<P<'db, Type<'db>>> = None;
+        let mut contextual_type_or_constraint: Option<P<'db, Type<'db, 'db>>> = None;
         if let Some(previous_token) = previous_token {
             contextual_type_or_constraint =
                 get_contextual_type(previous_token, position, file, type_checker);
@@ -1179,7 +1179,7 @@ impl<'db> LanguageService<'db> {
             && !is_jsx_identifier_expected;
         let mut literals: Vec<LiteralValue<'db>> = Vec::new();
         if is_literal_expected {
-            let mut types: Vec<P<'db, Type<'db>>> = Vec::new();
+            let mut types: Vec<P<'db, Type<'db, 'db>>> = Vec::new();
             if let Some(t) = contextual_type_or_constraint {
                 if t.is_union() {
                     types = t.types().to_vec();
@@ -1308,7 +1308,7 @@ impl<'db> GetCompletionDataState<'db> {
     // completions.go:812
     fn add_property_symbol(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
         symbol: P<'db, Symbol<'db>>,
         insert_await: bool,
         insert_question_dot: bool,
@@ -1382,8 +1382,8 @@ impl<'db> GetCompletionDataState<'db> {
     // completions.go:862
     fn add_type_properties(
         &mut self,
-        type_checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        type_checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
         insert_await: bool,
         insert_question_dot: bool,
     ) {
@@ -1458,7 +1458,7 @@ impl<'db> GetCompletionDataState<'db> {
     }
 
     // completions.go:912
-    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker<'db>) {
+    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker<'db, 'db>) {
         // Right of dot member completion list
         self.completion_kind = CompletionKind::PropertyAccess;
         let node = self.node;
@@ -1613,7 +1613,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_object_type_literal_in_type_argument_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(type_literal_node) = try_get_type_literal_node(self.context_token) else {
             return Ok(GlobalsSearch::Continue);
@@ -1663,7 +1663,7 @@ impl<'db> GetCompletionDataState<'db> {
         &mut self,
         l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if let Some(context_token) = self.context_token
             && context_token.kind() == Kind::DotDotDotToken
@@ -1876,7 +1876,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn collect_auto_imports(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<(), lsproto::Error> {
         // `completionItem/resolve` for auto-import completions should be resolved via the completion item data,
         // so we don't need to collect auto-import entries again.
@@ -1931,7 +1931,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn try_get_import_completion_symbols(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if self.import_statement_completion.is_none() {
             return Ok(GlobalsSearch::Continue);
@@ -1959,7 +1959,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_import_or_export_clause_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
@@ -2048,7 +2048,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_import_attributes_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
@@ -2162,7 +2162,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_class_like_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2292,7 +2292,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_jsx_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(jsx_container) = try_get_containing_jsx_element(self.context_token, self.file)
         else {
@@ -2345,7 +2345,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn get_global_completions(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2491,7 +2491,7 @@ impl<'db> GetCompletionDataState<'db> {
         &mut self,
         l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker<'db>,
+        type_checker: &mut Checker<'db, 'db>,
     ) -> Result<bool, lsproto::Error> {
         let mut result = GlobalsSearch::Continue;
         for index in 0..10 {

@@ -481,7 +481,7 @@ fn reused_program_shares_and_releases_symlink_indexes() {
 struct TestPool<'db> {
     db: tsrs_compiler::ProgramDb<'db>,
     program: Arc<dyn tsrs_checker::Program<'db> + 'db>,
-    idle: Arc<Mutex<Vec<PooledChecker<'db>>>>,
+    idle: Arc<Mutex<Vec<PooledChecker<'db, 'db>>>>,
     acquired: Arc<AtomicUsize>,
 }
 

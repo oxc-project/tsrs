@@ -93,7 +93,7 @@ pub fn create_import_tracker<'db, 'a>(
     program: &Program<'db>,
     source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> ImportTracker<'db, 'a> {
     let all_direct_imports = get_direct_imports_map(ctx, program, source_files, checker);
     ImportTracker { source_files, source_files_set, all_direct_imports }
@@ -103,7 +103,7 @@ impl<'db> ImportTracker<'db, '_> {
     // The closure returned by createImportTracker (importTracker.go:76).
     pub(crate) fn call(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         export_symbol: P<'db, Symbol<'db>>,
         export_info: ExportInfo<'db>,
         is_for_rename: bool,
@@ -132,7 +132,7 @@ pub fn get_direct_imports_map<'db>(
     ctx: &Context,
     program: &Program<'db>,
     source_files: &[P<'db, SourceFile<'db>>],
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> FxHashMap<P<'db, Symbol<'db>>, Vec<P<'db, Node<'db>>>> {
     let mut result: FxHashMap<P<'db, Symbol<'db>>, Vec<P<'db, Node<'db>>>> = FxHashMap::default();
     for &source_file in source_files {
@@ -267,7 +267,7 @@ impl<'db> ImportersForExport<'db, '_> {
     // Adds a module and all of its transitive dependencies as possible indirect users
     fn add_indirect_user(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         source_file_like: P<'db, Node<'db>>,
         add_transitive_dependencies: bool,
     ) {
@@ -314,7 +314,11 @@ impl<'db> ImportersForExport<'db, '_> {
         false
     }
 
-    fn handle_import_call(&mut self, checker: &mut Checker<'db>, import_call: P<'db, Node<'db>>) {
+    fn handle_import_call(
+        &mut self,
+        checker: &mut Checker<'db, 'db>,
+        import_call: P<'db, Node<'db>>,
+    ) {
         let top = ast::find_ancestor(Some(import_call), is_ambient_module_declaration)
             .unwrap_or_else(|| ast::get_source_file_of_node(import_call).unwrap().as_node());
         let exported = Self::is_exported(import_call, true /*stopAtAmbientModule*/);
@@ -323,7 +327,7 @@ impl<'db> ImportersForExport<'db, '_> {
 
     fn handle_namespace_import(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         import_declaration: P<'db, Node<'db>>,
         name: P<'db, Node<'db>>,
         is_re_export: bool,
@@ -348,7 +352,7 @@ impl<'db> ImportersForExport<'db, '_> {
 
     fn handle_direct_imports(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         exporting_module_symbol: P<'db, Symbol<'db>>,
     ) {
         let these_direct_imports = self.get_direct_imports(exporting_module_symbol);
@@ -453,7 +457,10 @@ impl<'db> ImportersForExport<'db, '_> {
         }
     }
 
-    fn get_indirect_users(&mut self, checker: &mut Checker<'db>) -> Vec<P<'db, SourceFile<'db>>> {
+    fn get_indirect_users(
+        &mut self,
+        checker: &mut Checker<'db, 'db>,
+    ) -> Vec<P<'db, SourceFile<'db>>> {
         if self.is_available_through_global {
             // It has `export as namespace`, so anything could potentially use it.
             return self.source_files.to_vec();
@@ -482,7 +489,7 @@ pub fn get_importers_for_export<'db>(
     source_files_set: &Set<String>,
     all_direct_imports: &FxHashMap<P<'db, Symbol<'db>>, Vec<P<'db, Node<'db>>>>,
     export_info: ExportInfo<'db>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> (Vec<P<'db, Node<'db>>>, Vec<P<'db, SourceFile<'db>>>) {
     let mut state = ImportersForExport {
         source_files,
@@ -506,7 +513,7 @@ pub fn get_importers_for_export<'db>(
 // importTracker.go:324
 pub fn get_containing_module_symbol<'db>(
     importer: P<'db, Node<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> P<'db, Symbol<'db>> {
     checker.get_merged_symbol_exported(
         get_source_file_like_for_import_declaration(importer).symbol().unwrap(),
@@ -518,7 +525,7 @@ pub fn get_containing_module_symbol<'db>(
 pub fn find_namespace_re_exports<'db>(
     source_file_like: P<'db, Node<'db>>,
     name: P<'db, Node<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> bool {
     let namespace_import_symbol = checker.get_symbol_at_location_exported(name);
     for_each_possible_import_or_export_statement(source_file_like, &mut |statement| {
@@ -564,7 +571,7 @@ impl<'db> SearchesFromDirectImports<'db> {
     // If it's not a direct import, it will be in `indirectUsers`, so we don't have to do anything here.
     fn handle_namespace_import_like(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         import_name: P<'db, Node<'db>>,
     ) {
         // Don't rename an import that already has a different name than the export.
@@ -578,7 +585,7 @@ impl<'db> SearchesFromDirectImports<'db> {
 
     fn search_for_named_import(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         named_bindings: Option<P<'db, Node<'db>>>,
     ) {
         let Some(named_bindings) = named_bindings else {
@@ -612,7 +619,7 @@ impl<'db> SearchesFromDirectImports<'db> {
         }
     }
 
-    fn handle_import(&mut self, checker: &mut Checker<'db>, decl: P<'db, Node<'db>>) {
+    fn handle_import(&mut self, checker: &mut Checker<'db, 'db>, decl: P<'db, Node<'db>>) {
         if ast::is_import_equals_declaration(decl) {
             if is_external_module_import_equals(decl) {
                 self.handle_namespace_import_like(checker, decl.name().unwrap());
@@ -680,7 +687,7 @@ pub fn get_searches_from_direct_imports<'db>(
     direct_imports: &[P<'db, Node<'db>>],
     export_symbol: P<'db, Symbol<'db>>,
     export_kind: ExportKind,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     is_for_rename: bool,
 ) -> (Vec<LocationAndSymbol<'db>>, Vec<P<'db, Node<'db>>>) {
     let mut state = SearchesFromDirectImports {
@@ -700,13 +707,13 @@ pub fn get_searches_from_direct_imports<'db>(
 pub fn get_import_or_export_symbol<'db>(
     node: P<'db, Node<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     coming_from_export: bool,
 ) -> Option<ImportExportSymbol<'db>> {
     fn export_info<'db>(
         symbol: P<'db, Symbol<'db>>,
         kind: ExportKind,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
     ) -> Option<ImportExportSymbol<'db>> {
         if let Some(export_info) = get_export_info(symbol, kind, checker) {
             return Some(ImportExportSymbol {
@@ -718,7 +725,7 @@ pub fn get_import_or_export_symbol<'db>(
         None
     }
 
-    let get_export = |checker: &mut Checker<'db>| -> Option<ImportExportSymbol<'db>> {
+    let get_export = |checker: &mut Checker<'db, 'db>| -> Option<ImportExportSymbol<'db>> {
         let get_export_assignment_export =
             |ex: P<'db, Node<'db>>| -> Option<ImportExportSymbol<'db>> {
                 // Get the symbol for the `export =` node; its parent is the module it's the export of.
@@ -746,7 +753,7 @@ pub fn get_import_or_export_symbol<'db>(
             ExportKind::Named
         };
 
-        let get_special_property_export = |checker: &mut Checker<'db>,
+        let get_special_property_export = |checker: &mut Checker<'db, 'db>,
                                            node: P<'db, Node<'db>>,
                                            use_lhs_symbol: bool|
          -> Option<ImportExportSymbol<'db>> {
@@ -823,7 +830,7 @@ pub fn get_import_or_export_symbol<'db>(
         None
     };
 
-    let get_import = |checker: &mut Checker<'db>| -> Option<ImportExportSymbol<'db>> {
+    let get_import = |checker: &mut Checker<'db, 'db>| -> Option<ImportExportSymbol<'db>> {
         if !is_node_import(node) {
             return None;
         }
@@ -869,7 +876,7 @@ pub fn get_import_or_export_symbol<'db>(
 pub fn get_export_info<'db>(
     export_symbol: P<'db, Symbol<'db>>,
     export_kind: ExportKind,
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
 ) -> Option<ExportInfo<'db>> {
     // Parent can be nil if an `export` is not at the top-level (which is a compile error).
     if let Some(parent) = export_symbol.parent() {
@@ -944,7 +951,7 @@ pub fn is_external_module_import_equals<'db>(node: P<'db, Node<'db>>) -> bool {
 // importTracker.go:668
 pub fn skip_export_specifier_symbol<'db>(
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     // For `export { foo } from './bar", there's nothing to skip, because it does not create a new alias. But `export { foo } does.
     if let Some(result) = symbol.declarations().iter().find_map(|&declaration| {
@@ -981,7 +988,7 @@ pub fn skip_export_specifier_symbol<'db>(
 // importTracker.go:684
 pub fn get_export_equals_local_symbol<'db>(
     imported_symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if imported_symbol.flags().intersects(SymbolFlags::Alias) {
         return checker.get_immediate_aliased_symbol_exported(imported_symbol);
@@ -1027,7 +1034,7 @@ pub fn find_module_references<'db>(
     program: &Program<'db>,
     source_files: &[P<'db, SourceFile<'db>>],
     search_module_symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> Vec<ModuleReference<'db>> {
     let mut refs: Vec<ModuleReference<'db>> = Vec::new();
 

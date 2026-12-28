@@ -140,7 +140,7 @@ fn symbol_matches_enum<'db>(
 fn qualifier_from_type<'db>(
     context: &mut RuleContext<'db, '_>,
     at: P<'db, Node<'db>>,
-    enum_type: P<'db, Type<'db>>,
+    enum_type: P<'db, Type<'db, 'db>>,
     declaration: P<'db, Node<'db>>,
 ) -> String {
     let qualifier = context.checker.type_to_string_exported(enum_type);
@@ -220,7 +220,7 @@ fn enum_key<'db>(
     context: &mut RuleContext<'db, '_>,
     at: P<'db, Node<'db>>,
     enum_side: P<'db, Node<'db>>,
-    literals: &[P<'db, Type<'db>>],
+    literals: &[P<'db, Type<'db, 'db>>],
     value: &StaticValue,
 ) -> String {
     for &literal in literals {
@@ -259,8 +259,8 @@ fn enum_key<'db>(
 fn suggestions<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    left: P<'db, Type<'db>>,
-    right: P<'db, Type<'db>>,
+    left: P<'db, Type<'db, 'db>>,
+    right: P<'db, Type<'db, 'db>>,
 ) -> Vec<Suggestion> {
     let binary = node.as_binary_expression();
     for (value_node, enum_node, enum_type) in
@@ -284,7 +284,7 @@ fn suggestions<'db>(
     Vec::new()
 }
 
-fn primitive_like<'db>(ty: P<'db, Type<'db>>, flags: TypeFlags) -> bool {
+fn primitive_like<'db>(ty: P<'db, Type<'db, 'db>>, flags: TypeFlags) -> bool {
     utils::union_type_parts(&ty).iter().all(|part| {
         if part.flags().intersects(TypeFlags::Intersection) {
             part.types().iter().any(|part| part.flags().intersects(flags))
@@ -294,7 +294,7 @@ fn primitive_like<'db>(ty: P<'db, Type<'db>>, flags: TypeFlags) -> bool {
     })
 }
 
-fn violates<'db>(left: &[P<'db, Type<'db>>], right: P<'db, Type<'db>>) -> bool {
+fn violates<'db>(left: &[P<'db, Type<'db, 'db>>], right: P<'db, Type<'db, 'db>>) -> bool {
     let number = primitive_like(right, TypeFlags::Number | TypeFlags::NumberLike);
     let string = primitive_like(right, TypeFlags::String | TypeFlags::StringLike);
     if !number && !string {
@@ -308,8 +308,8 @@ fn violates<'db>(left: &[P<'db, Type<'db>>], right: P<'db, Type<'db>>) -> bool {
 
 fn mismatched<'db>(
     context: &mut RuleContext<'db, '_>,
-    left: P<'db, Type<'db>>,
-    right: P<'db, Type<'db>>,
+    left: P<'db, Type<'db, 'db>>,
+    right: P<'db, Type<'db, 'db>>,
 ) -> bool {
     let left_enums = utils::get_enum_types(context.checker, left);
     let right_enums: FxHashSet<_> =
@@ -332,8 +332,8 @@ fn report_comparison<'db>(
     node: P<'db, Node<'db>>,
     left: P<'db, Node<'db>>,
     right: P<'db, Node<'db>>,
-    left_type: P<'db, Type<'db>>,
-    right_type: P<'db, Type<'db>>,
+    left_type: P<'db, Type<'db, 'db>>,
+    right_type: P<'db, Type<'db, 'db>>,
     case: bool,
 ) {
     let (id, description, help, left_label, right_label) = if case {

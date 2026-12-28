@@ -23,7 +23,7 @@ fn is_node_inside_return_type(mut node: P<Node>) -> bool {
 #[derive(Clone, Copy)]
 enum PartSource<'db> {
     Node(P<'db, Node<'db>>),
-    Type(P<'db, Type<'db>>),
+    Type(P<'db, Type<'db, 'db>>),
 }
 
 #[derive(Clone, Copy)]

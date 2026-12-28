@@ -48,7 +48,7 @@ struct AnalyzedNamedExport<'db> {
 }
 
 fn is_symbol_type_based<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     mut symbol: Option<P<'db, Symbol<'db>>>,
 ) -> (bool, bool) {
     let mut visited = FxHashSet::default();

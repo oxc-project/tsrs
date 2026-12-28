@@ -21,7 +21,7 @@ pub enum Listener {
 pub struct RuleContext<'db, 'a> {
     pub source_file: P<'db, SourceFile<'db>>,
     pub program: &'a Program<'db>,
-    pub checker: &'a mut Checker<'db>,
+    pub checker: &'a mut Checker<'db, 'db>,
     pub rule_name: &'a str,
     pub options: Options,
     pub diagnostics: &'a mut Vec<Diagnostic>,

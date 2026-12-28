@@ -21,7 +21,7 @@ pub struct NoUnsafeMemberAccess<'db> {
     state_cache: FxHashMap<P<'db, Node<'db>>, State>,
 }
 
-fn data_type<'db>(ty: P<'db, Type<'db>>) -> &'static str {
+fn data_type<'db>(ty: P<'db, Type<'db, 'db>>) -> &'static str {
     if utils::is_intrinsic_error_type(ty) { "`error` typed" } else { "`any`" }
 }
 

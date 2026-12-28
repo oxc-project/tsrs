@@ -26,7 +26,7 @@ pub struct SymbolExtractor<'db, 'a> {
     stats: Arc<ExtractorStats>,
 
     local_name_resolver: NameResolver<'db, ()>,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     to_path: Option<ToPathFunc>,
     // realpath, if set, is used to resolve symlinks for ModuleID generation.
     // This ensures that symlinked packages use their realpath as ModuleID,
@@ -65,7 +65,7 @@ pub struct CheckerLease {
 // extract.go:58
 pub fn new_symbol_extractor<'db, 'a>(
     package_name: &str,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     to_path: Option<ToPathFunc>,
     realpath: Option<PathFunc>,
 ) -> SymbolExtractor<'db, 'a> {
@@ -82,7 +82,7 @@ pub fn new_symbol_extractor<'db, 'a>(
 // extract.go:71
 pub fn new_export_extractor<'db, 'a>(
     package_name: &str,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     module_resolver: &'a DefaultResolver<'db, 'a>,
     to_path: ToPathFunc,
     realpath: Option<PathFunc>,
@@ -95,13 +95,13 @@ pub fn new_export_extractor<'db, 'a>(
 
 impl<'db> SymbolExtractor<'db, '_> {
     // extract.go:50 (checkerLease.GetChecker)
-    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker<'db> {
+    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker<'db, 'db> {
         lease.used = true;
         self.checker
     }
 
     // extract.go:55 (checkerLease.TryChecker)
-    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker<'db>> {
+    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker<'db, 'db>> {
         if lease.used {
             return Some(self.checker);
         }

@@ -24,22 +24,22 @@ impl std::hash::Hash for InferenceKey {
     }
 }
 
-pub(crate) type InferenceStacks<'db> =
-    RecursionStacks<'db, FxHashMap<InferenceKey, InferencePriority>>;
+pub(crate) type InferenceStacks<'db, 'cx> =
+    RecursionStacks<'db, 'cx, FxHashMap<InferenceKey, InferencePriority>>;
 
 /// One inference walk borrows the caller's list. Only the empty scratch
 /// collections are pooled, so no handle to the state can escape the walk.
 #[derive(Default)]
-pub struct InferenceState<'db, 'a> {
-    pub(crate) inferences: &'a [P<'db, InferenceInfo<'db>>],
-    pub(crate) original_source: std::cell::Cell<Option<P<'db, Type<'db>>>>,
-    pub(crate) original_target: std::cell::Cell<Option<P<'db, Type<'db>>>>,
+pub struct InferenceState<'db, 'cx, 'a> {
+    pub(crate) inferences: &'a [P<'cx, InferenceInfo<'db, 'cx>>],
+    pub(crate) original_source: std::cell::Cell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) original_target: std::cell::Cell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) priority: std::cell::Cell<InferencePriority>,
     pub(crate) inference_priority: std::cell::Cell<InferencePriority>,
     pub(crate) contravariant: std::cell::Cell<bool>,
     pub(crate) bivariant: std::cell::Cell<bool>,
-    pub(crate) propagation_type: std::cell::Cell<Option<P<'db, Type<'db>>>>,
-    pub(crate) stacks: std::cell::RefCell<InferenceStacks<'db>>,
+    pub(crate) propagation_type: std::cell::Cell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) stacks: std::cell::RefCell<InferenceStacks<'db, 'cx>>,
     /// The walk called `clear_cached_inferences` (the inference memo, infermemo.rs).
     pub(crate) cleared_inferences: std::cell::Cell<bool>,
     /// A walk's budget of `inferFromTypes` steps (deadreturn.rs), 0 for none, and the steps it has taken, counted only

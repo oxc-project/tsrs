@@ -214,7 +214,7 @@ fn get_all_isolated_declarations_code_actions(
 fn try_code_action<'db>(
     ctx: &Context,
     fix_context: &CodeFixContext<'db, '_>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     f: &mut dyn FnMut(&mut IsolatedDeclarationsFixer<'db, '_>) -> String,
 ) -> Option<CodeAction> {
     let mut change_tracker = change::new_tracker(
@@ -271,7 +271,7 @@ fn try_code_action<'db>(
 // (Go's `importAdder` field is never set, its `program` field is never read and its `locale` is English here.)
 struct IsolatedDeclarationsFixer<'db, 'a> {
     source_file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     change_tracker: &'a mut change::Tracker<'db>,
     fixed_nodes: FxHashMap<P<'db, Node<'db>>, bool>,
     type_print_mode: TypePrintMode,
@@ -1092,7 +1092,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
         &mut self,
         db: tsrs_ast::Db<'db>,
         node: P<'db, Node<'db>>,
-        variable_type: Option<P<'db, Type<'db>>>,
+        variable_type: Option<P<'db, Type<'db, 'db>>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.mutated_target = false;
 
@@ -1101,7 +1101,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
             return self.relative_type(node);
         }
 
-        let t: Option<P<'db, Type<'db>>> = if is_value_signature_declaration(Some(node)) {
+        let t: Option<P<'db, Type<'db, 'db>>> = if is_value_signature_declaration(Some(node)) {
             let signature = self.checker.get_signature_from_declaration_exported(node);
             if let Some(type_predicate) =
                 self.checker.get_type_predicate_of_signature_exported(signature)
@@ -1156,7 +1156,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:922
-    fn get_extra_flags(node: P<'db, Node<'db>>, t: P<'db, Type<'db>>) -> Flags {
+    fn get_extra_flags(node: P<'db, Node<'db>>, t: P<'db, Type<'db, 'db>>) -> Flags {
         if (ast::is_variable_declaration(node)
             || (ast::is_property_declaration(node)
                 && ast::has_syntactic_modifier(
@@ -1461,7 +1461,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
     fn type_to_minimized_reference_type(
         &mut self,
         db: tsrs_ast::Db<'db>,
-        t: P<'db, Type<'db>>,
+        t: P<'db, Type<'db, 'db>>,
         enclosing_decl: P<'db, Node<'db>>,
         flags: Flags,
     ) -> Option<P<'db, Node<'db>>> {
@@ -1648,7 +1648,7 @@ fn is_expando_property_declaration_for_fix<'db>(node: Option<P<'db, Node<'db>>>)
 
 // codeactions_fixmissingtypeannotation.go:490
 fn find_expando_function<'db>(
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let expando_declaration = ast::find_ancestor_or_quit(node, |n| {
@@ -1724,7 +1724,10 @@ fn is_const_assertion<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
 // endOfRequiredTypeParameters finds the number of type arguments that are
 // actually required (i.e., differ from their defaults). Ported from TS's
 // services/codefixes/helpers.ts endOfRequiredTypeParameters.
-fn end_of_required_type_parameters<'db>(ch: &mut Checker<'db>, t: P<'db, Type<'db>>) -> usize {
+fn end_of_required_type_parameters<'db>(
+    ch: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+) -> usize {
     let type_args = ch.get_type_arguments_exported(t);
     if type_args.is_empty() {
         return 0;
@@ -1766,7 +1769,7 @@ fn end_of_required_type_parameters<'db>(ch: &mut Checker<'db>, t: P<'db, Type<'d
 
 // codeactions_fixmissingtypeannotation.go:1250
 // typeParamHasDefault checks if a type parameter has a default type declaration.
-fn type_param_has_default<'db>(tp: P<'db, Type<'db>>) -> bool {
+fn type_param_has_default<'db>(tp: P<'db, Type<'db, 'db>>) -> bool {
     let Some(sym) = tp.symbol() else {
         return false;
     };

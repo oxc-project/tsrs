@@ -130,13 +130,13 @@ impl MessageId {
 #[derive(Clone, Copy)]
 struct VoidExpectation<'db> {
     declaration: P<'db, Node<'db>>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
 }
 
 fn local_expectation_for_declaration<'db>(
     context: &RuleContext<'db, '_>,
     declaration: Option<P<'db, Node<'db>>>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
 ) -> Option<VoidExpectation<'db>> {
     declaration
         .filter(|&node| ast::get_source_file_of_node(node) == Some(context.source_file))
@@ -146,7 +146,7 @@ fn local_expectation_for_declaration<'db>(
 fn local_expectation_for_symbol<'db>(
     context: &RuleContext<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
 ) -> Option<VoidExpectation<'db>> {
     let symbol = symbol?;
     symbol
@@ -229,7 +229,7 @@ fn report_node<'db>(
 fn local_property_expectation<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
 ) -> Option<VoidExpectation<'db>> {
     let name = node.name()?;
     let parent = node.parent().filter(|parent| parent.kind() == Kind::ObjectLiteralExpression)?;
@@ -248,7 +248,7 @@ struct VoidArguments<'db> {
 fn any_signature_is_thenable_type<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     context.checker.get_signatures_of_type(t, SignatureKind::Call).iter().any(|&signature| {
         let t = context.checker.get_return_type_of_signature(signature);
@@ -345,12 +345,13 @@ fn has_matching_promise_type_argument<'db>(
         };
         awaited_types.extend_from_slice(union_type_parts(&awaited));
     }
-    let non_promise_set: FxHashSet<P<'db, Type<'db>>> = non_promise_types.iter().copied().collect();
-    let awaited_set: FxHashSet<P<'db, Type<'db>>> = awaited_types.iter().copied().collect();
+    let non_promise_set: FxHashSet<P<'db, Type<'db, 'db>>> =
+        non_promise_types.iter().copied().collect();
+    let awaited_set: FxHashSet<P<'db, Type<'db, 'db>>> = awaited_types.iter().copied().collect();
     let mut has_equivalent_type =
-        |t: P<'db, Type<'db>>,
-         candidates: &[P<'db, Type<'db>>],
-         candidate_set: &FxHashSet<P<'db, Type<'db>>>| {
+        |t: P<'db, Type<'db, 'db>>,
+         candidates: &[P<'db, Type<'db, 'db>>],
+         candidate_set: &FxHashSet<P<'db, Type<'db, 'db>>>| {
             candidate_set.contains(&t)
                 || candidates.iter().any(|&candidate| {
                     context.checker.is_type_assignable_to(t, candidate)
@@ -365,7 +366,7 @@ fn has_matching_promise_type_argument<'db>(
 
 fn get_member_if_exists<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     name: &str,
 ) -> Option<P<'db, Symbol<'db>>> {
     if let Some(member) =
@@ -378,8 +379,8 @@ fn get_member_if_exists<'db>(
 
 fn visit_function_type_parts<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
-    visit: &mut impl FnMut(&mut RuleContext<'db, '_>, P<'db, Type<'db>>) -> bool,
+    t: P<'db, Type<'db, 'db>>,
+    visit: &mut impl FnMut(&mut RuleContext<'db, '_>, P<'db, Type<'db, 'db>>) -> bool,
 ) -> bool {
     let t = context.checker.get_reduced_apparent_type(t);
     if t.flags().intersects(TypeFlags::Union) {
@@ -396,7 +397,7 @@ fn visit_function_type_parts<'db>(
 fn is_void_returning_function_type<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     let mut had_void_return = false;
     if !visit_function_type_parts(context, t, &mut |context, part| {
@@ -417,7 +418,7 @@ fn is_void_returning_function_type<'db>(
 fn is_thenable_returning_function_type<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     !visit_function_type_parts(context, t, &mut |context, part| {
         !any_signature_is_thenable_type(context, node, part)
@@ -427,7 +428,7 @@ fn is_thenable_returning_function_type<'db>(
 fn check_thenable_or_void_argument<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     index: usize,
     arguments: &mut VoidArguments<'db>,
     declaration: Option<P<'db, Node<'db>>>,
@@ -641,7 +642,7 @@ impl<'db> NoMisusedPromises<'db> {
     fn check_heritage_type_for_member_returning_void(
         context: &mut RuleContext<'db, '_>,
         node: P<'db, Node<'db>>,
-        heritage: P<'db, Type<'db>>,
+        heritage: P<'db, Type<'db, 'db>>,
         name: &str,
     ) {
         let Some(member) = get_member_if_exists(context, heritage, name) else {

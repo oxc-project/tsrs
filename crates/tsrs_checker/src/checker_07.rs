@@ -12,9 +12,9 @@ use tsrs_diagnostics as diagnostics;
 
 // Mutable locals of Go's checkObjectLiteral that its nested createObjectLiteralType closure reads.
 #[derive(Clone)]
-struct ObjectLiteralState<'db> {
+struct ObjectLiteralState<'db, 'cx> {
     in_destructuring_pattern: bool,
-    contextual_type: Option<P<'db, Type<'db>>>,
+    contextual_type: Option<P<'cx, Type<'db, 'cx>>>,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -27,33 +27,33 @@ struct ObjectLiteralState<'db> {
     offset: usize,
 }
 
-impl<'db> ObjectLiteralState<'db> {
-    fn properties_table(&self, db: crate::CheckerDb<'db>) -> P<'db, SymbolTable<'db>> {
+impl<'db: 'cx, 'cx> ObjectLiteralState<'db, 'cx> {
+    fn properties_table(&self, db: crate::CheckerDb<'db, 'cx>) -> P<'db, SymbolTable<'db>> {
         self.properties_table_for(db, 0)
     }
 
     /// `properties_table`, made with room for `capacity` members (the literal's members still to come) if new.
     fn properties_table_for(
         &self,
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         capacity: usize,
     ) -> P<'db, SymbolTable<'db>> {
         if let Some(table) = self.properties_table.get() {
             table
         } else {
-            let table = SymbolTable::with_capacity(db, capacity);
+            let table = SymbolTable::with_capacity(db.config, capacity);
             self.properties_table.set(Some(table));
             table
         }
     }
 }
 
-fn create_object_literal_type<'db>(
-    c: &mut Checker<'db>,
+fn create_object_literal_type<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     node: P<'db, Node<'db>>,
-    st: &ObjectLiteralState<'db>,
-) -> P<'db, Type<'db>> {
-    let mut index_infos: Vec<P<'db, IndexInfo<'db>>> = Vec::new();
+    st: &ObjectLiteralState<'db, 'cx>,
+) -> P<'cx, Type<'db, 'cx>> {
+    let mut index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = Vec::new();
     let is_readonly = c.is_const_context(node);
     if st.has_computed_string_property {
         let string_type = c.string_type;
@@ -106,12 +106,12 @@ fn create_object_literal_type<'db>(
     result
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:13069
     pub(crate) fn is_type_equality_comparable_to(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         target.flags().intersects(TypeFlags::Nullable) || self.is_type_comparable_to(source, target)
     }
@@ -119,9 +119,9 @@ impl<'db> Checker<'db> {
     // checker.go:13073
     pub(crate) fn check_truthiness_of_type(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if t.flags().intersects(TypeFlags::Void) {
             self.error(
                 Some(node),
@@ -411,10 +411,10 @@ impl<'db> Checker<'db> {
         &mut self,
         left: P<'db, Node<'db>>,
         right: P<'db, Node<'db>>,
-        left_type: P<'db, Type<'db>>,
-        right_type: P<'db, Type<'db>>,
+        left_type: P<'cx, Type<'db, 'cx>>,
+        right_type: P<'cx, Type<'db, 'cx>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if left_type == self.silent_never_type || right_type == self.silent_never_type {
             return self.silent_never_type;
         }
@@ -461,9 +461,9 @@ impl<'db> Checker<'db> {
         &mut self,
         left: P<'db, Node<'db>>,
         right: P<'db, Node<'db>>,
-        left_type: P<'db, Type<'db>>,
-        right_type: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        left_type: P<'cx, Type<'db, 'cx>>,
+        right_type: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if left_type == self.silent_never_type || right_type == self.silent_never_type {
             return self.silent_never_type;
         }
@@ -516,7 +516,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:13319
-    fn has_empty_object_intersection(&mut self, t: P<'db, Type<'db>>) -> bool {
+    fn has_empty_object_intersection(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         some_type(self, t, |c, t| {
             t == c.unknown_empty_object_type
                 || t.flags().intersects(TypeFlags::Intersection) && {
@@ -529,8 +529,8 @@ impl<'db> Checker<'db> {
     // checker.go:13325
     pub(crate) fn get_exact_optional_unassignable_properties(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> Vec<P<'db, Symbol<'db>>> {
         if is_tuple_type(source) && is_tuple_type(target) {
             return Vec::new();
@@ -547,8 +547,8 @@ impl<'db> Checker<'db> {
     // checker.go:13334
     pub(crate) fn is_exact_optional_property_mismatch(
         &mut self,
-        source: Option<P<'db, Type<'db>>>,
-        target: Option<P<'db, Type<'db>>>,
+        source: Option<P<'cx, Type<'db, 'cx>>>,
+        target: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> bool {
         match (source, target) {
             (Some(source), Some(target)) => {
@@ -587,7 +587,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         // Expando object literals have empty properties but filled exports
         if node.properties().is_empty()
             && node.symbol().is_some()
@@ -649,7 +649,7 @@ impl<'db> Checker<'db> {
         }
         for (member_index, &member_decl) in node.properties().iter().enumerate() {
             let mut member = self.get_symbol_of_declaration(member_decl);
-            let mut computed_name_type: Option<P<'db, Type<'db>>> = None;
+            let mut computed_name_type: Option<P<'cx, Type<'db, 'cx>>> = None;
             if let Some(name) = member_decl.name()
                 && name.kind() == Kind::ComputedPropertyName
             {
@@ -671,7 +671,7 @@ impl<'db> Checker<'db> {
                     _ => self.check_object_literal_method(member_decl, check_mode),
                 };
                 st.object_flags |= t.object_flags() & ObjectFlags::PropagatingFlags;
-                let mut name_type: Option<P<'db, Type<'db>>> = None;
+                let mut name_type: Option<P<'cx, Type<'db, 'cx>>> = None;
                 if let Some(computed_name_type) = computed_name_type
                     && is_type_usable_as_property_name(computed_name_type)
                 {
@@ -681,7 +681,7 @@ impl<'db> Checker<'db> {
                 let prop = if let Some(name_type) = name_type {
                     self.new_symbol_ex(
                         SymbolFlags::Property | member_symbol.flags(),
-                        alloc_str(self.db, &get_property_name_from_type(name_type)),
+                        alloc_str(self.db.config, &get_property_name_from_type(name_type)),
                         check_flags | CheckFlags::Late,
                     )
                 } else {
@@ -722,14 +722,14 @@ impl<'db> Checker<'db> {
                         }
                     }
                 }
-                prop.set_declarations_static(self.db, member_symbol.declarations());
+                prop.set_declarations_static(self.db.config, member_symbol.declarations());
                 prop.set_parent(member_symbol.parent());
-                prop.set_value_declaration(self.db, member_symbol.value_declaration());
+                prop.set_value_declaration(self.db.config, member_symbol.value_declaration());
                 self.value_symbol_links[links].resolved_type.set(Some(t));
                 self.value_symbol_links[links].set_target(self.db, Some(member_symbol));
                 member = Some(prop);
                 if let Some(all_properties_table) = &all_properties_table {
-                    all_properties_table.set(self.db, prop.name(), prop);
+                    all_properties_table.set(self.db.config, prop.name(), prop);
                 }
                 if contextual_type.is_some()
                     && check_mode.intersects(CheckMode::Inferential)
@@ -835,7 +835,7 @@ impl<'db> Checker<'db> {
                 }
             } else {
                 st.properties_table_for(self.db, node.properties().len() - member_index).set(
-                    self.db,
+                    self.db.config,
                     member.name(),
                     member,
                 );
@@ -893,7 +893,7 @@ impl<'db> Checker<'db> {
     fn check_deprecated_property(
         &mut self,
         name: P<'db, Node<'db>>,
-        contextual_type: Option<P<'db, Type<'db>>>,
+        contextual_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         let Some(contextual_type) = contextual_type else {
             return;
@@ -914,7 +914,7 @@ impl<'db> Checker<'db> {
     // checker.go:13589
     pub(crate) fn check_spread_prop_overrides(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         props: Option<&SymbolTable<'db>>,
         spread: P<'db, Node<'db>>,
     ) {
@@ -929,7 +929,7 @@ impl<'db> Checker<'db> {
                     &[&left.name()],
                 );
                 diagnostic.add_related_info(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(spread),
                     Some(&diagnostics::THIS_SPREAD_ALWAYS_OVERWRITES_THIS_PROPERTY),
                     &[],
@@ -946,12 +946,12 @@ impl<'db> Checker<'db> {
     // checker.go:13605
     pub(crate) fn get_spread_type(
         &mut self,
-        left: P<'db, Type<'db>>,
-        right: P<'db, Type<'db>>,
+        left: P<'cx, Type<'db, 'cx>>,
+        right: P<'cx, Type<'db, 'cx>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         object_flags: ObjectFlags,
         readonly: bool,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if left.flags().intersects(TypeFlags::Any) || right.flags().intersects(TypeFlags::Any) {
             return self.any_type;
         }
@@ -1043,7 +1043,7 @@ impl<'db> Checker<'db> {
         } else {
             0
         };
-        let members = SymbolTable::with_capacity(self.db, right_props.len().max(left_len));
+        let members = SymbolTable::with_capacity(self.db.config, right_props.len().max(left_len));
         for right_prop in right_props.iter().copied() {
             if get_declaration_modifier_flags_from_symbol(right_prop)
                 .intersects(ModifierFlags::Private | ModifierFlags::Protected)
@@ -1051,7 +1051,7 @@ impl<'db> Checker<'db> {
                 skipped_private_members.insert(right_prop.name());
             } else if Self::is_spreadable_property(right_prop) {
                 let s = self.get_spread_symbol(right_prop, readonly);
-                members.set(self.db, right_prop.name(), s);
+                members.set(self.db.config, right_prop.name(), s);
             }
         }
 
@@ -1091,17 +1091,17 @@ impl<'db> Checker<'db> {
                     }
                     self.spread_links.get(result).left_spread.set(Some(left_prop));
                     self.spread_links.get(result).right_spread.set(Some(right_prop));
-                    result.set_declarations(self.db, &declarations);
+                    result.set_declarations(self.db.config, &declarations);
                     let name_type = self.value_symbol_links.get(left_prop).name_type();
                     self.value_symbol_links[links].set_name_type(self.db, name_type);
-                    members.set(self.db, left_prop.name(), result);
+                    members.set(self.db.config, left_prop.name(), result);
                 }
             } else {
                 let s = self.get_spread_symbol(left_prop, readonly);
-                members.set(self.db, left_prop.name(), s);
+                members.set(self.db.config, left_prop.name(), s);
             }
         }
-        let spread_index_infos: Vec<P<'db, IndexInfo<'db>>> = index_infos
+        let spread_index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = index_infos
             .iter()
             .map(|&info| Self::get_index_info_with_readonly(self.db, info, readonly))
             .collect();
@@ -1118,10 +1118,10 @@ impl<'db> Checker<'db> {
 
     // checker.go:13715
     fn get_index_info_with_readonly(
-        db: crate::CheckerDb<'db>,
-        info: P<'db, IndexInfo<'db>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        info: P<'cx, IndexInfo<'db, 'cx>>,
         readonly: bool,
-    ) -> P<'db, IndexInfo<'db>> {
+    ) -> P<'cx, IndexInfo<'db, 'cx>> {
         if info.is_readonly != readonly {
             return Self::new_index_info(
                 db,
@@ -1136,7 +1136,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:13722
-    pub(crate) fn is_valid_spread_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn is_valid_spread_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         let mapped = self.map_type(t, |c, t| Some(c.get_base_constraint_or_type(t))).unwrap();
         let s = self.remove_definitely_falsy_types(mapped);
         s.flags().intersects(
@@ -1151,14 +1151,14 @@ impl<'db> Checker<'db> {
     // checker.go:13728
     pub(crate) fn get_union_index_infos(
         &mut self,
-        types: &[P<'db, Type<'db>>],
-    ) -> Vec<P<'db, IndexInfo<'db>>> {
+        types: &[P<'cx, Type<'db, 'cx>>],
+    ) -> Vec<P<'cx, IndexInfo<'db, 'cx>>> {
         let source_infos = self.get_index_infos_of_type(types[0]);
         let mut result = Vec::new();
         result.extend(source_infos.iter().filter_map(|info| {
             let index_type = info.key_type.unwrap();
             if types.iter().all(|&t| self.get_index_info_of_type(t, index_type).is_some()) {
-                let value_types: Vec<P<'db, Type<'db>>> = types
+                let value_types: Vec<P<'cx, Type<'db, 'cx>>> = types
                     .iter()
                     .map(|&t| self.get_index_type_of_type(t, index_type).unwrap())
                     .collect();
@@ -1175,16 +1175,16 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:13744
-    pub(crate) fn is_non_generic_object_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn is_non_generic_object_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         t.flags().intersects(TypeFlags::Object) && !self.is_generic_mapped_type(t)
     }
 
     // checker.go:13748
     fn try_merge_union_of_object_type_and_empty_object(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         readonly: bool,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if !t.flags().intersects(TypeFlags::Union) {
             return t;
         }
@@ -1210,7 +1210,7 @@ impl<'db> Checker<'db> {
             return t;
         }
         // gets the type as if it had been spread, but where everything in the spread is made optional
-        let members = SymbolTable::new(self.db);
+        let members = SymbolTable::new(self.db.config);
         for prop in self.get_properties_of_type(first_type).iter().copied() {
             if get_declaration_modifier_flags_from_symbol(prop)
                 .intersects(ModifierFlags::Private | ModifierFlags::Protected)
@@ -1237,11 +1237,11 @@ impl<'db> Checker<'db> {
                     );
                     self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
                 }
-                result.set_declarations_static(self.db, prop.declarations());
+                result.set_declarations_static(self.db.config, prop.declarations());
                 let name_type = self.value_symbol_links.get(prop).name_type();
                 self.value_symbol_links[links].set_name_type(self.db, name_type);
                 self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
-                members.set(self.db, prop.name(), result);
+                members.set(self.db.config, prop.name(), result);
             }
         }
         let index_infos = self.get_index_infos_of_type(first_type);
@@ -1293,7 +1293,7 @@ impl<'db> Checker<'db> {
             let resolved_type = self.get_type_of_symbol(prop);
             self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         }
-        result.set_declarations_static(self.db, prop.declarations());
+        result.set_declarations_static(self.db.config, prop.declarations());
         let name_type = self.value_symbol_links.get(prop).name_type();
         self.value_symbol_links[links].set_name_type(self.db, name_type);
         self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
@@ -1301,7 +1301,10 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:13822
-    fn is_empty_object_type_or_spreads_into_empty_object(&mut self, t: P<'db, Type<'db>>) -> bool {
+    fn is_empty_object_type_or_spreads_into_empty_object(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         self.is_empty_object_type(t)
             || t.flags().intersects(
                 TypeFlags::Null
@@ -1344,7 +1347,7 @@ impl<'db> Checker<'db> {
     fn is_const_context_ex(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> (bool, Option<Option<P<'db, Type<'db>>>>) {
+    ) -> (bool, Option<Option<P<'cx, Type<'db, 'cx>>>>) {
         let mut current = node;
         let mut first = true;
         let mut node_contextual_type = None;
@@ -1469,7 +1472,7 @@ impl<'db> Checker<'db> {
     // checker.go:13880
     pub(crate) fn is_const_type_variable(
         &mut self,
-        t: Option<P<'db, Type<'db>>>,
+        t: Option<P<'cx, Type<'db, 'cx>>>,
         depth: u32,
     ) -> bool {
         let Some(t) = t else {
@@ -1537,7 +1540,7 @@ impl<'db> Checker<'db> {
     /// False for a type `is_const_type_variable` answers false for at every depth, tested without the call
     /// (a union's constituents: mostly object types and literals).
     #[inline]
-    fn may_be_const_type_variable(t: P<'db, Type<'db>>) -> bool {
+    fn may_be_const_type_variable(t: P<'cx, Type<'db, 'cx>>) -> bool {
         let flags = t.flags();
         if flags.intersects(
             TypeFlags::TypeParameter
@@ -1556,7 +1559,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         // Do not use hasDynamicName here, because that returns false for well known symbols.
         // We want to perform checkComputedPropertyName for all computed properties, including
         // well known symbols.
@@ -1586,7 +1589,7 @@ impl<'db> Checker<'db> {
         node: P<'db, Node<'db>>,
         in_destructuring_pattern: bool,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let mut expr: Option<P<'db, Node<'db>>> = None;
         if !in_destructuring_pattern {
             expr = node.as_shorthand_property_assignment().object_assignment_initializer.get();
@@ -1647,7 +1650,7 @@ impl<'db> Checker<'db> {
         &mut self,
         symbol: P<'db, Symbol<'db>>,
         location: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let mut t = self.get_type_of_symbol(symbol);
         let declaration = symbol.value_declaration();
         if let Some(declaration) = declaration {
@@ -1712,7 +1715,7 @@ impl<'db> Checker<'db> {
                             );
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::Normal);
-                            let mut parent_type_constraint: Option<P<'db, Type<'db>>> = None;
+                            let mut parent_type_constraint: Option<P<'cx, Type<'db, 'cx>>> = None;
                             if let Some(parent_type) = parent_type {
                                 parent_type_constraint = self.map_type(parent_type, |c, t| {
                                     Some(c.get_base_constraint_or_type(t))
@@ -1786,7 +1789,7 @@ impl<'db> Checker<'db> {
                         && contextual_signature.parameters.get().len() == 1
                         && signature_has_rest_parameter(contextual_signature)
                     {
-                        let mut mapper: Option<P<'db, TypeMapper<'db>>> = None;
+                        let mut mapper: Option<P<'cx, TypeMapper<'db, 'cx>>> = None;
                         let context = self.get_inference_context(fn_);
                         if let Some(context) = context {
                             mapper = context.non_fixing_mapper(self.db);
@@ -1890,7 +1893,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         // Grammar checking
         self.check_grammar_method(node);
         // Do not use hasDynamicName here, because that returns false for well known symbols.
@@ -1913,7 +1916,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let t = self.check_expression_ex(node, check_mode);
         if !tsrs_core::compat::go_compatible_history()
             && !crate::checker_12::may_widen_in_mutable_location(t)
@@ -2145,7 +2148,7 @@ impl<'db> Checker<'db> {
     // `FnOnce + 'db`.
     pub(crate) fn add_deferred_diagnostic(
         &mut self,
-        callback: impl FnOnce(&mut Checker<'db>) + Send + 'db,
+        callback: impl FnOnce(&mut Checker<'db, 'cx>) + Send + 'cx,
     ) {
         self.deferred_diagnostic_callbacks.push(Box::new(callback));
     }
@@ -2201,7 +2204,7 @@ impl<'db> Checker<'db> {
         message: &'static Message,
         args: &[&dyn Display],
     ) -> P<'db, Diagnostic<'db>> {
-        self.add_diagnostic(new_diagnostic_for_node(self.db, location, Some(message), args))
+        self.add_diagnostic(new_diagnostic_for_node(self.db.config, location, Some(message), args))
     }
 
     // checker.go:14241
@@ -2229,7 +2232,7 @@ impl<'db> Checker<'db> {
         }
         self.add_error_or_suggestion(
             is_error,
-            new_diagnostic_for_node(self.db, location, Some(message), args),
+            new_diagnostic_for_node(self.db.config, location, Some(message), args),
         );
     }
 
@@ -2287,7 +2290,7 @@ impl<'db> Checker<'db> {
         deprecated_entity: &str,
     ) -> P<'db, Diagnostic<'db>> {
         let diagnostic = new_diagnostic_for_node(
-            self.db,
+            self.db.config,
             Some(location),
             Some(&diagnostics::X_0_IS_DEPRECATED),
             &[&deprecated_entity],
@@ -2305,7 +2308,7 @@ impl<'db> Checker<'db> {
             let deprecated_tag = ast::get_jsdoc_deprecated_tag(declaration);
             if let Some(deprecated_tag) = deprecated_tag {
                 diagnostic.add_related_info(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(deprecated_tag),
                     Some(&diagnostics::THE_DECLARATION_WAS_MARKED_AS_DEPRECATED_HERE),
                     &[],
@@ -2376,7 +2379,7 @@ impl<'db> Checker<'db> {
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
-        let s = Symbol::new(self.db, flags | SymbolFlags::Transient, name);
+        let s = Symbol::new(self.db.config, flags | SymbolFlags::Transient, name);
         if self.seed_mode {
             // Shared graph: a fork must never write an id into a frozen symbol.
             ast::get_symbol_id(symbol);
@@ -2392,7 +2395,7 @@ impl<'db> Checker<'db> {
     ) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
-        let result = Symbol::new_shared_data(self.db, symbol);
+        let result = Symbol::new_shared_data(self.db.config, symbol);
         if self.seed_mode {
             ast::get_symbol_id(result);
         }
@@ -2417,7 +2420,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn new_parameter(
         &mut self,
         name: &'db str,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Symbol<'db>> {
         let symbol = self.new_symbol(SymbolFlags::FunctionScopedVariable, name);
         self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
@@ -2429,7 +2432,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn new_property(
         &mut self,
         name: &'db str,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Symbol<'db>> {
         let symbol = self.new_symbol(SymbolFlags::Property, name);
         self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
@@ -2448,7 +2451,7 @@ impl<'db> Checker<'db> {
         if second.is_none_or(|t| t.is_empty()) {
             return first;
         }
-        let combined = SymbolTable::new(self.db);
+        let combined = SymbolTable::new(self.db.config);
         self.merge_symbol_table(combined, first, false, None);
         self.merge_symbol_table(combined, second, false, None);
         Some(combined)
@@ -2492,7 +2495,7 @@ impl<'db> Checker<'db> {
                     merged.set_parent(merged_parent);
                 }
             }
-            target.set(self.db, id, merged);
+            target.set(self.db.config, id, merged);
         }
     }
 
@@ -2546,16 +2549,16 @@ impl<'db> Checker<'db> {
             }
             target.flags.set(target.flags() | source_flags);
             if let Some(value_declaration) = source.value_declaration() {
-                tsrs_binder::set_value_declaration(self.db, target, value_declaration);
+                tsrs_binder::set_value_declaration(self.db.config, target, value_declaration);
             }
             let source_declarations = source.declarations();
-            target.append_declarations(self.db, source_declarations);
+            target.append_declarations(self.db.config, source_declarations);
             if source.members().is_some() {
-                let target_members = get_members(self.db, target);
+                let target_members = get_members(self.db.config, target);
                 self.merge_symbol_table(target_members, source.members(), unidirectional, None);
             }
             if source.exports().is_some() {
-                let target_exports = get_exports(self.db, target);
+                let target_exports = get_exports(self.db.config, target);
                 self.merge_symbol_table(
                     target_exports,
                     source.exports(),
@@ -2686,13 +2689,13 @@ impl<'db> Checker<'db> {
 }
 
 // checker.go:14493
-pub(crate) fn create_diagnostic_for_node<'db>(
-    db: crate::CheckerDb<'db>,
+pub(crate) fn create_diagnostic_for_node<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     node: Option<P<'db, Node<'db>>>,
     message: &'static Message,
     args: &[&dyn Display],
 ) -> P<'db, Diagnostic<'db>> {
-    new_diagnostic_for_node(db, node, Some(message), args)
+    new_diagnostic_for_node(db.config, node, Some(message), args)
 }
 
 // checker.go:14497
@@ -2704,7 +2707,7 @@ fn get_adjusted_node_for_error<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>
     node
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:14505
     fn lookup_or_issue_error(
         &mut self,
@@ -2712,7 +2715,12 @@ impl<'db> Checker<'db> {
         message: &'static Message,
         args: &[&dyn Display],
     ) -> P<'db, Diagnostic<'db>> {
-        self.add_diagnostic(new_diagnostic_for_node(self.db, Some(location), Some(message), args))
+        self.add_diagnostic(new_diagnostic_for_node(
+            self.db.config,
+            Some(location),
+            Some(message),
+            args,
+        ))
     }
 }
 
@@ -2783,16 +2791,16 @@ fn lookup_export<'db>(symbol: P<'db, Symbol<'db>>, name: &str) -> Option<P<'db, 
     symbol.exports()?.lookup(name)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:14572
     pub(crate) fn clone_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         // Force reallocation if anything is ever appended to declarations
-        result.set_declarations_static(self.db, symbol.declarations());
+        result.set_declarations_static(self.db.config, symbol.declarations());
         result.set_parent(symbol.parent());
-        result.set_value_declaration(self.db, symbol.value_declaration());
-        result.set_members(self.db, symbol.members().map(|m| m.clone_table(self.db)));
-        result.set_exports(self.db, symbol.exports().map(|e| e.clone_table(self.db)));
+        result.set_value_declaration(self.db.config, symbol.value_declaration());
+        result.set_members(self.db.config, symbol.members().map(|m| m.clone_table(self.db.config)));
+        result.set_exports(self.db.config, symbol.exports().map(|e| e.clone_table(self.db.config)));
         self.record_merged_symbol(result, symbol);
         result
     }
@@ -3009,7 +3017,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_external_module_type_by_literal(
         &mut self,
         name: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let module_sym = self.resolve_external_module_name(
             name, name, false, /*ignoreErrors*/
             None,  /*importAttributesType*/
@@ -3144,7 +3152,7 @@ impl<'db> Checker<'db> {
             if self.alias_symbol_links[links].immediate_target.get().is_none() {
                 let symbol = self
                     .new_symbol(SymbolFlags::FunctionScopedVariable, node.name().unwrap().text());
-                symbol.set_declarations_static(self.db, alias.declarations());
+                symbol.set_declarations_static(self.db.config, alias.declarations());
                 let source_type = self.get_global_abstract_module_source_type();
                 self.value_symbol_links.get(symbol).resolved_type.set(Some(source_type));
                 self.alias_symbol_links[links].immediate_target.set(Some(symbol));
@@ -3635,14 +3643,20 @@ impl<'db> Checker<'db> {
         let mut declarations = value_symbol.declarations().to_vec();
         declarations.extend(type_symbol.declarations().iter().copied());
         declarations.dedup();
-        result.set_declarations(self.db, &declarations);
+        result.set_declarations(self.db.config, &declarations);
         result.set_parent(value_symbol.parent());
         if result.parent().is_none() {
             result.set_parent(type_symbol.parent());
         }
-        result.set_value_declaration(self.db, value_symbol.value_declaration());
-        result.set_members(self.db, type_symbol.members().map(|m| m.clone_table(self.db)));
-        result.set_exports(self.db, value_symbol.exports().map(|e| e.clone_table(self.db)));
+        result.set_value_declaration(self.db.config, value_symbol.value_declaration());
+        result.set_members(
+            self.db.config,
+            type_symbol.members().map(|m| m.clone_table(self.db.config)),
+        );
+        result.set_exports(
+            self.db.config,
+            value_symbol.exports().map(|e| e.clone_table(self.db.config)),
+        );
         result
     }
 
@@ -3676,7 +3690,7 @@ impl<'db> Checker<'db> {
         &mut self,
         usage: P<'db, Node<'db>>,
         resolved_module: Option<P<'db, Symbol<'db>>>,
-        import_attributes_type: Option<P<'db, Type<'db>>>,
+        import_attributes_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> bool {
         // In Node.js, JSON modules don't get named exports
         if ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT {

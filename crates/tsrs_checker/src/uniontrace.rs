@@ -42,10 +42,10 @@ pub struct Checkpoint {
 
 /// One trace line for the reduction of `input` (in the union's order) that kept `kept`: everything the reduction
 /// returned, or what was left when it gave up with TS2590. `comparisons` is `None` for an answer from the cache.
-pub fn report<'db>(
-    c: &Checker<'db>,
-    input: &[P<'db, Type<'db>>],
-    kept: &[P<'db, Type<'db>>],
+pub fn report<'db: 'cx, 'cx>(
+    c: &Checker<'db, 'cx>,
+    input: &[P<'cx, Type<'db, 'cx>>],
+    kept: &[P<'cx, Type<'db, 'cx>>],
     verdict: &str,
     comparisons: Option<i64>,
     checkpoint: Option<Checkpoint>,
@@ -53,7 +53,7 @@ pub fn report<'db>(
     let described: Vec<String> = input.iter().map(|&t| describe(t)).collect();
     let mut sorted = described.clone();
     sorted.sort_unstable();
-    let kept: FxHashSet<P<'db, Type<'db>>> = kept.iter().copied().collect();
+    let kept: FxHashSet<P<'cx, Type<'db, 'cx>>> = kept.iter().copied().collect();
     let mut removed: Vec<&str> = input
         .iter()
         .zip(&described)
@@ -93,7 +93,11 @@ pub fn report<'db>(
 
 /// One trace line for a cross product of `types` that `check_cross_product_union` sized at `size`: each union is
 /// described by its length, fingerprints and first two members, any other type by `describe`.
-pub fn report_cross_product<'db>(c: &Checker<'db>, types: &[P<'db, Type<'db>>], size: usize) {
+pub fn report_cross_product<'db: 'cx, 'cx>(
+    c: &Checker<'db, 'cx>,
+    types: &[P<'cx, Type<'db, 'cx>>],
+    size: usize,
+) {
     // The limit of `check_cross_product_union`.
     let verdict = if size >= 100_000 { "too complex (TS2590)" } else { "allowed" };
     let mut line = format!(
@@ -125,8 +129,8 @@ pub fn report_cross_product<'db>(c: &Checker<'db>, types: &[P<'db, Type<'db>>], 
 
 /// One trace line when checker `c` begins to check `file`, or the range of its statements `piece` when it checks a
 /// piece of a split declaration file (`check_source_file_piece`).
-pub fn report_check_file<'db>(
-    c: &Checker<'db>,
+pub fn report_check_file<'db: 'cx, 'cx>(
+    c: &Checker<'db, 'cx>,
     file: P<'db, SourceFile<'db>>,
     piece: Option<&std::ops::Range<usize>>,
 ) {
@@ -148,7 +152,7 @@ pub fn report_check_file<'db>(
     }
 }
 
-fn checking_file(c: &Checker<'_>) -> String {
+fn checking_file(c: &Checker<'_, '_>) -> String {
     c.checking_file.map_or_else(|| "-".to_string(), |f| relative(f.file_name()).to_string())
 }
 
@@ -182,13 +186,13 @@ fn location<'db>(node: Option<P<'db, Node<'db>>>) -> String {
     format!("{}({},{})", relative(file.file_name()), line + 1, character + 1)
 }
 
-fn describe<'db>(t: P<'db, Type<'db>>) -> String {
+fn describe<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> String {
     let mut out = String::new();
     describe_into(t, 3, &mut out);
     out
 }
 
-fn describe_into<'db>(t: P<'db, Type<'db>>, depth: u32, out: &mut String) {
+fn describe_into<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>, depth: u32, out: &mut String) {
     let _ = write!(out, "{:x}", t.flags().bits());
     if t.flags().intersects(TypeFlags::Object) {
         let _ = write!(out, "/{:x}", (t.object_flags() & ObjectFlags::ObjectTypeKindMask).bits());
@@ -209,7 +213,7 @@ fn describe_into<'db>(t: P<'db, Type<'db>>, depth: u32, out: &mut String) {
     if depth == 0 {
         return;
     }
-    let nested: Option<&[P<'db, Type<'db>>]> = if t.flags().intersects(TypeFlags::Object)
+    let nested: Option<&[P<'cx, Type<'db, 'cx>>]> = if t.flags().intersects(TypeFlags::Object)
         && t.object_flags().intersects(ObjectFlags::Reference)
     {
         let reference = t.as_type_reference();

@@ -876,7 +876,7 @@ pub fn create_get_isolated_declaration_errors<'db>(
     db: tsrs_ast::Db<'db>,
     resolver: Resolver<'db>,
 ) -> GetIsolatedDeclarationError<'db> {
-    let create_parameter_error = move |c: &mut Checker<'db>,
+    let create_parameter_error = move |c: &mut Checker<'db, 'db>,
                                        node: P<'db, Node<'db>>|
           -> P<'db, Diagnostic<'db>> {
         if ast::is_set_accessor_declaration(node.parent().unwrap()) {
@@ -901,7 +901,7 @@ pub fn create_get_isolated_declaration_errors<'db>(
         diag
     };
 
-    Rc::new(move |c: &mut Checker<'db>, node: P<'db, Node<'db>>| -> P<'db, Diagnostic<'db>> {
+    Rc::new(move |c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>| -> P<'db, Diagnostic<'db>> {
         let heritage_clause = ast::find_ancestor(node, ast::is_heritage_clause);
         if heritage_clause.is_some() {
             return create_diagnostic_for_node(

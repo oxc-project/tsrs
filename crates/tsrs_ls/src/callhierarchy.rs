@@ -173,7 +173,7 @@ fn get_call_hierarchy_declaration_reference_node<'db>(
 // Gets the symbol for a call hierarchy declaration.
 // callhierarchy.go:149
 fn get_symbol_of_call_hierarchy_declaration<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if ast::is_class_static_block_declaration(node) {
@@ -227,7 +227,7 @@ fn get_call_hierarchy_item_name<'db>(
         );
         let end = pos + 6; // "static".length
         let mut c = program.get_type_checker_for_file(&Context::background(), source_file);
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
         let symbol = c.get_symbol_at_location_exported(node.parent().unwrap());
         let mut prefix = String::new();
         if let Some(symbol) = symbol {
@@ -302,7 +302,7 @@ fn get_text_of_call_hierarchy_name<'db>(
             &Context::background(),
             ast::get_source_file_of_node(source_node).unwrap(),
         );
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
         let symbol = c.get_symbol_at_location_exported(name);
         if let Some(symbol) = symbol {
             let text = c.symbol_to_string_exported(symbol);
@@ -409,7 +409,7 @@ fn move_range_past_modifiers<'db>(node: P<'db, Node<'db>>) -> TextRange {
 // Finds the implementation of a function-like declaration, if one exists.
 // callhierarchy.go:307
 fn find_implementation<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: Option<P<'db, Node<'db>>>,
 ) -> Option<P<'db, Node<'db>>> {
     let node = node?;
@@ -443,7 +443,7 @@ fn find_implementation<'db>(
 // Go returns nil when there is no symbol (or no declarations) and a nil slice when none is valid; both are `None`.
 // callhierarchy.go:337
 fn find_all_initial_declarations<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<Vec<P<'db, Node<'db>>>> {
     #[derive(Clone)]
@@ -504,7 +504,7 @@ fn find_all_initial_declarations<'db>(
 // Find the implementation or the first declaration for a call hierarchy declaration.
 // callhierarchy.go:388
 fn find_implementation_or_all_initial_declarations<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> CallHierarchyDeclarations<'db> {
     if ast::is_class_static_block_declaration(node) {
@@ -548,7 +548,7 @@ pub fn resolve_call_hierarchy_declaration<'db>(
     // its containing `CallHierarchyItem` is a containing function or SourceFile that matches the above list.
 
     let mut c = program.get_type_checker(&Context::background());
-    let c: &mut Checker<'db> = &mut c;
+    let c: &mut Checker<'db, 'db> = &mut c;
 
     let mut following_symbol = false;
     let mut location = location;
@@ -1149,7 +1149,7 @@ impl<'db> CallSiteCollector<'db, '_> {
 // callhierarchy.go:869
 fn collect_call_sites<'db>(
     program: &Program<'db>,
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Vec<CallSite<'db>> {
     let mut collector = CallSiteCollector { program, call_sites: Vec::new() };
@@ -1278,7 +1278,7 @@ impl<'db> LanguageService<'db> {
         }
 
         let mut c = program.get_type_checker(&Context::background());
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
 
         let call_sites = collect_call_sites(program, c, declaration);
 

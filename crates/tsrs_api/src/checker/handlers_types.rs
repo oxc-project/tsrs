@@ -58,7 +58,10 @@ fn go_type_data_name(tag: TypeDataTag) -> &'static str {
 }
 
 /// Go `t.AsXxx()` (a `t.data.(*Xxx)` type assertion).
-fn tagged<'db>(t: P<'db, Type<'db>>, tag: TypeDataTag) -> CheckerResult<P<'db, Type<'db>>> {
+fn tagged<'db>(
+    t: P<'db, Type<'db, 'db>>,
+    tag: TypeDataTag,
+) -> CheckerResult<P<'db, Type<'db, 'db>>> {
     if t.data_tag() == tag {
         Ok(t)
     } else {
@@ -71,7 +74,9 @@ fn tagged<'db>(t: P<'db, Type<'db>>, tag: TypeDataTag) -> CheckerResult<P<'db, T
 }
 
 /// Go `t.AsInterfaceType()` (nil for non-interfaces) followed by a field read.
-fn interface_of<'db, 'a>(t: &'a Type<'db>) -> CheckerResult<&'a tsrs_checker::InterfaceType<'db>> {
+fn interface_of<'db, 'a>(
+    t: &'a Type<'db, 'db>,
+) -> CheckerResult<&'a tsrs_checker::InterfaceType<'db, 'db>> {
     t.try_as_interface_type().ok_or_else(|| go_panic(GO_NIL_DEREF))
 }
 
@@ -139,9 +144,9 @@ pub enum TypeProperty {
 }
 
 fn type_property<'db>(
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     property: TypeProperty,
-) -> CheckerResult<Option<P<'db, Type<'db>>>> {
+) -> CheckerResult<Option<P<'db, Type<'db, 'db>>>> {
     Ok(match property {
         TypeProperty::Target => {
             if !t.flags().intersects(
@@ -262,7 +267,7 @@ pub fn resolve_type_array_property<'db>(
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("objectId")?)?;
-    let types: &[P<'db, Type<'db>>] = match property {
+    let types: &[P<'db, Type<'db, 'db>>] = match property {
         TypeArrayProperty::Types => {
             if !t.flags().intersects(TypeFlags::UnionOrIntersection | TypeFlags::TemplateLiteral) {
                 return Err(go_panic("Unhandled case in Type.Types"));

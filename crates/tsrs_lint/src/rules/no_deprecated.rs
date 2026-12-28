@@ -320,9 +320,9 @@ fn call_like_deprecation_for_symbol<'db>(
 fn constituent_deprecation<'db>(
     context: &mut RuleContext<'db, '_>,
     deprecations: &mut Deprecations<'db>,
-    constituents: &[P<'db, Type<'db>>],
+    constituents: &[P<'db, Type<'db, 'db>>],
     name: &str,
-) -> Option<(P<'db, Type<'db>>, P<'db, Symbol<'db>>, String)> {
+) -> Option<(P<'db, Type<'db, 'db>>, P<'db, Symbol<'db>>, String)> {
     constituents.iter().find_map(|&constituent| {
         let property = context.checker.get_property_of_type(constituent, name)?;
         search_aliases(context, deprecations, Some(property), true)
@@ -346,7 +346,7 @@ fn jsx_attribute_deprecation<'db>(
         .map(|(_, _, reason)| reason)
 }
 
-fn literal_name<'db>(t: P<'db, Type<'db>>) -> Option<Cow<'db, str>> {
+fn literal_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<Cow<'db, str>> {
     match t.as_literal_type().value()? {
         LiteralValue::String(text) => Some(Cow::Borrowed(text)),
         LiteralValue::Number(value) => Some(Cow::Owned(value.to_string())),
@@ -387,7 +387,7 @@ fn object_literal_property_name<'db>(
 fn binding_pattern_source_type<'db>(
     context: &mut RuleContext<'db, '_>,
     mut current: Option<P<'db, Node<'db>>>,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     while let Some(node) = current {
         match node.kind() {
             Kind::VariableDeclaration => {
@@ -435,7 +435,7 @@ fn shorthand_property_deprecation<'db>(
     context: &mut RuleContext<'db, '_>,
     deprecations: &mut Deprecations<'db>,
     node: P<'db, Node<'db>>,
-    source: P<'db, Type<'db>>,
+    source: P<'db, Type<'db, 'db>>,
     name: &str,
 ) -> Option<String> {
     let property = context.checker.get_property_of_type(source, name);

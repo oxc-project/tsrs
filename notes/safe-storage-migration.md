@@ -1,5 +1,91 @@
 # Safe storage migration
 
+## Scoped checker records
+
+The program owns files, symbols and diagnostics for `'db`. Version 120
+gives types, signatures, mappers, inference contexts and their lists a
+second lifetime, `'cx`. The program can outlive a checker. In the pool,
+the diagnostic callback accepts a checker with
+[any valid borrow](https://doc.rust-lang.org/reference/trait-bounds.html#higher-ranked-trait-bounds).
+It can return file diagnostics but cannot place a temporary type in a
+longer-lived cache. Emit and other callers that retain handles continue
+to use the program lifetime.
+
+In eligible parallel `--fast --noEmit --maxMemory` checks, each worker
+creates a checker with its own typed storage. Between files, the pool can
+retire a large checker based on its reserved chunks and link tables.
+The worker collects diagnostics and counters before dropping each batch,
+including its last batch. The original checker stays available for global
+diagnostics. Its initialization counts once. The experimental shared
+graph retains its seed and continues to use the existing fork path.
+
+The [integration case](../crates/tsrs_compiler/tests/integration/checker_test.rs)
+checks where a type and property slice live. A weak reference to a marker
+expires after each of two batches while both reports still refer to the
+source file. The pinned Go compiler reports TS2322 at line 11, column 7.
+Three positive and five negative rustc checks cover returning diagnostics,
+checking a local type, retaining a temporary type, moving the storage
+and returning the checker.
+
+### Memory target measurements
+
+I used `--fast --noEmit --checkers 4 --maxMemory 512M` with the default
+128 MiB retirement threshold, one warmup with extended diagnostics and
+four timed runs per binary in alternating order. The same unstripped
+release settings and counter collection as the version 115 comparison
+apply here. These instruction counts include all four workers. The table
+compares version 115 with the scoped checker. Timed output and exit status
+matched on all four projects.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms | Warmup retirements |
+| --- | ---: | ---: | ---: | ---: |
+| vscode | 77.09 → 77.32 | 1949.15 → 1901.59 | 1939.77 → 1901.38 | 0 → 4 |
+| t3code-server | 47.18 → 46.46 | 1053.74 → 1026.27 | 1218.92 → 1124.14 | 0 → 0 |
+| mikro-orm | 45.95 → 45.77 | 1050.10 → 1052.66 | 1126.96 → 1093.84 | no counter |
+| webpack | 10.77 → 10.76 | 339.14 → 339.54 | 247.08 → 243.73 | 0 → 0 |
+
+The target is advisory. Files, binder data and retained diagnostics can
+already exceed it. A worker finishing early can release its final batch
+without a retirement. Scheduling also affects peak RSS and timing. The
+warmup showed a retirement only on vscode. A separate comparison below
+uses the ordinary catalog flags.
+
+### Ordinary catalog checks
+
+With the same release profile, I compared version 115, the scoped checker
+and a separate allocator experiment. These eight projects used one warmup,
+two single-checker and three default runs per build, interleaved as in the
+full catalog below. All 168 statuses and outputs agreed for each project
+and mode. Against version 115 the scoped checker alone moved the medians
+by less than 0.01% in instructions, +0.13% in peak RSS and −0.20% in
+elapsed time. The third build used one checked upward allocation path
+for thread and region chunks. Its two percentages compare it with the
+first and second builds in that order.
+
+The compiler suites at the pinned revision matched the version 115
+results in all three modes and all 260 regression cases passed. The Go
+editor suite, Node API suite and linter baselines also matched. A watcher
+stress case lost two macOS events during concurrent release builds. All
+57 watcher tests passed on a serial rerun. The shared-graph test count
+is now 423. Strict Clippy passed in both configurations. Linux and
+WebAssembly cross-checks passed.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Version 115 | -0.36% | 8/8 | +0.01% | 3/8 | -0.59% | 5/8 |
+| Scoped checker | -0.42% | 8/8 | -0.06% | 4/8 | +0.13% | 3/8 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.98 / 72.99 / 72.66 (-0.44% / -0.45%) | 2175.8 / 2179.1 / 2174.7 (-0.05% / -0.20%) | 1040.6 / 1041.1 / 1042.9 (+0.22% / +0.17%) |
+| xstate-main | 5.60 / 5.59 / 5.55 (-0.79% / -0.75%) | 228.7 / 228.3 / 228.6 (-0.04% / +0.16%) | 125.2 / 124.7 / 123.1 (-1.68% / -1.23%) |
+| webpack | 9.66 / 9.55 / 9.52 (-1.53% / -0.40%) | 426.9 / 432.0 / 430.7 (+0.90% / -0.30%) | 158.7 / 153.9 / 157.1 (-0.99% / +2.08%) |
+| Compiler | 1.53 / 1.53 / 1.53 (-0.32% / -0.44%) | 76.1 / 76.2 / 76.1 (+0.00% / -0.12%) | 62.4 / 64.3 / 62.3 (-0.19% / -3.08%) |
+| Compiler-Unions | 2.52 / 2.52 / 2.51 (-0.28% / -0.28%) | 80.7 / 80.2 / 80.7 (+0.02% / +0.64%) | 91.6 / 91.7 / 94.5 (+3.20% / +3.06%) |
+| mikro-orm | 39.21 / 39.20 / 39.08 (-0.34% / -0.31%) | 1456.4 / 1462.9 / 1440.7 (-1.08% / -1.52%) | 676.4 / 660.5 / 666.8 (-1.43% / +0.96%) |
+| drizzle-orm | 1.53 / 1.53 / 1.52 (-0.38% / -0.38%) | 94.6 / 94.8 / 94.8 (+0.13% / +0.00%) | 47.3 / 47.6 / 47.7 (+0.80% / +0.09%) |
+| date-fns | 2.89 / 2.90 / 2.89 (-0.16% / -0.66%) | 137.3 / 137.0 / 137.5 (+0.08% / +0.33%) | 118.3 / 117.6 / 116.3 (-1.74% / -1.11%) |
+
 ## Borrowed compiler graphs
 
 Version 115 carries the graph lifetime through the compiler, tooling and

@@ -266,7 +266,7 @@ anything that writes (mutation testing, scripts that create files) uses the disp
 
 ## Arena recycling checks
 
-`TSRS_ARENA_POISON=1` disables typed reuse, fills rewound ranges and released regions with poison and keeps their
+`TSRS_ARENA_POISON=1` disables region reuse, fills released regions with poison and keeps their
 memory mapped. Run the recycling and language-server lifetime regressions after changes to arena ownership:
 
 ```sh
@@ -292,18 +292,17 @@ heap and other anonymous memory, and file-backed pages, with a one-line split `a
 heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
-it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own, so it is safe only
-while those threads are parked). A watch session (`--watch`, `-b --watch`) also skips the walk, because the file
-watcher's threads keep running: its reports have the other lines, and the Linux split shows `?` for the heap parts. The
-language server (`--lsp`) and the API server (`--api`) print no reports, since their request threads allocate at any time.
-Run the project once without `--watch` for the heap numbers.
-Each checker with its own region (watch mode, `--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a
-line showing capacity, used and resident bytes, destructor entries and the space used by the
-destructor lists. Reusable objects remain initialized and count toward used bytes.
+it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
+The checker region lines report the registered scratch regions. Graph allocations
+are separate. Dropping a region cannot release records in a longer-lived graph.
+`TSRS_CHECKER_REGIONS=1` also enables these scratch scopes for one-shot commands.
 
-`TSRS_CHECKER_REGIONS=1` runs every checker of a one-shot run in a region of its own, as watch mode and the language
-server do, so that what regions cost can be measured against the thread arenas on the same run. The output does not
-change.
+For a [recyclable diagnostic batch](../notes/safe-storage-migration.md#scoped-checker-records),
+the pool estimates reclaimable memory from the local checker graph's reserved
+chunks and the link tables. Use `--extendedDiagnostics` to see `Checkers: retired`
+when recycling is active. A completed worker releases its last batch without
+adding a retirement. Use peak process RSS to include both graphs and other
+allocations.
 
 `tools/perf/slackprobe.sh` runs it on the selected GitHub-hosted runner
 with interleaved timed reps when the disabled `.github/workflows/perf-probe.yml.bak` is restored to `perf-probe.yml`

@@ -421,7 +421,7 @@ impl<'db> LanguageService<'db> {
     fn get_updated_import_specifier(
         &self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         source_file: P<'db, SourceFile<'db>>, // old importing source file
         import_literal: P<'db, Node<'db>>,
         old_to_new: &PathUpdater,

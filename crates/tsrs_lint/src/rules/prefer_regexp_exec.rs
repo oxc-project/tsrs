@@ -123,7 +123,7 @@ fn definitely_does_not_contain_global_flag<'db>(node: P<'db, Node<'db>>) -> bool
 }
 
 fn get_static_argument_value<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
 ) -> StaticArgumentValue<'db> {
@@ -188,7 +188,10 @@ fn get_static_argument_value<'db>(
     StaticArgumentValue::Unknown
 }
 
-fn collect_argument_types<'db>(checker: &mut Checker<'db>, types: &[P<'db, Type<'db>>]) -> u8 {
+fn collect_argument_types<'db>(
+    checker: &mut Checker<'db, 'db>,
+    types: &[P<'db, Type<'db, 'db>>],
+) -> u8 {
     let mut result = 0;
     for &ty in types {
         match get_type_name(checker, ty).as_ref() {

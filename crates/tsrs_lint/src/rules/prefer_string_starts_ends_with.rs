@@ -100,7 +100,7 @@ fn static_number<'db>(node: P<'db, Node<'db>>) -> Option<f64> {
 }
 
 fn resolve_constant<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     mut node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let mut seen = FxHashSet::default();
@@ -116,13 +116,16 @@ fn resolve_constant<'db>(
     }
 }
 
-fn static_string<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Option<&'db str> {
+fn static_string<'db>(
+    checker: &mut Checker<'db, 'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<&'db str> {
     let node = resolve_constant(checker, node)?;
     matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral)
         .then(|| node.text())
 }
 
-fn get_nullish_kind<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> NullishKind {
+fn get_nullish_kind<'db>(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> NullishKind {
     let Some(node) = resolve_constant(checker, node) else {
         return NullishKind::Unknown;
     };
@@ -193,7 +196,10 @@ fn parse_reg_exp_text(pattern: &str) -> Option<String> {
     (!escaped).then_some(text)
 }
 
-fn parse_reg_exp<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Option<ParsedRegExp> {
+fn parse_reg_exp<'db>(
+    checker: &mut Checker<'db, 'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<ParsedRegExp> {
     let node = resolve_constant(checker, node)?;
     let (pattern, flags) = match node.kind() {
         Kind::RegularExpressionLiteral => {
@@ -235,7 +241,7 @@ fn fix(pos: u32, end: u32, text: impl Into<String>) -> Fix {
 
 struct Helpers<'db, 'a> {
     file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
 }
 
 impl<'db> Helpers<'db, '_> {

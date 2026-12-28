@@ -30,30 +30,30 @@ bitflags! {
 
 /// Go `type TypeSystemEntity any` (always one of these in practice).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum TypeSystemEntity<'db> {
+pub enum TypeSystemEntity<'db, 'cx> {
     Node(P<'db, Node<'db>>),
     Symbol(P<'db, Symbol<'db>>),
-    Type(P<'db, Type<'db>>),
-    Signature(P<'db, Signature<'db>>),
+    Type(P<'cx, Type<'db, 'cx>>),
+    Signature(P<'cx, Signature<'db, 'cx>>),
 }
 
-impl<'db> From<P<'db, Node<'db>>> for TypeSystemEntity<'db> {
+impl<'db: 'cx, 'cx> From<P<'db, Node<'db>>> for TypeSystemEntity<'db, 'cx> {
     fn from(v: P<'db, Node<'db>>) -> Self {
         TypeSystemEntity::Node(v)
     }
 }
-impl<'db> From<P<'db, Symbol<'db>>> for TypeSystemEntity<'db> {
+impl<'db: 'cx, 'cx> From<P<'db, Symbol<'db>>> for TypeSystemEntity<'db, 'cx> {
     fn from(v: P<'db, Symbol<'db>>) -> Self {
         TypeSystemEntity::Symbol(v)
     }
 }
-impl<'db> From<P<'db, Type<'db>>> for TypeSystemEntity<'db> {
-    fn from(v: P<'db, Type<'db>>) -> Self {
+impl<'db: 'cx, 'cx> From<P<'cx, Type<'db, 'cx>>> for TypeSystemEntity<'db, 'cx> {
+    fn from(v: P<'cx, Type<'db, 'cx>>) -> Self {
         TypeSystemEntity::Type(v)
     }
 }
-impl<'db> From<P<'db, Signature<'db>>> for TypeSystemEntity<'db> {
-    fn from(v: P<'db, Signature<'db>>) -> Self {
+impl<'db: 'cx, 'cx> From<P<'cx, Signature<'db, 'cx>>> for TypeSystemEntity<'db, 'cx> {
+    fn from(v: P<'cx, Signature<'db, 'cx>>) -> Self {
         TypeSystemEntity::Signature(v)
     }
 }
@@ -75,8 +75,8 @@ pub enum TypeSystemPropertyName {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct TypeResolution<'db> {
-    pub(crate) target: TypeSystemEntity<'db>,
+pub struct TypeResolution<'db, 'cx> {
+    pub(crate) target: TypeSystemEntity<'db, 'cx>,
     pub(crate) property_name: TypeSystemPropertyName,
     /// `Type` and `WriteType` pushes already own a slot. Reborrow its current value on each scan.
     pub(crate) value_link: Option<ResolutionLink>,
@@ -91,28 +91,28 @@ const _: () =
 
 /// tsrs-only: a constraint cached while base types were being resolved (`Checker::base_types_constraint_log`).
 #[derive(Clone, Copy)]
-pub(crate) enum WindowConstraint<'db> {
+pub(crate) enum WindowConstraint<'db, 'cx> {
     /// `IndexedAccessType::resolved_constraint`
-    IndexedAccess(P<'db, Type<'db>>),
+    IndexedAccess(P<'cx, Type<'db, 'cx>>),
     /// The resolved base constraint (`resolved_base_constraint_of`).
-    Base(P<'db, Type<'db>>),
+    Base(P<'cx, Type<'db, 'cx>>),
 }
 
 // ContextualInfo
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ContextualInfo<'db> {
+pub struct ContextualInfo<'db, 'cx> {
     pub(crate) node: P<'db, Node<'db>>,
-    pub(crate) t: Option<P<'db, Type<'db>>>,
+    pub(crate) t: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) is_cache: bool,
 }
 
 // InferenceContextInfo
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct InferenceContextInfo<'db> {
+pub struct InferenceContextInfo<'db, 'cx> {
     pub(crate) node: P<'db, Node<'db>>,
-    pub(crate) context: Option<P<'db, InferenceContext<'db>>>,
+    pub(crate) context: Option<P<'cx, InferenceContext<'db, 'cx>>>,
 }
 
 // WideningKind
@@ -187,9 +187,9 @@ pub struct CachedTypeKey {
 // NarrowedTypeKey
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct NarrowedTypeKey<'db> {
-    pub(crate) t: P<'db, Type<'db>>,
-    pub(crate) candidate: P<'db, Type<'db>>,
+pub struct NarrowedTypeKey<'db, 'cx> {
+    pub(crate) t: P<'cx, Type<'db, 'cx>>,
+    pub(crate) candidate: P<'cx, Type<'db, 'cx>>,
     pub(crate) assume_true: bool,
     pub(crate) check_derived: bool,
 }
@@ -207,8 +207,8 @@ pub struct UnionOfUnionKey {
 // CachedSignatureKey
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct CachedSignatureKey<'db> {
-    pub(crate) sig: P<'db, Signature<'db>>,
+pub struct CachedSignatureKey<'db, 'cx> {
+    pub(crate) sig: P<'cx, Signature<'db, 'cx>>,
     pub(crate) key: CacheHashKey, // Type list key or one of the special keys below
 }
 
@@ -221,9 +221,9 @@ pub(crate) const SIGNATURE_KEY_OUTER: CacheHashKey = CacheHashKey::hash_string_1
 // StringMappingKey
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct StringMappingKey<'db> {
+pub struct StringMappingKey<'db, 'cx> {
     pub(crate) s: P<'db, Symbol<'db>>,
-    pub(crate) t: P<'db, Type<'db>>,
+    pub(crate) t: P<'cx, Type<'db, 'cx>>,
 }
 
 // AssignmentReducedKey
@@ -287,9 +287,9 @@ pub struct PropertiesTypesKey {
 // NonExistentPropertyKey
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct NonExistentPropertyKey<'db> {
+pub struct NonExistentPropertyKey<'db, 'cx> {
     pub(crate) prop_node: P<'db, Node<'db>>,
-    pub(crate) containing_type: P<'db, Type<'db>>,
+    pub(crate) containing_type: P<'cx, Type<'db, 'cx>>,
     pub(crate) is_unchecked_js: bool,
 }
 
@@ -302,9 +302,9 @@ pub struct FlowLoopKey<'db> {
 }
 
 #[derive(Clone, Debug)]
-pub struct FlowLoopInfo<'db> {
+pub struct FlowLoopInfo<'db, 'cx> {
     pub(crate) key: FlowLoopKey<'db>,
-    pub(crate) types: Vec<P<'db, Type<'db>>>,
+    pub(crate) types: Vec<P<'cx, Type<'db, 'cx>>>,
     /// Flow memo taint source of the in-process types (flowmemo.rs).
     pub(crate) serial: u32,
 }
@@ -330,17 +330,17 @@ bitflags! {
 // 64 bytes instead of 128 (40 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
 
 #[derive(Default)]
-pub struct InferenceContext<'db> {
-    pub inferences: PSliceCell<'db, P<'db, InferenceInfo<'db>>>, // Inferences made for each type parameter
-    pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,     // Inference flags
-    pub(crate) signature: tsrs_core::SharedCell<Option<P<'db, Signature<'db>>>>, // Generic signature for which inferences are made (if any)
-    pub(crate) compare_types: Option<TypeComparison<'db>>, // Type comparer function
+pub struct InferenceContext<'db, 'cx> {
+    pub inferences: PSliceCell<'cx, P<'cx, InferenceInfo<'db, 'cx>>>, // Inferences made for each type parameter
+    pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,          // Inference flags
+    pub(crate) signature: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>, // Generic signature for which inferences are made (if any)
+    pub(crate) compare_types: Option<TypeComparison<'db, 'cx>>, // Type comparer function
     // Mapper that fixes inferences / that doesn't: created on first use with `TSRS_LAZY_INFERENCE_MAPPERS` (`mapper()`,
     // `non_fixing_mapper()`), see notes/mem-round3.md.
-    mapper: tsrs_core::SharedCell<Option<P<'db, TypeMapper<'db>>>>,
-    non_fixing_mapper: tsrs_core::SharedCell<Option<P<'db, TypeMapper<'db>>>>,
+    mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>,
+    non_fixing_mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>,
     // Keep escape state separate from the handle. Both fit next to the byte-sized flags.
-    rare: tsrs_core::SharedCell<Option<P<'db, InferenceContextRare<'db>>>>,
+    rare: tsrs_core::SharedCell<Option<P<'cx, InferenceContextRare<'db, 'cx>>>>,
     escaped: tsrs_core::SharedCell<bool>,
 }
 
@@ -352,21 +352,22 @@ const _: () = assert!(
 const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 
 #[derive(Default)]
-pub(crate) struct InferenceContextRare<'db> {
-    return_mapper: tsrs_core::SharedCell<Option<P<'db, TypeMapper<'db>>>>, // Type mapper for inferences from return types (if any)
-    outer_return_mapper: tsrs_core::SharedCell<Option<P<'db, TypeMapper<'db>>>>, // Type mapper for inferences from return types of outer function (if any)
-    inferred_type_parameters: tsrs_core::ThinSliceCell<'db, P<'db, Type<'db>>>, // Inferred type parameters for function result
-    intra_expression_inference_sites: tsrs_core::FrozenCell<Vec<IntraExpressionInferenceSite<'db>>>,
+pub(crate) struct InferenceContextRare<'db, 'cx> {
+    return_mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>, // Type mapper for inferences from return types (if any)
+    outer_return_mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>, // Type mapper for inferences from return types of outer function (if any)
+    inferred_type_parameters: tsrs_core::ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Inferred type parameters for function result
+    intra_expression_inference_sites:
+        tsrs_core::FrozenCell<Vec<IntraExpressionInferenceSite<'db, 'cx>>>,
 }
 
-impl<'db> InferenceContext<'db> {
+impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
     pub(crate) fn new(
         db: tsrs_ast::Db<'db>,
-        inferences: &'db [P<'db, InferenceInfo<'db>>],
-        signature: Option<P<'db, Signature<'db>>>,
+        inferences: &'cx [P<'cx, InferenceInfo<'db, 'cx>>],
+        signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
-        compare_types: TypeComparison<'db>,
-    ) -> InferenceContext<'db> {
+        compare_types: TypeComparison<'db, 'cx>,
+    ) -> InferenceContext<'db, 'cx> {
         InferenceContext {
             inferences: PSliceCell::new(db, inferences),
             signature: tsrs_core::SharedCell::new(signature),
@@ -377,7 +378,7 @@ impl<'db> InferenceContext<'db> {
     }
 
     /// Caller-supplied comparison, independent of this context's region.
-    pub fn external_comparer(&self) -> Option<TypeComparer<'db>> {
+    pub fn external_comparer(&self) -> Option<TypeComparer<'db, 'cx>> {
         match self.compare_types? {
             TypeComparison::External(callback) => Some(*callback.get()),
             _ => None,
@@ -387,9 +388,12 @@ impl<'db> InferenceContext<'db> {
     /// Copy a caller's static callback into the destination region. The
     /// source context's thin handle can expire before its clone is used.
     #[inline]
-    pub(crate) fn comparison_for_clone(&self, db: crate::CheckerDb<'db>) -> TypeComparison<'db> {
+    pub(crate) fn comparison_for_clone(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> TypeComparison<'db, 'cx> {
         if let Some(callback) = self.external_comparer() {
-            TypeComparison::External(P::new(db, callback))
+            TypeComparison::External(P::new(&db.data, callback))
         } else {
             self.compare_types.expect("initialized comparison")
         }
@@ -421,40 +425,46 @@ impl<'db> InferenceContext<'db> {
     }
 
     /// The context's own inference mappers, when created (for recycling).
-    pub fn own_mappers(&self) -> [Option<P<'db, TypeMapper<'db>>>; 2] {
+    pub fn own_mappers(&self) -> [Option<P<'cx, TypeMapper<'db, 'cx>>>; 2] {
         [self.mapper.get(), self.non_fixing_mapper.get()]
     }
 }
 
 /// A mapper retains its owner's handle. Requiring the handle here prevents
 /// constructing a mapper from a temporary or stack-allocated context.
-pub trait InferenceContextExt<'db> {
+pub trait InferenceContextExt<'db, 'cx> {
     /// Go `context.mapper`, which fixes inferences as it reads them.
-    fn mapper(self, db: crate::CheckerDb<'db>) -> Option<P<'db, TypeMapper<'db>>>;
+    fn mapper(self, db: crate::CheckerDb<'db, 'cx>) -> Option<P<'cx, TypeMapper<'db, 'cx>>>;
     /// Go `context.nonFixingMapper`, which leaves inferences open.
-    fn non_fixing_mapper(self, db: crate::CheckerDb<'db>) -> Option<P<'db, TypeMapper<'db>>>;
+    fn non_fixing_mapper(
+        self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> Option<P<'cx, TypeMapper<'db, 'cx>>>;
 }
 
-impl<'db> InferenceContextExt<'db> for P<'db, InferenceContext<'db>> {
+impl<'db: 'cx, 'cx> InferenceContextExt<'db, 'cx> for P<'cx, InferenceContext<'db, 'cx>> {
     #[inline]
-    fn mapper(self, db: crate::CheckerDb<'db>) -> Option<P<'db, TypeMapper<'db>>> {
+    fn mapper(self, db: crate::CheckerDb<'db, 'cx>) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         Some(InferenceContext::get_or_create_mapper(db, self, &self.mapper, true))
     }
 
     #[inline]
-    fn non_fixing_mapper(self, db: crate::CheckerDb<'db>) -> Option<P<'db, TypeMapper<'db>>> {
+    fn non_fixing_mapper(
+        self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         Some(InferenceContext::get_or_create_mapper(db, self, &self.non_fixing_mapper, false))
     }
 }
 
-impl<'db> InferenceContext<'db> {
+impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
     #[inline]
     fn get_or_create_mapper(
-        db: crate::CheckerDb<'db>,
-        context: P<'db, Self>,
-        slot: &tsrs_core::SharedCell<Option<P<'db, TypeMapper<'db>>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        context: P<'cx, Self>,
+        slot: &tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>,
         fixing: bool,
-    ) -> P<'db, TypeMapper<'db>> {
+    ) -> P<'cx, TypeMapper<'db, 'cx>> {
         if let Some(mapper) = slot.get() {
             return mapper;
         }
@@ -468,14 +478,17 @@ impl<'db> InferenceContext<'db> {
         mapper
     }
 
-    pub(crate) fn set_non_fixing_mapper(&self, mapper: P<'db, TypeMapper<'db>>) {
+    pub(crate) fn set_non_fixing_mapper(&self, mapper: P<'cx, TypeMapper<'db, 'cx>>) {
         if self.escaped() {
             escape_mapper(mapper);
         }
         self.non_fixing_mapper.set(Some(mapper));
     }
 
-    fn rare_for_write(&self, db: crate::CheckerDb<'db>) -> P<'db, InferenceContextRare<'db>> {
+    fn rare_for_write(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> P<'cx, InferenceContextRare<'db, 'cx>> {
         if let Some(rare) = self.rare.get() {
             rare
         } else {
@@ -485,15 +498,15 @@ impl<'db> InferenceContext<'db> {
             rare
         }
     }
-    pub(crate) fn return_mapper(&self) -> Option<P<'db, TypeMapper<'db>>> {
+    pub(crate) fn return_mapper(&self) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         self.rare.get()?.return_mapper.get()
     }
     // The return mappers live and die with the context: they escape when it does (`escape` walks them), and
     // `recycle` detaches them before reuse (notes/mem-scoped-arenas.md).
     pub(crate) fn set_return_mapper(
         &self,
-        db: crate::CheckerDb<'db>,
-        mapper: Option<P<'db, TypeMapper<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     ) {
         if mapper.is_some() || self.rare.get().is_some() {
             if let Some(m) = mapper
@@ -504,13 +517,13 @@ impl<'db> InferenceContext<'db> {
             self.rare_for_write(db).return_mapper.set(mapper);
         }
     }
-    pub(crate) fn outer_return_mapper(&self) -> Option<P<'db, TypeMapper<'db>>> {
+    pub(crate) fn outer_return_mapper(&self) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         self.rare.get()?.outer_return_mapper.get()
     }
     pub(crate) fn set_outer_return_mapper(
         &self,
-        db: crate::CheckerDb<'db>,
-        mapper: Option<P<'db, TypeMapper<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     ) {
         if mapper.is_some() || self.rare.get().is_some() {
             if let Some(m) = mapper
@@ -521,13 +534,13 @@ impl<'db> InferenceContext<'db> {
             self.rare_for_write(db).outer_return_mapper.set(mapper);
         }
     }
-    pub(crate) fn inferred_type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
+    pub(crate) fn inferred_type_parameters(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         self.rare.get().map_or(&[], |r| r.inferred_type_parameters.get())
     }
     pub(crate) fn set_inferred_type_parameters(
         &self,
-        db: crate::CheckerDb<'db>,
-        type_parameters: &'db [P<'db, Type<'db>>],
+        db: crate::CheckerDb<'db, 'cx>,
+        type_parameters: &'cx [P<'cx, Type<'db, 'cx>>],
     ) {
         if !type_parameters.is_empty() || self.rare.get().is_some() {
             self.rare_for_write(db).inferred_type_parameters.set(db, type_parameters);
@@ -538,15 +551,15 @@ impl<'db> InferenceContext<'db> {
     }
     pub(crate) fn intra_expression_inference_sites(
         &self,
-    ) -> Vec<IntraExpressionInferenceSite<'db>> {
+    ) -> Vec<IntraExpressionInferenceSite<'db, 'cx>> {
         self.rare
             .get()
             .map_or_else(Vec::new, |r| r.intra_expression_inference_sites.borrow().clone())
     }
     pub(crate) fn push_intra_expression_inference_site(
         &self,
-        db: crate::CheckerDb<'db>,
-        site: IntraExpressionInferenceSite<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
+        site: IntraExpressionInferenceSite<'db, 'cx>,
     ) {
         self.rare_for_write(db).intra_expression_inference_sites.borrow_mut().push(site);
     }
@@ -559,7 +572,7 @@ impl<'db> InferenceContext<'db> {
     /// Reuse the whole context as one initialized object. In particular the
     /// info slice, candidate cells and lazy mapper identities remain valid.
     /// Only private, completed calls with the built-in comparer are eligible.
-    pub(crate) fn recycle(db: crate::CheckerDb<'db>, n: P<'db, InferenceContext<'db>>) {
+    pub(crate) fn recycle(db: crate::CheckerDb<'db, 'cx>, n: P<'cx, InferenceContext<'db, 'cx>>) {
         if n.escaped()
             || tsrs_core::sharedgraph::frozen(&*n)
             || !matches!(n.compare_types, Some(TypeComparison::Assignable))
@@ -608,12 +621,12 @@ impl<'db> InferenceContext<'db> {
     }
 
     pub(crate) fn reuse(
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         len: usize,
-        signature: Option<P<'db, Signature<'db>>>,
+        signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
-        comparison: TypeComparison<'db>,
-    ) -> Option<P<'db, Self>> {
+        comparison: TypeComparison<'db, 'cx>,
+    ) -> Option<P<'cx, Self>> {
         if !matches!(comparison, TypeComparison::Assignable) {
             return None;
         }
@@ -628,7 +641,7 @@ impl<'db> InferenceContext<'db> {
 
     /// Recycles the clone behind `m`, the mapper (`InferenceContext::mapper`) of a context that only `m`'s holder,
     /// which is being recycled, refers to; with `m` itself (one of the clone's own mappers). Kept if `m` escaped.
-    fn recycle_held_mapper(db: crate::CheckerDb<'db>, m: P<'db, TypeMapper<'db>>) {
+    fn recycle_held_mapper(db: crate::CheckerDb<'db, 'cx>, m: P<'cx, TypeMapper<'db, 'cx>>) {
         if m.escaped() {
             return;
         }
@@ -641,41 +654,46 @@ impl<'db> InferenceContext<'db> {
 
 /// A private copy of the inferences made so far. A mapper retained by a caller
 /// keeps this copy alive. The checker reclaims unused copies after the callback.
-pub struct InferenceSnapshot<'db> {
-    context: P<'db, InferenceContext<'db>>,
+pub struct InferenceSnapshot<'db, 'cx> {
+    context: P<'cx, InferenceContext<'db, 'cx>>,
     // The snapshot and its recycle list belong to the current thread's arena.
     thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-impl<'db> InferenceSnapshot<'db> {
+impl<'db: 'cx, 'cx> InferenceSnapshot<'db, 'cx> {
     /// Keep the fixing mapper and its context beyond the snapshot's scope.
-    pub fn retain_mapper(&self, db: crate::CheckerDb<'db>) -> P<'db, TypeMapper<'db>> {
+    pub fn retain_mapper(&self, db: crate::CheckerDb<'db, 'cx>) -> P<'cx, TypeMapper<'db, 'cx>> {
         let mapper = self.context.mapper(db).unwrap();
         escape_mapper(mapper);
         mapper
     }
 
     /// Used inside the checker, where storing a mapper already calls `escape_mapper`.
-    pub(crate) fn transient_mapper(&self, db: crate::CheckerDb<'db>) -> P<'db, TypeMapper<'db>> {
+    pub(crate) fn transient_mapper(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> P<'cx, TypeMapper<'db, 'cx>> {
         self.context.mapper(db).unwrap()
     }
 }
 
 // Synthetic checker nodes use the default factory without hooks or observable counters.
 // The factory's Rc handles stay on the calling thread when a pool moves the checker.
-pub(crate) fn checker_factory(db: crate::CheckerDb<'_>) -> ast::NodeFactory<'_> {
-    ast::NodeFactory::fresh(db)
+pub(crate) fn checker_factory<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+) -> ast::NodeFactory<'db> {
+    ast::NodeFactory::fresh(db.config)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// Runs a query on a clone without changing the outer context. Absence of an
     /// outer call is represented by `None`, as in `clone_inference_context`.
     #[inline]
     pub fn with_inference_snapshot<R>(
-        db: crate::CheckerDb<'db>,
-        context: Option<P<'db, InferenceContext<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        context: Option<P<'cx, InferenceContext<'db, 'cx>>>,
         extra_flags: InferenceFlags,
-        query: impl FnOnce(Option<&InferenceSnapshot<'db>>) -> R,
+        query: impl FnOnce(Option<&InferenceSnapshot<'db, 'cx>>) -> R,
     ) -> R {
         let snapshot = Self::clone_inference_context(db, context, extra_flags)
             .map(|context| InferenceSnapshot { context, thread: std::marker::PhantomData });
@@ -694,8 +712,8 @@ impl<'db> Checker<'db> {
 /// `tsrs_core::FrozenCell<Vec>` allocated by the first `push` or a non-empty `from_vec`.
 ///
 /// Reads of an absent list see it empty.
-pub struct LazyVec<'db, T: 'db>(
-    tsrs_core::SharedCell<Option<P<'db, tsrs_core::FrozenCell<Vec<T>>>>>,
+pub struct LazyVec<'cx, T: 'cx>(
+    tsrs_core::SharedCell<Option<P<'cx, tsrs_core::FrozenCell<Vec<T>>>>>,
 );
 
 impl<T> Default for LazyVec<'_, T> {
@@ -704,11 +722,11 @@ impl<T> Default for LazyVec<'_, T> {
     }
 }
 
-impl<'db, T: Copy + PartialEq + Send> LazyVec<'db, T>
+impl<'db: 'cx, 'cx, T: Copy + PartialEq + Send> LazyVec<'cx, T>
 where
-    tsrs_core::FrozenCell<Vec<T>>: crate::storage::CheckerRecord<'db>,
+    tsrs_core::FrozenCell<Vec<T>>: crate::storage::CheckerRecord<'db, 'cx>,
 {
-    pub(crate) fn from_vec(db: crate::CheckerDb<'db>, items: Vec<T>) -> Self {
+    pub(crate) fn from_vec(db: crate::CheckerDb<'db, 'cx>, items: Vec<T>) -> Self {
         LazyVec(tsrs_core::SharedCell::new(
             (!items.is_empty()).then(|| db.record(tsrs_core::FrozenCell::new(items))),
         ))
@@ -719,7 +737,7 @@ where
     pub(crate) fn contains(&self, item: &T) -> bool {
         self.0.get().is_some_and(|v| v.borrow().contains(item))
     }
-    pub(crate) fn push(&self, db: crate::CheckerDb<'db>, item: T) {
+    pub(crate) fn push(&self, db: crate::CheckerDb<'db, 'cx>, item: T) {
         match self.0.get() {
             Some(v) => v.borrow_mut().push(item),
             None => self.0.set(Some(db.record(tsrs_core::FrozenCell::new(vec![item])))),
@@ -741,7 +759,7 @@ where
         }
     }
 
-    fn copy_from(&self, db: crate::CheckerDb<'db>, source: &Self) {
+    fn copy_from(&self, db: crate::CheckerDb<'db, 'cx>, source: &Self) {
         match self.0.get() {
             Some(v) => source.with_slice(|items| {
                 let mut dst = v.borrow_mut();
@@ -753,23 +771,23 @@ where
     }
 }
 
-pub struct InferenceInfo<'db> {
-    pub(crate) type_parameter: tsrs_core::SharedCell<P<'db, Type<'db>>>, // Type parameter for which inferences are being made
-    pub(crate) candidates: LazyVec<'db, P<'db, Type<'db>>>, // Candidates in covariant positions in decreasing depth order
-    pub(crate) contra_candidates: LazyVec<'db, P<'db, Type<'db>>>, // Candidates in contravariant positions
-    pub(crate) inferred_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // Cache for resolved inferred type
+pub struct InferenceInfo<'db, 'cx> {
+    pub(crate) type_parameter: tsrs_core::SharedCell<P<'cx, Type<'db, 'cx>>>, // Type parameter for which inferences are being made
+    pub(crate) candidates: LazyVec<'cx, P<'cx, Type<'db, 'cx>>>, // Candidates in covariant positions in decreasing depth order
+    pub(crate) contra_candidates: LazyVec<'cx, P<'cx, Type<'db, 'cx>>>, // Candidates in contravariant positions
+    pub(crate) inferred_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Cache for resolved inferred type
     pub(crate) priority: tsrs_core::SharedCell<InferencePriority>, // Priority of current inference set
     pub(crate) top_level: tsrs_core::SharedCell<bool>, // True if all inferences are to top level occurrences
     pub(crate) is_fixed: tsrs_core::SharedCell<bool>,  // True if inferences are fixed
     pub(crate) implied_arity: OptionalCountCell,
 }
 
-impl<'db> InferenceInfo<'db> {
-    pub fn type_parameter(&self) -> P<'db, Type<'db>> {
+impl<'db: 'cx, 'cx> InferenceInfo<'db, 'cx> {
+    pub fn type_parameter(&self) -> P<'cx, Type<'db, 'cx>> {
         self.type_parameter.get()
     }
 
-    pub(crate) fn reset(&self, parameter: P<'db, Type<'db>>) {
+    pub(crate) fn reset(&self, parameter: P<'cx, Type<'db, 'cx>>) {
         self.type_parameter.set(parameter);
         self.candidates.clear();
         self.contra_candidates.clear();
@@ -780,7 +798,7 @@ impl<'db> InferenceInfo<'db> {
         self.implied_arity.set(None);
     }
 
-    pub(crate) fn copy_from(&self, db: crate::CheckerDb<'db>, info: &Self) {
+    pub(crate) fn copy_from(&self, db: crate::CheckerDb<'db, 'cx>, info: &Self) {
         self.type_parameter.set(info.type_parameter());
         self.candidates.copy_from(db, &info.candidates);
         self.contra_candidates.copy_from(db, &info.contra_candidates);
@@ -918,9 +936,9 @@ impl std::ops::BitOr for InferencePriority {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct IntraExpressionInferenceSite<'db> {
+pub struct IntraExpressionInferenceSite<'db, 'cx> {
     pub(crate) node: P<'db, Node<'db>>,
-    pub(crate) t: P<'db, Type<'db>>,
+    pub(crate) t: P<'cx, Type<'db, 'cx>>,
 }
 
 bitflags! {
@@ -1116,10 +1134,10 @@ bitflags! {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct IterationTypes<'db> {
-    pub(crate) yield_type: Option<P<'db, Type<'db>>>,
-    pub(crate) return_type: Option<P<'db, Type<'db>>>,
-    pub(crate) next_type: Option<P<'db, Type<'db>>>,
+pub struct IterationTypes<'db, 'cx> {
+    pub(crate) yield_type: Option<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) return_type: Option<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) next_type: Option<P<'cx, Type<'db, 'cx>>>,
 }
 
 #[repr(u32)]
@@ -1141,15 +1159,21 @@ pub struct IterationTypesResolver<'db> {
     pub(crate) must_have_a_value_diagnostic: &'static Message,
 }
 
-impl<'db> IterationTypesResolver<'db> {
-    pub(crate) fn get_global_iterator_type(&self, c: &mut Checker<'db>) -> P<'db, Type<'db>> {
+impl<'db: 'cx, 'cx> IterationTypesResolver<'db> {
+    pub(crate) fn get_global_iterator_type(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterator_type()
         } else {
             c.get_global_iterator_type()
         }
     }
-    pub(crate) fn get_global_iterable_type(&self, c: &mut Checker<'db>) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterable_type(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterable_type()
         } else {
@@ -1158,8 +1182,8 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn get_global_iterable_type_checked(
         &self,
-        c: &mut Checker<'db>,
-    ) -> P<'db, Type<'db>> {
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterable_type_checked()
         } else {
@@ -1168,8 +1192,8 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn get_global_iterable_iterator_type(
         &self,
-        c: &mut Checker<'db>,
-    ) -> P<'db, Type<'db>> {
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterable_iterator_type()
         } else {
@@ -1178,8 +1202,8 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn get_global_iterable_iterator_type_checked(
         &self,
-        c: &mut Checker<'db>,
-    ) -> P<'db, Type<'db>> {
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterable_iterator_type_checked()
         } else {
@@ -1188,15 +1212,18 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn get_global_iterator_object_type(
         &self,
-        c: &mut Checker<'db>,
-    ) -> P<'db, Type<'db>> {
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_iterator_object_type()
         } else {
             c.get_global_iterator_object_type()
         }
     }
-    pub(crate) fn get_global_generator_type(&self, c: &mut Checker<'db>) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_generator_type(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.is_async {
             c.get_global_async_generator_type()
         } else {
@@ -1205,8 +1232,8 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn get_global_builtin_iterator_types(
         &self,
-        c: &mut Checker<'db>,
-    ) -> &'db [P<'db, Type<'db>>] {
+        c: &mut Checker<'db, 'cx>,
+    ) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         if self.is_async {
             if let Some(types) = c.global_builtin_async_iterator_types_cache {
                 return types;
@@ -1233,10 +1260,10 @@ impl<'db> IterationTypesResolver<'db> {
     }
     pub(crate) fn resolve_iteration_type(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         error_node: Option<P<'db, Node<'db>>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if self.is_async {
             return c.get_awaited_type_ex(
                 t,
@@ -1250,30 +1277,30 @@ impl<'db> IterationTypesResolver<'db> {
 }
 
 #[derive(Default)]
-pub struct WideningContext<'db> {
-    pub(crate) parent: Option<P<'db, WideningContext<'db>>>, // Parent context
-    pub(crate) property_name: &'db str,                      // Name of property in parent
-    pub(crate) siblings: tsrs_core::OptionThinSliceCell<'db, P<'db, Type<'db>>>, // Types of siblings (nil = not computed)
-    pub(crate) resolved_properties: tsrs_core::OptionThinSliceCell<'db, P<'db, Symbol<'db>>>, // Properties occurring in sibling object literals (nil = not computed)
-    pub(crate) child_contexts: GoMap<'db, String, P<'db, WideningContext<'db>>>,
-    pub(crate) widened_types: GoMap<'db, P<'db, Type<'db>>, P<'db, Type<'db>>>,
+pub struct WideningContext<'db, 'cx> {
+    pub(crate) parent: Option<P<'cx, WideningContext<'db, 'cx>>>, // Parent context
+    pub(crate) property_name: &'db str,                           // Name of property in parent
+    pub(crate) siblings: tsrs_core::OptionThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Types of siblings (nil = not computed)
+    pub(crate) resolved_properties: tsrs_core::OptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // Properties occurring in sibling object literals (nil = not computed)
+    pub(crate) child_contexts: GoMap<'cx, String, P<'cx, WideningContext<'db, 'cx>>>,
+    pub(crate) widened_types: GoMap<'cx, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct VarianceStackEntry<'db> {
+pub struct VarianceStackEntry<'db, 'cx> {
     pub(crate) symbol: P<'db, Symbol<'db>>,
-    pub(crate) type_parameters: &'db [P<'db, Type<'db>>],
+    pub(crate) type_parameters: &'cx [P<'cx, Type<'db, 'cx>>],
 }
 
-pub(crate) struct ResolvingObjectType<'db> {
-    pub(crate) t: P<'db, Type<'db>>, // Type being resolved
-    pub(crate) mapper: Option<P<'db, TypeMapper<'db>>>, // Instantiation mapper
-    pub(crate) base_types: &'db [P<'db, Type<'db>>], // Instantiated base types
+pub(crate) struct ResolvingObjectType<'db, 'cx> {
+    pub(crate) t: P<'cx, Type<'db, 'cx>>, // Type being resolved
+    pub(crate) mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>, // Instantiation mapper
+    pub(crate) base_types: &'cx [P<'cx, Type<'db, 'cx>>], // Instantiated base types
     pub(crate) resolved_members: Option<SymbolTable<'db>>, // Members resolved by getDeclaredPropertyOfResolvingType
 }
 
-pub(crate) struct UnionRefArgIndex<'db> {
-    pub(crate) by_literal: FxHashMap<P<'db, Type<'db>>, Vec<u32>>,
+pub(crate) struct UnionRefArgIndex<'db, 'cx> {
+    pub(crate) by_literal: FxHashMap<P<'cx, Type<'db, 'cx>>, Vec<u32>>,
     pub(crate) fallback: Vec<u32>,
 }
 
@@ -1297,20 +1324,20 @@ pub type SymbolTableID = u64;
 /// Synthetic expression nodes keep an index into this checker or its seed.
 /// Keeping the seed prefix length prevents a new local slot from accepting a
 /// later ID from the seed at the same offset.
-pub struct SyntheticTypes<'db> {
+pub struct SyntheticTypes<'db, 'cx> {
     owner: u32,
     seed: u32,
     inherited: usize,
-    types: Vec<P<'db, Type<'db>>>,
+    types: Vec<P<'cx, Type<'db, 'cx>>>,
 }
 
-impl Default for SyntheticTypes<'_> {
+impl Default for SyntheticTypes<'_, '_> {
     fn default() -> Self {
         Self { owner: next_checker_id(), seed: 0, inherited: 0, types: Vec::new() }
     }
 }
 
-impl<'db> SyntheticTypes<'db> {
+impl<'db: 'cx, 'cx> SyntheticTypes<'db, 'cx> {
     #[must_use]
     pub fn fork(&self) -> Self {
         assert_eq!(self.seed, 0, "cannot fork a synthetic type fork");
@@ -1322,13 +1349,13 @@ impl<'db> SyntheticTypes<'db> {
         }
     }
 
-    pub fn insert(&mut self, t: P<'db, Type<'db>>) -> ast::SyntheticTypeId {
+    pub fn insert(&mut self, t: P<'cx, Type<'db, 'cx>>) -> ast::SyntheticTypeId {
         let slot = u32::try_from(self.types.len()).expect("too many synthetic types");
         self.types.push(t);
         ast::SyntheticTypeId { checker: self.owner, slot }
     }
 
-    pub fn get(&self, id: ast::SyntheticTypeId) -> P<'db, Type<'db>> {
+    pub fn get(&self, id: ast::SyntheticTypeId) -> P<'cx, Type<'db, 'cx>> {
         let slot = id.slot as usize;
         let owner = if slot < self.inherited { self.seed } else { self.owner };
         assert_eq!(id.checker, owner, "synthetic expression belongs to another checker");
@@ -1336,9 +1363,9 @@ impl<'db> SyntheticTypes<'db> {
     }
 }
 
-pub struct Checker<'db> {
-    pub db: crate::CheckerDb<'db>,
-    pub(crate) synthetic_types: SyntheticTypes<'db>,
+pub struct Checker<'db, 'cx> {
+    pub db: crate::CheckerDb<'db, 'cx>,
+    pub(crate) synthetic_types: SyntheticTypes<'db, 'cx>,
 
     pub(crate) compiler_options: P<'db, CompilerOptions>,
     pub(crate) file_index_map: FxHashMap<P<'db, SourceFile<'db>>, usize>,
@@ -1352,11 +1379,11 @@ pub struct Checker<'db> {
     pub total_instantiation_count: u32,
     pub(crate) instantiation_count: u32,
     /// `TSRS_WORK_CENSUS` (workcensus.rs); None unless the variable is set.
-    pub(crate) census: Option<Box<crate::workcensus::Census<'db>>>,
+    pub(crate) census: Option<Box<crate::workcensus::Census<'db, 'cx>>>,
     /// `TSRS_UNION_CACHE` (unioncache.rs; on by default, off under Go-compatible history).
-    pub(crate) union_front_cache: crate::unioncache::UnionFrontCache<'db>,
+    pub(crate) union_front_cache: crate::unioncache::UnionFrontCache<'db, 'cx>,
     /// `TSRS_INFER_MEMO` (infermemo.rs; on by default in every mode).
-    pub(crate) infer_memo: crate::infermemo::InferMemo<'db>,
+    pub(crate) infer_memo: crate::infermemo::InferMemo<'db, 'cx>,
     /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
     pub(crate) dead_return_budget: Option<u32>,
     /// `TSRS_SHARED_RESULTS` (sharedresults.rs; off by default, a research prototype).
@@ -1375,7 +1402,7 @@ pub struct Checker<'db> {
     pub(crate) too_complex_reported: rustc_hash::FxHashSet<(P<'db, SourceFile<'db>>, u64)>,
     /// Calls of `check_expression_ex`, each of which resets `instantiation_count` (wrapping; the inference memo).
     pub(crate) expression_checks: u32,
-    pub(crate) instantiation_stack: Vec<P<'db, Type<'db>>>,
+    pub(crate) instantiation_stack: Vec<P<'cx, Type<'db, 'cx>>>,
     pub(crate) conditional_constraint_depth: u32,
     pub(crate) inline_level: u32,
     pub(crate) serialization_level: u32,
@@ -1392,13 +1419,13 @@ pub struct Checker<'db> {
     pub(crate) statements_checked_in_pieces: Option<P<'db, SourceFile<'db>>>,
     /// tsrs-only: the type parameter and property name of element `i` of every tuple target
     /// (`create_tuple_target_type`).
-    pub(crate) tuple_elements: Vec<(P<'db, Type<'db>>, &'db str)>,
+    pub(crate) tuple_elements: Vec<(P<'cx, Type<'db, 'cx>>, &'db str)>,
     /// tsrs-only: type references whose type-argument constraint check was reached while this checker computed a type
     /// in a file it had not started checking (`defer_type_argument_constraints`), by file. Run when this checker checks
     /// the file; dropped with the checker otherwise.
     pub(crate) deferred_type_argument_checks:
         FxHashMap<P<'db, SourceFile<'db>>, Vec<P<'db, Node<'db>>>>,
-    pub(crate) variance_type_parameter: Option<P<'db, Type<'db>>>,
+    pub(crate) variance_type_parameter: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) language_version: ScriptTarget,
     pub(crate) module_kind: ModuleKind,
     pub(crate) module_resolution_kind: ModuleResolutionKind,
@@ -1424,64 +1451,69 @@ pub struct Checker<'db> {
     pub(crate) was_canceled: bool,
     pub(crate) array_variances: &'static [VarianceFlags],
     pub(crate) globals: P<'db, SymbolTable<'db>>,
-    pub(crate) string_literal_types: StringLiteralTypes<'db>,
-    pub(crate) number_literal_types: FxHashMap<Number, P<'db, Type<'db>>>,
-    pub(crate) nan_type: Option<P<'db, Type<'db>>>,
+    pub(crate) string_literal_types: StringLiteralTypes<'db, 'cx>,
+    pub(crate) number_literal_types: FxHashMap<Number, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) nan_type: Option<P<'cx, Type<'db, 'cx>>>,
     // hashbrown's map, so the API can look a value up by borrowed digits (`get_big_int_literal_type_exported`).
     pub(crate) bigint_literal_types:
-        hashbrown::HashMap<PseudoBigInt<'db>, P<'db, Type<'db>>, rustc_hash::FxBuildHasher>,
-    pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey<'db>, P<'db, Type<'db>>>,
-    pub(crate) enum_nan_literal_types: FxHashMap<P<'db, Symbol<'db>>, P<'db, Type<'db>>>,
+        hashbrown::HashMap<PseudoBigInt<'db>, P<'cx, Type<'db, 'cx>>, rustc_hash::FxBuildHasher>,
+    pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey<'db>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) enum_nan_literal_types: FxHashMap<P<'db, Symbol<'db>>, P<'cx, Type<'db, 'cx>>>,
     pub(crate) indexed_access_types:
-        crate::basedmap::Based<PackedMap<CacheHashKey, P<'db, Type<'db>>>>,
+        crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
-    pub(crate) indexed_access_union_memo:
-        FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>, u32), Option<P<'db, Type<'db>>>>,
+    pub(crate) indexed_access_union_memo: FxHashMap<
+        (P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>, u32),
+        Option<P<'cx, Type<'db, 'cx>>>,
+    >,
     /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
     pub(crate) index_type_memo:
-        FxHashMap<u64, crate::checker_13::SteadyMemoEntry<P<'db, Type<'db>>>>,
+        FxHashMap<u64, crate::checker_13::SteadyMemoEntry<P<'cx, Type<'db, 'cx>>>>,
     /// tsrs-only (`--fast`): cached `is_generic_mapped_type` results for mapped types with `as` clauses.
     pub(crate) generic_mapped_memo:
-        FxHashMap<P<'db, Type<'db>>, crate::checker_13::SteadyMemoEntry<bool>>,
+        FxHashMap<P<'cx, Type<'db, 'cx>>, crate::checker_13::SteadyMemoEntry<bool>>,
     /// tsrs-only (`--fast`): depth-scoped `generic_mapped_memo` while `members_resolving > 0` (cleared as each depth exits).
     pub(crate) resolving_generic_mapped_memo:
-        Vec<FxHashMap<P<'db, Type<'db>>, crate::checker_13::SteadyMemoEntry<bool>>>,
+        Vec<FxHashMap<P<'cx, Type<'db, 'cx>>, crate::checker_13::SteadyMemoEntry<bool>>>,
     /// tsrs-only (`--fast`): depth-scoped `alias_instantiation_memo` while `members_resolving > 0` (cleared as each depth exits).
     pub(crate) resolving_alias_memo: Vec<
         FxHashMap<
             crate::checker_11::AliasInstantiationMemoKey,
-            crate::checker_13::SteadyMemoEntry<P<'db, Type<'db>>>,
+            crate::checker_13::SteadyMemoEntry<P<'cx, Type<'db, 'cx>>>,
         >,
     >,
     /// tsrs-only (`--fast`): expensive union/intersection/indexed-access types verified at creation to belong to a
     /// top-level `TypeAlias` whose free type variables are completely determined by `t.alias().type_arguments()`.
-    pub(crate) verified_top_level_alias_types: Set<P<'db, Type<'db>>>,
+    pub(crate) verified_top_level_alias_types: Set<P<'cx, Type<'db, 'cx>>>,
     /// tsrs-only (`--fast`): bumped whenever a `members_resolving` frame exits, to detect nested member resolutions during a call.
     pub(crate) members_resolving_gen: u32,
     /// How many times `forget_indexed_access_memo` emptied `indexed_access_union_memo`.
     pub(crate) indexed_access_memo_resets: u32,
-    pub(crate) template_literal_types: PackedMap<CacheHashKey, P<'db, Type<'db>>>,
+    pub(crate) template_literal_types: PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>,
     /// tsrs: `get_template_literal_type` results by its texts and types, keyed like `template_literal_types`.
-    pub(crate) template_literal_results: PackedMap<CacheHashKey, P<'db, Type<'db>>>,
-    pub(crate) string_mapping_types: FxHashMap<StringMappingKey<'db>, P<'db, Type<'db>>>,
-    pub(crate) unique_es_symbol_types: FxHashMap<P<'db, Symbol<'db>>, P<'db, Type<'db>>>,
+    pub(crate) template_literal_results: PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) string_mapping_types: FxHashMap<StringMappingKey<'db, 'cx>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) unique_es_symbol_types: FxHashMap<P<'db, Symbol<'db>>, P<'cx, Type<'db, 'cx>>>,
     pub(crate) this_expando_kinds: FxHashMap<P<'db, Symbol<'db>>, ThisAssignmentDeclarationKind>,
     pub(crate) this_expando_locations: FxHashMap<P<'db, Symbol<'db>>, Option<P<'db, Node<'db>>>>,
-    pub(crate) subtype_reduction_cache: FxHashMap<CacheHashKey, &'db [P<'db, Type<'db>>]>,
-    pub(crate) cached_types: FxHashMap<CachedTypeKey, P<'db, Type<'db>>>,
-    pub(crate) cached_signatures: PackedMap<CachedSignatureKey<'db>, P<'db, Signature<'db>>>,
+    pub(crate) subtype_reduction_cache: FxHashMap<CacheHashKey, &'cx [P<'cx, Type<'db, 'cx>>]>,
+    pub(crate) cached_types: FxHashMap<CachedTypeKey, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) cached_signatures:
+        PackedMap<CachedSignatureKey<'db, 'cx>, P<'cx, Signature<'db, 'cx>>>,
     pub(crate) undefined_properties: FxHashMap<P<'db, Symbol<'db>>, P<'db, Symbol<'db>>>,
-    pub(crate) narrowed_types: FxHashMap<NarrowedTypeKey<'db>, P<'db, Type<'db>>>,
-    pub(crate) assignment_reduced_types: FxHashMap<AssignmentReducedKey, P<'db, Type<'db>>>,
+    pub(crate) narrowed_types: FxHashMap<NarrowedTypeKey<'db, 'cx>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) assignment_reduced_types: FxHashMap<AssignmentReducedKey, P<'cx, Type<'db, 'cx>>>,
     pub(crate) discriminated_contextual_types:
-        FxHashMap<DiscriminatedContextualTypeKey, P<'db, Type<'db>>>,
+        FxHashMap<DiscriminatedContextualTypeKey, P<'cx, Type<'db, 'cx>>>,
     pub(crate) instantiation_expression_types:
-        FxHashMap<InstantiationExpressionKey, P<'db, Type<'db>>>,
-    pub(crate) substitution_types: FxHashMap<SubstitutionTypeKey, P<'db, Type<'db>>>,
-    pub(crate) reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, Option<P<'db, Type<'db>>>>, // Go stores nil results (lookup uses comma-ok)
-    pub(crate) reverse_homomorphic_mapped_cache: FxHashMap<ReverseMappedTypeKey, P<'db, Type<'db>>>,
-    pub(crate) iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes<'db>>,
-    pub(crate) marker_types: Set<P<'db, Type<'db>>>,
+        FxHashMap<InstantiationExpressionKey, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) substitution_types: FxHashMap<SubstitutionTypeKey, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) reverse_mapped_cache:
+        FxHashMap<ReverseMappedTypeKey, Option<P<'cx, Type<'db, 'cx>>>>, // Go stores nil results (lookup uses comma-ok)
+    pub(crate) reverse_homomorphic_mapped_cache:
+        FxHashMap<ReverseMappedTypeKey, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) iteration_types_cache: FxHashMap<IterationTypesKey, IterationTypes<'db, 'cx>>,
+    pub(crate) marker_types: Set<P<'cx, Type<'db, 'cx>>>,
     pub(crate) resolving_explicit_type_of_symbol: Set<P<'db, Symbol<'db>>>,
     pub(crate) constructor_or_function_checked: Set<P<'db, Symbol<'db>>>,
     pub(crate) undefined_symbol: P<'db, Symbol<'db>>,
@@ -1489,81 +1521,82 @@ pub struct Checker<'db> {
     pub(crate) require_symbol: P<'db, Symbol<'db>>,
     pub(crate) unknown_symbol: P<'db, Symbol<'db>>,
     pub(crate) unresolved_symbols: FxHashMap<String, P<'db, Symbol<'db>>>,
-    pub(crate) error_types: PackedMap<CacheHashKey, P<'db, Type<'db>>>,
+    pub(crate) error_types: PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>,
     module_symbols: FxHashMap<P<'db, Node<'db>>, P<'db, Symbol<'db>>>,
     /// `Program::get_source_file_for_resolved_module` by the address and length of the resolved file name (the
     /// resolver's string, alive and unchanged as long as the program): `resolve_external_module`.
     pub(crate) resolved_module_source_files:
         FxHashMap<(usize, usize), Option<P<'db, SourceFile<'db>>>>,
     pub(crate) global_this_symbol: P<'db, Symbol<'db>>,
-    pub(crate) symbol_table_alias_cache: FxHashMap<SymbolTableID, &'db [P<'db, Symbol<'db>>]>,
+    pub(crate) symbol_table_alias_cache: FxHashMap<SymbolTableID, &'cx [P<'db, Symbol<'db>>]>,
     pub(crate) class_expression_name_tables: FxHashMap<NodeId, P<'db, SymbolTable<'db>>>,
     /// Go `resolveName = c.createNameResolver().Resolve`; call through `resolve_name`.
-    name_resolver: P<'db, NameResolver<'db, Checker<'db>>>,
+    name_resolver: P<'cx, NameResolver<'db, Checker<'db, 'cx>>>,
     /// Go `resolveNameForSymbolSuggestion`; call through `resolve_name_for_symbol_suggestion`.
-    name_resolver_for_suggestion: P<'db, NameResolver<'db, Checker<'db>>>,
-    pub(crate) tuple_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'db, Type<'db>>>>,
-    pub(crate) union_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'db, Type<'db>>>>,
+    name_resolver_for_suggestion: P<'cx, NameResolver<'db, Checker<'db, 'cx>>>,
+    pub(crate) tuple_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) union_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
     pub(crate) union_of_union_types:
-        crate::basedmap::Based<FxHashMap<UnionOfUnionKey, P<'db, Type<'db>>>, UnionOfUnionKey>,
+        crate::basedmap::Based<FxHashMap<UnionOfUnionKey, P<'cx, Type<'db, 'cx>>>, UnionOfUnionKey>,
     pub(crate) intersection_types:
-        crate::basedmap::Based<PackedMap<CacheHashKey, P<'db, Type<'db>>>>,
-    pub(crate) properties_types: FxHashMap<PropertiesTypesKey, P<'db, Type<'db>>>,
+        crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) properties_types: FxHashMap<PropertiesTypesKey, P<'cx, Type<'db, 'cx>>>,
     pub(crate) diagnostics: ast::DiagnosticsCollection<'db>,
     pub(crate) suggestion_diagnostics: ast::DiagnosticsCollection<'db>,
     pub(crate) merged_symbols: SymbolLinkStore<'db, Cell<Option<P<'db, Symbol<'db>>>>>,
     pub(crate) merged_exports_checked: Set<P<'db, Symbol<'db>>>,
     pub(crate) node_links: LinkStore<'db, Node<'db>, NodeLinks>,
-    pub(crate) signature_links: NodeValueLinkStore<SignatureLinks<'db>>,
+    pub(crate) signature_links: NodeValueLinkStore<SignatureLinks<'db, 'cx>>,
     pub(crate) symbol_node_links: NodeLinkStore<'db, SymbolNodeLinks<'db>>,
-    pub(crate) type_node_links: NodeValueLinkStore<TypeNodeLinks<'db>>,
+    pub(crate) type_node_links: NodeValueLinkStore<TypeNodeLinks<'db, 'cx>>,
     pub(crate) enum_member_links: LinkStore<'db, Node<'db>, EnumMemberLinks<'db>>,
-    pub(crate) assertion_links: LinkStore<'db, Node<'db>, AssertionLinks<'db>>,
+    pub(crate) assertion_links: LinkStore<'db, Node<'db>, AssertionLinks<'db, 'cx>>,
     pub(crate) array_literal_links: LinkStore<'db, Node<'db>, ArrayLiteralLinks>,
-    pub(crate) switch_statement_links: LinkStore<'db, Node<'db>, SwitchStatementLinks<'db>>,
-    pub(crate) jsx_element_links: LinkStore<'db, Node<'db>, JsxElementLinks<'db>>,
+    pub(crate) switch_statement_links: LinkStore<'db, Node<'db>, SwitchStatementLinks<'db, 'cx>>,
+    pub(crate) jsx_element_links: LinkStore<'db, Node<'db>, JsxElementLinks<'db, 'cx>>,
     pub(crate) computed_name_links: LinkStore<'db, Node<'db>, ComputedNameNodeLinks<'db>>,
     pub(crate) symbol_reference_links: SymbolReferenceLinkStore,
-    pub(crate) value_symbol_links: SymbolArenaLinkStore<'db, ValueSymbolLinks<'db>>,
-    pub(crate) mapped_symbol_links: LinkStore<'db, Symbol<'db>, MappedSymbolLinks<'db>>,
-    pub(crate) deferred_symbol_links: LinkStore<'db, Symbol<'db>, DeferredSymbolLinks<'db>>,
+    pub(crate) value_symbol_links: SymbolArenaLinkStore<'db, ValueSymbolLinks<'db, 'cx>>,
+    pub(crate) mapped_symbol_links: LinkStore<'db, Symbol<'db>, MappedSymbolLinks<'db, 'cx>>,
+    pub(crate) deferred_symbol_links: LinkStore<'db, Symbol<'db>, DeferredSymbolLinks<'db, 'cx>>,
     pub(crate) alias_symbol_links: LinkStore<'db, Symbol<'db>, AliasSymbolLinks<'db>>,
-    pub(crate) module_symbol_links: LinkStore<'db, Symbol<'db>, ModuleSymbolLinks<'db>>,
+    pub(crate) module_symbol_links: LinkStore<'db, Symbol<'db>, ModuleSymbolLinks<'db, 'cx>>,
     pub(crate) late_bound_links: LinkStore<'db, Symbol<'db>, LateBoundLinks<'db>>,
     pub(crate) export_type_links: LinkStore<'db, Symbol<'db>, ExportTypeLinks<'db>>,
     pub(crate) members_and_exports_links: LinkStore<'db, Symbol<'db>, MembersAndExportsLinks<'db>>,
-    pub(crate) type_alias_links: LinkStore<'db, Symbol<'db>, TypeAliasLinks<'db>>,
-    pub(crate) declared_type_links: LinkStore<'db, Symbol<'db>, DeclaredTypeLinks<'db>>,
+    pub(crate) type_alias_links: LinkStore<'db, Symbol<'db>, TypeAliasLinks<'db, 'cx>>,
+    pub(crate) declared_type_links: LinkStore<'db, Symbol<'db>, DeclaredTypeLinks<'db, 'cx>>,
     pub(crate) spread_links: LinkStore<'db, Symbol<'db>, SpreadLinks<'db>>,
-    pub(crate) variance_links: LinkStore<'db, Symbol<'db>, VarianceLinks<'db>>,
+    pub(crate) variance_links: LinkStore<'db, Symbol<'db>, VarianceLinks<'cx>>,
     pub(crate) reverse_mapped_symbol_links:
-        LinkStore<'db, Symbol<'db>, ReverseMappedSymbolLinks<'db>>,
+        LinkStore<'db, Symbol<'db>, ReverseMappedSymbolLinks<'db, 'cx>>,
     pub(crate) marked_assignment_symbol_links:
         LinkStore<'db, Symbol<'db>, MarkedAssignmentSymbolLinks>,
-    pub(crate) symbol_container_links: LinkStore<'db, Symbol<'db>, ContainingSymbolLinks<'db>>,
-    pub(crate) source_file_links: LinkStore<'db, SourceFile<'db>, SourceFileLinks<'db>>,
-    pub(crate) pattern_for_type: FxHashMap<P<'db, Type<'db>>, P<'db, Node<'db>>>,
+    pub(crate) symbol_container_links: LinkStore<'db, Symbol<'db>, ContainingSymbolLinks<'db, 'cx>>,
+    pub(crate) source_file_links: LinkStore<'db, SourceFile<'db>, SourceFileLinks<'db, 'cx>>,
+    pub(crate) pattern_for_type: FxHashMap<P<'cx, Type<'db, 'cx>>, P<'db, Node<'db>>>,
     // Go `memberLayoutCount`, `memberLayoutCache`, `layoutMembers` and `layoutBaseIndices` (member layouts of
     // classes, interfaces and their references, `resolve_object_type_members`).
     pub(crate) member_layout_count: u32,
     pub(crate) member_layout_cache:
-        crate::basedmap::Based<PackedMap<CacheHashKey, P<'db, MemberLayout<'db>>>>,
+        crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, MemberLayout<'db, 'cx>>>>,
     pub(crate) layout_members: ast::LayoutMembers<'db>,
     pub(crate) layout_base_indices: Vec<i32>,
     /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
     pub(crate) layout_base_slots: Vec<u16>,
     /// tsrs: bases of member layouts whose properties another base with the same shape repeats, by shape
     /// (`get_layout_base_exemplar`).
-    pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<'db, Type<'db>>>,
+    pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>,
     /// tsrs: member layouts created with exemplars in place of bases, by the key of those bases
     /// (`create_member_layout_of_layout_bases`).
-    pub(crate) layout_base_exemplar_layouts: FxHashMap<CacheHashKey, P<'db, MemberLayout<'db>>>,
+    pub(crate) layout_base_exemplar_layouts:
+        FxHashMap<CacheHashKey, P<'cx, MemberLayout<'db, 'cx>>>,
     /// tsrs: mapped types whose index infos are known to be empty before their members are resolved: the
     /// mapped constituents of bases that `get_layout_base_exemplar` replaced.
-    pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<'db, Type<'db>>>,
+    pub(crate) mapped_types_without_index_infos: rustc_hash::FxHashSet<P<'cx, Type<'db, 'cx>>>,
     /// tsrs: the parts of the base `get_layout_base_types` is listing that it watches (`note_layout_part_resolution`),
     /// empty when it lists none, and whether one was resolved while other work on members was in progress.
-    pub(crate) layout_listing_parts: Vec<P<'db, Type<'db>>>,
+    pub(crate) layout_listing_parts: Vec<P<'cx, Type<'db, 'cx>>>,
     pub(crate) layout_listing_tainted: bool,
     /// Symbols created by instantiating declared members of member layouts (`get_lazy_property_at`; the infer memo's
     /// shadow check allows them).
@@ -1571,17 +1604,18 @@ pub struct Checker<'db> {
     // Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`: set only by the node builder, for few types,
     // so kept here instead of in every object, union and intersection type.
     pub(crate) object_types_without_abstract_construct_signatures:
-        FxHashMap<P<'db, Type<'db>>, P<'db, Type<'db>>>,
+        FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
     // Go `StructuredType.resolvedBaseConstraint` (see `resolved_base_constraint_of`).
-    pub(crate) structured_type_base_constraints: FxHashMap<P<'db, Type<'db>>, P<'db, Type<'db>>>,
+    pub(crate) structured_type_base_constraints:
+        FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
     // Go `ObjectType.instantiations` of object types that are not interfaces or tuples (see `ObjectType`).
     pub(crate) object_type_instantiations: crate::basedmap::Based<
-        FxHashMap<P<'db, Type<'db>>, PackedMap<CacheHashKey, P<'db, Type<'db>>>>,
-        P<'db, Type<'db>>,
+        FxHashMap<P<'cx, Type<'db, 'cx>>, PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+        P<'cx, Type<'db, 'cx>>,
     >,
     pub(crate) lazy_mapped_tables: crate::basedmap::Based<
-        FxHashMap<P<'db, Type<'db>>, Box<LazyMappedTable<'db>>>,
-        P<'db, Type<'db>>,
+        FxHashMap<P<'cx, Type<'db, 'cx>>, Box<LazyMappedTable<'db, 'cx>>>,
+        P<'cx, Type<'db, 'cx>>,
     >,
     /// `tsrs_core::lazymembers::enabled()` (`--fast` / `--lazyMembers`; `TSRS_LAZY_MEMBERS` overrides the preset): no lazy
     /// mapped table is created when false.
@@ -1608,22 +1642,24 @@ pub struct Checker<'db> {
     )]
     pub(crate) unmatched_found_pool: Vec<Vec<Option<Option<P<'db, Symbol<'db>>>>>>,
     /// Reused buffers for `some_property_reduces_to_never` (`checker_11.rs`), one per nested call.
-    pub(crate) name_counts_pool: Vec<crate::checker_11::NameCounts<'db>>,
+    pub(crate) name_counts_pool: Vec<crate::checker_11::NameCounts<'db, 'cx>>,
     /// `contextual_property_type_of_large_union` (`checker_15.rs`): per (union, name hash), the name, the
     /// `members_reset_epoch` it was computed in and the positions of the constituents that can contribute.
     pub(crate) contextual_relevant:
-        FxHashMap<(P<'db, Type<'db>>, u32), Vec<(&'db str, u32, std::sync::Arc<[u32]>)>>,
+        FxHashMap<(P<'cx, Type<'db, 'cx>>, u32), Vec<(&'db str, u32, std::sync::Arc<[u32]>)>>,
     /// `discriminant_property_types` (`relater_1.rs`): per (union, name hash), the name (a checker-owned copy),
     /// the `members_reset_epoch` it was computed in and, by constituent, the property type when known for good.
-    pub(crate) discriminant_property_types:
-        FxHashMap<(P<'db, Type<'db>>, u32), Vec<(&'db str, u32, DiscriminantPropertyTypes<'db>)>>,
+    pub(crate) discriminant_property_types: FxHashMap<
+        (P<'cx, Type<'db, 'cx>>, u32),
+        Vec<(&'db str, u32, DiscriminantPropertyTypes<'db, 'cx>)>,
+    >,
     /// `constituent_flags` (`checker_13.rs`): the flags of the constituents of a large union or intersection,
     /// nested ones included.
-    pub(crate) constituent_flags: FxHashMap<P<'db, Type<'db>>, TypeFlags>,
+    pub(crate) constituent_flags: FxHashMap<P<'cx, Type<'db, 'cx>>, TypeFlags>,
     /// `intersection_recursion_ids` (`relater_1.rs`): the recursion identities of an intersection's
     /// constituents, computed in Go's order as far as the deeply-nested tests have needed them.
     pub(crate) intersection_recursion_ids:
-        FxHashMap<P<'db, Type<'db>>, crate::relater_1::IntersectionRecursionKeys<'db>>,
+        FxHashMap<P<'cx, Type<'db, 'cx>>, crate::relater_1::IntersectionRecursionKeys<'db, 'cx>>,
     /// Bumped whenever a type's resolved members are reset (`get_base_types`, `canonicalize_base_type_cycles`).
     pub(crate) members_reset_epoch: u32,
     /// Structured type member resolutions in progress, counting a lazy mapped-type member or index-info lookup
@@ -1642,145 +1678,146 @@ pub struct Checker<'db> {
     pub(crate) resolution_cycles: u32,
     /// The last `program.get_emit_module_format_of_file` answer (`emit_module_format_of_file`).
     pub(crate) last_emit_module_format: Option<(P<'db, SourceFile<'db>>, ModuleKind)>,
-    pub(crate) context_free_types: FxHashMap<P<'db, Node<'db>>, P<'db, Type<'db>>>,
-    pub(crate) any_type: P<'db, Type<'db>>,
-    pub(crate) auto_type: P<'db, Type<'db>>,
-    pub(crate) wildcard_type: P<'db, Type<'db>>,
-    pub(crate) blocked_string_type: P<'db, Type<'db>>,
-    pub(crate) error_type: P<'db, Type<'db>>,
-    pub(crate) unresolved_type: P<'db, Type<'db>>,
-    pub(crate) non_inferrable_any_type: P<'db, Type<'db>>,
-    pub(crate) intrinsic_marker_type: P<'db, Type<'db>>,
-    pub(crate) unknown_type: P<'db, Type<'db>>,
-    pub(crate) undefined_type: P<'db, Type<'db>>,
-    pub(crate) undefined_widening_type: P<'db, Type<'db>>,
-    pub(crate) missing_type: P<'db, Type<'db>>,
-    pub(crate) undefined_or_missing_type: P<'db, Type<'db>>,
-    pub(crate) optional_type: P<'db, Type<'db>>,
-    pub(crate) null_type: P<'db, Type<'db>>,
-    pub(crate) null_widening_type: P<'db, Type<'db>>,
-    pub string_type: P<'db, Type<'db>>,
-    pub number_type: P<'db, Type<'db>>,
-    pub(crate) bigint_type: P<'db, Type<'db>>,
-    pub(crate) regular_false_type: P<'db, Type<'db>>,
-    pub(crate) false_type: P<'db, Type<'db>>,
-    pub(crate) regular_true_type: P<'db, Type<'db>>,
-    pub(crate) true_type: P<'db, Type<'db>>,
-    pub boolean_type: P<'db, Type<'db>>,
-    pub(crate) es_symbol_type: P<'db, Type<'db>>,
-    pub void_type: P<'db, Type<'db>>,
-    pub(crate) never_type: P<'db, Type<'db>>,
-    pub(crate) silent_never_type: P<'db, Type<'db>>,
-    pub(crate) implicit_never_type: P<'db, Type<'db>>,
-    pub(crate) unreachable_never_type: P<'db, Type<'db>>,
-    pub(crate) non_primitive_type: P<'db, Type<'db>>,
-    pub(crate) string_or_number_type: P<'db, Type<'db>>,
-    pub(crate) string_number_symbol_type: P<'db, Type<'db>>,
-    pub(crate) number_or_big_int_type: P<'db, Type<'db>>,
-    pub(crate) template_constraint_type: P<'db, Type<'db>>,
-    pub(crate) numeric_string_type: P<'db, Type<'db>>,
-    pub(crate) unique_literal_type: P<'db, Type<'db>>,
-    pub(crate) unique_literal_mapper: P<'db, TypeMapper<'db>>,
+    pub(crate) context_free_types: FxHashMap<P<'db, Node<'db>>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) any_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) auto_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) wildcard_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) blocked_string_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) error_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unresolved_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) non_inferrable_any_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) intrinsic_marker_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unknown_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) undefined_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) undefined_widening_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) missing_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) undefined_or_missing_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) optional_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) null_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) null_widening_type: P<'cx, Type<'db, 'cx>>,
+    pub string_type: P<'cx, Type<'db, 'cx>>,
+    pub number_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) bigint_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) regular_false_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) false_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) regular_true_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) true_type: P<'cx, Type<'db, 'cx>>,
+    pub boolean_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) es_symbol_type: P<'cx, Type<'db, 'cx>>,
+    pub void_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) never_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) silent_never_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) implicit_never_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unreachable_never_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) non_primitive_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) string_or_number_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) string_number_symbol_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) number_or_big_int_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) template_constraint_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) numeric_string_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unique_literal_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unique_literal_mapper: P<'cx, TypeMapper<'db, 'cx>>,
     pub(crate) reliability_flags: RelationComparisonResult,
-    pub(crate) report_unreliable_mapper: P<'db, TypeMapper<'db>>,
-    pub(crate) report_unmeasurable_mapper: P<'db, TypeMapper<'db>>,
-    pub(crate) restrictive_mapper: P<'db, TypeMapper<'db>>,
-    pub(crate) permissive_mapper: P<'db, TypeMapper<'db>>,
-    pub(crate) empty_object_type: P<'db, Type<'db>>,
-    pub(crate) empty_jsx_object_type: P<'db, Type<'db>>,
-    pub(crate) empty_fresh_jsx_object_type: P<'db, Type<'db>>,
-    pub(crate) empty_type_literal_type: P<'db, Type<'db>>,
-    pub(crate) unknown_empty_object_type: P<'db, Type<'db>>,
-    pub(crate) unknown_union_type: P<'db, Type<'db>>,
-    pub(crate) empty_generic_type: P<'db, Type<'db>>,
-    pub(crate) any_function_type: P<'db, Type<'db>>,
-    pub(crate) no_constraint_type: P<'db, Type<'db>>,
-    pub(crate) circular_constraint_type: P<'db, Type<'db>>,
-    pub(crate) resolving_default_type: P<'db, Type<'db>>,
-    pub(crate) marker_super_type: P<'db, Type<'db>>,
-    pub(crate) marker_sub_type: P<'db, Type<'db>>,
-    pub(crate) marker_other_type: P<'db, Type<'db>>,
-    pub(crate) marker_super_type_for_check: P<'db, Type<'db>>,
-    pub(crate) marker_sub_type_for_check: P<'db, Type<'db>>,
-    pub(crate) no_type_predicate: P<'db, TypePredicate<'db>>,
-    pub(crate) any_signature: P<'db, Signature<'db>>,
-    pub(crate) unknown_signature: P<'db, Signature<'db>>,
-    pub(crate) resolving_signature: P<'db, Signature<'db>>,
-    pub(crate) silent_never_signature: P<'db, Signature<'db>>,
+    pub(crate) report_unreliable_mapper: P<'cx, TypeMapper<'db, 'cx>>,
+    pub(crate) report_unmeasurable_mapper: P<'cx, TypeMapper<'db, 'cx>>,
+    pub(crate) restrictive_mapper: P<'cx, TypeMapper<'db, 'cx>>,
+    pub(crate) permissive_mapper: P<'cx, TypeMapper<'db, 'cx>>,
+    pub(crate) empty_object_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) empty_jsx_object_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) empty_fresh_jsx_object_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) empty_type_literal_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unknown_empty_object_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) unknown_union_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) empty_generic_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) any_function_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) no_constraint_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) circular_constraint_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) resolving_default_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) marker_super_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) marker_sub_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) marker_other_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) marker_super_type_for_check: P<'cx, Type<'db, 'cx>>,
+    pub(crate) marker_sub_type_for_check: P<'cx, Type<'db, 'cx>>,
+    pub(crate) no_type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
+    pub(crate) any_signature: P<'cx, Signature<'db, 'cx>>,
+    pub(crate) unknown_signature: P<'cx, Signature<'db, 'cx>>,
+    pub(crate) resolving_signature: P<'cx, Signature<'db, 'cx>>,
+    pub(crate) silent_never_signature: P<'cx, Signature<'db, 'cx>>,
     pub(crate) cached_arguments_referenced: FxHashMap<P<'db, Node<'db>>, bool>,
-    pub(crate) enum_number_index_info: P<'db, IndexInfo<'db>>,
-    pub(crate) any_base_type_index_info: P<'db, IndexInfo<'db>>,
+    pub(crate) enum_number_index_info: P<'cx, IndexInfo<'db, 'cx>>,
+    pub(crate) any_base_type_index_info: P<'cx, IndexInfo<'db, 'cx>>,
     pub(crate) pattern_ambient_modules: Vec<P<'db, ast::PatternAmbientModule<'db>>>,
     pub(crate) pattern_ambient_module_augmentations: Option<P<'db, SymbolTable<'db>>>,
     pub(crate) pattern_ambient_module_augmentation_targets: Option<P<'db, SymbolTable<'db>>>,
-    pub(crate) module_import_attributes_types: FxHashMap<P<'db, Symbol<'db>>, P<'db, Type<'db>>>,
-    pub(crate) global_object_type: P<'db, Type<'db>>,
-    pub(crate) global_function_type: P<'db, Type<'db>>,
-    pub(crate) global_callable_function_type: P<'db, Type<'db>>,
-    pub(crate) global_newable_function_type: P<'db, Type<'db>>,
-    pub(crate) global_array_type: P<'db, Type<'db>>,
-    pub(crate) global_readonly_array_type: P<'db, Type<'db>>,
-    pub(crate) global_string_type: P<'db, Type<'db>>,
-    pub(crate) global_number_type: P<'db, Type<'db>>,
-    pub(crate) global_boolean_type: P<'db, Type<'db>>,
-    pub global_reg_exp_type: P<'db, Type<'db>>,
-    pub(crate) global_this_type: P<'db, Type<'db>>,
-    pub(crate) any_array_type: P<'db, Type<'db>>,
-    pub(crate) auto_array_type: P<'db, Type<'db>>,
-    pub(crate) any_readonly_array_type: P<'db, Type<'db>>,
-    pub(crate) deferred_global_import_meta_expression_type: Option<P<'db, Type<'db>>>,
+    pub(crate) module_import_attributes_types:
+        FxHashMap<P<'db, Symbol<'db>>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) global_object_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_function_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_callable_function_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_newable_function_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_array_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_readonly_array_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_string_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_number_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_boolean_type: P<'cx, Type<'db, 'cx>>,
+    pub global_reg_exp_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) global_this_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) any_array_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) auto_array_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) any_readonly_array_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) deferred_global_import_meta_expression_type: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) contextual_binding_patterns: Vec<P<'db, Node<'db>>>,
-    pub(crate) empty_string_type: P<'db, Type<'db>>,
-    pub(crate) zero_type: P<'db, Type<'db>>,
-    pub(crate) zero_big_int_type: P<'db, Type<'db>>,
-    pub(crate) typeof_type: P<'db, Type<'db>>,
-    pub(crate) type_resolutions: Vec<TypeResolution<'db>>,
+    pub(crate) empty_string_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) zero_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) zero_big_int_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) typeof_type: P<'cx, Type<'db, 'cx>>,
+    pub(crate) type_resolutions: Vec<TypeResolution<'db, 'cx>>,
     // Canonical base-type cycles (`canonicalize_base_type_cycles`): first resolutions of base types in progress, the
     // types they resolved, the ones found circular, and the constraints cached meanwhile (a reset clears them).
     pub(crate) base_types_depth: u32,
-    pub(crate) base_types_resolved_log: Vec<P<'db, Type<'db>>>,
-    pub(crate) base_types_circular: Vec<P<'db, Type<'db>>>,
-    pub(crate) base_types_constraint_log: Vec<WindowConstraint<'db>>,
+    pub(crate) base_types_resolved_log: Vec<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) base_types_circular: Vec<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) base_types_constraint_log: Vec<WindowConstraint<'db, 'cx>>,
     pub(crate) resolution_start: usize,
-    pub(crate) variance_stack: Vec<VarianceStackEntry<'db>>,
+    pub(crate) variance_stack: Vec<VarianceStackEntry<'db, 'cx>>,
     pub(crate) call_resolution_stack: Vec<P<'db, Node<'db>>>,
     pub(crate) apparent_argument_count: Option<usize>,
     pub(crate) last_get_combined_node_flags_node: Option<P<'db, Node<'db>>>,
     pub(crate) last_get_combined_node_flags_result: NodeFlags,
     pub(crate) last_get_combined_modifier_flags_node: Option<P<'db, Node<'db>>>,
     pub(crate) last_get_combined_modifier_flags_result: ModifierFlags,
-    pub(crate) inference_stacks: Vec<InferenceStacks<'db>>,
-    pub(crate) free_flow_state: Option<Box<FlowState<'db>>>,
-    pub(crate) flow_loop_cache: FxHashMap<FlowLoopKey<'db>, P<'db, Type<'db>>>,
-    pub(crate) flow_loop_stack: Vec<FlowLoopInfo<'db>>,
-    pub(crate) shared_flows: Vec<SharedFlow<'db>>,
-    pub(crate) antecedent_types: Vec<P<'db, Type<'db>>>,
+    pub(crate) inference_stacks: Vec<InferenceStacks<'db, 'cx>>,
+    pub(crate) free_flow_state: Option<Box<FlowState<'db, 'cx>>>,
+    pub(crate) flow_loop_cache: FxHashMap<FlowLoopKey<'db>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) flow_loop_stack: Vec<FlowLoopInfo<'db, 'cx>>,
+    pub(crate) shared_flows: Vec<SharedFlow<'db, 'cx>>,
+    pub(crate) antecedent_types: Vec<P<'cx, Type<'db, 'cx>>>,
     pub(crate) flow_analysis_disabled: bool,
     pub(crate) flow_invocation_count: u32,
-    pub(crate) flow_type_cache: Option<FxHashMap<P<'db, Node<'db>>, P<'db, Type<'db>>>>, // Go nil map, saved/restored as a whole
+    pub(crate) flow_type_cache: Option<FxHashMap<P<'db, Node<'db>>, P<'cx, Type<'db, 'cx>>>>, // Go nil map, saved/restored as a whole
     /// The flow memo (flowmemo.rs). Boxed: the checker's hot fields keep their offsets.
-    pub(crate) flow_memo: Box<crate::flowmemo::FlowMemo<'db>>,
+    pub(crate) flow_memo: Box<crate::flowmemo::FlowMemo<'db, 'cx>>,
     pub(crate) last_flow_node: Option<P<'db, FlowNode<'db>>>,
     pub(crate) last_flow_node_reachable: bool,
     pub(crate) flow_node_reachable: FxHashMap<P<'db, FlowNode<'db>>, bool>,
     pub(crate) flow_node_post_super: FxHashMap<P<'db, FlowNode<'db>>, bool>,
     pub(crate) renamed_binding_elements_in_types: Vec<P<'db, Node<'db>>>,
-    pub(crate) contextual_infos: Vec<ContextualInfo<'db>>,
-    pub(crate) inference_context_infos: Vec<InferenceContextInfo<'db>>,
-    pub(crate) awaited_type_stack: Vec<P<'db, Type<'db>>>,
-    pub(crate) reverse_mapped_source_stack: Vec<P<'db, Type<'db>>>,
-    pub(crate) reverse_mapped_target_stack: Vec<P<'db, Type<'db>>>,
-    pub(crate) resolving_object_type_stack: Vec<ResolvingObjectType<'db>>,
+    pub(crate) contextual_infos: Vec<ContextualInfo<'db, 'cx>>,
+    pub(crate) inference_context_infos: Vec<InferenceContextInfo<'db, 'cx>>,
+    pub(crate) awaited_type_stack: Vec<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) reverse_mapped_source_stack: Vec<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) reverse_mapped_target_stack: Vec<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) resolving_object_type_stack: Vec<ResolvingObjectType<'db, 'cx>>,
     pub(crate) reverse_expanding_flags: ExpandingFlags,
     // Each fork starts with empty caches and pools, including forks of a frozen seed.
-    pub(crate) free_relater: [Option<P<'db, Relater<'db>>>; Relation::COUNT],
+    pub(crate) free_relater: [Option<P<'cx, Relater<'db, 'cx>>>; Relation::COUNT],
     pub(crate) relations: [RelationTable; Relation::COUNT],
     pub(crate) enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
-    get_global_es_symbol_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_big_int_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_import_meta_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_import_attributes_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_import_attributes_type_checked_cache: Option<P<'db, Type<'db>>>,
+    get_global_es_symbol_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_big_int_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_import_meta_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_import_attributes_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_import_attributes_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -1791,8 +1828,8 @@ pub struct Checker<'db> {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     get_global_extract_symbol_cache: Option<Option<P<'db, Symbol<'db>>>>,
-    get_global_disposable_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_disposable_type_cache: Option<P<'db, Type<'db>>>,
+    get_global_disposable_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_disposable_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -1813,7 +1850,7 @@ pub struct Checker<'db> {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     get_global_record_symbol_cache: Option<Option<P<'db, Symbol<'db>>>>,
-    get_global_template_strings_array_type_cache: Option<P<'db, Type<'db>>>,
+    get_global_template_strings_array_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -1824,12 +1861,12 @@ pub struct Checker<'db> {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     get_global_es_symbol_constructor_type_symbol_or_nil_cache: Option<Option<P<'db, Symbol<'db>>>>,
-    get_global_import_call_options_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_import_call_options_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_promise_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_promise_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_promise_like_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_abstract_module_source_type_cache: Option<P<'db, Type<'db>>>,
+    get_global_import_call_options_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_import_call_options_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_promise_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_promise_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_promise_like_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_abstract_module_source_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -1845,56 +1882,57 @@ pub struct Checker<'db> {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     get_global_omit_symbol_cache: Option<Option<P<'db, Symbol<'db>>>>,
-    get_global_iterator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterable_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterable_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterable_iterator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterable_iterator_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterator_object_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_generator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterable_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterable_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterable_iterator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterable_iterator_type_checked_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_iterator_object_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_async_generator_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterator_yield_result_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_iterator_return_result_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_typed_property_descriptor_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_method_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_getter_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_setter_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_accessor_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_accessor_decorator_target_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_accessor_decorator_result_type_cache: Option<P<'db, Type<'db>>>,
-    get_global_class_field_decorator_context_type_cache: Option<P<'db, Type<'db>>>,
-    global_builtin_iterator_types_cache: Option<&'db [P<'db, Type<'db>>]>,
-    global_builtin_async_iterator_types_cache: Option<&'db [P<'db, Type<'db>>]>,
-    pub(crate) sync_iteration_types_resolver: P<'db, IterationTypesResolver<'db>>,
-    pub(crate) async_iteration_types_resolver: P<'db, IterationTypesResolver<'db>>,
+    get_global_iterator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterable_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterable_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterable_iterator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterable_iterator_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterator_object_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_generator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterable_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterable_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterable_iterator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterable_iterator_type_checked_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_iterator_object_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_async_generator_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterator_yield_result_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_iterator_return_result_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_typed_property_descriptor_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_method_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_getter_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_setter_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_accessor_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_accessor_decorator_target_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_accessor_decorator_result_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    get_global_class_field_decorator_context_type_cache: Option<P<'cx, Type<'db, 'cx>>>,
+    global_builtin_iterator_types_cache: Option<&'cx [P<'cx, Type<'db, 'cx>>]>,
+    global_builtin_async_iterator_types_cache: Option<&'cx [P<'cx, Type<'db, 'cx>>]>,
+    pub(crate) sync_iteration_types_resolver: P<'cx, IterationTypesResolver<'db>>,
+    pub(crate) async_iteration_types_resolver: P<'cx, IterationTypesResolver<'db>>,
     pub(crate) jsx_namespace: String,
     pub(crate) jsx_factory_entity: Option<P<'db, Node<'db>>>,
     pub(crate) skip_direct_inference_nodes: Set<P<'db, Node<'db>>>,
     pub(crate) ctx: Option<Context>, // Go nil until checkSourceFile
-    pub(crate) active_mappers: Vec<P<'db, TypeMapper<'db>>>,
+    pub(crate) active_mappers: Vec<P<'cx, TypeMapper<'db, 'cx>>>,
     /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
     /// keeps them in the slice capacity).
-    pub(crate) active_type_mappers_caches: Vec<crate::clearablemap::ActiveMapperCache<'db>>,
+    pub(crate) active_type_mappers_caches: Vec<crate::clearablemap::ActiveMapperCache<'db, 'cx>>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
-    pub(crate) scratch_mappers: Vec<P<'db, TypeMapper<'db>>>,
-    pub(crate) scratch_contexts: Vec<P<'db, InferenceContext<'db>>>,
+    pub(crate) scratch_mappers: Vec<P<'cx, TypeMapper<'db, 'cx>>>,
+    pub(crate) scratch_contexts: Vec<P<'cx, InferenceContext<'db, 'cx>>>,
     /// `getTailRecursionRoot` mappers with the type-argument lists made for them, recycled with `scratch_mappers`.
-    pub(crate) scratch_mapper_lists: Vec<ConditionalMapper<'db>>,
-    pub(crate) free_type_lists: Vec<Vec<P<'db, Type<'db>>>>, // Rust-only: empty buffers for `instantiate_types_changed`
+    pub(crate) scratch_mapper_lists: Vec<ConditionalMapper<'db, 'cx>>,
+    pub(crate) free_type_lists: Vec<Vec<P<'cx, Type<'db, 'cx>>>>, // Rust-only: empty buffers for `instantiate_types_changed`
     pub(crate) free_strings: Vec<String>, // Rust-only: empty buffers for text built and dropped in one call
     pub(crate) ambient_modules_once: bool, // Go sync.Once: true once ambient_modules has been computed
     pub(crate) ambient_modules: Vec<P<'db, Symbol<'db>>>,
     pub(crate) within_unreachable_code: bool,
     pub(crate) reported_unreachable_nodes: Set<P<'db, Node<'db>>>,
-    pub(crate) non_existent_properties: Set<NonExistentPropertyKey<'db>>,
-    pub(crate) deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker<'db>) + Send + 'db>>,
+    pub(crate) non_existent_properties: Set<NonExistentPropertyKey<'db, 'cx>>,
+    pub(crate) deferred_diagnostic_callbacks:
+        Vec<Box<dyn FnOnce(&mut Checker<'db, 'cx>) + Send + 'cx>>,
     /// tsrs-only: export tables indexed by resolved target, for `get_alias_for_symbol_in_container` (printer.rs).
     pub(crate) exports_by_target_index:
         FxHashMap<P<'db, SymbolTable<'db>>, crate::printer::ExportsByTarget<'db>>,
@@ -1902,7 +1940,7 @@ pub struct Checker<'db> {
     pub(crate) module_export_index: crate::printer::ModuleExportIndex<'db>,
     /// tsrs-only: self-contained `export *` barrel results reused across parent barrels when their subtrees are
     /// disjoint from the current traversal's visited set.
-    pub(crate) export_star_cache: FxHashMap<P<'db, Symbol<'db>>, ExportStarCacheEntry<'db>>,
+    pub(crate) export_star_cache: FxHashMap<P<'db, Symbol<'db>>, ExportStarCacheEntry<'db, 'cx>>,
     /// tsrs-only: `export_star_cache` is neither read nor written until `initialize_checker` has merged the module
     /// augmentations: merging one walks its target's `export *` chain, and a later augmentation can still add exports
     /// to a module in that chain.
@@ -1913,7 +1951,7 @@ pub struct Checker<'db> {
     pub(crate) alias_cache_blockers: u32,
     /// The placeholder that `P<Type>` fields hold until Go would assign them (Go nil). Compare against it where Go
     /// tests such a field against nil (`c.globalObjectType != nil`).
-    pub(crate) unassigned_type: P<'db, Type<'db>>,
+    pub(crate) unassigned_type: P<'cx, Type<'db, 'cx>>,
     /// tsrs-only: accessible-chain cache entries keyed by a node in the current emit scratch region
     /// (`forget_scratch_keyed_caches`, notes/mem-emit-regions.md).
     pub(crate) scratch_keyed_chain_cache: Vec<(P<'db, Symbol<'db>>, AccessibleChainCacheKey<'db>)>,
@@ -1925,8 +1963,10 @@ pub struct Checker<'db> {
     /// Shared graph: made by `fork` from the frozen seed.
     pub is_fork: bool,
     /// Per-union index over a generic `TypeReference` argument for distributive conditionals (`checker_11.rs`).
-    pub(crate) union_ref_arg_indices:
-        FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>, usize), UnionRefArgIndex<'db>>,
+    pub(crate) union_ref_arg_indices: FxHashMap<
+        (P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>, usize),
+        UnionRefArgIndex<'db, 'cx>,
+    >,
 
     // A checker can move out of its pool slot through a mutable borrow. Keep
     // its original allocation owners with the value, including any seed
@@ -1938,22 +1978,23 @@ pub struct Checker<'db> {
 
 // checker.go:911
 /// Go `NewChecker(program, tracer)`. The tracer and the returned mutex are not ported.
-pub fn new_checker<'db>(
-    db: crate::CheckerDb<'db>,
+pub fn new_checker<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     program: std::sync::Arc<dyn Program<'db> + 'db>,
-) -> Box<Checker<'db>> {
+) -> Box<Checker<'db, 'cx>> {
     program.bind_source_files();
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
     let dummy_type =
         Type::alloc(db, TypeFlags::None, ObjectFlags::None, TypeId(0), IntrinsicType::default());
-    let dummy_symbol = Symbol::new(db, SymbolFlags::None, "");
+    let dummy_symbol = Symbol::new(db.config, SymbolFlags::None, "");
     let dummy_mapper = new_simple_type_mapper(db, dummy_type, dummy_type);
     let dummy_signature = db.record(Signature::default());
-    let dummy_index_info = P::new(db, IndexInfo::default());
-    let dummy_resolver = P::new(db, NameResolver::<'db, Checker<'db>>::new(compiler_options, None));
-    let dummy_iteration_resolver = P::new(db, IterationTypesResolver {
+    let dummy_index_info = P::new(&db.data, IndexInfo::default());
+    let dummy_resolver =
+        P::new(&db.data, NameResolver::<'db, Checker<'db, 'cx>>::new(compiler_options, None));
+    let dummy_iteration_resolver = P::new(&db.data, IterationTypesResolver {
         is_async: false,
         iterator_symbol_name: "",
         must_have_a_next_method_diagnostic: &diagnostics::AN_ITERATOR_MUST_HAVE_A_NEXT_METHOD,
@@ -2040,7 +2081,7 @@ pub fn new_checker<'db>(
             .is_false_or_unknown(),
         was_canceled: false,
         array_variances: &[VarianceFlags::Covariant],
-        globals: SymbolTable::with_capacity(db, global_count),
+        globals: SymbolTable::with_capacity(db.config, global_count),
         string_literal_types: StringLiteralTypes::default(),
         number_literal_types: FxHashMap::default(),
         nan_type: None,
@@ -2223,7 +2264,7 @@ pub fn new_checker<'db>(
         marker_other_type: dummy_type,
         marker_super_type_for_check: dummy_type,
         marker_sub_type_for_check: dummy_type,
-        no_type_predicate: P::new(db, TypePredicate::default()),
+        no_type_predicate: P::new(&db.data, TypePredicate::default()),
         any_signature: dummy_signature,
         unknown_signature: dummy_signature,
         resolving_signature: dummy_signature,
@@ -2383,8 +2424,8 @@ pub fn new_checker<'db>(
     c.require_symbol = c.new_symbol(SymbolFlags::Property, "require");
     c.unknown_symbol = c.new_symbol(SymbolFlags::Property, "unknown");
     c.global_this_symbol = c.new_symbol_ex(SymbolFlags::Module, "globalThis", CheckFlags::Readonly);
-    c.global_this_symbol.set_exports(db, Some(c.globals));
-    c.globals.set(db, c.global_this_symbol.name(), c.global_this_symbol);
+    c.global_this_symbol.set_exports(db.config, Some(c.globals));
+    c.globals.set(db.config, c.global_this_symbol.name(), c.global_this_symbol);
     c.name_resolver = c.create_name_resolver();
     c.name_resolver_for_suggestion = c.create_name_resolver_for_suggestion();
     c.any_type = c.new_intrinsic_type(TypeFlags::Any, "any");
@@ -2484,7 +2525,7 @@ pub fn new_checker<'db>(
         .constraint
         .set(Some(c.marker_super_type_for_check));
     c.no_type_predicate = P::new(
-        db,
+        &db.data,
         TypePredicate {
             kind: TypePredicateKind::Identifier,
             parameter_index: Some(0),
@@ -2509,7 +2550,7 @@ pub fn new_checker<'db>(
         0,
     );
     c.enum_number_index_info = P::new(
-        db,
+        &db.data,
         IndexInfo {
             key_type: Some(c.number_type),
             value_type: Some(c.string_type),
@@ -2518,7 +2559,7 @@ pub fn new_checker<'db>(
         },
     );
     c.any_base_type_index_info = P::new(
-        db,
+        &db.data,
         IndexInfo {
             key_type: Some(c.string_type),
             value_type: Some(c.any_type),
@@ -2531,7 +2572,7 @@ pub fn new_checker<'db>(
     c.zero_big_int_type = c.get_big_int_literal_type(PseudoBigInt::default());
     let mut typeof_names: Vec<&'db str> = TYPEOF_NE_FACTS.keys().copied().collect();
     typeof_names.sort_unstable();
-    let typeof_types: Vec<P<'db, Type<'db>>> =
+    let typeof_types: Vec<P<'cx, Type<'db, 'cx>>> =
         typeof_names.iter().map(|name| c.get_string_literal_type(name)).collect();
     c.typeof_type = c.get_union_type(&typeof_types);
     c.initialize_closures();
@@ -2544,7 +2585,7 @@ pub fn new_checker<'db>(
 
 // Methods for Go's function-valued Checker fields.
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// The same immutable identity used for pool leases and synthetic types.
     pub fn owner_id(&self) -> u32 {
         self.synthetic_types.owner
@@ -2564,7 +2605,7 @@ impl<'db> Checker<'db> {
     /// Shared graph (`tsrs_core::sharedgraph`): a checker whose history is the frozen seed `base`'s, then
     /// its own. Interning and identity maps are cloned (their keys and values point into the frozen graph), pure memos
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
-    pub fn fork(base: &mut Checker<'db>) -> Box<Checker<'db>> {
+    pub fn fork(base: &mut Checker<'db, 'cx>) -> Box<Checker<'db, 'cx>> {
         base.assert_freezable();
         let (shared_results, shared_track) = crate::sharedresults::join(base.program.as_ref());
         let synthetic_types = base.synthetic_types.fork();
@@ -3059,7 +3100,7 @@ impl<'db> Checker<'db> {
     ) -> Option<P<'db, Symbol<'db>>> {
         let r = self.name_resolver;
         r.resolve(
-            self.db,
+            self.db.config,
             self,
             location,
             name,
@@ -3081,7 +3122,7 @@ impl<'db> Checker<'db> {
     ) -> Option<P<'db, Symbol<'db>>> {
         let r = self.name_resolver;
         r.resolve(
-            self.db,
+            self.db.config,
             self,
             location,
             name,
@@ -3103,7 +3144,7 @@ impl<'db> Checker<'db> {
     ) -> Option<P<'db, Symbol<'db>>> {
         let r = self.name_resolver_for_suggestion;
         r.resolve(
-            self.db,
+            self.db.config,
             self,
             location,
             name,
@@ -3121,7 +3162,7 @@ impl<'db> Checker<'db> {
         location: P<'db, Node<'db>>,
     ) -> evaluator::Result<'db> {
         evaluator::evaluate(
-            self.db,
+            self.db.config,
             self,
             |c, expr, location| c.evaluate_entity(expr, Some(location)),
             ast::OuterExpressionKinds::Parentheses,
@@ -3130,19 +3171,22 @@ impl<'db> Checker<'db> {
         )
     }
 
-    pub(crate) fn is_primitive_or_object_or_empty_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn is_primitive_or_object_or_empty_type(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         t.flags().intersects(TypeFlags::Primitive | TypeFlags::NonPrimitive)
             || self.is_empty_anonymous_object_type(t)
     }
 
-    pub(crate) fn contains_missing_type(&self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn contains_missing_type(&self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         t == self.missing_type
             || t.flags().intersects(TypeFlags::Union) && t.types()[0] == self.missing_type
     }
 
     /// The worker's two cached answers inline (most calls); the worker repeats them.
     #[inline]
-    pub(crate) fn could_contain_type_variables(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn could_contain_type_variables(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         if !t.flags().intersects(TypeFlags::StructuredOrInstantiable) {
             return false;
         }
@@ -3153,7 +3197,10 @@ impl<'db> Checker<'db> {
         self.could_contain_type_variables_worker(t)
     }
 
-    pub(crate) fn is_string_index_signature_only_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn is_string_index_signature_only_type(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         self.is_string_index_signature_only_type_worker(t)
     }
 
@@ -3162,7 +3209,7 @@ impl<'db> Checker<'db> {
     }
 
     #[inline]
-    pub(crate) fn compare_types_assignable_comparer() -> TypeComparison<'db> {
+    pub(crate) fn compare_types_assignable_comparer() -> TypeComparison<'db, 'cx> {
         TypeComparison::Assignable
     }
 
@@ -3172,15 +3219,15 @@ impl<'db> Checker<'db> {
         names: &[&str],
         arity: usize,
         report_errors: bool,
-    ) -> &'db [P<'db, Type<'db>>] {
-        let types: Vec<P<'db, Type<'db>>> =
+    ) -> &'cx [P<'cx, Type<'db, 'cx>>] {
+        let types: Vec<P<'cx, Type<'db, 'cx>>> =
             names.iter().map(|name| self.get_global_type(name, arity, report_errors)).collect();
-        alloc_slice(self.db, &types)
+        alloc_slice(&self.db.data, &types)
     }
 
     // Lazily resolved globals (Go: `c.getGlobalXxx = c.getGlobalTypeResolver(...)` etc. in NewChecker).
 
-    pub(crate) fn get_global_es_symbol_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_es_symbol_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_es_symbol_type_cache {
             return t;
         }
@@ -3189,7 +3236,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_big_int_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_big_int_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_big_int_type_cache {
             return t;
         }
@@ -3198,7 +3245,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_import_meta_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_import_meta_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_import_meta_type_cache {
             return t;
         }
@@ -3207,7 +3254,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_import_attributes_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_import_attributes_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_import_attributes_type_cache {
             return t;
         }
@@ -3217,7 +3264,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_import_attributes_type_checked(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_import_attributes_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_import_attributes_type_checked_cache {
             return t;
         }
@@ -3252,7 +3299,7 @@ impl<'db> Checker<'db> {
         s
     }
 
-    pub(crate) fn get_global_disposable_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_disposable_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_disposable_type_cache {
             return t;
         }
@@ -3261,7 +3308,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_async_disposable_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_async_disposable_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_disposable_type_cache {
             return t;
         }
@@ -3314,7 +3361,7 @@ impl<'db> Checker<'db> {
         s
     }
 
-    pub(crate) fn get_global_template_strings_array_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_template_strings_array_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_template_strings_array_type_cache {
             return t;
         }
@@ -3357,7 +3404,7 @@ impl<'db> Checker<'db> {
         s
     }
 
-    pub(crate) fn get_global_import_call_options_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_import_call_options_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_import_call_options_type_cache {
             return t;
         }
@@ -3370,7 +3417,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_import_call_options_type_checked(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_import_call_options_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_import_call_options_type_checked_cache {
             return t;
         }
@@ -3380,7 +3427,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_promise_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_promise_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_promise_type_cache {
             return t;
         }
@@ -3389,7 +3436,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_promise_type_checked(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_promise_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_promise_type_checked_cache {
             return t;
         }
@@ -3398,7 +3445,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_promise_like_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_promise_like_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_promise_like_type_cache {
             return t;
         }
@@ -3407,7 +3454,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_abstract_module_source_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_abstract_module_source_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_abstract_module_source_type_cache {
             return t;
         }
@@ -3458,7 +3505,7 @@ impl<'db> Checker<'db> {
         s
     }
 
-    fn get_global_iterator_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_iterator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterator_type_cache {
             return t;
         }
@@ -3467,7 +3514,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_iterable_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterable_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterable_type_cache {
             return t;
         }
@@ -3476,7 +3523,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_iterable_type_checked(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterable_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterable_type_checked_cache {
             return t;
         }
@@ -3485,7 +3532,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_iterable_iterator_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterable_iterator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterable_iterator_type_cache {
             return t;
         }
@@ -3495,7 +3542,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_iterable_iterator_type_checked(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_iterable_iterator_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterable_iterator_type_checked_cache {
             return t;
         }
@@ -3505,7 +3552,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_iterator_object_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_iterator_object_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterator_object_type_cache {
             return t;
         }
@@ -3515,7 +3562,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_generator_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_generator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_generator_type_cache {
             return t;
         }
@@ -3524,7 +3571,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_async_iterator_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_async_iterator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterator_type_cache {
             return t;
         }
@@ -3534,7 +3581,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_async_iterable_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_async_iterable_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterable_type_cache {
             return t;
         }
@@ -3544,7 +3591,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_async_iterable_type_checked(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_async_iterable_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterable_type_checked_cache {
             return t;
         }
@@ -3553,7 +3600,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_async_iterable_iterator_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_async_iterable_iterator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterable_iterator_type_cache {
             return t;
         }
@@ -3566,7 +3613,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_async_iterable_iterator_type_checked(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_async_iterable_iterator_type_checked(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterable_iterator_type_checked_cache {
             return t;
         }
@@ -3579,7 +3626,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_async_iterator_object_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_async_iterator_object_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_iterator_object_type_cache {
             return t;
         }
@@ -3592,7 +3639,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    fn get_global_async_generator_type(&mut self) -> P<'db, Type<'db>> {
+    fn get_global_async_generator_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_async_generator_type_cache {
             return t;
         }
@@ -3602,7 +3649,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_iterator_yield_result_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterator_yield_result_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterator_yield_result_type_cache {
             return t;
         }
@@ -3615,7 +3662,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_iterator_return_result_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_iterator_return_result_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_iterator_return_result_type_cache {
             return t;
         }
@@ -3628,7 +3675,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_typed_property_descriptor_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_typed_property_descriptor_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_typed_property_descriptor_type_cache {
             return t;
         }
@@ -3641,7 +3688,7 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_decorator_context_type(&mut self) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_decorator_context_type_cache {
             return t;
         }
@@ -3654,7 +3701,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_method_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_method_decorator_context_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_method_decorator_context_type_cache {
             return t;
         }
@@ -3667,7 +3716,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_getter_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_getter_decorator_context_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_getter_decorator_context_type_cache {
             return t;
         }
@@ -3680,7 +3731,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_setter_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_setter_decorator_context_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_setter_decorator_context_type_cache {
             return t;
         }
@@ -3693,7 +3746,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_accessor_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_accessor_decorator_context_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_accessor_decorator_context_type_cache {
             return t;
         }
@@ -3706,7 +3761,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_accessor_decorator_target_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_accessor_decorator_target_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_accessor_decorator_target_type_cache {
             return t;
         }
@@ -3719,7 +3776,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_accessor_decorator_result_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_accessor_decorator_result_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_accessor_decorator_result_type_cache {
             return t;
         }
@@ -3732,7 +3791,9 @@ impl<'db> Checker<'db> {
         t
     }
 
-    pub(crate) fn get_global_class_field_decorator_context_type(&mut self) -> P<'db, Type<'db>> {
+    pub(crate) fn get_global_class_field_decorator_context_type(
+        &mut self,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(t) = self.get_global_class_field_decorator_context_type_cache {
             return t;
         }
@@ -3750,9 +3811,9 @@ impl<'db> Checker<'db> {
 ///
 /// Go builds a map and ranges over it in random order; a list in declaration order gives the spelling
 /// suggestion one answer when two of these tie.
-pub(crate) fn primitive_type_alias_suggestions(
-    db: crate::CheckerDb<'_>,
-) -> &[(&str, P<'_, Symbol<'_>>)] {
+pub(crate) fn primitive_type_alias_suggestions<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+) -> &'cx [(&'static str, P<'db, Symbol<'db>>)] {
     db.primitive_aliases.get_or_init(|| {
         [
             ("string", "String"),
@@ -3763,16 +3824,17 @@ pub(crate) fn primitive_type_alias_suggestions(
             ("symbol", "Symbol"),
         ]
         .map(|(primitive, builtin)| {
-            let sym = Symbol::new(db, SymbolFlags::TypeAlias | SymbolFlags::Transient, primitive);
+            let sym =
+                Symbol::new(db.config, SymbolFlags::TypeAlias | SymbolFlags::Transient, primitive);
             (builtin, sym)
         })
     })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct InheritanceInfo<'db> {
+pub struct InheritanceInfo<'db, 'cx> {
     pub(crate) prop: P<'db, Symbol<'db>>,
-    pub(crate) containing_type: P<'db, Type<'db>>,
+    pub(crate) containing_type: P<'cx, Type<'db, 'cx>>,
 }
 
 #[repr(u32)]
@@ -3784,25 +3846,25 @@ pub enum UnusedKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ConstructorAccessibilityError<'db> {
+pub struct ConstructorAccessibilityError<'db, 'cx> {
     pub(crate) kind: ModifierFlags,
-    pub(crate) declaring_class: P<'db, Type<'db>>,
+    pub(crate) declaring_class: P<'cx, Type<'db, 'cx>>,
 }
 
 /// Local state of `resolveCall`, passed as `&mut CallState`.
 #[derive(Clone, Default)]
-pub struct CallState<'db> {
+pub struct CallState<'db, 'cx> {
     pub(crate) node: Option<P<'db, Node<'db>>>,
     pub(crate) type_arguments: Vec<P<'db, Node<'db>>>,
     pub(crate) args: Vec<P<'db, Node<'db>>>,
-    pub(crate) candidates: Vec<P<'db, Signature<'db>>>,
+    pub(crate) candidates: Vec<P<'cx, Signature<'db, 'cx>>>,
     pub(crate) arg_check_mode: CheckMode,
     pub(crate) is_single_non_generic_candidate: bool,
     pub(crate) signature_help_trailing_comma: bool,
     pub(crate) recursive_resolution: bool,
-    pub(crate) candidates_for_argument_error: Vec<P<'db, Signature<'db>>>,
-    pub(crate) candidate_for_argument_arity_error: Option<P<'db, Signature<'db>>>,
-    pub(crate) candidate_for_type_argument_error: Option<P<'db, Signature<'db>>>,
+    pub(crate) candidates_for_argument_error: Vec<P<'cx, Signature<'db, 'cx>>>,
+    pub(crate) candidate_for_argument_arity_error: Option<P<'cx, Signature<'db, 'cx>>>,
+    pub(crate) candidate_for_type_argument_error: Option<P<'cx, Signature<'db, 'cx>>>,
 }
 
 bitflags! {
@@ -3817,22 +3879,22 @@ bitflags! {
 
 /// Cached resolved exports of a self-contained `export *` barrel (every module resolved, no diagnostics, and no
 /// dependency on symbols already visited outside its own traversal).
-pub(crate) struct ExportStarCacheEntry<'db> {
+pub(crate) struct ExportStarCacheEntry<'db, 'cx> {
     pub(crate) exports: P<'db, SymbolTable<'db>>,
     pub(crate) subtree: Box<[P<'db, Symbol<'db>>]>,
     /// `None` when the traversal reached no `export type *`: it then visited every subtree member as non-type-only.
-    pub(crate) type_only: Option<Box<ExportStarTypeOnly<'db>>>,
+    pub(crate) type_only: Option<Box<ExportStarTypeOnly<'db, 'cx>>>,
 }
 
 /// Go `typeOnlyExportStarMap` as `getExportsOfModuleWorker` builds it, shared until written to.
-pub(crate) type TypeOnlyExportStarMap<'db> =
-    P<'db, tsrs_core::FrozenCell<FxHashMap<&'db str, P<'db, Node<'db>>>>>;
+pub(crate) type TypeOnlyExportStarMap<'db, 'cx> =
+    P<'cx, tsrs_core::FrozenCell<FxHashMap<&'db str, P<'db, Node<'db>>>>>;
 
 /// What a cached traversal that reached an `export type *` adds to Go's `typeOnlyExportStarMap` and
 /// `nonTypeOnlyNames`, so that a cache hit can replay it.
-pub(crate) struct ExportStarTypeOnly<'db> {
+pub(crate) struct ExportStarTypeOnly<'db, 'cx> {
     /// The traversal's type-only names, without the names it adds to `nonTypeOnlyNames`; `None` if that leaves none.
-    pub(crate) map: Option<TypeOnlyExportStarMap<'db>>,
+    pub(crate) map: Option<TypeOnlyExportStarMap<'db, 'cx>>,
     /// Where the traversal's `nonTypeOnlyNames` come from: the export tables of the modules it visited as
     /// non-type-only, and the cached barrels it reused.
     pub(crate) non_type_only_tables: Box<[P<'db, SymbolTable<'db>>]>,
@@ -3885,8 +3947,8 @@ pub enum ThisAssignmentDeclarationKind {
 
 /// Go `TupleNormalizer`; the `c` field is dropped (methods take `c: &mut Checker`).
 #[derive(Default)]
-pub struct TupleNormalizer<'db> {
-    pub(crate) types: Vec<P<'db, Type<'db>>>,
+pub struct TupleNormalizer<'db, 'cx> {
+    pub(crate) types: Vec<P<'cx, Type<'db, 'cx>>>,
     pub(crate) infos: Vec<TupleElementInfo<'db>>,
     pub(crate) last_required_index: Option<usize>,
     pub(crate) first_rest_index: Option<usize>,
@@ -3924,7 +3986,7 @@ pub struct ObjectLiteralDiscriminator<'db> {
     pub(crate) members: Vec<P<'db, Symbol<'db>>>,
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// tsrs-only (`--maxMemory`, notes/mem-recycle-checkers.md): entries in the relation caches.
     pub fn relation_cache_entries(&self) -> usize {
         self.relations.iter().map(RelationTable::size).sum()

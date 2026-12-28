@@ -73,7 +73,7 @@ struct InlayHintState<'db, 'a> {
     preferences: &'a InlayHintsPreferences,
     quote_preference: QuotePreference,
     file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     converters: &'a Converters,
     result: Vec<lsproto::InlayHint>,
 }
@@ -386,7 +386,7 @@ impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:330
     fn type_to_inlay_hint_parts(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -410,7 +410,7 @@ impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:342
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
-        type_predicate: P<'db, TypePredicate<'db>>,
+        type_predicate: P<'db, TypePredicate<'db, 'db>>,
     ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -576,7 +576,7 @@ fn is_hintable_literal<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 // inlay_hints.go:448
-fn is_module_reference_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_module_reference_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Module))
 }
 
@@ -1056,7 +1056,7 @@ impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:846
     fn get_parameter_identifier_info_at_position(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'db, Signature<'db, 'db>>,
         pos: usize,
         argument_count: Option<usize>,
         offset_from_end: Option<usize>,

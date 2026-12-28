@@ -147,8 +147,8 @@ fn constructor_arguments_can_infer<'db>(
 
 fn type_for_comparison<'db>(
     context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db>>,
-) -> (P<'db, Type<'db>>, &'db [P<'db, Type<'db>>]) {
+    ty: P<'db, Type<'db, 'db>>,
+) -> (P<'db, Type<'db, 'db>>, &'db [P<'db, Type<'db, 'db>>]) {
     if ty.object_flags().intersects(ObjectFlags::Reference) {
         (ty.target().expect("reference type target"), context.checker.get_type_arguments(ty))
     } else {

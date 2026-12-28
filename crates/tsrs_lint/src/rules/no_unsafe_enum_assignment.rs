@@ -63,19 +63,22 @@ impl MessageId {
 /// Go `enumTypeChecker` plus the rule's `checked` set; a rule instance lives for one file.
 #[derive(Default)]
 pub struct NoUnsafeEnumAssignment<'db> {
-    generic_types: FxHashMap<P<'db, Type<'db>>, bool>,
-    mismatches: FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>), bool>,
+    generic_types: FxHashMap<P<'db, Type<'db, 'db>>, bool>,
+    mismatches: FxHashMap<(P<'db, Type<'db, 'db>>, P<'db, Type<'db, 'db>>), bool>,
     checked: FxHashSet<P<'db, Node<'db>>>,
 }
 
-fn constraint<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+fn constraint<'db>(
+    checker: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+) -> P<'db, Type<'db, 'db>> {
     checker.get_base_constraint_of_type(t).unwrap_or(t)
 }
 
 fn type_arguments<'db>(
-    checker: &mut Checker<'db>,
-    t: P<'db, Type<'db>>,
-) -> &'db [P<'db, Type<'db>>] {
+    checker: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+) -> &'db [P<'db, Type<'db, 'db>>] {
     if t.flags().intersects(TypeFlags::Object)
         && t.object_flags().intersects(ObjectFlags::Reference)
     {
@@ -85,16 +88,16 @@ fn type_arguments<'db>(
     }
 }
 
-fn primitive_like<'db>(t: P<'db, Type<'db>>, flags: TypeFlags) -> bool {
+fn primitive_like<'db>(t: P<'db, Type<'db, 'db>>, flags: TypeFlags) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|part| intersection_type_parts(part).iter().any(|part| part.flags().intersects(flags)))
 }
 
 fn direct_mismatch<'db>(
-    checker: &mut Checker<'db>,
-    sender: P<'db, Type<'db>>,
-    receiver: P<'db, Type<'db>>,
+    checker: &mut Checker<'db, 'db>,
+    sender: P<'db, Type<'db, 'db>>,
+    receiver: P<'db, Type<'db, 'db>>,
 ) -> bool {
     let receiver_enums = utils::get_enum_types(checker, receiver);
     let mut non_enums = Vec::new();
@@ -131,13 +134,13 @@ fn direct_mismatch<'db>(
 }
 
 /// The quoted enum names reachable from `types`, sorted and joined by ", ".
-fn describe<'db>(checker: &mut Checker<'db>, types: &[P<'db, Type<'db>>]) -> String {
+fn describe<'db>(checker: &mut Checker<'db, 'db>, types: &[P<'db, Type<'db, 'db>>]) -> String {
     fn visit<'db>(
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
         depth: u32,
         names: &mut FxHashSet<String>,
-        visited: &mut FxHashMap<P<'db, Type<'db>>, u32>,
+        visited: &mut FxHashMap<P<'db, Type<'db, 'db>>, u32>,
     ) {
         if depth > MAXIMUM_TYPE_COMPARISON_DEPTH {
             return;
@@ -172,9 +175,9 @@ fn describe<'db>(checker: &mut Checker<'db>, types: &[P<'db, Type<'db>>]) -> Str
 }
 
 fn mapped_key_constraint_types<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     declaration: P<'db, Node<'db>>,
-) -> Vec<P<'db, Type<'db>>> {
+) -> Vec<P<'db, Type<'db, 'db>>> {
     if !matches!(
         declaration.kind(),
         Kind::GetAccessor
@@ -236,15 +239,15 @@ fn mapped_key_constraint_types<'db>(
 
 /// Go `functionSignature`.
 struct FunctionSignature<'db> {
-    parameters: Vec<P<'db, Type<'db>>>,
-    rest: Vec<P<'db, Type<'db>>>,
+    parameters: Vec<P<'db, Type<'db, 'db>>>,
+    rest: Vec<P<'db, Type<'db, 'db>>>,
     rest_index: usize,
     index: usize,
     consumed: bool,
 }
 
 impl<'db> FunctionSignature<'db> {
-    fn new(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Self {
+    fn new(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> Self {
         let signature = checker.get_resolved_signature(node, None, CheckMode::Normal);
         let mut result = Self {
             parameters: Vec::new(),
@@ -278,7 +281,7 @@ impl<'db> FunctionSignature<'db> {
         result
     }
 
-    fn next(&mut self) -> Option<P<'db, Type<'db>>> {
+    fn next(&mut self) -> Option<P<'db, Type<'db, 'db>>> {
         let index = self.index;
         self.index += 1;
         if index < self.parameters.len() && !self.consumed {
@@ -298,7 +301,7 @@ fn report<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
     id: MessageId,
-    types: &[P<'db, Type<'db>>],
+    types: &[P<'db, Type<'db, 'db>>],
 ) {
     let names = describe(context.checker, types);
     let node = ast::skip_parentheses(node);
@@ -332,7 +335,7 @@ fn parent_function<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     None
 }
 
-fn literal_member_name<'db>(t: P<'db, Type<'db>>) -> Option<String> {
+fn literal_member_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<String> {
     match t.as_literal_type().value()? {
         LiteralValue::String(value) => Some(value.to_string()),
         LiteralValue::Number(value) => Some(value.to_string()),
@@ -341,7 +344,7 @@ fn literal_member_name<'db>(t: P<'db, Type<'db>>) -> Option<String> {
 }
 
 impl<'db> NoUnsafeEnumAssignment<'db> {
-    fn is_generic(&mut self, checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
+    fn is_generic(&mut self, checker: &mut Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
         if let Some(&generic) = self.generic_types.get(&t) {
             return generic;
         }
@@ -365,9 +368,9 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn mismatch(
         &mut self,
-        checker: &mut Checker<'db>,
-        sender: P<'db, Type<'db>>,
-        receiver: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        sender: P<'db, Type<'db, 'db>>,
+        receiver: P<'db, Type<'db, 'db>>,
     ) -> bool {
         if let Some(&mismatch) = self.mismatches.get(&(sender, receiver)) {
             return mismatch;
@@ -380,10 +383,10 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn deep_mismatch(
         &mut self,
-        checker: &mut Checker<'db>,
-        sender: P<'db, Type<'db>>,
-        receiver: P<'db, Type<'db>>,
-        visited: &mut FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>, bool), u32>,
+        checker: &mut Checker<'db, 'db>,
+        sender: P<'db, Type<'db, 'db>>,
+        receiver: P<'db, Type<'db, 'db>>,
+        visited: &mut FxHashMap<(P<'db, Type<'db, 'db>>, P<'db, Type<'db, 'db>>, bool), u32>,
         depth: u32,
         within_generic_members: bool,
     ) -> bool {
@@ -525,12 +528,12 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     /// `(a & b)`, `(a | b)`, `(a ^ b)` and `~a` whose operands are all safe for `receiver`.
     fn safe_bitwise(
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         node: P<'db, Node<'db>>,
-        receiver: P<'db, Type<'db>>,
+        receiver: P<'db, Type<'db, 'db>>,
     ) -> bool {
         let node = ast::skip_parentheses(node);
-        let safe_operand = |checker: &mut Checker<'db>, operand: P<'db, Node<'db>>| {
+        let safe_operand = |checker: &mut Checker<'db, 'db>, operand: P<'db, Node<'db>>| {
             Self::safe_bitwise(checker, operand, receiver) || {
                 let operand_type = checker.get_type_at_location(operand);
                 !direct_mismatch(checker, operand_type, receiver)
@@ -555,10 +558,10 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn unsafe_assignment(
         &mut self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         sender_node: P<'db, Node<'db>>,
-        receiver: P<'db, Type<'db>>,
-        sender: Option<P<'db, Type<'db>>>,
+        receiver: P<'db, Type<'db, 'db>>,
+        sender: Option<P<'db, Type<'db, 'db>>>,
     ) -> bool {
         let sender = sender.unwrap_or_else(|| checker.get_type_at_location(sender_node));
         self.mismatch(checker, sender, receiver)
@@ -568,11 +571,11 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
     fn check_assignment(
         &mut self,
         context: &mut RuleContext<'db, '_>,
-        receiver: P<'db, Type<'db>>,
+        receiver: P<'db, Type<'db, 'db>>,
         sender: P<'db, Node<'db>>,
         reporting: P<'db, Node<'db>>,
         id: MessageId,
-        sender_type: Option<P<'db, Type<'db>>>,
+        sender_type: Option<P<'db, Type<'db, 'db>>>,
     ) {
         let sender = ast::skip_parentheses(sender);
         if matches!(sender.kind(), Kind::ArrayLiteralExpression | Kind::ObjectLiteralExpression)

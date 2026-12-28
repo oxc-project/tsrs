@@ -11,7 +11,9 @@ use tsrs_ast::*;
 //   type EmitResolver (emitresolver.go:34)
 
 // emitresolver.go:45
-pub(crate) fn new_emit_resolver(emit_context: Rc<EmitContext<'_>>) -> Rc<EmitResolver<'_>> {
+pub(crate) fn new_emit_resolver<'db: 'cx, 'cx>(
+    emit_context: Rc<EmitContext<'db>>,
+) -> Rc<EmitResolver<'db, 'cx>> {
     // Go also wires `isValueAliasDeclaration` / `aliasMarkingVisitor` (method values of the `...Worker` methods, which
     // Rust calls directly) and `checkerMu` (dropped: the caller serializes checker access, see nodebuilder_types.rs).
     Rc::new(EmitResolver {
@@ -22,9 +24,9 @@ pub(crate) fn new_emit_resolver(emit_context: Rc<EmitContext<'_>>) -> Rc<EmitRes
     })
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     /// The identity used when a transform lends this resolver its checker.
-    pub fn checker_slot(&self) -> &CheckerSlot<'db> {
+    pub fn checker_slot(&self) -> &CheckerSlot<'db, 'cx> {
         &self.checker_slot
     }
 
@@ -32,7 +34,7 @@ impl<'db> EmitResolver<'db> {
         Rc::clone(&self.emit_context)
     }
 
-    fn node_builder(&self, c: &Checker<'db>) -> &NodeBuilder<'db> {
+    fn node_builder(&self, c: &Checker<'db, 'cx>) -> &NodeBuilder<'db, 'cx> {
         // Declaration transforms consume the printed nodes, with no reverse identifier lookup.
         self.request_node_builder.get_or_init(|| {
             crate::nodebuilder::new_node_builder_with_symbol_map(
@@ -50,7 +52,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_jsx_factory_entity(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         location: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         c.get_jsx_factory_entity(Some(location))
@@ -63,7 +65,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_jsx_fragment_factory_entity(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         location: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         c.get_jsx_fragment_factory_entity(Some(location))
@@ -72,7 +74,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:65
     pub fn is_optional_parameter_exported(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         self.is_optional_parameter(c, node)
@@ -83,7 +85,11 @@ impl<'db> EmitResolver<'db> {
         clippy::unused_self,
         reason = "EmitResolver methods implement the instance resolver API used by declaration and JavaScript transforms."
     )]
-    pub fn is_late_bound(&self, c: &mut Checker<'db>, node: Option<P<'db, Node<'db>>>) -> bool {
+    pub fn is_late_bound(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> bool {
         // TODO: Require an emitContext to construct an EmitResolver, remove all emitContext arguments
         // node = r.emitContext.ParseNode(node)
         let Some(node) = node else {
@@ -105,7 +111,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_enum_member_value(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> evaluator::Result<'db> {
         // node = r.emitContext.ParseNode(node)
@@ -123,7 +129,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:104
     pub fn is_declaration_visible_exported(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         // Only lock on external API func to prevent deadlocks
@@ -133,7 +139,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:111
     fn is_declaration_visible(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: Option<P<'db, Node<'db>>>,
     ) -> bool {
         // node = r.emitContext.ParseNode(node)
@@ -155,7 +161,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:131
     fn determine_if_declaration_is_visible(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         match node.kind() {
@@ -259,7 +265,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn precalculate_declaration_emit_visibility(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         file: P<'db, SourceFile<'db>>,
     ) {
         if !c.emit_resolver_links.aliases_marked.insert(file.as_node()) {
@@ -291,9 +297,9 @@ fn is_common_js_module_exports<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     // emitresolver.go:260
-    fn alias_marking_visitor_worker(c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+    fn alias_marking_visitor_worker(c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::BinaryExpression => {
                 if is_common_js_module_exports(node)
@@ -318,7 +324,7 @@ impl<'db> EmitResolver<'db> {
     // Sets the isVisible link on statements the Identifier or ExportName node points at
     // Follows chains of import d = a.b.c
     // emitresolver.go:278
-    fn mark_linked_aliases(c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    fn mark_linked_aliases(c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) {
         let mut export_symbol: Option<P<'db, Symbol<'db>>> = None;
         if node.kind() != Kind::StringLiteral
             && node
@@ -415,11 +421,11 @@ pub(crate) fn get_meaning_of_entity_name_reference<'db>(
     SymbolFlags::Type
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     // emitresolver.go:334
     pub fn is_entity_name_visible_exported(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         entity_name: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> SymbolAccessibilityResult<'db> {
@@ -429,7 +435,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:340
     pub(crate) fn is_entity_name_visible(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         entity_name: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         should_compute_alias_to_make_visible: bool,
@@ -500,21 +506,21 @@ impl<'db> EmitResolver<'db> {
     }
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     // emitresolver.go:384
     pub(crate) fn has_visible_declarations(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         should_compute_alias_to_make_visible: bool,
-    ) -> Option<P<'db, SymbolAccessibilityResult<'db>>> {
+    ) -> Option<P<'cx, SymbolAccessibilityResult<'db>>> {
         // Go collects into a map[NodeId]*Node and returns its values in (random) map order; this keeps
         // first-insertion order, overwriting the value on a repeated key like the map assignment does.
         let mut aliases_to_make_visible_set: Option<Vec<(NodeId, P<'db, Node<'db>>)>> = None;
 
         {
             let mut add_visible_alias =
-                |c: &mut Checker<'db>,
+                |c: &mut Checker<'db, 'cx>,
                  declaration: P<'db, Node<'db>>,
                  aliasing_statement: P<'db, Node<'db>>| {
                     if !should_compute_alias_to_make_visible {
@@ -636,7 +642,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_implementation_of_overload(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         is_implementation_of_overload(c, node)
@@ -645,7 +651,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:508
     pub fn is_import_required_by_augmentation(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         decl: P<'db, Node<'db>>,
     ) -> bool {
         // node = r.emitContext.ParseNode(node)
@@ -686,7 +692,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_definitely_reference_to_global_symbol_object(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         if !ast::is_property_access_expression(node)
@@ -724,7 +730,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:568
     pub fn requires_adding_implicit_undefined_exported(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: P<'db, Node<'db>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
@@ -738,7 +744,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:577
     pub fn requires_adding_implicit_undefined_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: P<'db, Node<'db>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
@@ -753,7 +759,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:585
     pub(crate) fn requires_adding_implicit_undefined(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: P<'db, Node<'db>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
@@ -786,7 +792,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:605
     fn requires_adding_implicit_undefined_worker(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
@@ -802,7 +808,7 @@ impl<'db> EmitResolver<'db> {
     )]
     fn declared_parameter_type_contains_undefined(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter: P<'db, Node<'db>>,
     ) -> bool {
         // typeNode := getNonlocalEffectiveTypeAnnotationNode(parameter); // !!! JSDoc Support
@@ -819,7 +825,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:622
     fn is_optional_uninitialized_parameter_property(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter: P<'db, Node<'db>>,
     ) -> bool {
         c.strict_null_checks
@@ -831,7 +837,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:629
     fn is_required_initialized_parameter(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
@@ -852,7 +858,7 @@ impl<'db> EmitResolver<'db> {
         clippy::unused_self,
         reason = "EmitResolver methods implement the instance resolver API used by declaration and JavaScript transforms."
     )]
-    fn is_optional_parameter(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+    fn is_optional_parameter(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) -> bool {
         c.is_optional_parameter(node)
     }
 
@@ -863,7 +869,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_literal_const_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         // node = r.emitContext.ParseNode(node)
@@ -885,7 +891,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:660
     pub fn is_expando_function_declaration_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         // node = r.emitContext.ParseNode(node)
@@ -900,7 +906,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:675
     pub fn is_expando_function_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         self.is_expando_function_declaration_unsafe(c, node)
@@ -913,7 +919,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_symbol_accessible(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -933,7 +939,7 @@ pub(crate) fn is_const_enum_or_const_enum_only_module<'db>(s: P<'db, Symbol<'db>
     is_const_enum_symbol(s) || s.flags().intersects(SymbolFlags::ConstEnumOnlyModule)
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     // emitresolver.go:697
     #[expect(
         clippy::unused_self,
@@ -941,7 +947,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_referenced_alias_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         if !c.can_collect_symbol_alias_accessibility_data || !ast::is_parse_tree_node(node) {
@@ -971,7 +977,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:723
     pub fn is_value_alias_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         if !c.can_collect_symbol_alias_accessibility_data || !ast::is_parse_tree_node(node) {
@@ -984,7 +990,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:735
     fn is_value_alias_declaration_worker(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         match node.kind() {
@@ -1046,7 +1052,7 @@ impl<'db> EmitResolver<'db> {
     )]
     fn is_alias_resolved_to_value(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: Option<P<'db, Symbol<'db>>>,
         exclude_type_only_values: bool,
     ) -> bool {
@@ -1082,7 +1088,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:789
     pub fn is_top_level_value_import_equals_with_entity_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         if !c.can_collect_symbol_alias_accessibility_data {
@@ -1113,7 +1119,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn mark_linked_references_recursively(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         file: Option<P<'db, SourceFile<'db>>>,
     ) {
         if let Some(file) = file
@@ -1129,8 +1135,8 @@ impl<'db> EmitResolver<'db> {
 }
 
 // The `visit` closure of MarkLinkedReferencesRecursively (emitresolver.go:816).
-fn mark_linked_references_recursively_visit<'db>(
-    c: &mut Checker<'db>,
+fn mark_linked_references_recursively_visit<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     n: P<'db, Node<'db>>,
 ) -> bool {
     if ast::is_import_equals_declaration(n) && !n.modifier_flags().intersects(ModifierFlags::Export)
@@ -1150,7 +1156,7 @@ fn mark_linked_references_recursively_visit<'db>(
     false
 }
 
-impl<'db> EmitResolver<'db> {
+impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     // emitresolver.go:832
     #[expect(
         clippy::unused_self,
@@ -1158,7 +1164,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_external_module_file_from_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: P<'db, Node<'db>>,
     ) -> Option<P<'db, SourceFile<'db>>> {
         if !ast::is_parse_tree_node(declaration) {
@@ -1171,11 +1177,11 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:842
     fn get_reference_resolver(
         &self,
-        c: &Checker<'db>,
-    ) -> P<'db, ReferenceResolver<'db, Checker<'db>>> {
+        c: &Checker<'db, 'cx>,
+    ) -> P<'cx, ReferenceResolver<'db, 'cx, Checker<'db, 'cx>>> {
         *self.reference_resolver.get_or_init(|| {
             tsrs_binder::new_reference_resolver(
-                c.db,
+                &c.db.data,
                 c.compiler_options,
                 tsrs_binder::ReferenceResolverHooks {
                     resolve_name: Some(Checker::resolve_name),
@@ -1187,7 +1193,7 @@ impl<'db> EmitResolver<'db> {
                         Checker::get_type_only_alias_declaration_ex,
                     ),
                     get_export_symbol_of_value_symbol_if_exported: Some(
-                        |c: &mut Checker<'db>, symbol: P<'db, Symbol<'db>>| {
+                        |c: &mut Checker<'db, 'cx>, symbol: P<'db, Symbol<'db>>| {
                             c.get_export_symbol_of_value_symbol_if_exported(Some(symbol))
                         },
                     ),
@@ -1202,7 +1208,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:858
     pub fn get_referenced_export_container(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         prefix_locals: bool,
     ) -> Option<P<'db, Node<'db>>> /*SourceFile|ModuleDeclaration|EnumDeclaration*/ {
@@ -1210,7 +1216,12 @@ impl<'db> EmitResolver<'db> {
             return None;
         }
 
-        self.get_reference_resolver(c).get_referenced_export_container(c.db, c, node, prefix_locals)
+        self.get_reference_resolver(c).get_referenced_export_container(
+            c.db.config,
+            c,
+            node,
+            prefix_locals,
+        )
     }
 
     // emitresolver.go:869
@@ -1220,7 +1231,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn set_referenced_import_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         ref_: P<'db, Node<'db>>,
     ) {
@@ -1234,7 +1245,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_referenced_import_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         if !ast::is_parse_tree_node(node) {
@@ -1253,36 +1264,36 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:889
     pub fn get_referenced_value_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         if !ast::is_parse_tree_node(node) {
             return None;
         }
 
-        self.get_reference_resolver(c).get_referenced_value_declaration(c.db, c, node)
+        self.get_reference_resolver(c).get_referenced_value_declaration(c.db.config, c, node)
     }
 
     // emitresolver.go:900
     pub fn get_referenced_value_declaration_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
-        self.get_reference_resolver(c).get_referenced_value_declaration(c.db, c, node)
+        self.get_reference_resolver(c).get_referenced_value_declaration(c.db.config, c, node)
     }
 
     // emitresolver.go:904
     pub fn get_referenced_value_declarations(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
         if !ast::is_parse_tree_node(node) {
             return Vec::new();
         }
 
-        self.get_reference_resolver(c).get_referenced_value_declarations(c.db, c, node)
+        self.get_reference_resolver(c).get_referenced_value_declarations(c.db.config, c, node)
     }
 
     // IsNameResolvable returns `true` if the given `name` resolves to any symbol at `location`
@@ -1293,7 +1304,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_name_resolvable(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         location: Option<P<'db, Node<'db>>>,
         name: &str,
     ) -> bool {
@@ -1311,7 +1322,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:924
     pub fn get_element_access_expression_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         expression: P<'db, Node<'db>>,
     ) -> String {
         if !ast::is_parse_tree_node(expression) {
@@ -1324,7 +1335,7 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:935
     pub fn get_referenced_member_value_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         if !ast::is_parse_tree_node(node) {
@@ -1341,12 +1352,12 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:950
     pub fn create_return_type_of_signature_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         signature_declaration: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         let Some(original) = emit_context.parse_node(Some(signature_declaration)) else {
@@ -1367,12 +1378,12 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:962
     pub fn create_type_parameters_of_signature_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         signature_declaration: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<Vec<P<'db, Node<'db>>>> {
         let emit_context = &self.emit_context;
         let original = emit_context.parse_node(Some(signature_declaration))?;
@@ -1397,12 +1408,12 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:974
     pub fn create_type_of_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         if emit_context.parse_node(Some(declaration)).is_none() {
@@ -1426,9 +1437,9 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:988
     pub fn create_literal_const_value(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         let node = emit_context.parse_node(Some(node)).unwrap();
@@ -1504,12 +1515,12 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:1049
     pub fn create_type_of_expression(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         expression: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         let Some(expression) = emit_context.parse_node(Some(expression)) else {
@@ -1534,12 +1545,12 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn create_late_bound_index_signatures(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         container: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Vec<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         let container = emit_context.parse_node(Some(container)).unwrap();
@@ -1548,7 +1559,7 @@ impl<'db> EmitResolver<'db> {
         let type_of_sym = c.get_type_of_symbol(sym);
         let static_infos = c.get_index_infos_of_type(type_of_sym).to_vec();
         let instance_index_symbol = c.get_index_symbol(sym);
-        let mut instance_infos: Vec<P<'db, IndexInfo<'db>>> = Vec::new();
+        let mut instance_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = Vec::new();
         if let Some(instance_index_symbol) = instance_index_symbol {
             let sibling_symbols = c.get_members_of_symbol(sym).map_or_default(|m| m.values());
             instance_infos =
@@ -1685,7 +1696,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_effective_declaration_flags(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         flags: ModifierFlags,
     ) -> ModifierFlags {
@@ -1700,7 +1711,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_constant_value(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<LiteralValue<'db>> {
         // node = emitContext.ParseNode(node)
@@ -1714,7 +1725,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_type_reference_serialization_kind(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         type_name: Option<P<'db, Node<'db>>>,
         location: Option<P<'db, Node<'db>>>,
     ) -> TypeReferenceSerializationKind {
@@ -1842,7 +1853,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn get_properties_of_container_function(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: Option<P<'db, Node<'db>>>,
     ) -> Vec<P<'db, Symbol<'db>>> {
         // This is explicitly _not locked_ because it is only called via error reporters invoked via node builder calls
@@ -1860,12 +1871,12 @@ impl<'db> EmitResolver<'db> {
     // emitresolver.go:1272
     pub fn try_js_type_node_to_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         type_node: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let emit_context = &self.emit_context;
         let type_node = emit_context.parse_node(Some(type_node)).unwrap();
@@ -1899,7 +1910,7 @@ impl<'db> EmitResolver<'db> {
     )]
     pub fn is_this_property_assignment_declaration_redundant(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: Option<P<'db, Node<'db>>>,
     ) -> bool {
         let Some(node) = node else {
@@ -1945,7 +1956,10 @@ impl<'db> EmitResolver<'db> {
 ///
 /// The API's `isImplementationOfOverload` handler calls it directly: Go builds a new emit context and resolver per
 /// request and collects them afterwards, where the checker's arena would keep every request's.
-pub fn is_implementation_of_overload<'db>(c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+pub fn is_implementation_of_overload<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     // node = r.emitContext.ParseNode(node)
     if !ast::is_parse_tree_node(node) {
         return false;

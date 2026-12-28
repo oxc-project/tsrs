@@ -165,7 +165,7 @@ fn extract_reg_exp_constructor_pattern<'db>(node: P<'db, Node<'db>>) -> &'db str
 }
 
 fn resolve_regex_pattern<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Cow<'db, [u8]> {
     let pattern = extract_regex_literal_pattern(node);
@@ -209,7 +209,7 @@ fn has_same_parameters<'db>(decl_a: P<'db, Node<'db>>, decl_b: P<'db, Node<'db>>
 }
 
 fn index_of_has_compatible_includes<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     symbol: P<'db, Symbol<'db>>,
 ) -> bool {
     if symbol.declarations().is_empty() {

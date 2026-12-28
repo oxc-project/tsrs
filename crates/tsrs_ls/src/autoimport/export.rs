@@ -161,7 +161,7 @@ impl super::index::Named for Arc<Export> {
 // export.go:96
 pub(crate) fn symbol_to_export<'db>(
     symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Option<Arc<Export>> {
     if let Some(parent) = symbol.parent()
         && checker::is_external_module_symbol(parent)
@@ -229,7 +229,7 @@ fn try_get_module_export<'db>(
     export_name: &str,
     target: P<'db, Symbol<'db>>,
     module_symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     module_id: &ModuleID,
     module_file_name: &str,
     file: P<'db, SourceFile<'db>>,
@@ -247,7 +247,7 @@ fn try_get_module_export<'db>(
 // export.go:133
 fn extract_first_export<'db>(
     symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     module_id: &ModuleID,
     module_file_name: &str,
     file: P<'db, SourceFile<'db>>,

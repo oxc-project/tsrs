@@ -617,7 +617,7 @@ pub(crate) fn emit_in_order<'db>(
 }
 
 // harnessutil.go:835
-fn query_nodes<'db>(c: &mut tsrs_checker::Checker<'db>, file: P<'db, SourceFile<'db>>) {
+fn query_nodes<'db>(c: &mut tsrs_checker::Checker<'db, 'db>, file: P<'db, SourceFile<'db>>) {
     fn visit<'db>(n: P<'db, Node<'db>>, nodes: &mut Vec<P<'db, Node<'db>>>) -> bool {
         if !n.flags().intersects(NodeFlags::Reparsed) {
             nodes.push(n);

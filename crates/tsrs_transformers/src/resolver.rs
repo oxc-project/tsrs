@@ -15,16 +15,16 @@ use crate::*;
 /// node-builder call.
 #[derive(Clone)]
 pub struct Resolver<'db> {
-    pub r: Rc<EmitResolver<'db>>,
+    pub r: Rc<EmitResolver<'db, 'db>>,
 }
 
 impl<'db> Resolver<'db> {
-    pub fn new(r: Rc<EmitResolver<'db>>) -> Resolver<'db> {
+    pub fn new(r: Rc<EmitResolver<'db, 'db>>) -> Resolver<'db> {
         Resolver { r }
     }
 
     /// Borrows the lent checker (Go: `checkerMu.Lock()` around the call).
-    pub fn lock<R>(&self, f: impl FnOnce(&mut Checker<'db>) -> R) -> R {
+    pub fn lock<R>(&self, f: impl FnOnce(&mut Checker<'db, 'db>) -> R) -> R {
         self.r.checker_slot().with(|c| f(c))
     }
 
@@ -145,7 +145,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_return_type_of_signature_declaration(
@@ -165,7 +165,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<Vec<P<'db, Node<'db>>>> {
         self.lock(|c| {
             self.r.create_type_parameters_of_signature_declaration(
@@ -185,7 +185,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_type_of_declaration(
@@ -202,7 +202,7 @@ impl<'db> Resolver<'db> {
     pub fn create_literal_const_value(
         &self,
         node: P<'db, Node<'db>>,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.create_literal_const_value(c, node, tracker))
     }
@@ -213,7 +213,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_type_of_expression(
@@ -233,7 +233,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Vec<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_late_bound_index_signatures(
@@ -253,7 +253,7 @@ impl<'db> Resolver<'db> {
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+        tracker: Rc<dyn SymbolTracker<'db, 'db> + 'db>,
     ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.try_js_type_node_to_type_node(
@@ -357,7 +357,7 @@ impl<'db> Resolver<'db> {
 
     pub fn is_symbol_accessible(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -374,7 +374,7 @@ impl<'db> Resolver<'db> {
 
     pub fn get_referenced_value_declaration_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.r.get_referenced_value_declaration_unsafe(c, node)
@@ -382,7 +382,7 @@ impl<'db> Resolver<'db> {
 
     pub fn is_expando_function_declaration_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         self.r.is_expando_function_declaration_unsafe(c, node)
@@ -390,7 +390,7 @@ impl<'db> Resolver<'db> {
 
     pub fn requires_adding_implicit_undefined_unsafe(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         declaration: P<'db, Node<'db>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
@@ -405,7 +405,7 @@ impl<'db> Resolver<'db> {
 
     pub fn get_properties_of_container_function(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         node: Option<P<'db, Node<'db>>>,
     ) -> Vec<P<'db, Symbol<'db>>> {
         self.r.get_properties_of_container_function(c, node)
@@ -417,7 +417,7 @@ impl<'db> Resolver<'db> {
 #[derive(Clone)]
 pub enum ReferenceResolverRef<'db> {
     Emit(Resolver<'db>),
-    Plain(P<'db, tsrs_binder::ReferenceResolver<'db, ()>>),
+    Plain(P<'db, tsrs_binder::ReferenceResolver<'db, 'db, ()>>),
 }
 
 impl<'db> ReferenceResolverRef<'db> {

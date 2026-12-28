@@ -81,11 +81,11 @@ impl MessageId {
     }
 }
 
-fn is_string<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_string<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     type_recurser(t, &mut |t| t.flags().intersects(TypeFlags::StringLike))
 }
 
-fn is_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db>>) -> bool {
+fn is_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
     type_recurser(t, &mut |t| {
         utils::is_builtin_symbol_like(
             context.program,
@@ -96,7 +96,7 @@ fn is_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db>>) -> bool
     })
 }
 
-fn is_iterable_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db>>) -> bool {
+fn is_iterable_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
     type_recurser(t, &mut |t| {
         utils::is_builtin_symbol_like(context.program, context.checker, t, &["Map", "ReadonlyMap"])
     })
@@ -137,7 +137,7 @@ fn map_suggestions<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
     argument: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> Vec<Suggestion> {
     if union_type_parts(&t).iter().any(|&part| !is_iterable_map(context, part)) {
         return Vec::new();
@@ -165,7 +165,7 @@ fn map_suggestions<'db>(
     vec![Suggestion { message: MessageId::ReplaceMapSpreadInObject.message(), fixes }]
 }
 
-fn is_class_instance<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db>>) -> bool {
+fn is_class_instance<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
     type_recurser(t, &mut |t| {
         if !context.checker.get_signatures_of_type(t, SignatureKind::Construct).is_empty() {
             return false;
@@ -186,7 +186,7 @@ fn is_class_instance<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db
     })
 }
 
-fn is_class_declaration<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_class_declaration<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     type_recurser(t, &mut |t| {
         if t.flags().intersects(TypeFlags::Object)
             && t.object_flags().intersects(ObjectFlags::InstantiationExpressionType)

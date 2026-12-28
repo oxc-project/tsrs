@@ -95,9 +95,9 @@ impl Cat {
 
 /// What a stat row is keyed by. Names are resolved when the census is collected.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CKey<'db> {
+pub enum CKey<'db, 'cx> {
     None,
-    Root(P<'db, ConditionalRoot<'db>>),
+    Root(P<'cx, ConditionalRoot<'db, 'cx>>),
     Node(P<'db, Node<'db>>),
     OptNode(Option<P<'db, Node<'db>>>),
     /// Relation kind (0 assignable, 1 comparable, 2 subtype, 3 strict subtype, 4 identity, 5 other), the target's
@@ -123,9 +123,9 @@ pub struct Stat {
 }
 
 #[derive(Clone, Copy)]
-pub struct Span<'db> {
+pub struct Span<'db, 'cx> {
     cat: Cat,
-    key: CKey<'db>,
+    key: CKey<'db, 'cx>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,17 +144,17 @@ struct Frame {
     overhead_ns: u64,
 }
 
-pub struct Census<'db> {
+pub struct Census<'db, 'cx> {
     epoch: Instant,
     pair_ns: f64,
     pending_end: u64,
     stack: Vec<Frame>,
     depth: [u32; CAT_COUNT],
-    active: FxHashMap<(Cat, CKey<'db>), u32>,
+    active: FxHashMap<(Cat, CKey<'db, 'cx>), u32>,
     frames: u64,
-    pub(crate) stats: FxHashMap<(Cat, CKey<'db>), Stat>,
+    pub(crate) stats: FxHashMap<(Cat, CKey<'db, 'cx>), Stat>,
     /// Distribution fan-out per conditional root and size bucket: count, constituents, never results, time.
-    pub(crate) fanout: FxHashMap<(P<'db, ConditionalRoot<'db>>, u32), Stat>,
+    pub(crate) fanout: FxHashMap<(P<'cx, ConditionalRoot<'db, 'cx>>, u32), Stat>,
     /// structuredTypeRelatedTo pairs (source id, target id) -> relation kinds seen.
     pub(crate) rel_pairs: FxHashMap<(u32, u32), u8>,
     /// recursiveTypeRelatedTo cache per relation kind: hit, miss, maybe-stack hit.
@@ -189,8 +189,8 @@ fn bucket_label(b: u32) -> String {
     if b == 0 { "<=1".to_string() } else { format!("{}..{}", (1usize << (b - 1)) + 1, 1usize << b) }
 }
 
-impl<'db> Census<'db> {
-    pub(crate) fn new() -> Box<Census<'db>> {
+impl<'db: 'cx, 'cx> Census<'db, 'cx> {
+    pub(crate) fn new() -> Box<Census<'db, 'cx>> {
         let mut c = Box::new(Census {
             epoch: Instant::now(),
             pair_ns: 0.0,
@@ -239,7 +239,7 @@ impl<'db> Census<'db> {
     }
 
     #[inline]
-    fn begin(&mut self, cat: Cat, key: CKey<'db>) -> Span<'db> {
+    fn begin(&mut self, cat: Cat, key: CKey<'db, 'cx>) -> Span<'db, 'cx> {
         self.depth[cat as usize] += 1;
         *self.active.entry((cat, key)).or_insert(0) += 1;
         let start = self.now();
@@ -248,7 +248,7 @@ impl<'db> Census<'db> {
     }
 
     #[inline]
-    fn end(&mut self, span: Span<'db>) -> Timing {
+    fn end(&mut self, span: Span<'db, 'cx>) -> Timing {
         let now = self.now();
         self.pending_end = now;
         let f = self.stack.pop().unwrap();
@@ -273,7 +273,15 @@ impl<'db> Census<'db> {
         Timing { incl_ns: incl, self_ns, outer, key_outer }
     }
 
-    pub(crate) fn record(&mut self, cat: Cat, key: CKey<'db>, t: Timing, a: u64, b: u64, c: u64) {
+    pub(crate) fn record(
+        &mut self,
+        cat: Cat,
+        key: CKey<'db, 'cx>,
+        t: Timing,
+        a: u64,
+        b: u64,
+        c: u64,
+    ) {
         let s = self.stats.entry((cat, key)).or_default();
         s.count += 1;
         if t.outer {
@@ -334,7 +342,9 @@ const KIND_LABELS: [&str; 12] = [
     "other",
 ];
 
-pub(crate) fn type_identity<'db>(t: P<'db, Type<'db>>) -> (Option<P<'db, Symbol<'db>>>, u8) {
+pub(crate) fn type_identity<'db: 'cx, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+) -> (Option<P<'db, Symbol<'db>>>, u8) {
     use crate::types::TypeFlags;
 
     if let Some(alias) = t.alias()
@@ -433,7 +443,7 @@ fn node_label<'db>(node: P<'db, Node<'db>>) -> String {
     format!("{} @ {}", enclosing_declaration_name(node), file_and_line(node))
 }
 
-impl CKey<'_> {
+impl CKey<'_, '_> {
     fn label(self) -> String {
         match self {
             CKey::None => "-".to_string(),
@@ -490,7 +500,7 @@ struct Global {
 
 static GLOBAL: Mutex<Option<Global>> = Mutex::new(None);
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     pub fn census_enabled() -> bool {
         census_path().is_some()
     }
@@ -507,7 +517,7 @@ impl<'db> Checker<'db> {
     }
 
     #[inline]
-    pub(crate) fn census_mut(&mut self) -> Option<&mut Census<'db>> {
+    pub(crate) fn census_mut(&mut self) -> Option<&mut Census<'db, 'cx>> {
         if cfg!(feature = "work-census") { self.census.as_deref_mut() } else { None }
     }
 
@@ -515,13 +525,13 @@ impl<'db> Checker<'db> {
     pub(crate) fn census_begin(
         &mut self,
         cat: Cat,
-        key: impl FnOnce() -> CKey<'db>,
-    ) -> Option<Span<'db>> {
+        key: impl FnOnce() -> CKey<'db, 'cx>,
+    ) -> Option<Span<'db, 'cx>> {
         self.census_mut().map(|c| c.begin(cat, key()))
     }
 
     #[inline]
-    pub(crate) fn census_end(&mut self, span: Option<Span<'db>>) -> Option<Timing> {
+    pub(crate) fn census_end(&mut self, span: Option<Span<'db, 'cx>>) -> Option<Timing> {
         match (span, self.census_mut()) {
             (Some(span), Some(c)) => Some(c.end(span)),
             _ => None,
@@ -536,7 +546,7 @@ impl<'db> Checker<'db> {
         g.total_wall_ns += c.file_wall_ns;
         g.frames += c.frames;
         g.pair_ns = c.pair_ns;
-        let mut rows: Vec<((Cat, CKey<'db>), Stat)> =
+        let mut rows: Vec<((Cat, CKey<'db, 'cx>), Stat)> =
             c.stats.iter().map(|(k, v)| (*k, *v)).collect();
         rows.sort_by_key(|((cat, _), s)| {
             (*cat, std::cmp::Reverse(s.incl_ns), std::cmp::Reverse(s.count))
@@ -545,7 +555,7 @@ impl<'db> Checker<'db> {
             let e = g.stats.entry((cat, key.label())).or_default();
             add_stat(e, &s);
         }
-        let mut fan: Vec<((P<'db, ConditionalRoot<'db>>, u32), Stat)> =
+        let mut fan: Vec<((P<'cx, ConditionalRoot<'db, 'cx>>, u32), Stat)> =
             c.fanout.iter().map(|(k, v)| (*k, *v)).collect();
         fan.sort_by_key(|(_, s)| std::cmp::Reverse(s.incl_ns));
         for ((root, b), s) in fan {

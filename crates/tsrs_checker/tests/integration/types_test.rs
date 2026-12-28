@@ -262,12 +262,12 @@ fn typed_payloads_survive_arena_growth() {
 
 type SymbolFields<'db> = (
     Option<P<'db, Symbol<'db>>>,
-    Option<P<'db, tsrs_checker::mapper::TypeMapper<'db>>>,
-    Option<P<'db, Type<'db>>>,
-    Option<P<'db, Type<'db>>>,
-    Option<P<'db, Type<'db>>>,
+    Option<P<'db, tsrs_checker::mapper::TypeMapper<'db, 'db>>>,
+    Option<P<'db, Type<'db, 'db>>>,
+    Option<P<'db, Type<'db, 'db>>>,
+    Option<P<'db, Type<'db, 'db>>>,
 );
-fn fields<'db>(l: &ValueSymbolLinks<'db>) -> SymbolFields<'db> {
+fn fields<'db>(l: &ValueSymbolLinks<'db, 'db>) -> SymbolFields<'db> {
     (l.target(), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
 }
 

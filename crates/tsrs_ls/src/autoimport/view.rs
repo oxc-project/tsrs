@@ -199,7 +199,7 @@ impl<'db> View<'db> {
     // view.go:180
     pub(crate) fn get_completions(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         prefix: &str,
         position: lsproto::Position,
         for_jsx: bool,

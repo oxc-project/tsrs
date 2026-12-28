@@ -42,7 +42,7 @@ pub enum NameNotFoundMessage<'db> {
     ForName(P<'db, Node<'db>>),
 }
 
-pub struct NameResolver<'db, H: 'db> {
+pub struct NameResolver<'db, H> {
     pub compiler_options: P<'db, CompilerOptions>,
     pub get_symbol_of_declaration:
         Option<fn(&mut H, P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>>>,
@@ -92,7 +92,7 @@ pub struct NameResolver<'db, H: 'db> {
     >,
 }
 
-impl<'db, H: 'db> NameResolver<'db, H> {
+impl<'db, H> NameResolver<'db, H> {
     // All hooks nil, like a Go `&binder.NameResolver{CompilerOptions: ..., Globals: ...}` literal.
     pub fn new(
         compiler_options: P<'db, CompilerOptions>,

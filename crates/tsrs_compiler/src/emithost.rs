@@ -31,7 +31,7 @@ pub struct EmitHost<'db> {
 // emitHost.go:38 (the checker acquisition is the caller's; see above)
 pub fn new_emit_host<'db>(
     program: &Program<'db>,
-    emit_resolver: Rc<tsrs_checker::EmitResolver<'db>>,
+    emit_resolver: Rc<tsrs_checker::EmitResolver<'db, 'db>>,
 ) -> Rc<EmitHost<'db>> {
     Rc::new(EmitHost { program: program.to_arc(), emit_resolver: Resolver::new(emit_resolver) })
 }

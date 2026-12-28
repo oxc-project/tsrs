@@ -20,10 +20,10 @@ pub use tsrs_printer::{
 // nodebuilder/types.go
 
 /// Go `nodebuilder.SymbolTracker`.
-pub trait SymbolTracker<'db> {
+pub trait SymbolTracker<'db, 'cx> {
     fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -41,12 +41,12 @@ pub trait SymbolTracker<'db> {
         augmenting_symbol: P<'db, Symbol<'db>>,
     );
     fn report_non_serializable_property(&self, property_name: &str);
-    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>);
+    fn report_inference_fallback(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>);
     fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>);
     fn pop_error_fallback_node(&self);
 
     /// Go's type assertion `tracker.(*SymbolTrackerImpl)` (in `NewSymbolTrackerImpl`).
-    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db>> {
+    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db, 'cx>> {
         None
     }
 }
@@ -193,16 +193,16 @@ pub struct AccessibleSymbolChainContext<'db> {
 // checker/symboltracker.go
 
 /// The context owns its tracker. The back-reference must not keep the context alive.
-pub struct SymbolTrackerImpl<'db> {
-    pub(crate) context: std::rc::Weak<NodeBuilderContext<'db>>,
-    pub(crate) inner: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+pub struct SymbolTrackerImpl<'db, 'cx> {
+    pub(crate) context: std::rc::Weak<NodeBuilderContext<'db, 'cx>>,
+    pub(crate) inner: Option<Rc<dyn SymbolTracker<'db, 'cx> + 'cx>>,
     pub(crate) disable_track_symbol: Cell<bool>,
 }
 
-impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
+impl<'db: 'cx, 'cx> SymbolTracker<'db, 'cx> for SymbolTrackerImpl<'db, 'cx> {
     fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -243,7 +243,7 @@ impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
     fn report_non_serializable_property(&self, property_name: &str) {
         SymbolTrackerImpl::report_non_serializable_property(self, property_name);
     }
-    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    fn report_inference_fallback(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) {
         SymbolTrackerImpl::report_inference_fallback(self, c, node);
     }
     fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
@@ -252,7 +252,7 @@ impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
     fn pop_error_fallback_node(&self) {
         SymbolTrackerImpl::pop_error_fallback_node(self);
     }
-    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db>> {
+    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db, 'cx>> {
         Some(self)
     }
 }

@@ -214,7 +214,7 @@ fn get_types_package_name(package: &str) -> String {
 }
 
 fn type_matches_specifier<'db>(
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     specifier: &TypeOrValueSpecifier,
     program: &Program<'db>,
 ) -> bool {
@@ -230,11 +230,11 @@ fn type_matches_specifier<'db>(
 }
 
 pub fn type_matches_some_specifier<'db>(
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     specifiers: &[TypeOrValueSpecifier],
     program: &Program<'db>,
 ) -> bool {
-    let matches = |t: P<'db, Type<'db>>| {
+    let matches = |t: P<'db, Type<'db, 'db>>| {
         if t.flags().intersects(TypeFlags::Intrinsic)
             && t.as_intrinsic_type().intrinsic_name() == "error"
         {
@@ -270,7 +270,7 @@ pub fn value_matches_some_specifier<'db>(
     node: P<'db, Node<'db>>,
     specifiers: &[TypeOrValueSpecifier],
     program: &Program<'db>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> bool {
     let name = static_name(node);
     if name.is_empty() {

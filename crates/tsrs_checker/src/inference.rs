@@ -10,12 +10,12 @@ fn min_priority(a: InferencePriority, b: InferencePriority) -> InferencePriority
     a.min(b)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:32
     fn get_inference_state<'a>(
         &mut self,
-        inferences: &'a [P<'db, InferenceInfo<'db>>],
-    ) -> InferenceState<'db, 'a> {
+        inferences: &'a [P<'cx, InferenceInfo<'db, 'cx>>],
+    ) -> InferenceState<'db, 'cx, 'a> {
         InferenceState {
             inferences,
             stacks: std::cell::RefCell::new(self.inference_stacks.pop().unwrap_or_default()),
@@ -24,7 +24,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:41
-    fn put_inference_state(&mut self, n: InferenceState<'db, '_>) {
+    fn put_inference_state(&mut self, n: InferenceState<'db, 'cx, '_>) {
         let mut stacks = n.stacks.into_inner();
         stacks.clear_paths();
         let visited = &mut stacks.pending;
@@ -43,9 +43,9 @@ impl<'db> Checker<'db> {
     // inference.go:53
     pub(crate) fn infer_types(
         &mut self,
-        inferences: &[P<'db, InferenceInfo<'db>>],
-        original_source: P<'db, Type<'db>>,
-        original_target: P<'db, Type<'db>>,
+        inferences: &[P<'cx, InferenceInfo<'db, 'cx>>],
+        original_source: P<'cx, Type<'db, 'cx>>,
+        original_target: P<'cx, Type<'db, 'cx>>,
         priority: InferencePriority,
         contravariant: bool,
     ) {
@@ -63,9 +63,9 @@ impl<'db> Checker<'db> {
     /// (deadreturn.rs); true if it ran out.
     pub(crate) fn infer_types_with_budget(
         &mut self,
-        inferences: &[P<'db, InferenceInfo<'db>>],
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        inferences: &[P<'cx, InferenceInfo<'db, 'cx>>],
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         priority: InferencePriority,
         budget: u32,
     ) -> bool {
@@ -91,7 +91,7 @@ impl<'db> Checker<'db> {
 
     /// Counts a step of a walk with a step budget; true once the walk has used the budget up, after which every step
     /// returns at once.
-    fn out_of_steps(n: &InferenceState<'db, '_>) -> bool {
+    fn out_of_steps(n: &InferenceState<'db, 'cx, '_>) -> bool {
         if !n.out_of_steps.get() {
             let steps = n.steps.get().saturating_add(1);
             n.steps.set(steps);
@@ -105,9 +105,9 @@ impl<'db> Checker<'db> {
     // inference.go:65
     pub(crate) fn infer_from_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         self.infer_memo.steps = self.infer_memo.steps.wrapping_add(1);
         if n.step_budget.get() != 0 && Self::out_of_steps(n) {
@@ -148,12 +148,12 @@ impl<'db> Checker<'db> {
             return;
         }
         if target.flags().intersects(TypeFlags::Union) {
-            let source_types: &[P<'db, Type<'db>>] = if source.flags().intersects(TypeFlags::Union)
-            {
-                source.types()
-            } else {
-                std::slice::from_ref(&source)
-            };
+            let source_types: &[P<'cx, Type<'db, 'cx>>] =
+                if source.flags().intersects(TypeFlags::Union) {
+                    source.types()
+                } else {
+                    std::slice::from_ref(&source)
+                };
             // First, infer between identically matching source and target constituents and remove the
             // matching types.
             let (temp_sources, temp_targets) = self.infer_from_matching_types(
@@ -195,7 +195,7 @@ impl<'db> Checker<'db> {
             // infer { extra: any } for T. But when inferring to 'string[] & Iterable<T>' we want to keep the
             // string[] on the source side and infer string for T.
             if !source.flags().intersects(TypeFlags::Union) {
-                let source_types: &[P<'db, Type<'db>>] =
+                let source_types: &[P<'cx, Type<'db, 'cx>>] =
                     if source.flags().intersects(TypeFlags::Intersection) {
                         source.types()
                     } else {
@@ -441,9 +441,9 @@ impl<'db> Checker<'db> {
     // inference.go:280
     fn infer_from_alias_type_arguments(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
@@ -473,9 +473,9 @@ impl<'db> Checker<'db> {
     #[inline]
     fn infer_from_reference_type_arguments(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         let source_type_arguments = self.get_type_arguments(source);
         let target_type_arguments = self.get_type_arguments(target);
@@ -486,9 +486,9 @@ impl<'db> Checker<'db> {
     // inference.go:296
     fn infer_from_type_arguments(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source_types: &[P<'db, Type<'db>>],
-        target_types: &[P<'db, Type<'db>>],
+        n: &InferenceState<'db, 'cx, '_>,
+        source_types: &[P<'cx, Type<'db, 'cx>>],
+        target_types: &[P<'cx, Type<'db, 'cx>>],
         variances: &[VarianceFlags],
     ) {
         for (i, (&source, &target)) in source_types.iter().zip(target_types).enumerate() {
@@ -505,9 +505,9 @@ impl<'db> Checker<'db> {
     // inference.go:294
     fn infer_with_priority(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         new_priority: InferencePriority,
     ) {
         let save_priority = n.priority.get();
@@ -519,9 +519,9 @@ impl<'db> Checker<'db> {
     // inference.go:301
     fn infer_from_contravariant_types_with_priority(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         new_priority: InferencePriority,
     ) {
         let save_priority = n.priority.get();
@@ -533,9 +533,9 @@ impl<'db> Checker<'db> {
     // inference.go:308
     fn infer_from_contravariant_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         n.contravariant.set(!n.contravariant.get());
         self.infer_from_types(n, source, target);
@@ -545,9 +545,9 @@ impl<'db> Checker<'db> {
     // inference.go:314
     fn infer_from_contravariant_types_if_strict_function_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         if self.strict_function_types
             || n.priority.get().intersects(InferencePriority::ALWAYS_STRICT)
@@ -574,14 +574,14 @@ impl<'db> Checker<'db> {
     // inference.go:335
     fn invoke_once(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         mut action: impl FnMut(
-            &mut Checker<'db>,
-            &InferenceState<'db, '_>,
-            P<'db, Type<'db>>,
-            P<'db, Type<'db>>,
+            &mut Checker<'db, 'cx>,
+            &InferenceState<'db, 'cx, '_>,
+            P<'cx, Type<'db, 'cx>>,
+            P<'cx, Type<'db, 'cx>>,
         ),
     ) {
         let key = InferenceKey {
@@ -640,15 +640,21 @@ impl<'db> Checker<'db> {
     // inference.go:370
     fn infer_from_matching_types<'a, 'b>(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        sources: &'a [P<'db, Type<'db>>],
-        targets: &'b [P<'db, Type<'db>>],
-        mut matches: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>) -> bool,
+        n: &InferenceState<'db, 'cx, '_>,
+        sources: &'a [P<'cx, Type<'db, 'cx>>],
+        targets: &'b [P<'cx, Type<'db, 'cx>>],
+        mut matches: impl FnMut(
+            &mut Checker<'db, 'cx>,
+            P<'cx, Type<'db, 'cx>>,
+            P<'cx, Type<'db, 'cx>>,
+        ) -> bool,
         sort: bool,
-    ) -> (std::borrow::Cow<'a, [P<'db, Type<'db>>]>, std::borrow::Cow<'b, [P<'db, Type<'db>>]>)
-    {
-        let mut matched_sources: Vec<P<'db, Type<'db>>> = Vec::new();
-        let mut matched_targets: Vec<P<'db, Type<'db>>> = Vec::new();
+    ) -> (
+        std::borrow::Cow<'a, [P<'cx, Type<'db, 'cx>>]>,
+        std::borrow::Cow<'b, [P<'cx, Type<'db, 'cx>>]>,
+    ) {
+        let mut matched_sources: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
+        let mut matched_targets: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
         for &t in targets {
             for &s in sources {
                 if matches(self, s, t) {
@@ -698,10 +704,10 @@ impl<'db> Checker<'db> {
 
 // Compare two types first by depth and then by the regular type ordering.
 // inference.go:410
-fn compare_types_and_depth<'db>(
-    c: &mut Checker<'db>,
-    t1: P<'db, Type<'db>>,
-    t2: P<'db, Type<'db>>,
+fn compare_types_and_depth<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t1: P<'cx, Type<'db, 'cx>>,
+    t2: P<'cx, Type<'db, 'cx>>,
 ) -> std::cmp::Ordering {
     let d1 = get_type_depth(c, t1, 3);
     let d2 = get_type_depth(c, t2, 3);
@@ -716,7 +722,11 @@ fn compare_types_and_depth<'db>(
 // intersection types, the depth is the largest constituent type depth. For all other types,
 // the depth is zero. The maximum depth limits infinite recursion of circular types.
 // inference.go:423
-fn get_type_depth<'db>(c: &mut Checker<'db>, t: P<'db, Type<'db>>, max_depth: usize) -> usize {
+fn get_type_depth<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+    max_depth: usize,
+) -> usize {
     if max_depth != 0 {
         if let Some(alias) = t.alias()
             && !alias.type_arguments().is_empty()
@@ -737,9 +747,9 @@ fn get_type_depth<'db>(c: &mut Checker<'db>, t: P<'db, Type<'db>>, max_depth: us
 }
 
 // inference.go:440
-fn get_type_list_depth<'db>(
-    c: &mut Checker<'db>,
-    types: &[P<'db, Type<'db>>],
+fn get_type_list_depth<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    types: &[P<'cx, Type<'db, 'cx>>],
     max_depth: usize,
 ) -> usize {
     let mut depth = 0;
@@ -751,19 +761,20 @@ fn get_type_list_depth<'db>(
     depth
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:448
     fn infer_to_multiple_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        targets: &[P<'db, Type<'db>>],
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        targets: &[P<'cx, Type<'db, 'cx>>],
         target_flags: TypeFlags,
     ) {
         let mut type_variable_count = 0;
         if target_flags.intersects(TypeFlags::Union) {
-            let mut naked_type_variable: Option<P<'db, Type<'db>>> = None;
-            let sources: &[P<'db, Type<'db>>] = if source.flags().intersects(TypeFlags::Union) {
+            let mut naked_type_variable: Option<P<'cx, Type<'db, 'cx>>> = None;
+            let sources: &[P<'cx, Type<'db, 'cx>>] = if source.flags().intersects(TypeFlags::Union)
+            {
                 source.types()
             } else {
                 std::slice::from_ref(&source)
@@ -814,7 +825,7 @@ impl<'db> Checker<'db> {
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
             if type_variable_count == 1 && !inference_circularity {
-                let mut unmatched: Vec<P<'db, Type<'db>>> = Vec::new();
+                let mut unmatched: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
                 unmatched.extend(
                     sources
                         .iter()
@@ -856,11 +867,11 @@ impl<'db> Checker<'db> {
 }
 
 // inference.go:532
-fn get_single_type_variable_from_intersection_types<'db>(
-    n: &InferenceState<'db, '_>,
-    types: &[P<'db, Type<'db>>],
-) -> Option<P<'db, Type<'db>>> {
-    let mut type_variable: Option<P<'db, Type<'db>>> = None;
+fn get_single_type_variable_from_intersection_types<'db: 'cx, 'cx>(
+    n: &InferenceState<'db, 'cx, '_>,
+    types: &[P<'cx, Type<'db, 'cx>>],
+) -> Option<P<'cx, Type<'db, 'cx>>> {
+    let mut type_variable: Option<P<'cx, Type<'db, 'cx>>> = None;
     for &t in types {
         if !t.flags().intersects(TypeFlags::Intersection) {
             return None;
@@ -874,13 +885,13 @@ fn get_single_type_variable_from_intersection_types<'db>(
     type_variable
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:547
     fn infer_to_multiple_types_with_priority(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        targets: &[P<'db, Type<'db>>],
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        targets: &[P<'cx, Type<'db, 'cx>>],
         target_flags: TypeFlags,
         new_priority: InferencePriority,
     ) {
@@ -893,9 +904,9 @@ impl<'db> Checker<'db> {
     // inference.go:554
     fn infer_to_conditional_type(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         if source.flags().intersects(TypeFlags::Conditional) {
             let source = self.get_non_distributed_conditional_type(source);
@@ -938,9 +949,9 @@ impl<'db> Checker<'db> {
     // inference.go:566
     fn infer_to_template_literal_type(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: &TemplateLiteralType<'db>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: &TemplateLiteralType<'db, 'cx>,
     ) {
         let comparer = Self::compare_types_assignable_comparer();
         let matches = self.infer_types_from_template_literal_type(source, target, comparer);
@@ -986,7 +997,9 @@ impl<'db> Checker<'db> {
                             // If the type contains `bigint` or a bigint literal and the string isn't a valid bigint, exclude bigints
                             if all_type_flags.intersects(TypeFlags::BigIntLike)
                                 && !is_valid_big_int_string(
-                                    self.db, str, true, /*roundTripOnly*/
+                                    self.db.config,
+                                    str,
+                                    true, /*roundTripOnly*/
                                 )
                             {
                                 all_type_flags &= !TypeFlags::BigIntLike;
@@ -1021,14 +1034,14 @@ impl<'db> Checker<'db> {
 }
 
 // The `choose` closure of inferToTemplateLiteralType.
-fn infer_to_template_literal_type_choose<'db>(
-    c: &mut Checker<'db>,
-    left: P<'db, Type<'db>>,
-    right: P<'db, Type<'db>>,
+fn infer_to_template_literal_type_choose<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    left: P<'cx, Type<'db, 'cx>>,
+    right: P<'cx, Type<'db, 'cx>>,
     all_type_flags: TypeFlags,
-    source: P<'db, Type<'db>>,
+    source: P<'cx, Type<'db, 'cx>>,
     str: &str,
-) -> P<'db, Type<'db>> {
+) -> P<'cx, Type<'db, 'cx>> {
     if (!right.flags().intersects(all_type_flags)) || (left.flags().intersects(TypeFlags::String)) {
         left
     } else if right.flags().intersects(TypeFlags::String) {
@@ -1111,13 +1124,13 @@ fn infer_to_template_literal_type_choose<'db>(
     }
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:687
     fn infer_from_generic_mapped_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         // The source and target types are generic types { [P in S]: X } and { [P in T]: Y }, so we infer
         // from S to T and from X to Y.
@@ -1139,9 +1152,9 @@ impl<'db> Checker<'db> {
     // inference.go:699
     fn infer_from_object_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         if source.object_flags().intersects(ObjectFlags::Reference)
             && target.object_flags().intersects(ObjectFlags::Reference)
@@ -1395,9 +1408,9 @@ impl<'db> Checker<'db> {
     // inference.go:828
     fn infer_from_properties(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         let properties = self.get_properties_of_object_type(target);
         if properties.len() >= MANY_PROPERTIES
@@ -1468,9 +1481,9 @@ impl<'db> Checker<'db> {
     // inference.go:838
     fn infer_from_signatures(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         kind: SignatureKind,
     ) {
         let source_signatures = self.get_signatures_of_type(source, kind);
@@ -1495,9 +1508,9 @@ impl<'db> Checker<'db> {
     // inference.go:853
     fn infer_from_signature(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Signature<'db>>,
-        target: P<'db, Signature<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Signature<'db, 'cx>>,
+        target: P<'cx, Signature<'db, 'cx>>,
     ) {
         if !source.flags().intersects(SignatureFlags::IsNonInferrable) {
             let save_bivariant = n.bivariant.get();
@@ -1523,9 +1536,9 @@ impl<'db> Checker<'db> {
     // inference.go:868
     pub(crate) fn apply_to_parameter_types(
         &mut self,
-        source: P<'db, Signature<'db>>,
-        target: P<'db, Signature<'db>>,
-        mut callback: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>),
+        source: P<'cx, Signature<'db, 'cx>>,
+        target: P<'cx, Signature<'db, 'cx>>,
+        mut callback: impl FnMut(&mut Checker<'db, 'cx>, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>),
     ) {
         let source_count = self.get_parameter_count(source);
         let target_count = self.get_parameter_count(target);
@@ -1566,9 +1579,9 @@ impl<'db> Checker<'db> {
     // inference.go:896
     pub(crate) fn apply_to_return_types(
         &mut self,
-        source: P<'db, Signature<'db>>,
-        target: P<'db, Signature<'db>>,
-        mut callback: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>),
+        source: P<'cx, Signature<'db, 'cx>>,
+        target: P<'cx, Signature<'db, 'cx>>,
+        mut callback: impl FnMut(&mut Checker<'db, 'cx>, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>),
     ) {
         let target_type_predicate = self.get_type_predicate_of_signature(target);
         if let Some(target_type_predicate) = target_type_predicate {
@@ -1591,9 +1604,9 @@ impl<'db> Checker<'db> {
     // inference.go:911
     fn infer_from_index_types(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         // Inferences across mapped type index signatures are pretty much the same a inferences to homomorphic variables
         let mut priority = InferencePriority::NONE;
@@ -1603,7 +1616,7 @@ impl<'db> Checker<'db> {
         let index_infos = self.get_index_infos_of_type(target);
         if self.is_object_type_with_inferable_index(source) {
             for &target_info in index_infos {
-                let mut prop_types: Vec<P<'db, Type<'db>>> = Vec::new();
+                let mut prop_types: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
                 prop_types.extend(self.get_properties_of_type(source).iter().copied().filter_map(
                     |prop| {
                         let literal_type = self.get_literal_type_from_property(
@@ -1651,10 +1664,10 @@ impl<'db> Checker<'db> {
     // inference.go:948
     fn infer_to_mapped_type(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
-        constraint_type: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        constraint_type: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         if constraint_type.flags().intersects(TypeFlags::Union)
             || constraint_type.flags().intersects(TypeFlags::Intersection)
@@ -1726,14 +1739,14 @@ impl<'db> Checker<'db> {
             }
             // If no inferences can be made to K's constraint, infer from a union of the property types
             // in the source to the template type X.
-            let mut prop_types: Vec<P<'db, Type<'db>>> = Vec::new();
+            let mut prop_types: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
             prop_types.extend(
                 self.get_properties_of_type(source)
                     .iter()
                     .copied()
                     .map(|prop| self.get_type_of_symbol(prop)),
             );
-            let index_types: Vec<P<'db, Type<'db>>> = self
+            let index_types: Vec<P<'cx, Type<'db, 'cx>>> = self
                 .get_index_infos_of_type(source)
                 .iter()
                 .map(|&info| {
@@ -1760,10 +1773,10 @@ impl<'db> Checker<'db> {
     // inference.go:1004
     pub(crate) fn infer_type_for_homomorphic_mapped_type(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
-        constraint: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        constraint: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let key = ReverseMappedTypeKey {
             source_id: source.id,
             target_id: target.id,
@@ -1783,10 +1796,10 @@ impl<'db> Checker<'db> {
     // inference.go:1014
     fn create_reverse_mapped_type(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
-        constraint: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        constraint: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // We consider a source type reverse mappable if it has a string index signature or if
         // it has one or more properties and is of a partially inferable type.
         let string_type = self.string_type;
@@ -1806,7 +1819,7 @@ impl<'db> Checker<'db> {
             return Some(self.create_array_type_ex(element_type, readonly));
         }
         if is_tuple_type(source) {
-            let mut element_types: Vec<Option<P<'db, Type<'db>>>> = Vec::new();
+            let mut element_types: Vec<Option<P<'cx, Type<'db, 'cx>>>> = Vec::new();
             element_types.extend(
                 self.get_element_types(source)
                     .iter()
@@ -1815,7 +1828,7 @@ impl<'db> Checker<'db> {
             if !element_types.iter().all(std::option::Option::is_some) {
                 return None;
             }
-            let element_types: Vec<P<'db, Type<'db>>> =
+            let element_types: Vec<P<'cx, Type<'db, 'cx>>> =
                 element_types.into_iter().map(|t| t.unwrap()).collect();
             let mut element_infos: Vec<TupleElementInfo<'db>> =
                 source.target_tuple_type().element_infos().to_vec();
@@ -1853,7 +1866,7 @@ impl<'db> Checker<'db> {
     // literal { a: 123, b: x => true } is marked non-inferable because it contains a context sensitive
     // arrow function, but is considered partially inferable because property 'a' has an inferable type.
     // inference.go:1060
-    fn is_partially_inferable_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    fn is_partially_inferable_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         !t.object_flags().intersects(ObjectFlags::NonInferrableType)
             || is_object_literal_type(t)
                 && self.get_properties_of_type(t).iter().copied().any(|prop| {
@@ -1867,10 +1880,10 @@ impl<'db> Checker<'db> {
     // inference.go:1066
     fn infer_reverse_mapped_type(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
-        constraint: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        constraint: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let key = ReverseMappedTypeKey {
             source_id: source.id,
             target_id: target.id,
@@ -1895,7 +1908,7 @@ impl<'db> Checker<'db> {
         if target_deeply_nested {
             self.reverse_expanding_flags |= ExpandingFlags::Target;
         }
-        let mut t: Option<P<'db, Type<'db>>> = None;
+        let mut t: Option<P<'cx, Type<'db, 'cx>>> = None;
         if self.reverse_expanding_flags != ExpandingFlags::Both {
             t = Some(self.infer_reverse_mapped_type_worker(source, target, constraint));
         }
@@ -1909,10 +1922,10 @@ impl<'db> Checker<'db> {
     // inference.go:1091
     fn infer_reverse_mapped_type_worker(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
-        constraint: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        constraint: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let mapped_type_parameter = self.get_type_parameter_from_mapped_type(target);
         let type_parameter = self.get_indexed_access_type(
             constraint.as_index_type().target().unwrap(),
@@ -1926,7 +1939,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1099
-    pub(crate) fn resolve_reverse_mapped_type_members(&mut self, t: P<'db, Type<'db>>) {
+    pub(crate) fn resolve_reverse_mapped_type_members(&mut self, t: P<'cx, Type<'db, 'cx>>) {
         let r = t.as_reverse_mapped_type();
         let r_source = r.source.get().unwrap();
         let r_mapped_type = r.mapped_type.get().unwrap();
@@ -1940,7 +1953,7 @@ impl<'db> Checker<'db> {
         } else {
             SymbolFlags::Optional
         };
-        let mut index_infos: Vec<P<'db, IndexInfo<'db>>> = Vec::new();
+        let mut index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = Vec::new();
         if let Some(index_info) = index_info {
             let value_type = self
                 .infer_reverse_mapped_type(
@@ -1958,7 +1971,7 @@ impl<'db> Checker<'db> {
                 &[],
             )];
         }
-        let members = SymbolTable::new(self.db);
+        let members = SymbolTable::new(self.db.config);
         let limited_constraint = self.get_limited_constraint(t);
         for prop in self.get_properties_of_type(r_source).iter().copied() {
             // Private and protected properties are never produced by keyof, so they have no counterpart in a
@@ -1992,7 +2005,7 @@ impl<'db> Checker<'db> {
                 prop.name(),
                 check_flags,
             );
-            inferred_prop.set_declarations_static(self.db, prop.declarations());
+            inferred_prop.set_declarations_static(self.db.config, prop.declarations());
             let name_type = self.value_symbol_links.get(prop).name_type();
             self.value_symbol_links.get(inferred_prop).set_name_type(self.db, name_type);
             let links = self.reverse_mapped_symbol_links.ensure(inferred_prop);
@@ -2029,7 +2042,7 @@ impl<'db> Checker<'db> {
                     .constraint_type
                     .set(Some(r_constraint_type));
             }
-            members.set(self.db, prop.name(), inferred_prop);
+            members.set(self.db.config, prop.name(), inferred_prop);
         }
         self.set_structured_type_members(t, Some(members), &[], &[], &index_infos);
     }
@@ -2039,7 +2052,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_type_of_reverse_mapped_symbol(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let links = self.value_symbol_links.ensure(symbol);
         if self.value_symbol_links[links].resolved_type.get().is_none() {
             let reverse_links = self.reverse_mapped_symbol_links.ensure(symbol);
@@ -2060,7 +2073,10 @@ impl<'db> Checker<'db> {
     // This entire process allows us to possibly retrieve the filtering type literals.
     // e.g. { [K in keyof U & ("a" | "b") ] } -> "a" | "b"
     // inference.go:1158
-    fn get_limited_constraint(&mut self, t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
+    fn get_limited_constraint(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let constraint = self.get_constraint_type_from_mapped_type(
             t.as_reverse_mapped_type().mapped_type.get().unwrap(),
         );
@@ -2078,7 +2094,7 @@ impl<'db> Checker<'db> {
             _ => return None,
         };
         let constraint_type = t.as_reverse_mapped_type().constraint_type.get();
-        let filtered: Vec<P<'db, Type<'db>>> =
+        let filtered: Vec<P<'cx, Type<'db, 'cx>>> =
             origin.types().iter().copied().filter(|&t| Some(t) != constraint_type).collect();
         let limited_constraint = self.get_intersection_type(&filtered);
         if limited_constraint != self.never_type {
@@ -2090,15 +2106,15 @@ impl<'db> Checker<'db> {
     // inference.go:1178
     fn replace_indexed_access(
         &mut self,
-        instantiable: P<'db, Type<'db>>,
-        t: P<'db, Type<'db>>,
-        replacement: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        instantiable: P<'cx, Type<'db, 'cx>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        replacement: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         // map type.indexType to 0
         // map type.objectType to `[TReplacement]`
         // thus making the indexed access `[TReplacement][0]` or `TReplacement`
         let sources = alloc_vec(
-            self.db,
+            &self.db.data,
             vec![
                 t.as_indexed_access_type().index_type().unwrap(),
                 t.as_indexed_access_type().object_type().unwrap(),
@@ -2106,15 +2122,15 @@ impl<'db> Checker<'db> {
         );
         let zero = self.get_number_literal_type(jsnum::Number(0.0));
         let tuple = self.create_tuple_type(&[replacement]);
-        let targets = alloc_vec(self.db, vec![zero, tuple]);
+        let targets = alloc_vec(&self.db.data, vec![zero, tuple]);
         self.instantiate_type(instantiable, Some(new_type_mapper(self.db, sources, targets)))
     }
 
     // inference.go:1185
     fn types_definitely_unrelated(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         // Two tuple types with incompatible arities are definitely unrelated.
         // Two object types that each have a property that is unmatched in the other are definitely unrelated.
@@ -2136,9 +2152,9 @@ impl<'db> Checker<'db> {
 }
 
 // inference.go:1195
-fn tuple_types_definitely_unrelated<'db>(
-    source: P<'db, Type<'db>>,
-    target: P<'db, Type<'db>>,
+fn tuple_types_definitely_unrelated<'db: 'cx, 'cx>(
+    source: P<'cx, Type<'db, 'cx>>,
+    target: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let s = source.target_tuple_type();
     let t = target.target_tuple_type();
@@ -2148,9 +2164,12 @@ fn tuple_types_definitely_unrelated<'db>(
                 || t.fixed_length() < s.fixed_length())
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:1202
-    fn is_tuple_type_structure_matching(t1: P<'db, Type<'db>>, t2: P<'db, Type<'db>>) -> bool {
+    fn is_tuple_type_structure_matching(
+        t1: P<'cx, Type<'db, 'cx>>,
+        t2: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         if Self::get_type_reference_arity(t1) != Self::get_type_reference_arity(t2) {
             return false;
         }
@@ -2161,7 +2180,11 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1214
-    fn is_type_or_base_identical_to(&mut self, s: P<'db, Type<'db>>, t: P<'db, Type<'db>>) -> bool {
+    fn is_type_or_base_identical_to(
+        &mut self,
+        s: P<'cx, Type<'db, 'cx>>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         if t == self.missing_type {
             return s == t;
         }
@@ -2173,7 +2196,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1223
-    fn is_type_closely_matched_by(s: P<'db, Type<'db>>, t: P<'db, Type<'db>>) -> bool {
+    fn is_type_closely_matched_by(s: P<'cx, Type<'db, 'cx>>, t: P<'cx, Type<'db, 'cx>>) -> bool {
         s.flags().intersects(TypeFlags::Object)
             && t.flags().intersects(TypeFlags::Object)
             && s.symbol().is_some()
@@ -2188,23 +2211,24 @@ impl<'db> Checker<'db> {
     // inference.go:1229
     fn create_empty_object_type_from_string_literal(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
-        let members = SymbolTable::new(self.db);
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        let members = SymbolTable::new(self.db.config);
         for t in t.distributed_iter() {
             if !t.flags().intersects(TypeFlags::StringLiteral) {
                 continue;
             }
             let name = get_string_literal_value(t);
-            let literal_prop = self.new_symbol(SymbolFlags::Property, alloc_str(self.db, name));
+            let literal_prop =
+                self.new_symbol(SymbolFlags::Property, alloc_str(self.db.config, name));
             self.value_symbol_links.get(literal_prop).resolved_type.set(Some(self.any_type));
             if let Some(symbol) = t.symbol() {
-                literal_prop.set_declarations_static(self.db, symbol.declarations());
-                literal_prop.set_value_declaration(self.db, symbol.value_declaration());
+                literal_prop.set_declarations_static(self.db.config, symbol.declarations());
+                literal_prop.set_value_declaration(self.db.config, symbol.value_declaration());
             }
-            members.set(self.db, literal_prop.name(), literal_prop);
+            members.set(self.db.config, literal_prop.name(), literal_prop);
         }
-        let mut index_infos: Vec<P<'db, IndexInfo<'db>>> = Vec::new();
+        let mut index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = Vec::new();
         if t.flags().intersects(TypeFlags::String) {
             let (string_type, empty_object_type) = (self.string_type, self.empty_object_type);
             index_infos = vec![checker::Checker::new_index_info(
@@ -2221,12 +2245,12 @@ impl<'db> Checker<'db> {
 
     // inference.go:1251
     pub(crate) fn new_inference_context(
-        db: crate::CheckerDb<'db>,
-        type_parameters: &[P<'db, Type<'db>>],
-        signature: Option<P<'db, Signature<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        type_parameters: &[P<'cx, Type<'db, 'cx>>],
+        signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
-        compare_types: Option<TypeComparison<'db>>,
-    ) -> P<'db, InferenceContext<'db>> {
+        compare_types: Option<TypeComparison<'db, 'cx>>,
+    ) -> P<'cx, InferenceContext<'db, 'cx>> {
         let compare_types = match compare_types {
             Some(compare_types) => compare_types,
             None => Self::compare_types_assignable_comparer(),
@@ -2239,7 +2263,7 @@ impl<'db> Checker<'db> {
             }
             return n;
         }
-        let inferences: Vec<P<'db, InferenceInfo<'db>>> =
+        let inferences: Vec<P<'cx, InferenceInfo<'db, 'cx>>> =
             type_parameters.iter().map(|&tp| new_inference_info(db, tp)).collect();
         Self::new_inference_context_with_comparison(
             db,
@@ -2253,20 +2277,20 @@ impl<'db> Checker<'db> {
     // inference.go:1258
     // n and the result are Option (Go checks n for nil; callers pass getInferenceContext results).
     pub fn clone_inference_context(
-        db: crate::CheckerDb<'db>,
-        n: Option<P<'db, InferenceContext<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        n: Option<P<'cx, InferenceContext<'db, 'cx>>>,
         extra_flags: InferenceFlags,
-    ) -> Option<P<'db, InferenceContext<'db>>> {
+    ) -> Option<P<'cx, InferenceContext<'db, 'cx>>> {
         let n = n?;
         Some(Self::clone_context_infos(db, n, n.inferences.get(), n.flags.get() | extra_flags))
     }
 
     fn clone_context_infos(
-        db: crate::CheckerDb<'db>,
-        n: P<'db, InferenceContext<'db>>,
-        infos: &[P<'db, InferenceInfo<'db>>],
+        db: crate::CheckerDb<'db, 'cx>,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
+        infos: &[P<'cx, InferenceInfo<'db, 'cx>>],
         flags: InferenceFlags,
-    ) -> P<'db, InferenceContext<'db>> {
+    ) -> P<'cx, InferenceContext<'db, 'cx>> {
         let compare_types = n.comparison_for_clone(db);
         let signature = n.signature.get();
         if let Some(context) =
@@ -2283,10 +2307,10 @@ impl<'db> Checker<'db> {
 
     // inference.go:1265
     pub(crate) fn clone_inferred_part_of_context(
-        db: crate::CheckerDb<'db>,
-        n: P<'db, InferenceContext<'db>>,
-    ) -> Option<P<'db, InferenceContext<'db>>> {
-        let inferences: Vec<P<'db, InferenceInfo<'db>>> = n
+        db: crate::CheckerDb<'db, 'cx>,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> Option<P<'cx, InferenceContext<'db, 'cx>>> {
+        let inferences: Vec<P<'cx, InferenceInfo<'db, 'cx>>> = n
             .inferences
             .get()
             .iter()
@@ -2301,33 +2325,33 @@ impl<'db> Checker<'db> {
 
     // inference.go:1273
     pub fn new_inference_context_worker(
-        db: crate::CheckerDb<'db>,
-        inferences: &[P<'db, InferenceInfo<'db>>],
-        signature: Option<P<'db, Signature<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        inferences: &[P<'cx, InferenceInfo<'db, 'cx>>],
+        signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
-        compare_types: TypeComparer<'db>,
-    ) -> P<'db, InferenceContext<'db>> {
+        compare_types: TypeComparer<'db, 'cx>,
+    ) -> P<'cx, InferenceContext<'db, 'cx>> {
         Self::new_inference_context_with_comparison(
             db,
             inferences,
             signature,
             flags,
-            TypeComparison::External(P::new(db, compare_types)),
+            TypeComparison::External(P::new(&db.data, compare_types)),
         )
     }
 
     fn new_inference_context_with_comparison(
-        db: crate::CheckerDb<'db>,
-        inferences: &[P<'db, InferenceInfo<'db>>],
-        signature: Option<P<'db, Signature<'db>>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        inferences: &[P<'cx, InferenceInfo<'db, 'cx>>],
+        signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
-        compare_types: TypeComparison<'db>,
-    ) -> P<'db, InferenceContext<'db>> {
+        compare_types: TypeComparison<'db, 'cx>,
+    ) -> P<'cx, InferenceContext<'db, 'cx>> {
         let n = P::new(
-            db,
+            &db.data,
             InferenceContext::new(
-                db,
-                tsrs_core::alloc_slice(db, inferences),
+                db.config,
+                tsrs_core::alloc_slice(&db.data, inferences),
                 signature,
                 flags,
                 compare_types,
@@ -2342,10 +2366,10 @@ impl<'db> Checker<'db> {
 
     // inference.go:1285
     pub(crate) fn add_intra_expression_inference_site(
-        db: crate::CheckerDb<'db>,
-        n: P<'db, InferenceContext<'db>>,
+        db: crate::CheckerDb<'db, 'cx>,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
         node: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         n.push_intra_expression_inference_site(db, IntraExpressionInferenceSite { node, t });
     }
@@ -2364,7 +2388,10 @@ impl<'db> Checker<'db> {
     // infer from each argument before processing the next), but when the arrow functions are elements of an
     // object or array literal, we need to perform intra-expression inferences early.
     // inference.go:1302
-    pub(crate) fn infer_from_intra_expression_sites(&mut self, n: P<'db, InferenceContext<'db>>) {
+    pub(crate) fn infer_from_intra_expression_sites(
+        &mut self,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
+    ) {
         let sites = n.intra_expression_inference_sites();
         for site in sites {
             let contextual_type = if ast::is_method_declaration(site.node) {
@@ -2391,24 +2418,24 @@ impl<'db> Checker<'db> {
     // inference.go:1317
     pub(crate) fn get_inferred_type(
         &mut self,
-        n: P<'db, InferenceContext<'db>>,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
         index: usize,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let inference = n.inferences.get()[index];
         if inference.inferred_type.get().is_none() {
             let type_parameter = inference.type_parameter();
             if type_parameter == self.error_type {
                 return type_parameter;
             }
-            let mut inferred_type: Option<P<'db, Type<'db>>> = None;
-            let mut fallback_type: Option<P<'db, Type<'db>>> = None;
+            let mut inferred_type: Option<P<'cx, Type<'db, 'cx>>> = None;
+            let mut fallback_type: Option<P<'cx, Type<'db, 'cx>>> = None;
             if let Some(signature) = n.signature.get() {
-                let mut inferred_covariant_type: Option<P<'db, Type<'db>>> = None;
+                let mut inferred_covariant_type: Option<P<'cx, Type<'db, 'cx>>> = None;
                 if !inference.candidates.is_empty() {
                     inferred_covariant_type =
                         Some(self.get_covariant_inference(inference, signature));
                 }
-                let mut inferred_contravariant_type: Option<P<'db, Type<'db>>> = None;
+                let mut inferred_contravariant_type: Option<P<'cx, Type<'db, 'cx>>> = None;
                 if !inference.contra_candidates.is_empty() {
                     inferred_contravariant_type = self.get_contravariant_inference(inference);
                 }
@@ -2501,7 +2528,7 @@ impl<'db> Checker<'db> {
                         if compare_types.compare(self, inferred, constraint_with_this, false)
                             == Ternary::FALSE
                         {
-                            let mut filtered_by_constraint: Option<P<'db, Type<'db>>> = None;
+                            let mut filtered_by_constraint: Option<P<'cx, Type<'db, 'cx>>> = None;
                             if inference.priority.get() == InferencePriority::RETURN_TYPE {
                                 // If we have a pure return type inference, we may succeed by removing constituents of the inferred type
                                 // that aren't assignable to the constraint type (pure return type inferences are speculation anyway).
@@ -2557,8 +2584,8 @@ impl<'db> Checker<'db> {
     // inference.go:1406
     pub(crate) fn get_inferred_types(
         &mut self,
-        n: P<'db, InferenceContext<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+        n: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         let len = n.inferences.get().len();
         let mut result = Vec::with_capacity(len);
         result.extend((0..len).map(|i| self.get_inferred_type(n, i)));
@@ -2568,9 +2595,9 @@ impl<'db> Checker<'db> {
     // inference.go:1414
     // n and the result are Option (Go returns nil for a nil context; callers pass nil-able contexts).
     pub(crate) fn get_mapper_from_context(
-        db: crate::CheckerDb<'db>,
-        n: Option<P<'db, InferenceContext<'db>>>,
-    ) -> Option<P<'db, TypeMapper<'db>>> {
+        db: crate::CheckerDb<'db, 'cx>,
+        n: Option<P<'cx, InferenceContext<'db, 'cx>>>,
+    ) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         let n = n?;
         n.mapper(db)
     }
@@ -2579,9 +2606,9 @@ impl<'db> Checker<'db> {
     // to their inferences at the time of creation.
     // inference.go:1423
     pub(crate) fn create_outer_return_mapper(
-        db: crate::CheckerDb<'db>,
-        context: P<'db, InferenceContext<'db>>,
-    ) -> P<'db, TypeMapper<'db>> {
+        db: crate::CheckerDb<'db, 'cx>,
+        context: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> P<'cx, TypeMapper<'db, 'cx>> {
         if context.outer_return_mapper().is_none() {
             let mut mapper = Self::clone_inference_context(db, Some(context), InferenceFlags::None)
                 .unwrap()
@@ -2598,9 +2625,9 @@ impl<'db> Checker<'db> {
     // inference.go:1434
     fn get_covariant_inference(
         &mut self,
-        inference: P<'db, InferenceInfo<'db>>,
-        signature: P<'db, Signature<'db>>,
-    ) -> P<'db, Type<'db>> {
+        inference: P<'cx, InferenceInfo<'db, 'cx>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         // Extract all object and array literal types and replace them with a single widened and normalized type.
         let inference_candidates = inference.candidates.to_vec();
         let mut candidates = self.union_object_and_array_literal_candidates(inference_candidates);
@@ -2642,8 +2669,8 @@ impl<'db> Checker<'db> {
     // inference.go:1463
     fn get_contravariant_inference(
         &mut self,
-        inference: P<'db, InferenceInfo<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        inference: P<'cx, InferenceInfo<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let contra_candidates = inference.contra_candidates.to_vec();
         if inference.priority.get().intersects(InferencePriority::PRIORITY_IMPLIES_COMBINATION) {
             return Some(self.get_intersection_type(&contra_candidates));
@@ -2656,10 +2683,10 @@ impl<'db> Checker<'db> {
     // that scratch Vec earlier; its copied handles do not own the types.
     fn union_object_and_array_literal_candidates(
         &mut self,
-        candidates: Vec<P<'db, Type<'db>>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+        candidates: Vec<P<'cx, Type<'db, 'cx>>>,
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         if candidates.len() > 1 {
-            let object_literals: Vec<P<'db, Type<'db>>> = candidates
+            let object_literals: Vec<P<'cx, Type<'db, 'cx>>> = candidates
                 .iter()
                 .copied()
                 .filter(|&t| is_object_or_array_literal_type(t))
@@ -2671,7 +2698,7 @@ impl<'db> Checker<'db> {
                     AliasArg::None,
                     None,
                 );
-                let mut non_literal_types: Vec<P<'db, Type<'db>>> = candidates
+                let mut non_literal_types: Vec<P<'cx, Type<'db, 'cx>>> = candidates
                     .iter()
                     .copied()
                     .filter(|&t| !is_object_or_array_literal_type(t))
@@ -2684,7 +2711,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1482
-    fn has_primitive_constraint(&mut self, t: P<'db, Type<'db>>) -> bool {
+    fn has_primitive_constraint(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         let constraint = self.get_constraint_of_type_parameter(t);
         if let Some(mut constraint) = constraint {
             if constraint.flags().intersects(TypeFlags::Conditional) {
@@ -2704,8 +2731,8 @@ impl<'db> Checker<'db> {
     // inference.go:1493
     fn is_type_parameter_at_top_level(
         &mut self,
-        t: P<'db, Type<'db>>,
-        tp: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        tp: P<'cx, Type<'db, 'cx>>,
         depth: u32,
     ) -> bool {
         t == tp
@@ -2723,8 +2750,8 @@ impl<'db> Checker<'db> {
     // inference.go:1501
     fn is_type_parameter_at_top_level_in_return_type(
         &mut self,
-        signature: P<'db, Signature<'db>>,
-        type_parameter: P<'db, Type<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
+        type_parameter: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let type_predicate = self.get_type_predicate_of_signature(signature);
         if let Some(type_predicate) = type_predicate {
@@ -2740,8 +2767,8 @@ impl<'db> Checker<'db> {
     // inference.go:1509
     fn get_type_from_inference(
         &mut self,
-        inference: P<'db, InferenceInfo<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        inference: P<'cx, InferenceInfo<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if !inference.candidates.is_empty() {
             let candidates = inference.candidates.to_vec();
             return Some(self.get_union_type_ex(
@@ -2760,10 +2787,10 @@ impl<'db> Checker<'db> {
 }
 
 // inference.go:1519
-fn get_inference_info_for_type<'db>(
-    n: &InferenceState<'db, '_>,
-    t: P<'db, Type<'db>>,
-) -> Option<P<'db, InferenceInfo<'db>>> {
+fn get_inference_info_for_type<'db: 'cx, 'cx>(
+    n: &InferenceState<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> Option<P<'cx, InferenceInfo<'db, 'cx>>> {
     if t.flags().intersects(TypeFlags::TypeVariable) {
         let t = get_non_distributed_type_parameter(t)?;
         return n.inferences.iter().copied().find(|info| info.type_parameter() == t);
@@ -2771,14 +2798,17 @@ fn get_inference_info_for_type<'db>(
     None
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:1531
-    fn get_common_supertype(&mut self, types: &[P<'db, Type<'db>>]) -> Option<P<'db, Type<'db>>> {
+    fn get_common_supertype(
+        &mut self,
+        types: &[P<'cx, Type<'db, 'cx>>],
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if types.len() == 1 {
             return Some(types[0]);
         }
         // Remove nullable types from each of the candidates.
-        let mut primary_types: Vec<P<'db, Type<'db>>> = types.to_vec();
+        let mut primary_types: Vec<P<'cx, Type<'db, 'cx>>> = types.to_vec();
         if self.strict_null_checks {
             primary_types = types
                 .iter()
@@ -2806,8 +2836,8 @@ impl<'db> Checker<'db> {
     // inference.go:1558
     fn get_single_common_supertype(
         &mut self,
-        types: &[P<'db, Type<'db>>],
-    ) -> Option<P<'db, Type<'db>>> {
+        types: &[P<'cx, Type<'db, 'cx>>],
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // First, find the leftmost type for which no type to the right is a strict supertype, and if that
         // type is a strict supertype of all other candidates, return it. Otherwise, return the leftmost type
         // for which no type to the right is a (regular) supertype.
@@ -2825,10 +2855,14 @@ impl<'db> Checker<'db> {
     // inference.go:1569
     fn find_leftmost_type(
         &mut self,
-        types: &[P<'db, Type<'db>>],
-        mut f: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>) -> bool,
-    ) -> Option<P<'db, Type<'db>>> {
-        let mut candidate: Option<P<'db, Type<'db>>> = None;
+        types: &[P<'cx, Type<'db, 'cx>>],
+        mut f: impl FnMut(
+            &mut Checker<'db, 'cx>,
+            P<'cx, Type<'db, 'cx>>,
+            P<'cx, Type<'db, 'cx>>,
+        ) -> bool,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
+        let mut candidate: Option<P<'cx, Type<'db, 'cx>>> = None;
         candidate = types.iter().fold(candidate, |mut candidate, &t| {
             if candidate.is_none() || f(self, candidate.unwrap(), t) {
                 candidate = Some(t);
@@ -2841,8 +2875,11 @@ impl<'db> Checker<'db> {
 
     // Return the leftmost type for which no type to the right is a subtype.
     // inference.go:1580
-    fn get_common_subtype(&mut self, types: &[P<'db, Type<'db>>]) -> Option<P<'db, Type<'db>>> {
-        let mut subtype: Option<P<'db, Type<'db>>> = None;
+    fn get_common_subtype(
+        &mut self,
+        types: &[P<'cx, Type<'db, 'cx>>],
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
+        let mut subtype: Option<P<'cx, Type<'db, 'cx>>> = None;
         subtype = types.iter().fold(subtype, |mut subtype, &t| {
             if subtype.is_none() || self.is_type_subtype_of(t, subtype.unwrap()) {
                 subtype = Some(t);
@@ -2854,7 +2891,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1590
-    fn get_combined_type_flags(types: &[P<'db, Type<'db>>]) -> TypeFlags {
+    fn get_combined_type_flags(types: &[P<'cx, Type<'db, 'cx>>]) -> TypeFlags {
         let mut flags = TypeFlags::None;
         for &t in types {
             if t.flags().intersects(TypeFlags::Union) {
@@ -2867,8 +2904,8 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1602
-    fn literal_types_with_same_base_type(&mut self, types: &[P<'db, Type<'db>>]) -> bool {
-        let mut common_base_type: Option<P<'db, Type<'db>>> = None;
+    fn literal_types_with_same_base_type(&mut self, types: &[P<'cx, Type<'db, 'cx>>]) -> bool {
+        let mut common_base_type: Option<P<'cx, Type<'db, 'cx>>> = None;
         for &t in types {
             if !t.flags().intersects(TypeFlags::Never) {
                 let base_type = self.get_base_type_of_literal_type(t);
@@ -2884,7 +2921,7 @@ impl<'db> Checker<'db> {
     }
 
     // inference.go:1618
-    fn is_from_inference_blocked_source(&self, t: P<'db, Type<'db>>) -> bool {
+    fn is_from_inference_blocked_source(&self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         match t.symbol() {
             Some(symbol) => {
                 let declarations = symbol.declarations();
@@ -2901,10 +2938,10 @@ impl<'db> Checker<'db> {
 }
 
 // inference.go:1626
-pub fn new_inference_info<'db>(
-    db: crate::CheckerDb<'db>,
-    type_parameter: P<'db, Type<'db>>,
-) -> P<'db, InferenceInfo<'db>> {
+pub fn new_inference_info<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+    type_parameter: P<'cx, Type<'db, 'cx>>,
+) -> P<'cx, InferenceInfo<'db, 'cx>> {
     db.record(InferenceInfo {
         type_parameter: tsrs_core::SharedCell::new(type_parameter),
         candidates: LazyVec::default(),
@@ -2918,10 +2955,10 @@ pub fn new_inference_info<'db>(
 }
 
 // inference.go:1630
-fn clone_inference_info<'db>(
-    db: crate::CheckerDb<'db>,
-    info: P<'db, InferenceInfo<'db>>,
-) -> P<'db, InferenceInfo<'db>> {
+fn clone_inference_info<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+    info: P<'cx, InferenceInfo<'db, 'cx>>,
+) -> P<'cx, InferenceInfo<'db, 'cx>> {
     db.record(InferenceInfo {
         type_parameter: tsrs_core::SharedCell::new(info.type_parameter()),
         candidates: LazyVec::from_vec(db, info.candidates.to_vec()),
@@ -2939,7 +2976,9 @@ fn clone_inference_info<'db>(
 }
 
 // inference.go:1643
-pub(crate) fn clear_cached_inferences<'db>(inferences: &[P<'db, InferenceInfo<'db>>]) {
+pub(crate) fn clear_cached_inferences<'db: 'cx, 'cx>(
+    inferences: &[P<'cx, InferenceInfo<'db, 'cx>>],
+) {
     for inference in inferences {
         if !inference.is_fixed.get() {
             inference.inferred_type.set(None);
@@ -2948,17 +2987,21 @@ pub(crate) fn clear_cached_inferences<'db>(inferences: &[P<'db, InferenceInfo<'d
 }
 
 // inference.go:1651
-pub(crate) fn has_inference_candidates<'db>(info: P<'db, InferenceInfo<'db>>) -> bool {
+pub(crate) fn has_inference_candidates<'db: 'cx, 'cx>(
+    info: P<'cx, InferenceInfo<'db, 'cx>>,
+) -> bool {
     !info.candidates.is_empty() || !info.contra_candidates.is_empty()
 }
 
 // inference.go:1655
-pub(crate) fn has_inference_candidates_or_default<'db>(info: P<'db, InferenceInfo<'db>>) -> bool {
+pub(crate) fn has_inference_candidates_or_default<'db: 'cx, 'cx>(
+    info: P<'cx, InferenceInfo<'db, 'cx>>,
+) -> bool {
     has_inference_candidates(info) || has_type_parameter_default(info.type_parameter())
 }
 
 // inference.go:1659
-fn has_type_parameter_default<'db>(tp: P<'db, Type<'db>>) -> bool {
+fn has_type_parameter_default<'db: 'cx, 'cx>(tp: P<'cx, Type<'db, 'cx>>) -> bool {
     if let Some(symbol) = tp.symbol()
         && symbol.declarations().iter().any(|&d| {
             ast::is_type_parameter_declaration(d)
@@ -2971,18 +3014,18 @@ fn has_type_parameter_default<'db>(tp: P<'db, Type<'db>>) -> bool {
 }
 
 // inference.go:1670
-pub(crate) fn has_overlapping_inferences<'db>(
-    a: &[P<'db, InferenceInfo<'db>>],
-    b: &[P<'db, InferenceInfo<'db>>],
+pub(crate) fn has_overlapping_inferences<'db: 'cx, 'cx>(
+    a: &[P<'cx, InferenceInfo<'db, 'cx>>],
+    b: &[P<'cx, InferenceInfo<'db, 'cx>>],
 ) -> bool {
     (0..a.len()).any(|i| has_inference_candidates(a[i]) && has_inference_candidates(b[i]))
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:1679
     pub(crate) fn merge_inferences(
-        target: &mut [P<'db, InferenceInfo<'db>>],
-        source: &[P<'db, InferenceInfo<'db>>],
+        target: &mut [P<'cx, InferenceInfo<'db, 'cx>>],
+        source: &[P<'cx, InferenceInfo<'db, 'cx>>],
     ) {
         for (i, element) in target.iter_mut().enumerate() {
             if !has_inference_candidates(*element) && has_inference_candidates(source[i]) {

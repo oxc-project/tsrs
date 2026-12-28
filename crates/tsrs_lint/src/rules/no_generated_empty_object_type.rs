@@ -8,7 +8,7 @@ use crate::utils::{intersection_type_parts, union_type_parts};
 
 pub struct NoGeneratedEmptyObjectType;
 
-fn is_empty_object_part<'db>(t: P<'db, Type<'db>>, checker: &mut Checker<'db>) -> bool {
+fn is_empty_object_part<'db>(t: P<'db, Type<'db, 'db>>, checker: &mut Checker<'db, 'db>) -> bool {
     if !t.flags().intersects(TypeFlags::Object) {
         return false;
     }
@@ -31,7 +31,7 @@ fn is_empty_object_part<'db>(t: P<'db, Type<'db>>, checker: &mut Checker<'db>) -
         && checker.is_type_assignable_to(checker.string_type, t)
 }
 
-fn is_empty_object_type<'db>(t: P<'db, Type<'db>>, checker: &mut Checker<'db>) -> bool {
+fn is_empty_object_type<'db>(t: P<'db, Type<'db, 'db>>, checker: &mut Checker<'db, 'db>) -> bool {
     intersection_type_parts(&t).iter().all(|&part| is_empty_object_part(part, checker))
 }
 

@@ -8,11 +8,11 @@ use tsrs_core::*;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn is_expanding(ctx: &NodeBuilderContext<'_>) -> bool {
+pub(crate) fn is_expanding(ctx: &NodeBuilderContext<'_, '_>) -> bool {
     ctx.max_expansion_depth.get().is_some()
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilder_hover.go:25
     // expandSymbolForHover produces declaration nodes (class, interface, enum, module) for a symbol
     // for expandable hover. This is a focused alternative to the full symbolTableToDeclarationStatements
@@ -21,7 +21,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // modifier computation, alias resolution, visited symbols tracking).
     pub(crate) fn expand_symbol_for_hover(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
         let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
@@ -51,7 +51,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // expandEnumDecl produces an EnumDeclaration node with all members.
     fn expand_enum_decl(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
@@ -121,7 +121,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilder_hover.go:92
     fn enum_member_initializer(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         p: P<'db, Symbol<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let member_decl = p.declarations().iter().copied().find(|d| is_enum_member(*d));
@@ -141,7 +141,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // expandClassDecl produces a ClassDeclaration node with heritage clauses and members.
     fn expand_class_decl(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
@@ -243,7 +243,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // (private, protected, public, abstract, static) based on the original symbol declarations.
     fn add_class_modifiers(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         members: &mut [P<'db, Node<'db>>],
         is_static: bool,
     ) -> Vec<P<'db, Node<'db>>> {
@@ -323,14 +323,14 @@ fn type_elements_to_class_elements<'db>(
     members.to_vec()
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilder_hover.go:234
     // expandInterfaceDecl produces an InterfaceDeclaration with members.
     // Reuses addPropertyToElementList for property serialization and
     // signatureToSignatureDeclarationHelper for signatures.
     fn expand_interface_decl(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
@@ -348,7 +348,7 @@ impl<'db> NodeBuilderImpl<'db> {
         let type_param_decls: Vec<P<'db, Node<'db>>> =
             local_params.iter().map(|&p| self.type_parameter_to_declaration(c, p)).collect();
         let base_types = c.get_base_types(interface_type);
-        let mut base_type: Option<P<'db, Type<'db>>> = None;
+        let mut base_type: Option<P<'cx, Type<'db, 'cx>>> = None;
         if !base_types.is_empty() {
             base_type = Some(c.get_intersection_type(base_types));
         }
@@ -396,7 +396,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilder_hover.go:275
     fn hover_heritage_clauses(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         declarations: &[P<'db, Node<'db>>],
     ) -> Vec<P<'db, Node<'db>>> {
         let mut extends_types: Vec<P<'db, Node<'db>>> = Vec::new();
@@ -435,7 +435,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // with truncation checks matching Strada's createTypeNodesFromResolvedType behavior.
     fn serialize_properties_with_truncation(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         properties: &[P<'db, Symbol<'db>>],
         elements: &[P<'db, Node<'db>>],
     ) -> Vec<P<'db, Node<'db>>> {
@@ -472,9 +472,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // serializeConstructors builds constructor signature(s) for a class, with base type filtering.
     fn serialize_constructors(
         &self,
-        c: &mut Checker<'db>,
-        static_type: P<'db, Type<'db>>,
-        static_base_type: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        static_type: P<'cx, Type<'db, 'cx>>,
+        static_base_type: Option<P<'cx, Type<'db, 'cx>>>,
         is_class: bool,
         symbol: P<'db, Symbol<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
@@ -562,9 +562,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // serializeIndexSignaturesOfType builds index signature declarations, filtering those identical to baseType.
     fn serialize_index_signatures_of_type(
         &self,
-        c: &mut Checker<'db>,
-        input: P<'db, Type<'db>>,
-        base_type: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        input: P<'cx, Type<'db, 'cx>>,
+        base_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Vec<P<'db, Node<'db>>> {
         let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
         result.extend(c.get_index_infos_of_type(input).iter().copied().filter_map(|info| {
@@ -589,7 +589,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // based on its symbol flags (type alias, enum, class, interface, nested namespace, or variable).
     fn serialize_namespace_member(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         resolved: P<'db, Symbol<'db>>,
         name: &str,
     ) -> P<'db, Node<'db>> {
@@ -631,7 +631,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // expandModuleDecl produces a ModuleDeclaration with exported members.
     fn expand_module_decl(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> P<'db, Node<'db>> {
         struct HoverStatement<'db> {
@@ -874,7 +874,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // serializeTypeAliasForNamespace produces a TypeAliasDeclaration for a type alias inside a namespace body.
     fn serialize_type_alias_for_namespace(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         name: &str,
     ) -> P<'db, Node<'db>> {
@@ -899,9 +899,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilder_hover.go:571
     // filterInheritedProperties removes properties already present in base types.
     fn filter_inherited_properties(
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
-        base_types: &[P<'db, Type<'db>>],
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+        base_types: &[P<'cx, Type<'db, 'cx>>],
         properties: &[P<'db, Symbol<'db>>],
     ) -> Vec<P<'db, Symbol<'db>>> {
         if base_types.is_empty() {
@@ -933,7 +933,7 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilder_hover.go:598
-    fn is_namespace_member(_c: &mut Checker<'db>, p: P<'db, Symbol<'db>>) -> bool {
+    fn is_namespace_member(_c: &mut Checker<'db, 'cx>, p: P<'db, Symbol<'db>>) -> bool {
         p.flags().intersects(SymbolFlags::Type | SymbolFlags::Namespace | SymbolFlags::Alias)
             || !(p.flags().intersects(SymbolFlags::Prototype)
                 || p.name() == "prototype"

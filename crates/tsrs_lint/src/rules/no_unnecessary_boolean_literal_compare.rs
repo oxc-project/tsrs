@@ -72,7 +72,10 @@ enum BooleanTypeKind {
 /// Reports whether `t` (expanding unions and resolving constrained type
 /// parameters) contains only boolean types, only boolean and nullish types, or
 /// other types.
-fn classify_boolean_type<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> BooleanTypeKind {
+fn classify_boolean_type<'db>(
+    checker: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+) -> BooleanTypeKind {
     let mut has_boolean = false;
     let mut has_nullish = false;
 

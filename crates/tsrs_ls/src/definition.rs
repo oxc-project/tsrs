@@ -96,7 +96,7 @@ impl<'db> LanguageService<'db> {
         }
 
         let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
 
         if node.kind() == Kind::OverrideKeyword
             && let Some(sym) = get_symbol_for_overridden_member(c, node)
@@ -242,7 +242,7 @@ impl<'db> LanguageService<'db> {
         let (origin_selection_range, _) = self.create_lsp_range_from_node(node, file);
 
         let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
 
         let node = get_declaration_name_for_keyword(node);
 
@@ -510,7 +510,7 @@ impl<'db> LanguageService<'db> {
 
 // definition.go:306
 pub fn get_declarations_from_location<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Vec<P<'db, Node<'db>>> {
     if ast::is_identifier(node) && ast::is_shorthand_property_assignment(node.parent().unwrap()) {
@@ -547,7 +547,7 @@ pub fn get_declarations_from_location<'db>(
             && let Some(name) = ast::try_get_text_of_property_name(node)
         {
             let t = c.get_type_at_location(parent.parent().unwrap());
-            let types: Vec<P<'db, Type<'db>>> =
+            let types: Vec<P<'db, Type<'db, 'db>>> =
                 if t.is_union() { t.types().to_vec() } else { vec![t] };
             let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
             result.extend(
@@ -598,7 +598,7 @@ pub fn get_declarations_from_location<'db>(
 // of an object literal element, if available.
 // definition.go:380
 fn get_declarations_from_object_literal_element<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Vec<P<'db, Node<'db>>> {
     let Some(element) = get_containing_object_literal_element(node) else {
@@ -653,7 +653,7 @@ fn get_ancestor_call_like_expression<'db>(node: P<'db, Node<'db>>) -> Option<P<'
 
 // definition.go:421
 pub fn try_get_signature_declaration<'db>(
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call_like = get_ancestor_call_like_expression(node);
@@ -702,7 +702,7 @@ fn symbol_matches_signature<'db>(
 
 // definition.go:463
 fn get_symbol_for_overridden_member<'db>(
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     let class_element = ast::find_ancestor(node, ast::is_class_element)?;
@@ -727,10 +727,10 @@ fn get_symbol_for_overridden_member<'db>(
 
 // definition.go:493
 fn get_type_of_symbol_at_location<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     symbol: P<'db, Symbol<'db>>,
     node: P<'db, Node<'db>>,
-) -> P<'db, Type<'db>> {
+) -> P<'db, Type<'db, 'db>> {
     let t = c.get_type_of_symbol_at_location(symbol, Some(node)).unwrap();
     // If the type is just a function's inferred type, go-to-type should go to the return type instead since
     // go-to-definition takes you to the function anyway.
@@ -750,7 +750,7 @@ fn get_type_of_symbol_at_location<'db>(
 }
 
 // definition.go:506
-fn get_declarations_from_type<'db>(t: P<'db, Type<'db>>) -> Vec<P<'db, Node<'db>>> {
+fn get_declarations_from_type<'db>(t: P<'db, Type<'db, 'db>>) -> Vec<P<'db, Node<'db>>> {
     let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
     for t in t.distributed() {
         if let Some(symbol) = t.symbol() {

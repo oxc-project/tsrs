@@ -2,7 +2,10 @@ use tsrs_checker::checker_09::*;
 use tsrs_checker::*;
 use tsrs_core::P;
 
-fn types(db: tsrs_checker::CheckerDb<'_>, count: usize) -> Vec<P<'_, Type<'_>>> {
+fn types<'db: 'cx, 'cx>(
+    db: tsrs_checker::CheckerDb<'db, 'cx>,
+    count: usize,
+) -> Vec<P<'cx, Type<'db, 'cx>>> {
     (0..count)
         .map(|i| {
             Type::alloc(

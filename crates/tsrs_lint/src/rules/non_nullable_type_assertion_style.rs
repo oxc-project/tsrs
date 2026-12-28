@@ -19,14 +19,14 @@ fn build_prefer_non_null_assertion_message() -> RuleMessage {
 }
 
 fn get_types_if_not_loose<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     let t = checker.get_type_at_location(node);
     if t.flags().intersects(TypeFlags::Any | TypeFlags::Unknown) { None } else { Some(t) }
 }
 
-fn could_be_nullable<'db>(checker: &mut Checker<'db>, mut t: P<'db, Type<'db>>) -> bool {
+fn could_be_nullable<'db>(checker: &mut Checker<'db, 'db>, mut t: P<'db, Type<'db, 'db>>) -> bool {
     if t.flags().intersects(TypeFlags::TypeParameter) {
         let Some(constraint) = checker.get_base_constraint_of_type(t) else {
             return true;

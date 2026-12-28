@@ -109,7 +109,7 @@ pub struct CheckerPoolImpl<'db> {
     // checker was held without a lease (`pinned`; the API checker always is) or something stored its data in such a
     // structure (`Region::escaped`: global diagnostics, the program's declaration diagnostics cache, the include
     // processor's diagnostics). Those are parked until the pool is freed. Declared last: dropped after the checkers in `mu`.
-    parked: Mutex<Vec<PooledChecker<'db>>>,
+    parked: Mutex<Vec<PooledChecker<'db, 'db>>>,
     instances: Mutex<FxHashMap<u32, CheckerInstance<'db>>>,
 }
 
@@ -119,7 +119,7 @@ pub struct CheckerPoolImpl<'db> {
 enum Slot<'db> {
     #[default]
     Vacant,
-    Idle(PooledChecker<'db>),
+    Idle(PooledChecker<'db, 'db>),
     Held(u32),
 }
 
@@ -132,18 +132,18 @@ impl<'db> Slot<'db> {
         }
     }
 
-    fn checkout(&mut self) -> PooledChecker<'db> {
+    fn checkout(&mut self) -> PooledChecker<'db, 'db> {
         let checker = self.take_idle().expect("expected an idle checker");
         *self = Self::Held(checker.owner_id());
         checker
     }
 
-    fn checkin(&mut self, checker: PooledChecker<'db>) {
+    fn checkin(&mut self, checker: PooledChecker<'db, 'db>) {
         assert!(matches!(self, Self::Held(id) if *id == checker.owner_id()));
         *self = Self::Idle(checker);
     }
 
-    fn take_idle(&mut self) -> Option<PooledChecker<'db>> {
+    fn take_idle(&mut self) -> Option<PooledChecker<'db, 'db>> {
         match std::mem::take(self) {
             Self::Idle(checker) => Some(checker),
             Self::Vacant => None,
@@ -185,7 +185,7 @@ struct CheckerPoolState<'db> {
 // region (field order).
 struct CheckerInstance<'db> {
     // Disposed, waiting for its last lease to end.
-    disposed: Option<PooledChecker<'db>>,
+    disposed: Option<PooledChecker<'db, 'db>>,
     region: Region,
     // Live leases of requests that held the checker.
     leases: usize,
@@ -327,7 +327,7 @@ impl<'db> CheckerPoolImpl<'db> {
         &self,
         db: tsrs_compiler::ProgramDb<'db>,
         pinned: bool,
-    ) -> PooledChecker<'db> {
+    ) -> PooledChecker<'db, 'db> {
         let region = Region::new(1 << 20);
         let checker = {
             let _scope = region.enter();
@@ -796,7 +796,10 @@ impl<'db> CheckerPoolImpl<'db> {
     // (file and request) that reference it. Must be called with p.mu held.
     // Region hook: returns the checker, for `dispose_checker` once p.mu is released.
     #[must_use]
-    fn dispose_checker_locked(st: &mut CheckerPoolState<'db>, index: usize) -> PooledChecker<'db> {
+    fn dispose_checker_locked(
+        st: &mut CheckerPoolState<'db>,
+        index: usize,
+    ) -> PooledChecker<'db, 'db> {
         let old = st.checkers[index].take_idle().unwrap();
         st.global_diag_checker_count[index] = 0;
         st.last_released[index] = None;
@@ -910,7 +913,7 @@ impl<'db> CheckerPoolImpl<'db> {
     // Go drops the pool's reference and lets the GC reclaim the checker. Region hook: the checker and its region are
     // freed now if no lease is left, when the last lease ends otherwise, or with the pool if its data may be
     // referenced from longer-lived structures (see `parked`). Must NOT be called with p.mu held.
-    fn dispose_checker(&self, checker: PooledChecker<'db>) {
+    fn dispose_checker(&self, checker: PooledChecker<'db, 'db>) {
         let key = checker.owner_id();
         let mut instances = self.instances.lock().unwrap();
         let instance = instances.get_mut(&key).expect("disposed checker has no region");

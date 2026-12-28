@@ -15,7 +15,7 @@ enum TypeToClassRelation {
 }
 
 struct ClassScope<'db> {
-    class_type: P<'db, Type<'db>>,
+    class_type: P<'db, Type<'db, 'db>>,
     only_inline_lambdas: bool,
     constructor_scope_depth: Option<usize>,
     member_variable_modifications: FxHashSet<String>,
@@ -28,7 +28,7 @@ struct ClassScope<'db> {
 
 impl<'db> ClassScope<'db> {
     fn new(
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         class_node: P<'db, Node<'db>>,
         only_inline_lambdas: bool,
     ) -> Self {
@@ -86,7 +86,11 @@ impl<'db> ClassScope<'db> {
         members.insert(name.into(), node);
     }
 
-    fn add_variable_modification(&mut self, node: P<'db, Node<'db>>, checker: &mut Checker<'db>) {
+    fn add_variable_modification(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        checker: &mut Checker<'db, 'db>,
+    ) {
         let access = node.as_property_access_expression();
         self.add_variable_modification_by_name(access.expression, access.name().text(), checker);
     }
@@ -95,7 +99,7 @@ impl<'db> ClassScope<'db> {
         &mut self,
         receiver: P<'db, Node<'db>>,
         name: &str,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
     ) {
         let modifier_type = checker.get_type_at_location(receiver);
         let relation = self.get_type_to_class_relation(modifier_type, checker);
@@ -148,8 +152,8 @@ impl<'db> ClassScope<'db> {
 
     fn get_type_to_class_relation(
         &self,
-        t: P<'db, Type<'db>>,
-        checker: &mut Checker<'db>,
+        t: P<'db, Type<'db, 'db>>,
+        checker: &mut Checker<'db, 'db>,
     ) -> TypeToClassRelation {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut result = TypeToClassRelation::None;
@@ -192,9 +196,9 @@ impl<'db> ClassScope<'db> {
 }
 
 fn type_is_or_has_base_type<'db>(
-    checker: &mut Checker<'db>,
-    t: P<'db, Type<'db>>,
-    base_type: P<'db, Type<'db>>,
+    checker: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+    base_type: P<'db, Type<'db, 'db>>,
 ) -> bool {
     let Some(base_symbol) = base_type.symbol() else {
         return false;
@@ -246,8 +250,8 @@ fn is_destructuring_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
 fn get_type_annotation_for_violating_node<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    violating_type: P<'db, Type<'db>>,
-    initializer_type: P<'db, Type<'db>>,
+    violating_type: P<'db, Type<'db, 'db>>,
+    initializer_type: P<'db, Type<'db, 'db>>,
 ) -> String {
     let annotation = context.checker.type_to_string_exported(violating_type);
     if annotation.is_empty() || !initializer_type.flags().intersects(TypeFlags::EnumLiteral) {
@@ -376,7 +380,7 @@ impl<'db> PreferReadonly<'db> {
 fn handle_property_access_expression<'db>(
     node: P<'db, Node<'db>>,
     scope: &mut ClassScope<'db>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) {
     let Some(parent) = node.parent() else { return };
     if parent.kind() == Kind::BinaryExpression {
@@ -412,7 +416,7 @@ fn handle_property_access_expression<'db>(
 fn handle_element_access_expression<'db>(
     node: P<'db, Node<'db>>,
     scope: &mut ClassScope<'db>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) {
     let Some(parent) = node.parent() else {
         return;

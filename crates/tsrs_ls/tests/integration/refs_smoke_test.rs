@@ -132,7 +132,7 @@ impl ParseConfigHost for ParseConfigHostImpl {
 struct TestPool<'db> {
     db: tsrs_compiler::ProgramDb<'db>,
     program: Arc<dyn tsrs_checker::Program<'db> + 'db>,
-    idle: Mutex<Vec<PooledChecker<'db>>>,
+    idle: Mutex<Vec<PooledChecker<'db, 'db>>>,
 }
 
 impl<'db> CheckerPool<'db> for TestPool<'db> {

@@ -117,7 +117,7 @@ impl ScriptElementKindModifier {
 
 // symbol_display.go:159
 pub(crate) fn get_symbol_kind<'db>(
-    type_checker: Option<&mut Checker<'db>>,
+    type_checker: Option<&mut Checker<'db, 'db>>,
     symbol: P<'db, Symbol<'db>>,
     location: P<'db, Node<'db>>,
 ) -> ScriptElementKind {
@@ -164,7 +164,7 @@ pub(crate) fn get_symbol_kind<'db>(
 
 // symbol_display.go:198
 fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var<'db>(
-    mut type_checker: Option<&mut Checker<'db>>,
+    mut type_checker: Option<&mut Checker<'db, 'db>>,
     symbol: P<'db, Symbol<'db>>,
     location: P<'db, Node<'db>>,
 ) -> ScriptElementKind {
@@ -333,7 +333,7 @@ fn is_local_variable_or_function<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
 
 // symbol_display.go:350
 pub(crate) fn get_symbol_modifiers<'db>(
-    mut type_checker: Option<&mut Checker<'db>>,
+    mut type_checker: Option<&mut Checker<'db, 'db>>,
     symbol: Option<P<'db, Symbol<'db>>>,
 ) -> ScriptElementKindModifier {
     let Some(symbol) = symbol else {
@@ -358,7 +358,7 @@ pub(crate) fn get_symbol_modifiers<'db>(
 
 // symbol_display.go:369
 fn get_normalized_symbol_modifiers<'db>(
-    mut type_checker: Option<&mut Checker<'db>>,
+    mut type_checker: Option<&mut Checker<'db, 'db>>,
     symbol: P<'db, Symbol<'db>>,
 ) -> ScriptElementKindModifier {
     let mut modifier_set = ScriptElementKindModifier::None;
@@ -382,7 +382,7 @@ fn get_normalized_symbol_modifiers<'db>(
 
 // symbol_display.go:390
 fn is_deprecated_declaration<'db>(
-    type_checker: Option<&mut Checker<'db>>,
+    type_checker: Option<&mut Checker<'db, 'db>>,
     declaration: P<'db, Node<'db>>,
 ) -> bool {
     if let Some(c) = type_checker {
@@ -393,7 +393,7 @@ fn is_deprecated_declaration<'db>(
 
 // symbol_display.go:397
 fn get_node_modifiers<'db>(
-    type_checker: Option<&mut Checker<'db>>,
+    type_checker: Option<&mut Checker<'db, 'db>>,
     node: P<'db, Node<'db>>,
     exclude_flags: ModifierFlags,
 ) -> ScriptElementKindModifier {

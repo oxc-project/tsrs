@@ -14,7 +14,7 @@ use tsrs_transformers::resolver::ReferenceResolverRef;
 use tsrs_transformers::tstransforms;
 
 fn parse<'db>(
-    db: tsrs_checker::CheckerDb<'db>,
+    db: tsrs_checker::CheckerDb<'db, 'db>,
     file_name: &str,
     text: &str,
     script_kind: ScriptKind,
@@ -32,13 +32,13 @@ fn parse<'db>(
     )
 }
 
-fn parse_js<'db>(db: tsrs_checker::CheckerDb<'db>, text: &str) -> P<'db, SourceFile<'db>> {
+fn parse_js<'db>(db: tsrs_checker::CheckerDb<'db, 'db>, text: &str) -> P<'db, SourceFile<'db>> {
     let file = parse(db, "/main.js", text, ScriptKind::JS);
     assert!(file.diagnostics().is_empty(), "parse diagnostics in {text:?}");
     file
 }
 
-fn type_eraser_options(db: tsrs_checker::CheckerDb<'_>) -> TransformOptions<'_> {
+fn type_eraser_options<'db>(db: tsrs_checker::CheckerDb<'db, 'db>) -> TransformOptions<'db> {
     let compiler_options = P::new_owned(db, CompilerOptions::default());
     TransformOptions {
         context: printer::new_emit_context(db),
@@ -57,7 +57,7 @@ fn type_eraser_options(db: tsrs_checker::CheckerDb<'_>) -> TransformOptions<'_> 
 }
 
 fn erase_types<'db>(
-    db: tsrs_checker::CheckerDb<'db>,
+    db: tsrs_checker::CheckerDb<'db, 'db>,
     file: P<'db, SourceFile<'db>>,
 ) -> P<'db, SourceFile<'db>> {
     tstransforms::new_type_eraser_transformer(&type_eraser_options(db))
@@ -85,7 +85,7 @@ fn recursive_transformer_releases_emit_context_with_last_handle() {
 // Go emittestutil.CheckEmit: prints with LF newlines, trims the trailing newline, and checks that the output reparses
 // without diagnostics.
 fn check_emit<'db>(
-    db: tsrs_checker::CheckerDb<'db>,
+    db: tsrs_checker::CheckerDb<'db, 'db>,
     name: &str,
     file: P<'db, SourceFile<'db>>,
     expected: &str,

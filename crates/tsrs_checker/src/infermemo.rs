@@ -114,27 +114,27 @@ static SHADOW_MEMBER_WALKS: AtomicU64 = AtomicU64::new(0);
 
 /// What a walk wrote to one inference info.
 #[derive(PartialEq, Eq, Debug)]
-struct InfoOutcome<'db> {
-    candidates: Box<[P<'db, Type<'db>>]>,
-    contra_candidates: Box<[P<'db, Type<'db>>]>,
+struct InfoOutcome<'db, 'cx> {
+    candidates: Box<[P<'cx, Type<'db, 'cx>>]>,
+    contra_candidates: Box<[P<'cx, Type<'db, 'cx>>]>,
     priority: InferencePriority,
     top_level: bool,
 }
 
 /// The outcome of a stored walk and what it reported to the enclosing flow memo frame.
-struct Entry<'db> {
-    infos: Box<[InfoOutcome<'db>]>,
+struct Entry<'db, 'cx> {
+    infos: Box<[InfoOutcome<'db, 'cx>]>,
     cleared: bool,
     height: u16,
     flags: u8,
     steps: u32,
 }
 
-pub struct InferMemo<'db> {
+pub struct InferMemo<'db, 'cx> {
     mode: InferMemoMode,
-    entries: FxHashMap<Box<[u32]>, Entry<'db>>,
+    entries: FxHashMap<Box<[u32]>, Entry<'db, 'cx>>,
     /// Targets of walks that took at least `min_steps()` steps: only walks to these are keyed, looked up and measured.
-    long_targets: FxHashSet<P<'db, Type<'db>>>,
+    long_targets: FxHashSet<P<'cx, Type<'db, 'cx>>>,
     /// Key buffers, one per nesting level of memoized walks.
     key_pool: Vec<Vec<u32>>,
     /// `inferFromTypes` calls so far (wrapping).
@@ -142,7 +142,7 @@ pub struct InferMemo<'db> {
     stats: bool,
 }
 
-impl InferMemo<'_> {
+impl InferMemo<'_, '_> {
     pub(crate) fn new() -> Self {
         let mode = infer_memo_mode();
         InferMemo {
@@ -183,7 +183,7 @@ struct Effects {
     impure: u32,
 }
 
-fn info_outcomes<'db>(n: &InferenceState<'db, '_>) -> Box<[InfoOutcome<'db>]> {
+fn info_outcomes<'db: 'cx, 'cx>(n: &InferenceState<'db, 'cx, '_>) -> Box<[InfoOutcome<'db, 'cx>]> {
     n.inferences
         .iter()
         .map(|i| InfoOutcome {
@@ -195,7 +195,7 @@ fn info_outcomes<'db>(n: &InferenceState<'db, '_>) -> Box<[InfoOutcome<'db>]> {
         .collect()
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     fn infer_memo_effects(&self) -> Effects {
         Effects {
             created: self
@@ -216,9 +216,9 @@ impl<'db> Checker<'db> {
     )]
     pub(crate) fn infer_from_types_memo(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) {
         if self.infer_memo.mode == InferMemoMode::Off || self.has_unfinished_members() {
             self.infer_from_types(n, source, target);
@@ -331,9 +331,9 @@ impl<'db> Checker<'db> {
     fn infer_memo_key(
         &self,
         key: &mut Vec<u32>,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         if !self.skip_direct_inference_nodes.is_empty() {
             return false;
@@ -371,9 +371,9 @@ impl<'db> Checker<'db> {
     #[cold]
     fn infer_memo_shadow(
         &mut self,
-        n: &InferenceState<'db, '_>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         key: &[u32],
     ) {
         n.cleared_inferences.set(false);

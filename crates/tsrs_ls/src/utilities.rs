@@ -114,7 +114,7 @@ pub fn get_local_symbol_for_export_specifier<'db>(
     reference_location: P<'db, Node<'db>>,
     reference_symbol: Option<P<'db, Symbol<'db>>>,
     export_specifier: P<'db, Node<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if is_export_specifier_alias(reference_location, export_specifier)
         && let Some(symbol) = ch.get_export_specifier_local_target_symbol(export_specifier)
@@ -1290,13 +1290,13 @@ pub fn get_all_super_type_nodes<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node
 pub fn get_parent_symbols_of_property_access<'db>(
     location: P<'db, Node<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Vec<P<'db, Symbol<'db>>> {
     if !is_right_side_of_property_access(location) {
         return Vec::new();
     }
     let lhs_type = ch.get_type_at_location(location.parent().unwrap().expression().unwrap());
-    let possible_symbols: Vec<P<'db, Type<'db>>> =
+    let possible_symbols: Vec<P<'db, Type<'db, 'db>>> =
         if lhs_type.flags().intersects(TypeFlags::UnionOrIntersection) {
             lhs_type.types().to_vec()
         } else if lhs_type.symbol() != symbol.parent() {
@@ -1323,14 +1323,17 @@ pub fn get_parent_symbols_of_property_access<'db>(
 pub fn get_property_symbols_from_base_types<'db>(
     symbol: P<'db, Symbol<'db>>,
     property_name: &str,
-    checker: &mut Checker<'db>,
-    cb: &mut dyn FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>,
+    checker: &mut Checker<'db, 'db>,
+    cb: &mut dyn FnMut(&mut Checker<'db, 'db>, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     fn recur<'db>(
         symbol: P<'db, Symbol<'db>>,
         property_name: &str,
-        checker: &mut Checker<'db>,
-        cb: &mut dyn FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>,
+        checker: &mut Checker<'db, 'db>,
+        cb: &mut dyn FnMut(
+            &mut Checker<'db, 'db>,
+            P<'db, Symbol<'db>>,
+        ) -> Option<P<'db, Symbol<'db>>>,
         seen: &mut FxHashSet<P<'db, Symbol<'db>>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         // Use `addToSeen` to ensure we don't infinitely recurse in this situation:
@@ -1378,7 +1381,7 @@ pub fn get_property_symbols_from_base_types<'db>(
 
 // utilities.go:995
 pub fn get_property_symbol_from_binding_element<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     binding_element: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     let type_of_pattern = checker.get_type_at_location(binding_element.parent().unwrap());
@@ -1388,7 +1391,7 @@ pub fn get_property_symbol_from_binding_element<'db>(
 // utilities.go:1002
 pub fn get_property_symbol_of_object_binding_pattern_without_property_name<'db>(
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     let binding_element = ast::get_declaration_of_kind(symbol, Kind::BindingElement);
     if let Some(binding_element) = binding_element
@@ -1419,9 +1422,9 @@ pub fn get_target_label<'db>(
 
 // utilities.go:1021
 pub fn skip_constraint<'db>(
-    t: P<'db, Type<'db>>,
-    type_checker: &mut Checker<'db>,
-) -> P<'db, Type<'db>> {
+    t: P<'db, Type<'db, 'db>>,
+    type_checker: &mut Checker<'db, 'db>,
+) -> P<'db, Type<'db, 'db>> {
     if t.is_type_parameter()
         && let Some(c) = type_checker.get_base_constraint_of_type_exported(t)
     {
@@ -1488,7 +1491,7 @@ impl<'db> CaseClauseTracker<'db> for CaseClauseTrackerState<'db> {
 
 // utilities.go:1072
 pub fn new_case_clause_tracker<'db>(
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     clauses: &[P<'db, Node<'db>>],
 ) -> Box<dyn CaseClauseTracker<'db> + 'db> {
     let mut c = CaseClauseTrackerState::default();
@@ -1551,8 +1554,8 @@ pub fn start_end_contains_range(start: TextPos, end: TextPos, text_range: TextRa
 pub fn get_possible_generic_signatures<'db>(
     called: P<'db, Node<'db>>,
     type_argument_count: usize,
-    c: &mut Checker<'db>,
-) -> Vec<P<'db, Signature<'db>>> {
+    c: &mut Checker<'db, 'db>,
+) -> Vec<P<'db, Signature<'db, 'db>>> {
     let mut type_at_location = c.get_type_at_location(called);
     let called_parent = called.parent().unwrap();
     if ast::is_optional_chain(called_parent) {
@@ -1579,11 +1582,11 @@ pub fn get_possible_generic_signatures<'db>(
 
 // utilities.go:1129
 pub fn remove_optionality<'db>(
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     is_optional_expression: bool,
     is_optional_chain: bool,
-    c: &mut Checker<'db>,
-) -> P<'db, Type<'db>> {
+    c: &mut Checker<'db, 'db>,
+) -> P<'db, Type<'db, 'db>> {
     if is_optional_expression {
         return c.get_non_nullable_type(t);
     } else if is_optional_chain {
@@ -1931,9 +1934,9 @@ pub fn get_reference_at_position<'db>(
 // utilities.go:1357
 pub fn get_contextual_type_from_parent<'db>(
     node: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     context_flags: ContextFlags,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     let parent = ast::walk_up_parenthesized_expressions(node.parent().unwrap()).unwrap();
     match parent.kind() {
         Kind::NewExpression => type_checker.get_contextual_type_exported(parent, context_flags),
@@ -1956,8 +1959,8 @@ pub fn get_contextual_type_from_parent<'db>(
 // utilities.go:1377
 pub fn get_contextual_type_from_parent_or_ancestor_type_node<'db>(
     node: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db>,
-) -> Option<P<'db, Type<'db>>> {
+    type_checker: &mut Checker<'db, 'db>,
+) -> Option<P<'db, Type<'db, 'db>>> {
     if node.flags().intersects(NodeFlags::JSDoc)
         && !node.flags().intersects(NodeFlags::JavaScriptFile)
     {

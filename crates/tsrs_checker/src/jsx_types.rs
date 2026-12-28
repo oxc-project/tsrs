@@ -26,9 +26,9 @@ pub enum JsxReferenceKind {
 }
 
 #[derive(Clone, Default)]
-pub struct JsxElementLinks<'db> {
+pub struct JsxElementLinks<'db, 'cx> {
     pub(crate) jsx_flags: Cell<JsxFlags>, // Flags for the JSX element
-    pub(crate) resolved_jsx_element_attributes_type: Cell<Option<P<'db, Type<'db>>>>, // Resolved element attributes type of a JSX opening-like element
+    pub(crate) resolved_jsx_element_attributes_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>, // Resolved element attributes type of a JSX opening-like element
     pub(crate) jsx_namespace: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved JSX namespace symbol for this node
     pub(crate) jsx_implicit_import_container: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved module symbol the implicit JSX import of this file should refer to
     pub(crate) first_jsx_tag_in_file: Cell<Option<P<'db, Node<'db>>>>, // The first JSX tag in the file
@@ -68,10 +68,11 @@ pub(crate) static REACT_NAMES: ReactNamesStruct<'static> =
     ReactNamesStruct { fragment: "Fragment" };
 
 #[derive(Clone, Default)]
-pub struct JsxElaborationElement<'db> {
+pub struct JsxElaborationElement<'db, 'cx> {
     pub(crate) error_node: Option<P<'db, Node<'db>>>,
     pub(crate) inner_expression: Option<P<'db, Node<'db>>>,
-    pub(crate) name_type: Option<P<'db, Type<'db>>>,
-    pub(crate) create_diagnostic:
-        Option<Rc<dyn Fn(&mut Checker<'db>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'db>>, // Optional: creates a custom diagnostic for this element
+    pub(crate) name_type: Option<P<'cx, Type<'db, 'cx>>>,
+    pub(crate) create_diagnostic: Option<
+        Rc<dyn Fn(&mut Checker<'db, 'cx>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'cx>,
+    >, // Optional: creates a custom diagnostic for this element
 }

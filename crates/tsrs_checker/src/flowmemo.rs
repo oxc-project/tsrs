@@ -81,10 +81,10 @@ fn table_bits() -> u32 {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Slot<'db> {
+struct Slot<'db, 'cx> {
     key: u128,
     flow: Option<P<'db, FlowNode<'db>>>,
-    t: Option<P<'db, Type<'db>>>,
+    t: Option<P<'cx, Type<'db, 'cx>>>,
     height: u16,
     /// `FlowMemo::type_cache_epoch` when the value was computed, if the frame read that cache; else 0.
     epoch: u32,
@@ -92,29 +92,29 @@ struct Slot<'db> {
 }
 
 /// What `Checker::take_flow_type_cache` saved.
-pub(crate) struct SavedFlowTypeCache<'db> {
-    cache: Option<FxHashMap<P<'db, Node<'db>>, P<'db, Type<'db>>>>,
+pub(crate) struct SavedFlowTypeCache<'db, 'cx> {
+    cache: Option<FxHashMap<P<'db, Node<'db>>, P<'cx, Type<'db, 'cx>>>>,
     epoch: u32,
 }
 
 /// Shadow mode: a memo answer as found, with the full key and origin its slot held then.
-pub(crate) struct ShadowHit<'db> {
+pub(crate) struct ShadowHit<'db, 'cx> {
     pub flow: P<'db, FlowNode<'db>>,
-    pub hit: MemoHit<'db>,
+    pub hit: MemoHit<'db, 'cx>,
     pub full_key: Option<Box<[u8]>>,
     pub origin: (Option<P<'db, Node<'db>>>, u32),
 }
 
 /// A memo answer: the type, the height of the sub-walk it stands for, and the cache it was computed with.
 #[derive(Clone, Copy)]
-pub(crate) struct MemoHit<'db> {
-    pub t: P<'db, Type<'db>>,
+pub(crate) struct MemoHit<'db, 'cx> {
+    pub t: P<'cx, Type<'db, 'cx>>,
     pub height: u16,
     pub epoch: u32,
     pub count_reset: bool,
 }
 
-impl MemoHit<'_> {
+impl MemoHit<'_, '_> {
     /// The flags a frame that uses this answer takes on (those of the walk it stands for).
     pub fn flags(self) -> u8 {
         (if self.epoch != 0 { FLAG_TYPE_CACHE } else { 0 })
@@ -163,9 +163,9 @@ impl FrameTaint {
     }
 }
 
-pub struct FlowMemo<'db> {
+pub struct FlowMemo<'db, 'cx> {
     pub(crate) mode: FlowMemoMode,
-    slots: Vec<Slot<'db>>,
+    slots: Vec<Slot<'db, 'cx>>,
     /// One byte per slot: a fingerprint of the slot's (flow node, key), 0 while the slot is empty. A lookup reads the
     /// tag first and reads the slot only when the tags match. Most lookups miss (about 7 in 8 on flow-heavy projects),
     /// and the tags (4 KB) stay in cache where the slots (128 KB) mostly do not: the slot load was the walk's biggest
@@ -188,7 +188,7 @@ pub struct FlowMemo<'db> {
     /// Active IIFE parameter-typing calls that temporarily set `resolved_signature` to `any_signature`.
     pub(crate) untyped_iife_parameters: u32,
     /// Signatures currently having their bodies inspected for a type predicate (temporarily marked as having none).
-    pub(crate) open_type_predicates: Vec<P<'db, Signature<'db>>>,
+    pub(crate) open_type_predicates: Vec<P<'cx, Signature<'db, 'cx>>>,
     /// Go caches the last `isReachableFlowNode` result and clears it when passing a reduce label. However, an
     /// unchecked `switch` or call reached below that label can run nested reachability checks (without the label) and
     /// repopulate the cache, which the outer walk may then hit. Because those results depend on every intermediate
@@ -198,12 +198,12 @@ pub struct FlowMemo<'db> {
     /// Checkpoints that the active frames of keyed walks iterated past.
     pub(crate) checkpoints: Vec<P<'db, FlowNode<'db>>>,
     /// Shadow mode: memo answers waiting for the frame that found them to end.
-    pub(crate) shadow_hits: Vec<ShadowHit<'db>>,
+    pub(crate) shadow_hits: Vec<ShadowHit<'db, 'cx>>,
     pub(crate) key_buf: Vec<u8>,
 }
 
-impl<'db> FlowMemo<'db> {
-    pub(crate) fn new() -> FlowMemo<'db> {
+impl<'db: 'cx, 'cx> FlowMemo<'db, 'cx> {
+    pub(crate) fn new() -> FlowMemo<'db, 'cx> {
         FlowMemo {
             mode: mode_from_env(),
             slots: Vec::new(),
@@ -391,7 +391,11 @@ impl<'db> FlowMemo<'db> {
     }
 
     #[inline]
-    pub(crate) fn lookup(&self, flow: P<'db, FlowNode<'db>>, key: u128) -> Option<MemoHit<'db>> {
+    pub(crate) fn lookup(
+        &self,
+        flow: P<'db, FlowNode<'db>>,
+        key: u128,
+    ) -> Option<MemoHit<'db, 'cx>> {
         if self.slots.is_empty() {
             return None;
         }
@@ -416,7 +420,7 @@ impl<'db> FlowMemo<'db> {
         &mut self,
         flow: P<'db, FlowNode<'db>>,
         key: u128,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         height: u16,
         epoch: u32,
         count_reset: bool,
@@ -449,8 +453,8 @@ impl<'db> FlowMemo<'db> {
         &self,
         flow: P<'db, FlowNode<'db>>,
         key: u128,
-        hit: MemoHit<'db>,
-    ) -> ShadowHit<'db> {
+        hit: MemoHit<'db, 'cx>,
+    ) -> ShadowHit<'db, 'cx> {
         let (i, _) = self.slot_index(flow, key);
         ShadowHit {
             flow,
@@ -500,13 +504,13 @@ impl KeySink for StackKey {
     }
 }
 
-impl Default for FlowMemo<'_> {
+impl Default for FlowMemo<'_, '_> {
     fn default() -> Self {
         FlowMemo::new()
     }
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     #[inline]
     pub(crate) fn flow_frame_begin(&mut self) -> FlowFrame {
         self.flow_memo.begin(
@@ -595,7 +599,7 @@ impl<'db> Checker<'db> {
     /// from such a reference (matching, the Start node's continuation rules, the accessed names) is a function of
     /// that structure. Computing it has no side effects: it reads a resolved symbol only if one is cached and
     /// assigns no node or symbol ids.
-    pub(crate) fn flow_memo_key(&mut self, f: &FlowState<'db>) -> Option<u128> {
+    pub(crate) fn flow_memo_key(&mut self, f: &FlowState<'db, 'cx>) -> Option<u128> {
         match f.memo_key_state.get() {
             1 => return None,
             2 => return Some(f.memo_key.get()),
@@ -616,7 +620,7 @@ impl<'db> Checker<'db> {
     /// declared type id | initial type id | flow container], with bit 63 clear. Wider pointers and property access
     /// chains are hashed (xxh3-128 of the serialized key, as Go hashes its flow cache keys) with bit 63 set, so they
     /// never equal a packed key.
-    fn compute_flow_memo_key(&mut self, f: &FlowState<'db>) -> Option<u128> {
+    fn compute_flow_memo_key(&mut self, f: &FlowState<'db, 'cx>) -> Option<u128> {
         let reference = f.reference.get().unwrap();
         let declared = f.declared_type.get().unwrap().id.0;
         let initial = f.initial_type.get().unwrap().id.0;
@@ -638,7 +642,7 @@ impl<'db> Checker<'db> {
         }
     }
 
-    fn compute_hashed_flow_memo_key(&mut self, f: &FlowState<'db>) -> Option<u128> {
+    fn compute_hashed_flow_memo_key(&mut self, f: &FlowState<'db, 'cx>) -> Option<u128> {
         let mut key = StackKey { bytes: [0; 128], len: 0 };
         if self.serialize_flow_memo_key(&mut key, f) {
             return Some(xxhash_rust::xxh3::xxh3_128(&key.bytes[..key.len]) | (1 << 63));
@@ -657,7 +661,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn serialize_flow_memo_key(
         &self,
         sink: &mut impl KeySink,
-        f: &FlowState<'db>,
+        f: &FlowState<'db, 'cx>,
     ) -> bool {
         sink.reset();
         self.write_flow_memo_reference(sink, f.reference.get().unwrap())
@@ -707,7 +711,11 @@ impl<'db> Checker<'db> {
     /// `sharedFlows` values, the loop analysis in progress, another `flowTypeCache` when the memo's walk read it, an
     /// active instantiation's cache), or leave the instantiation count elsewhere.
     #[inline]
-    pub(crate) fn flow_memo_consult_ok(&self, f: &FlowState<'db>, hit: MemoHit<'db>) -> bool {
+    pub(crate) fn flow_memo_consult_ok(
+        &self,
+        f: &FlowState<'db, 'cx>,
+        hit: MemoHit<'db, 'cx>,
+    ) -> bool {
         let cache_ok = hit.epoch == 0 || hit.epoch == self.flow_memo.type_cache_epoch;
         let counters_ok =
             self.active_mappers.is_empty() && (!hit.count_reset || self.instantiation_count == 0);
@@ -725,8 +733,8 @@ impl<'db> Checker<'db> {
     #[inline]
     pub(crate) fn remember_node_type(
         &mut self,
-        links: LinkId<TypeNodeLinks<'db>>,
-        t: P<'db, Type<'db>>,
+        links: LinkId<TypeNodeLinks<'db, 'cx>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         let previous = self.type_node_links[links].resolved_type.replace(Some(t));
         self.note_replaced_type(previous, t);
@@ -735,8 +743,8 @@ impl<'db> Checker<'db> {
     #[inline]
     pub(crate) fn remember_symbol_type(
         &mut self,
-        links: LinkId<ValueSymbolLinks<'db>>,
-        t: P<'db, Type<'db>>,
+        links: LinkId<ValueSymbolLinks<'db, 'cx>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         let previous = self.value_symbol_links[links].resolved_type.replace(Some(t));
         self.note_replaced_type(previous, t);
@@ -747,8 +755,8 @@ impl<'db> Checker<'db> {
     #[inline]
     pub(crate) fn note_replaced_type(
         &mut self,
-        previous: Option<P<'db, Type<'db>>>,
-        t: P<'db, Type<'db>>,
+        previous: Option<P<'cx, Type<'db, 'cx>>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         if previous.is_some_and(|previous| previous != t) {
             self.forget_answers();
@@ -765,7 +773,7 @@ impl<'db> Checker<'db> {
     }
 
     /// Go's `saveFlowTypeCache := c.flowTypeCache; c.flowTypeCache = nil`, with the memo's bookkeeping.
-    pub(crate) fn take_flow_type_cache(&mut self) -> SavedFlowTypeCache<'db> {
+    pub(crate) fn take_flow_type_cache(&mut self) -> SavedFlowTypeCache<'db, 'cx> {
         let saved = SavedFlowTypeCache {
             cache: self.flow_type_cache.take(),
             epoch: self.flow_memo.type_cache_epoch,
@@ -774,7 +782,7 @@ impl<'db> Checker<'db> {
         saved
     }
 
-    pub(crate) fn restore_flow_type_cache(&mut self, saved: SavedFlowTypeCache<'db>) {
+    pub(crate) fn restore_flow_type_cache(&mut self, saved: SavedFlowTypeCache<'db, 'cx>) {
         self.flow_type_cache = saved.cache;
         self.flow_memo.type_cache_epoch = saved.epoch;
     }

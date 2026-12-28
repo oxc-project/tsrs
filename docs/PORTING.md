@@ -69,56 +69,56 @@ contributing `impl` blocks to the same type.
 
 ## Memory model (the important part)
 
-Go objects that are referenced by pointer, live long, reference each other cyclically and
-are compared by identity — AST nodes, symbols, types, signatures, flow nodes,
-mappers, inference contexts … — are allocated in arenas and referenced through `tsrs_core::P<T>`.
-Batch allocations usually live until process exit; the language server uses owned regions to release old
-programs and file versions ([LSP.md](LSP.md#memory-management)).
+Go objects with identity can form cycles. Store these objects in an owning graph
+and give callers a copyable `tsrs_core::P<'db, T>`. Each handle borrows the graph.
+Copying the handle preserves the borrow. Both `p.get()` and dereferencing borrow
+the handle. Equality, hashing and ordering use object identity.
 
-Checker link stores own their records. Borrow links for an immediate read or write. Save the
-typed key from `ensure` across recursive calls and borrow from the same store afterwards.
-See [checker links](CHECKER.md#links). The values inside a record can still refer to arena objects.
+Choose the lifetime by what needs to read the result.
 
-- `P<T>`: `Copy`, `Deref<Target = T>`, equality/hash/order **by identity** (like Go pointers).
-  Create with `P::new(value)`. Both `p.get()` and dereferencing borrow the handle. A copy of the handle
-  does not retain its arena. Keep the owning region alive until every copy is dead. The handle is 32 bits (an offset in 8-byte units into
-  one reserved address range; `tsrs_core::reserve`, notes/mem-pointer-compression.md), or a plain pointer (a raw pointer, so a `P` argument is not a protected
-  reference) with `--features tsrs_core/plain-ptrs` and on targets without `mmap`. So: `P::from_static(r)` only for references to arena objects (an object made
-  with `P::new` / `alloc`, or a view that starts 8-aligned inside one); a Go package-level `*T` variable that is a
-  Rust `static` is an `SP<T>`. Packed words store `p.to_bits()` / `p.key()`, never addresses.
-- Go `*T` that can be nil -> `Option<P<T>>`. Go `*T` that is never nil -> `P<T>`.
-  Decide from the Go code (nil checks, `return nil`). When unsure, use `Option`.
-- Tie borrowed data to its owner. For example, `CheckerHandle<'_>` borrows its pool,
-  `tsrs_module::DefaultResolver<'h>` borrows its resolution host and config parsing takes
-  `&dyn ParseConfigHost`. The `'static` returned by existing arena APIs can outlast the
-  underlying allocation. A copied `P<T>` does not retain the owning region. Keep the
-  owner alive through the last use of every handle and derived reference.
-  A host that supplies a file from an inactive, unregistered allocation region can call
-  `ProgramOptions::retain_region` before loading. This shares the owner with edited
-  programs, checker hosts and pending resolver requests. The compiler tracks registered
-  source-file regions automatically.
-- The arena owns a record until region cleanup. The checker
-  reuses initialized inference contexts and mapper variants through private typed tokens.
-  Their fields are reset for each new use. A field that keeps a mapper must use a
-  `MapperCell` so the allocator cannot reuse a mapper retained by the graph.
-  Emit runs each file in a scratch region that is freed after the file is written (notes/mem-emit-regions.md): code
-  that emit calls and that stores what it allocates beyond the file (the checker, program caches, diagnostics)
-  escapes it (`arena::escape_scratch`; `CheckerSlot::with` does it for the checker), and a checker cache keyed by a
-  node must not keep a key from that region past the file (`Checker::forget_scratch_keyed_caches`).
-- Fields that are assigned after construction use interior mutability:
-  `Cell<T>` for `Copy` data (flags, numbers, `Option<P<T>>`, `&'static [T]`, `&'static str`),
-  `RefCell<T>` for growable collections (`Vec`, maps). Fields that are set at construction and
-  never change are plain fields. Never hold a `RefCell` borrow across a call that might
-  touch the same cell; copy out what you need first.
-  Objects shared between checker threads (AST, binder symbols, …) use `OwnedCell` / `FrozenCell` instead
-  (see "Threading").
-- Go slices stored in long-lived objects -> `&'static [T]` built with `tsrs_core::alloc_slice(&v)` /
-  `alloc_vec(v)`; wrapped in `Cell` if reassigned. A nil slice and an empty slice are both `&[]`
-  unless the Go code distinguishes nil from empty, in which case use `Option<&'static [T]>`.
-- Go strings stored in long-lived objects -> `&'static str` (`tsrs_core::alloc_str`). String
-  literals are already `&'static str`.
-- Go value structs (`core.TextRange`, small option structs) -> plain `#[derive(Clone, Copy)]` structs.
-- Types with a name alias for the common pointer: none. Write `P<Node>`, `Option<P<Type>>` out.
+- `FileStorage<'db>` owns syntax, symbols, text and diagnostics. A
+  `ConfigStorage<'db>` includes the file graph, and a `ProgramStorage<'db>`
+  borrows the configuration. A diagnostic can keep a file handle after a
+  temporary checker returns.
+- `CheckerStorage<'db, 'cx>` borrows the configuration. The checker, its
+  types, signatures, inference contexts, mappers and their lists borrow this
+  storage for `'cx`, with `'db: 'cx`. For example, a type handle is
+  `P<'cx, Type<'db, 'cx>>`. Retained checkers use the same lifetime for
+  both. A diagnostic batch can use a shorter `'cx`. Return file diagnostics
+  from that batch and keep all semantic handles inside it.
+- The owner determines when a record is released. Entering a scratch
+  region or dropping a loader region cannot shorten a graph borrow.
+  [The migration notes](../notes/safe-storage-migration.md) track memory
+  costs and which graphs can be released independently.
+
+Use the graph's typed allocation interface.
+
+- Use `P::new(graph, value)` for a record without drop glue. For an owned
+  value with no borrowed data, `P::new_owned(graph, value)` registers
+  destruction. For a borrowed record with a destructor, add its type to
+  the owner's record list and use its typed writer, for example
+  `db.record(value)` in the checker. See
+  [checker storage](../crates/tsrs_checker/src/storage.rs).
+- Use `alloc_slice(graph, &items)` for copies, `alloc_vec(graph, items)`
+  to move a vector of dropless records and `alloc_str(graph, text)`
+  for text. Use the file graph for file data and `&db.data` for checker
+  data. Use `Option` when Go distinguishes a nil slice from an empty one.
+- Use `Option<P<'db, T>>` for a nullable pointer. On compressed targets a
+  handle stores a 32-bit offset in eight-byte units from the reservation
+  base. Plain handles retain the original pointer. Use `P::from_ref` for
+  a borrow of a known representable arena object and `P::try_from_ref`
+  when checking representability. A reference to a Rust static can use
+  `SP<T>`. Store identity keys with `p.key()` or `p.to_bits()`.
+- Checker link stores own their records. Borrow a link for an immediate read
+  or write. Save the typed key from `ensure` across recursive calls and
+  borrow from the same store afterwards. See [checker links](CHECKER.md#links).
+- A field that retains a mapper must use a `MapperCell` to prevent reuse.
+  The checker recycles initialized temporary mappers and inference contexts
+  and resets their fields before reuse.
+- Prefer immutable fields. For local state use `Cell` or `RefCell` and
+  release borrows before reentrant calls. For shared objects use the cell
+  types below. Go value structs such as `core.TextRange` usually map to
+  plain `#[derive(Clone, Copy)]` structs.
 
 ### Threading
 
@@ -133,12 +133,11 @@ Other drivers use dedicated workers. Files use Go's assignment and history by de
 In fast mode, files are assigned by directory locality; a checker that runs out steals unstarted files from the
 busiest one (notes/perf-checker-stealing.md). Canonical history removes selected order dependencies, but known
 exceptions remain (notes/open-history-dependence.md). Explicit `--checkerAssignment go` keeps Go's assignment and
-history; every named assignment disables stealing. Threads allocate in their own arenas or in a scoped
-region. Sharing `P<T>` requires `T: Sync`. The compressed representation derives these bounds from
-`PhantomData<&'static T>`. Plain pointers have explicit implementations with the same bound.
-Node payloads must also implement `Sync`. Checker type records carry the concrete payload handles,
-so the compiler checks their bounds as part of `Type`. Arena values that register a destructor
-must implement `Send` since another worker can free the region. The pool moves each checker under exclusive access.
+history; every named assignment disables stealing. Each graph provides worker-local allocation. Sharing
+`P<'db, T>` requires `T: Sync`. Compressed handles use `PhantomData<&'db T>` and plain
+handles have explicit implementations with the same bound. The record constructor checks
+that inline node and type payloads are `Send + Sync`. Values with registered destructors
+require `Send` because another worker can drop the graph. The pool moves each checker under exclusive access.
 The builder and emit resolver cache belongs to the thread and is replaced when the checker
 identity changes. Use `Rc` for the worker's emit context and `Weak` for callbacks into its owner.
 
@@ -171,9 +170,8 @@ Cell types for shared objects (`tsrs_core::frozen`):
 - `OwnedCell<T>` adds overlay routing and owner checks to the synchronized value. Use
   `get` and `set` to access a frozen seed through the current checker's overlay. Preserve
   the single-writer discipline for updates involving several fields.
-- A checker overlay stores fields by concrete Rust type and address. A frozen write requires
-  `T: Copy + Send + 'static`. Each thread keeps a stack of weak references while running checkers.
-  The owning checker retains the data across acquisitions, including when work moves to another thread.
+- A checker retains its overlay across acquisitions, including when work moves
+  to another thread. Only the current checker may write its overlay.
 - `FrozenCell<T>` uses an atomic borrow counter in every build. It admits multiple readers
   or one exclusive writer and panics on a conflicting borrow. Drop a write guard before
   calling code that might reenter the same cell. A checker must copy a frozen table before
@@ -195,9 +193,9 @@ These rules make independently ported call sites agree:
 
 | Go                                   | Rust parameter                          | Rust return |
 | ------------------------------------ | --------------------------------------- | ----------- |
-| `*T` (arena object)                  | `P<T>` / `Option<P<T>>`                 | same |
-| `[]T` / `[]*T`                       | `&[T]` / `&[P<T>]`                      | `Vec<…>` when freshly built; `&'static […]` when returning a stored/cached slice |
-| `string`                             | `&str`                                  | `String` when freshly built; `&'static str` when returning stored text |
+| `*T` (arena object) | `P<'db, T>` / `Option<P<'db, T>>` | same |
+| `[]T` / `[]*T` | `&[T]` / `&[P<'db, T>]` | `Vec<…>` when freshly built, a slice borrowing its owner when cached |
+| `string` | `&str` | `String` when freshly built, a string slice borrowing its owner when cached |
 | `bool`, enums, flags                 | by value                                | by value |
 | `int` text position / byte offset    | `u32`; `TextPos` when synthetic is possible | same |
 | `int` count / index / length         | `usize`                                 | same |
@@ -275,7 +273,7 @@ unreachable part.
 
 - The Go source is the specification. Read the Go function, write the Rust function. Do not port from memory
   of the old TypeScript `checker.ts`; the Go port differs in many details.
-- No `unsafe` outside `tsrs_core` and generated AST code without a very good reason.
+- Keep compiler and generated AST code safe. Isolate any required platform or allocator operations in the audited low-level modules.
 - No lint/clippy cleanups, no doc comments restating the code, no `// ported from` banners. Keep comments that
   the Go source has when they explain *why*. Do not add `#[allow]`s; workspace lints already silence the noisy ones.
   The lints that are on (`docs/RUST.md`) are denied by Clippy; an intended exception is
@@ -338,10 +336,9 @@ region. Only source positions, flags and counts may leave that parser. Scan the
 closing token in the original scanner and parse rejected lists normally.
 
 Keep ordinary source trees, text and diagnostics on the same allocation target.
-The CLI's separate per-file region path retains the source descriptor for
-reporting and tracks tree ownership in the loader. A split parse marks the
-tree as reclaimable before publication. This property follows the file
-across program reuse even when the new program changes its leaf policy.
+A split parse marks the tree as potentially reclaimable before publication.
+Keep the same lookup restrictions across program reuse. Currently the graph
+retains the syntax and binder records, even after the CLI retires the scratch region.
 
 Resolve file IDs through `Program::source_file_by_node_id`. The returned
 `ProgramSource` borrows that program and rejects independently reclaimable

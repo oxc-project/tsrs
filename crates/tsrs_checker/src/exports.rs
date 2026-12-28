@@ -1,7 +1,7 @@
 use crate::*;
 use tsrs_ast as ast;
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // exports.go:11
     pub fn get_relation_cache_sizes(&self) -> RelationCacheSizes {
         RelationCacheSizes {
@@ -13,72 +13,72 @@ impl<'db> Checker<'db> {
     }
 
     // exports.go:8
-    pub fn get_string_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_string_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.string_type
     }
 
     // exports.go:12
-    pub fn get_number_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_number_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.number_type
     }
 
     // exports.go:16
-    pub fn get_boolean_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_boolean_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.boolean_type
     }
 
     // exports.go:20
-    pub fn get_void_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_void_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.void_type
     }
 
     // exports.go:24
-    pub fn get_undefined_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_undefined_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.undefined_type
     }
 
     // exports.go:28
-    pub fn get_null_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_null_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.null_type
     }
 
     // exports.go:32
-    pub fn get_any_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_any_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.any_type
     }
 
     // exports.go:40
-    pub fn get_never_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_never_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.never_type
     }
 
     // exports.go:44
-    pub fn get_unknown_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_unknown_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.unknown_type
     }
 
     // exports.go:48
-    pub fn get_big_int_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_big_int_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.bigint_type
     }
 
     // exports.go:52
-    pub fn get_es_symbol_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_es_symbol_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.es_symbol_type
     }
 
     // exports.go:56
-    pub fn get_non_primitive_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_non_primitive_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.non_primitive_type
     }
 
     // exports.go:63
-    pub fn get_string_literal_type_exported(&mut self, value: &str) -> P<'db, Type<'db>> {
+    pub fn get_string_literal_type_exported(&mut self, value: &str) -> P<'cx, Type<'db, 'cx>> {
         self.get_string_literal_type(value)
     }
 
     // exports.go:67
-    pub fn get_number_literal_type_exported(&mut self, value: Number) -> P<'db, Type<'db>> {
+    pub fn get_number_literal_type_exported(&mut self, value: Number) -> P<'cx, Type<'db, 'cx>> {
         self.get_number_literal_type(value)
     }
 
@@ -88,40 +88,40 @@ impl<'db> Checker<'db> {
         &mut self,
         negative: bool,
         base10_value: &str,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(&t) = self.bigint_literal_types.get(&BigIntKey { negative, base10_value }) {
             return t;
         }
         self.get_big_int_literal_type(PseudoBigInt {
             negative,
-            base10_value: alloc_str(self.db, base10_value),
+            base10_value: alloc_str(self.db.config, base10_value),
         })
     }
 
     // exports.go:75
     pub fn get_nullable_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         flags: TypeFlags,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_nullable_type(t, flags)
     }
 
     // exports.go:79
-    pub fn get_false_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_false_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.regular_false_type
     }
 
     // exports.go:83
-    pub fn get_true_type(&self) -> P<'db, Type<'db>> {
+    pub fn get_true_type(&self) -> P<'cx, Type<'db, 'cx>> {
         self.regular_true_type
     }
 
     // exports.go:60
     pub fn get_base_type_of_literal_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_base_type_of_literal_type(t)
     }
 
@@ -131,7 +131,7 @@ impl<'db> Checker<'db> {
     // exports.go:94
     pub fn get_private_identifier_property_of_type_exported(
         &mut self,
-        left_type: P<'db, Type<'db>>,
+        left_type: P<'cx, Type<'db, 'cx>>,
         name: &str,
         location: P<'db, Node<'db>>,
     ) -> Option<P<'db, Symbol<'db>>> {
@@ -156,12 +156,15 @@ impl<'db> Checker<'db> {
     }
 
     // exports.go:76
-    pub fn get_unknown_signature(&self) -> P<'db, Signature<'db>> {
+    pub fn get_unknown_signature(&self) -> P<'cx, Signature<'db, 'cx>> {
         self.unknown_signature
     }
 
     // exports.go:80
-    pub fn get_union_type_exported(&mut self, types: &[P<'db, Type<'db>>]) -> P<'db, Type<'db>> {
+    pub fn get_union_type_exported(
+        &mut self,
+        types: &[P<'cx, Type<'db, 'cx>>],
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_union_type(types)
     }
 
@@ -169,7 +172,7 @@ impl<'db> Checker<'db> {
     pub fn get_name_type_of_symbol(
         &self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if let Some(links) = self.value_symbol_links.try_get(symbol) {
             return links.name_type();
         }
@@ -178,18 +181,18 @@ impl<'db> Checker<'db> {
 }
 
 // exports.go:91
-pub fn is_type_usable_as_property_name_exported<'db>(t: P<'db, Type<'db>>) -> bool {
+pub fn is_type_usable_as_property_name_exported<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     is_type_usable_as_property_name(t)
 }
 
 // exports.go:95
-pub fn get_property_name_from_type_exported<'db>(
-    t: P<'db, Type<'db>>,
+pub fn get_property_name_from_type_exported<'db: 'cx, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> std::borrow::Cow<'db, str> {
     get_property_name_from_type(t)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // exports.go:99
     pub fn get_global_symbol_exported(
         &mut self,
@@ -260,7 +263,7 @@ impl<'db> Checker<'db> {
     pub fn resolve_external_module_name_exported(
         &mut self,
         module_specifier: P<'db, Node<'db>>,
-        import_attributes_type: Option<P<'db, Type<'db>>>,
+        import_attributes_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         self.resolve_external_module_name(
             module_specifier,
@@ -274,34 +277,37 @@ impl<'db> Checker<'db> {
     pub fn get_type_from_type_node_exported(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_type_from_type_node(node)
     }
 
     // exports.go:147
-    pub fn is_array_like_type_exported(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub fn is_array_like_type_exported(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         self.is_array_like_type(t)
     }
 
     // exports.go:151
     pub fn get_properties_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> &'db [P<'db, Symbol<'db>>] {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> &'cx [P<'db, Symbol<'db>>] {
         self.get_properties_of_type(t)
     }
 
     // exports.go:155
     pub fn get_property_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         name: &str,
     ) -> Option<P<'db, Symbol<'db>>> {
         self.get_property_of_type(t, name)
     }
 
     // exports.go:159
-    pub fn type_has_call_or_construct_signatures_exported(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub fn type_has_call_or_construct_signatures_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         self.type_has_call_or_construct_signatures(t)
     }
 
@@ -319,7 +325,7 @@ impl<'db> Checker<'db> {
         node: P<'db, Node<'db>>,
         is_super: bool,
         is_write: bool,
-        containing_type: P<'db, Type<'db>>,
+        containing_type: P<'cx, Type<'db, 'cx>>,
         property: P<'db, Symbol<'db>>,
     ) -> bool {
         self.is_property_accessible(node, is_super, is_write, containing_type, property)
@@ -328,9 +334,9 @@ impl<'db> Checker<'db> {
     // exports.go:175
     pub fn get_type_of_property_of_contextual_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         name: &str,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_type_of_property_of_contextual_type(t, name)
     }
 }
@@ -342,7 +348,7 @@ pub fn get_declaration_modifier_flags_from_symbol_exported<'db>(
     get_declaration_modifier_flags_from_symbol(s)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // exports.go:183
     pub fn was_canceled(&self) -> bool {
         self.was_canceled
@@ -360,9 +366,9 @@ impl<'db> Checker<'db> {
     // exports.go:187
     pub fn get_signatures_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         kind: SignatureKind,
-    ) -> &'db [P<'db, Signature<'db>>] {
+    ) -> &'cx [P<'cx, Signature<'db, 'cx>>] {
         self.get_signatures_of_type(t, kind)
     }
 
@@ -370,7 +376,7 @@ impl<'db> Checker<'db> {
     pub fn get_declared_type_of_symbol_exported(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_declared_type_of_symbol(symbol)
     }
 
@@ -378,7 +384,7 @@ impl<'db> Checker<'db> {
     pub fn get_type_of_symbol_exported(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_type_of_symbol(symbol)
     }
 
@@ -386,74 +392,77 @@ impl<'db> Checker<'db> {
     pub fn get_non_missing_type_of_symbol_exported(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_non_missing_type_of_symbol(symbol)
     }
 
     // exports.go:203
     pub fn get_constraint_of_type_parameter_exported(
         &mut self,
-        type_parameter: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        type_parameter: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_constraint_of_type_parameter(type_parameter)
     }
 
     // exports.go:207
-    pub fn get_true_type_of_conditional_type(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub fn get_true_type_of_conditional_type(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_true_type_from_conditional_type(t)
     }
 
     // exports.go:211
     pub fn get_false_type_of_conditional_type(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_false_type_from_conditional_type(t)
     }
 
     // exports.go:215
     pub fn get_default_from_type_parameter_exported(
         &mut self,
-        type_parameter: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        type_parameter: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_default_from_type_parameter(type_parameter)
     }
 
     // exports.go:223
     pub fn get_base_constraint_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_base_constraint_of_type(t)
     }
 
     // exports.go:227
     pub fn get_type_predicate_of_signature_exported(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-    ) -> Option<P<'db, TypePredicate<'db>>> {
+        sig: P<'cx, Signature<'db, 'cx>>,
+    ) -> Option<P<'cx, TypePredicate<'db, 'cx>>> {
         self.get_type_predicate_of_signature(sig)
     }
 }
 
 // exports.go:231
-pub fn is_tuple_type_exported<'db>(t: P<'db, Type<'db>>) -> bool {
+pub fn is_tuple_type_exported<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     is_tuple_type(t)
 }
 
 // exports.go:237
-pub fn get_end_element_count_exported(t: &TupleType<'_>, flags: ElementFlags) -> usize {
+pub fn get_end_element_count_exported(t: &TupleType<'_, '_>, flags: ElementFlags) -> usize {
     get_end_element_count(t, flags)
 }
 
 // exports.go:235
-pub fn is_tuple_type_target<'db>(t: P<'db, Type<'db>>) -> bool {
+pub fn is_tuple_type_target<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     is_tuple_type(t) && t.target() == Some(t)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // exports.go:239
-    pub fn is_array_type_exported(&self, t: P<'db, Type<'db>>) -> bool {
+    pub fn is_array_type_exported(&self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         self.is_array_type(t)
     }
 
@@ -465,15 +474,15 @@ impl<'db> Checker<'db> {
     // exports.go:247
     pub fn get_return_type_of_signature_exported(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-    ) -> P<'db, Type<'db>> {
+        sig: P<'cx, Signature<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_return_type_of_signature(sig)
     }
 
     // exports.go:251
     pub fn has_effective_rest_parameter_exported(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) -> bool {
         self.has_effective_rest_parameter(signature)
     }
@@ -482,7 +491,7 @@ impl<'db> Checker<'db> {
     pub fn get_local_type_parameters_of_class_or_interface_or_type_alias_exported(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         self.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol)
     }
 
@@ -491,19 +500,22 @@ impl<'db> Checker<'db> {
         &mut self,
         element: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_contextual_type_for_object_literal_element(element, context_flags)
     }
 
     // exports.go:263
-    pub fn type_predicate_to_string_exported(&mut self, t: P<'db, TypePredicate<'db>>) -> String {
+    pub fn type_predicate_to_string_exported(
+        &mut self,
+        t: P<'cx, TypePredicate<'db, 'cx>>,
+    ) -> String {
         self.type_predicate_to_string(t)
     }
 
     // exports.go:267
     pub fn get_expanded_parameters_exported(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         skip_union_expanding: bool,
     ) -> Vec<Vec<P<'db, Symbol<'db>>>> {
         self.get_expanded_parameters(signature, skip_union_expanding)
@@ -513,7 +525,7 @@ impl<'db> Checker<'db> {
     pub fn get_resolved_signature_exported(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         self.get_resolved_signature(node, None, CheckMode::Normal)
     }
 
@@ -521,9 +533,9 @@ impl<'db> Checker<'db> {
     // Return the type of the given property in the given type, or nil if no such property exists
     pub fn get_type_of_property_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         name: &str,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_type_of_property_of_type(t, name)
     }
 
@@ -532,12 +544,15 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         arg_index: usize,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_contextual_type_for_argument_at_index(node, arg_index)
     }
 
     // exports.go:284
-    pub fn get_awaited_type_exported(&mut self, t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
+    pub fn get_awaited_type_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         self.get_awaited_type(t)
     }
 
@@ -590,17 +605,26 @@ impl<'db> Checker<'db> {
     }
 
     // exports.go:316
-    pub fn get_base_types_exported(&mut self, t: P<'db, Type<'db>>) -> &'db [P<'db, Type<'db>>] {
+    pub fn get_base_types_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         self.get_base_types(t)
     }
 
     // exports.go:320
-    pub fn get_apparent_type_exported(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub fn get_apparent_type_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_apparent_type(t)
     }
 
     // exports.go:324
-    pub fn get_reduced_type_exported(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub fn get_reduced_type_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_reduced_type(t)
     }
 
@@ -614,8 +638,8 @@ impl<'db> Checker<'db> {
     // exports.go:334
     pub fn get_base_constructor_type_of_class_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_base_constructor_type_of_class(t)
     }
 
@@ -632,33 +656,33 @@ impl<'db> Checker<'db> {
     // exports.go:342
     pub fn get_rest_type_of_signature_exported(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-    ) -> P<'db, Type<'db>> {
+        sig: P<'cx, Signature<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_rest_type_of_signature(sig)
     }
 
     // exports.go:346
     pub fn get_type_arguments_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> &'db [P<'db, Type<'db>>] {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         self.get_type_arguments(t)
     }
 
     // exports.go:350
     pub fn get_index_info_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-        key_type: P<'db, Type<'db>>,
-    ) -> Option<P<'db, IndexInfo<'db>>> {
+        t: P<'cx, Type<'db, 'cx>>,
+        key_type: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, IndexInfo<'db, 'cx>>> {
         self.get_index_info_of_type(t, key_type)
     }
 
     // exports.go:358
     pub fn get_index_infos_of_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> &'db [P<'db, IndexInfo<'db>>] {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> &'cx [P<'cx, IndexInfo<'db, 'cx>>] {
         self.get_index_infos_of_type(t)
     }
 
@@ -666,7 +690,7 @@ impl<'db> Checker<'db> {
     pub fn get_index_infos_of_index_symbol_exported(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> Vec<P<'db, IndexInfo<'db>>> {
+    ) -> Vec<P<'cx, IndexInfo<'db, 'cx>>> {
         let mut sibling_symbols = Vec::new();
         if let Some(parent) = symbol.parent() {
             sibling_symbols = self.get_members_of_symbol(parent).map_or_default(|m| m.values());
@@ -682,11 +706,11 @@ impl<'db> Checker<'db> {
     // exports.go:366
     pub fn fill_missing_type_arguments_exported(
         &mut self,
-        type_arguments: &[P<'db, Type<'db>>],
-        type_parameters: &[P<'db, Type<'db>>],
+        type_arguments: &[P<'cx, Type<'db, 'cx>>],
+        type_parameters: &[P<'cx, Type<'db, 'cx>>],
         min_type_argument_count: usize,
         is_java_script_implicit_any: bool,
-    ) -> Vec<P<'db, Type<'db>>> {
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         self.fill_missing_type_arguments(
             type_arguments,
             type_parameters,
@@ -697,15 +721,18 @@ impl<'db> Checker<'db> {
     }
 
     // exports.go:374
-    pub fn get_widened_literal_type_exported(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub fn get_widened_literal_type_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_widened_literal_type(t)
     }
 
     // exports.go:378
     pub fn is_type_assignable_to_exported(
         &mut self,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         self.is_type_assignable_to(source, target)
     }
@@ -713,9 +740,9 @@ impl<'db> Checker<'db> {
     // exports.go:382
     pub fn get_union_type_ex_exported(
         &mut self,
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'cx, Type<'db, 'cx>>],
         union_reduction: UnionReduction,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_union_type_ex(types, union_reduction, AliasArg::None, None)
     }
 
@@ -741,13 +768,16 @@ impl<'db> Checker<'db> {
     // exports.go:398
     pub fn remove_missing_or_undefined_type_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.remove_missing_or_undefined_type(t)
     }
 
     // exports.go:402
-    pub fn get_widened_type_exported(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub fn get_widened_type_exported(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.get_widened_type(t)
     }
 
@@ -772,14 +802,14 @@ impl<'db> Checker<'db> {
     // member layout through `t.checker`.
     pub fn get_structured_type_properties_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
-    ) -> &'db [P<'db, Symbol<'db>>] {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> &'cx [P<'db, Symbol<'db>>] {
         self.get_properties(t)
     }
 }
 
 // exports.go:410
-pub fn is_distributed_type_parameter<'db>(t: P<'db, Type<'db>>) -> bool {
+pub fn is_distributed_type_parameter<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.is_distributed()
 }
 

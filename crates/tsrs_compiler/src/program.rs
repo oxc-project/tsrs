@@ -1387,7 +1387,7 @@ impl<'db> Program<'db> {
     }
 
     // program.go:605
-    pub fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker<'db>) + Sync) {
+    pub fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker<'db, 'db>) + Sync) {
         if let Some(pool) = self.compiler_checker_pool() {
             pool.for_each_checker_parallel(cb);
         }
@@ -1407,7 +1407,7 @@ impl<'db> Program<'db> {
         &self,
         ctx: &Context,
         files: &[P<'db, SourceFile<'db>>],
-        cb: impl Fn(&mut tsrs_checker::PooledChecker<'db>, usize, P<'db, SourceFile<'db>>) + Sync,
+        cb: impl Fn(&mut tsrs_checker::PooledChecker<'db, 'db>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) -> bool {
         let Some(pool) = self.compiler_checker_pool() else {
             return false;
@@ -1604,7 +1604,7 @@ impl<'db> Program<'db> {
         source_file: Option<P<'db, SourceFile<'db>>>,
         collect: impl Fn(
             &Context,
-            &mut Checker<'db>,
+            &mut Checker<'db, '_>,
             P<'db, SourceFile<'db>>,
         ) -> Vec<P<'db, Diagnostic<'db>>>
         + Sync,
@@ -1639,7 +1639,7 @@ impl<'db> Program<'db> {
         collect: &(
              impl Fn(
             &Context,
-            &mut Checker<'db>,
+            &mut Checker<'db, '_>,
             P<'db, SourceFile<'db>>,
         ) -> Vec<P<'db, Diagnostic<'db>>>
              + Sync
@@ -1654,7 +1654,7 @@ impl<'db> Program<'db> {
         ctx: &Context,
         source_files: &[P<'db, SourceFile<'db>>],
         allow_steal: bool,
-        collect: &(impl Fn(&Context, &mut Checker<'db>, P<'db, SourceFile<'db>>) -> T + Sync),
+        collect: &(impl Fn(&Context, &mut Checker<'db, '_>, P<'db, SourceFile<'db>>) -> T + Sync),
     ) -> Vec<T> {
         let diagnostics: Vec<Mutex<T>> =
             source_files.iter().map(|_| Mutex::new(T::default())).collect();
@@ -1796,7 +1796,7 @@ impl<'db> Program<'db> {
         ctx: &Context,
         source_file: Option<P<'db, SourceFile<'db>>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
-        let collect = |ctx: &Context, c: &mut Checker<'db>, file: P<'db, SourceFile<'db>>| {
+        let collect = |ctx: &Context, c: &mut Checker<'db, '_>, file: P<'db, SourceFile<'db>>| {
             self.get_semantic_diagnostics_with_checker(ctx, c, file)
         };
         match source_file {
@@ -3041,7 +3041,7 @@ impl<'db> Program<'db> {
     pub fn get_declaration_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut tsrs_checker::PooledChecker<'db>,
+        c: &mut tsrs_checker::PooledChecker<'db, 'db>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         filter_and_sort_diagnostics(&self.get_declaration_diagnostics_for_file(
@@ -3056,7 +3056,7 @@ impl<'db> Program<'db> {
     fn get_declaration_diagnostics_for_file(
         &self,
         ctx: &Context,
-        c: Option<&mut tsrs_checker::PooledChecker<'db>>,
+        c: Option<&mut tsrs_checker::PooledChecker<'db, 'db>>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         crate::fileregions::assert_not_freed(self, source_file);
@@ -3104,7 +3104,7 @@ impl<'db> Program<'db> {
     pub fn get_semantic_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.semantic_diagnostics_from(
@@ -3136,7 +3136,7 @@ impl<'db> Program<'db> {
     fn get_bind_and_check_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker<'db>,
+        file_checker: &mut Checker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>,
         include_deferred_globals: bool,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
@@ -3154,7 +3154,7 @@ impl<'db> Program<'db> {
     fn raw_bind_and_check_diagnostics(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker<'db>,
+        file_checker: &mut Checker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>,
         include_deferred_globals: bool,
     ) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
@@ -3242,7 +3242,7 @@ impl<'db> Program<'db> {
         free_leaves: bool,
     ) -> Vec<Vec<P<'db, Diagnostic<'db>>>> {
         let pool = self.compiler_checker_pool();
-        let collect = |ctx: &Context, c: &mut Checker<'db>, file: P<'db, SourceFile<'db>>| {
+        let collect = |ctx: &Context, c: &mut Checker<'db, '_>, file: P<'db, SourceFile<'db>>| {
             let leaf = free_leaves && file.is_check_leaf();
             if !leaf
                 && c.imports_shared_results()
@@ -3315,7 +3315,7 @@ impl<'db> Program<'db> {
     fn get_suggestion_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker<'db>,
+        file_checker: &mut Checker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         if self.skip_type_checking(source_file, false) {

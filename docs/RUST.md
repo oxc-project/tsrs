@@ -147,8 +147,8 @@ stays on oxc's allowlist: changing eager `unwrap_or(f())` evaluation can change 
    `usize`, and bit sets use unsigned storage. An absent value is `Option`, directional or otherwise genuinely
    negative state is a named enum, and comparators return `Ordering`. Signed protocol/FFI integers stay signed only
    at the boundary and are validated before entering these internal domains.
-4. **Return what is stored; allocate once.** Where Go returns a stored slice or string, Rust returns `&'static [T]`
-   or `&'static str`, not a fresh `Vec` or `String` (`notes/cpu-checker.md` changes 6 to 8 found such copies by profiling:
+4. **Return what is stored; allocate once.** Where Go returns a stored slice or string, return a slice
+   or string borrowed from the owner (`notes/cpu-checker.md` changes 6 to 8 found such copies by profiling:
    304.9 G -> 296.3 G instructions; per-call copies of names and lists were found the same way). When a hot path changes,
    measure instructions retired and peak RSS. In a recursive collector, pass an accumulator instead of returning a
    collection per level (rust-analyzer style guide, "Premature Pessimization").

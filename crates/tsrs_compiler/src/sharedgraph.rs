@@ -89,7 +89,7 @@ pub fn seed_positions<'db>(
 /// Makes the checker's overlay the current thread's (`tsrs_core::sharedgraph::enter_overlay`), with the shared graph on.
 #[inline]
 pub fn enter_checker(
-    c: &crate::checkerpool::Checker<'_>,
+    c: &crate::checkerpool::Checker<'_, '_>,
 ) -> Option<tsrs_core::sharedgraph::OverlayScope> {
     enabled().then(|| tsrs_core::sharedgraph::enter_overlay(&c.overlay))
 }
@@ -97,7 +97,7 @@ pub fn enter_checker(
 /// A seed belongs to one program and never crosses a pool boundary.
 pub struct Seed<'db> {
     initial_type_count: u32,
-    base: OnceLock<Mutex<PooledChecker<'db>>>,
+    base: OnceLock<Mutex<PooledChecker<'db, 'db>>>,
 }
 impl<'db> Seed<'db> {
     pub(crate) fn new(initial_type_count: u32) -> Self {
@@ -171,12 +171,12 @@ impl<'db> Seed<'db> {
     pub(crate) fn ready(&self) -> bool {
         self.base.get().is_some()
     }
-    pub(crate) fn fork_into(&self, slot: &mut PooledChecker<'db>) {
+    pub(crate) fn fork_into(&self, slot: &mut PooledChecker<'db, 'db>) {
         if !slot.is_fork && slot.type_count == self.initial_type_count {
             *slot = PooledChecker::new(self.fork().expect("the checker seed is ready"));
         }
     }
-    pub(crate) fn fork(&self) -> Option<Box<crate::checkerpool::Checker<'db>>> {
+    pub(crate) fn fork(&self) -> Option<Box<crate::checkerpool::Checker<'db, 'db>>> {
         self.base.get().map(|base| tsrs_checker::Checker::fork(&mut base.lock().unwrap()))
     }
 }

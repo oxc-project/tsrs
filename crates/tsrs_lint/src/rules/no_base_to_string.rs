@@ -59,14 +59,14 @@ struct Frame {
 /// always. A union, tuple or array rule that can move one the other way could repeat forever.
 #[derive(Default)]
 struct CertaintyMemo<'db> {
-    values: FxHashMap<P<'db, Type<'db>>, Usefulness>,
-    depths: FxHashMap<P<'db, Type<'db>>, usize>,
+    values: FxHashMap<P<'db, Type<'db, 'db>>, Usefulness>,
+    depths: FxHashMap<P<'db, Type<'db, 'db>>, usize>,
     frames: Vec<Frame>,
     /// Finished types whose certainty relied on a type that is still being computed.
-    pending: Vec<(P<'db, Type<'db>>, Usefulness)>,
-    pending_indexes: FxHashMap<P<'db, Type<'db>>, usize>,
+    pending: Vec<(P<'db, Type<'db, 'db>>, Usefulness)>,
+    pending_indexes: FxHashMap<P<'db, Type<'db, 'db>>, usize>,
     /// What each type that was reached again while being computed is treated as.
-    assumed: FxHashMap<P<'db, Type<'db>>, Usefulness>,
+    assumed: FxHashMap<P<'db, Type<'db, 'db>>, Usefulness>,
     unshared: bool,
     /// An intersection is in a cycle: every type being computed finishes without a certainty.
     abandoned: bool,
@@ -74,7 +74,7 @@ struct CertaintyMemo<'db> {
 
 impl<'db> CertaintyMemo<'db> {
     /// Returns the certainty of `t` if it is known, or starts computing it.
-    fn start(&mut self, t: P<'db, Type<'db>>) -> Option<Usefulness> {
+    fn start(&mut self, t: P<'db, Type<'db, 'db>>) -> Option<Usefulness> {
         if let Some(&value) = self.values.get(&t) {
             return Some(value);
         }
@@ -103,7 +103,7 @@ impl<'db> CertaintyMemo<'db> {
     }
 
     /// Returns the certainty of `t`, or `None` when `t` has to be computed again.
-    fn finish(&mut self, t: P<'db, Type<'db>>, value: Usefulness) -> Option<Usefulness> {
+    fn finish(&mut self, t: P<'db, Type<'db, 'db>>, value: Usefulness) -> Option<Usefulness> {
         let depth = self.depths.remove(&t).expect("type is being computed");
         let frame = self.frames.pop().expect("type is being computed");
         let relied_on_enclosing = frame.cycle_depth < depth;
@@ -168,7 +168,7 @@ impl<'db> CertaintyMemo<'db> {
 }
 
 fn is_ignored_generic_declaration<'db>(
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     ignored_type_names: &[String],
 ) -> bool {
     let symbol = if let Some(alias) = t.alias() { alias.symbol() } else { t.symbol() };
@@ -189,7 +189,7 @@ fn is_ignored_generic_declaration<'db>(
 
 fn is_symbol_to_primitive_method<'db>(
     program: &Program<'db>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     declaration: P<'db, Node<'db>>,
 ) -> bool {
     if declaration.kind() != Kind::MethodSignature {
@@ -258,8 +258,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_union_type_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
         join: bool,
     ) -> Usefulness {
         let mut all_never = true;
@@ -285,8 +285,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_intersection_type_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
         join: bool,
     ) -> Usefulness {
         if t.types().iter().any(|&part| {
@@ -306,8 +306,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_tuple_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> Usefulness {
         let mut never = false;
         let mut sometimes = false;
@@ -328,8 +328,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_array_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> Usefulness {
         let element = checker
             .get_index_type_of_type(t, checker.number_type)
@@ -340,8 +340,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_join_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> Usefulness {
         loop {
             if let Some(value) = self.join_memo.start(t) {
@@ -367,8 +367,8 @@ impl<'db> NoBaseToString<'db> {
     fn collect_to_string_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> Usefulness {
         loop {
             if let Some(value) = self.to_string_memo.start(t) {
@@ -384,8 +384,8 @@ impl<'db> NoBaseToString<'db> {
     fn compute_to_string_certainty(
         &mut self,
         program: &Program<'db>,
-        checker: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> Usefulness {
         if t.flags().intersects(TypeFlags::TypeParameter) {
             return if let Some(constraint) = checker.get_base_constraint_of_type(t) {
@@ -491,7 +491,7 @@ impl<'db> NoBaseToString<'db> {
     fn check_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-        t: Option<P<'db, Type<'db>>>,
+        t: Option<P<'db, Type<'db, 'db>>>,
         context: &mut RuleContext<'db, '_>,
     ) {
         let node = ast::skip_parentheses(node);

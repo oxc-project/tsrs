@@ -375,9 +375,9 @@ impl<'db> Rule<'db> for AwaitThenable {
 }
 
 fn is_invalid_promise_aggregator_input<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     if !is_iterable(checker, t) {
         return false;
@@ -392,7 +392,10 @@ fn is_invalid_promise_aggregator_input<'db>(
     false
 }
 
-fn has_maybe_awaitable_value<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+fn has_maybe_awaitable_value<'db>(
+    checker: &mut Checker<'db, 'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = utils::get_constrained_type_at_location(checker, node);
     for &part in union_type_parts(&t) {
         for value_type in get_value_types_of_array_like(checker, part) {
@@ -405,9 +408,9 @@ fn has_maybe_awaitable_value<'db>(checker: &mut Checker<'db>, node: P<'db, Node<
 }
 
 fn get_value_types_of_array_like<'db>(
-    checker: &mut Checker<'db>,
-    t: P<'db, Type<'db>>,
-) -> Vec<P<'db, Type<'db>>> {
+    checker: &mut Checker<'db, 'db>,
+    t: P<'db, Type<'db, 'db>>,
+) -> Vec<P<'db, Type<'db, 'db>>> {
     if t.is_tuple_type() {
         return checker.get_type_arguments(t).to_vec();
     }
@@ -423,9 +426,9 @@ fn get_value_types_of_array_like<'db>(
 }
 
 fn is_always_non_awaitable_type<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     union_type_parts(&t)
         .iter()
@@ -433,16 +436,16 @@ fn is_always_non_awaitable_type<'db>(
 }
 
 fn contains_non_awaitable_type<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     union_type_parts(&t)
         .iter()
         .any(|&part| utils::needs_to_be_awaited(checker, node, part) == TypeAwaitable::Never)
 }
 
-fn is_iterable<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
+fn is_iterable<'db>(checker: &mut Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
     union_type_parts(&t).iter().all(|&part| {
         utils::get_well_known_symbol_property_of_type(checker, part, "iterator").is_some()
     })

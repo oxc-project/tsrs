@@ -103,25 +103,25 @@ fn bits() -> u32 {
 pub const MAX_WORDS: usize = 8;
 
 #[derive(Clone, Copy, Default)]
-struct Slot<'db> {
+struct Slot<'db, 'cx> {
     /// Input handles in input order, then the alias's symbol and type arguments; unused words are 0 (never a handle).
     key: [PKey; MAX_WORDS],
     /// 0: empty; else 1 | reduction << 1 | input count << 3 | has alias << 7.
     meta: u16,
-    result: Option<P<'db, Type<'db>>>,
+    result: Option<P<'cx, Type<'db, 'cx>>>,
 }
 
-pub struct UnionFrontCache<'db> {
+pub struct UnionFrontCache<'db, 'cx> {
     pub(crate) mode: UnionCacheMode,
     /// Calls that took a reduction whose answer can change (see the module comment); stores are skipped across them.
     pub(crate) impure: u32,
-    slots: Vec<Slot<'db>>,
+    slots: Vec<Slot<'db, 'cx>>,
     /// 64 - log2 of the table size.
     shift: u32,
     /// Count lookups, hits, stores and shadow checks into the process totals (stats or shadow mode).
     stats: bool,
     /// Calls whose key is longer than `MAX_WORDS` (`LongKeys`).
-    long: LongKeys<'db>,
+    long: LongKeys<'db, 'cx>,
 }
 
 /// The table for keys longer than `MAX_WORDS`: same key words, same store rule, but an exact hash table instead of a
@@ -130,24 +130,24 @@ pub struct UnionFrontCache<'db> {
 /// flattened list has eight or more ascending runs repeat an earlier call of the same checker, and merging those runs
 /// is most of what remains of `compareTypes`.
 #[derive(Default)]
-struct LongKeys<'db> {
+struct LongKeys<'db, 'cx> {
     table: hashbrown::HashTable<u32>,
-    entries: Vec<LongEntry<'db>>,
+    entries: Vec<LongEntry<'db, 'cx>>,
     /// The key words of every entry, back to back.
     words: Vec<PKey>,
     /// The key of the call being looked up.
     probe: Vec<PKey>,
 }
 
-struct LongEntry<'db> {
+struct LongEntry<'db, 'cx> {
     hash: u64,
     start: u32,
     len: u32,
     meta: u16,
-    result: P<'db, Type<'db>>,
+    result: P<'cx, Type<'db, 'cx>>,
 }
 
-impl UnionFrontCache<'_> {
+impl UnionFrontCache<'_, '_> {
     pub(crate) fn new() -> Self {
         let mode = union_cache_mode();
         UnionFrontCache {
@@ -173,12 +173,12 @@ static BYPASS_SIZE: AtomicU64 = AtomicU64::new(0);
 
 /// Stats mode: a 2+ input call with an origin (`origin`) or a key longer than `MAX_WORDS`.
 #[inline]
-pub fn count_bypass_origin(cache: &UnionFrontCache<'_>) {
+pub fn count_bypass_origin(cache: &UnionFrontCache<'_, '_>) {
     count(cache.stats, &BYPASS_ORIGIN);
 }
 
 #[inline]
-fn count_bypass(cache: &UnionFrontCache<'_>) {
+fn count_bypass(cache: &UnionFrontCache<'_, '_>) {
     count(cache.stats, &BYPASS_SIZE);
 }
 
@@ -201,20 +201,20 @@ fn count(on: bool, counter: &AtomicU64) {
     clippy::inline_always,
     reason = "on the getUnionType path; out of line the key is built in memory and copied"
 )]
-fn make_key<'db>(
-    types: &[P<'db, Type<'db>>],
+fn make_key<'db: 'cx, 'cx>(
+    types: &[P<'cx, Type<'db, 'cx>>],
     reduction: UnionReduction,
-    alias: AliasArg<'db, '_>,
+    alias: AliasArg<'db, 'cx, '_>,
     shift: u32,
 ) -> Option<([PKey; MAX_WORDS], u16, usize)> {
-    let (symbol, type_arguments): (Option<P<'db, Symbol<'db>>>, &[P<'db, Type<'db>>]) = match alias
-    {
-        AliasArg::None => (None, &[]),
-        AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
-            (alias.symbol, alias.type_arguments.get())
-        }
-        AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
-    };
+    let (symbol, type_arguments): (Option<P<'db, Symbol<'db>>>, &[P<'cx, Type<'db, 'cx>>]) =
+        match alias {
+            AliasArg::None => (None, &[]),
+            AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
+                (alias.symbol, alias.type_arguments.get())
+            }
+            AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
+        };
     let has_alias = !alias.is_none();
     if types.len() + usize::from(has_alias) + type_arguments.len() > MAX_WORDS {
         return None;
@@ -244,20 +244,20 @@ fn make_key<'db>(
 
 /// The key words of a call that does not fit `make_key` (inputs, then the alias's symbol and type arguments), its meta
 /// and its hash, or None for an alias without a symbol (not cached, as in `make_key`).
-fn make_long_key<'db>(
+fn make_long_key<'db: 'cx, 'cx>(
     words: &mut Vec<PKey>,
-    types: &[P<'db, Type<'db>>],
+    types: &[P<'cx, Type<'db, 'cx>>],
     reduction: UnionReduction,
-    alias: AliasArg<'db, '_>,
+    alias: AliasArg<'db, 'cx, '_>,
 ) -> Option<(u16, u64)> {
-    let (symbol, type_arguments): (Option<P<'db, Symbol<'db>>>, &[P<'db, Type<'db>>]) = match alias
-    {
-        AliasArg::None => (None, &[]),
-        AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
-            (alias.symbol, alias.type_arguments.get())
-        }
-        AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
-    };
+    let (symbol, type_arguments): (Option<P<'db, Symbol<'db>>>, &[P<'cx, Type<'db, 'cx>>]) =
+        match alias {
+            AliasArg::None => (None, &[]),
+            AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
+                (alias.symbol, alias.type_arguments.get())
+            }
+            AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
+        };
     let has_alias = !alias.is_none();
     words.clear();
     words.extend(types.iter().map(|t| t.key()));
@@ -275,14 +275,14 @@ fn make_long_key<'db>(
     Some((reduction as u16 | (u16::from(has_alias) << 2), h))
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// `get_union_type_front_cached` for keys longer than `MAX_WORDS`.
     fn get_union_type_long_cached(
         &mut self,
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'cx, Type<'db, 'cx>>],
         union_reduction: UnionReduction,
-        alias: AliasArg<'db, '_>,
-    ) -> P<'db, Type<'db>> {
+        alias: AliasArg<'db, 'cx, '_>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let mut probe = std::mem::take(&mut self.union_front_cache.long.probe);
         let Some((meta, hash)) = make_long_key(&mut probe, types, union_reduction, alias) else {
             self.union_front_cache.long.probe = probe;
@@ -358,10 +358,10 @@ impl<'db> Checker<'db> {
     /// The front of `getUnionType` for calls with two or more inputs and no origin.
     pub(crate) fn get_union_type_front_cached(
         &mut self,
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'cx, Type<'db, 'cx>>],
         union_reduction: UnionReduction,
-        alias: AliasArg<'db, '_>,
-    ) -> P<'db, Type<'db>> {
+        alias: AliasArg<'db, 'cx, '_>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let Some((key, meta, index)) =
             make_key(types, union_reduction, alias, self.union_front_cache.shift)
         else {

@@ -269,11 +269,11 @@ fn node_in_leaf_file<'db>(n: P<'db, Node<'db>>) -> bool {
 }
 
 /// What `shared_results_enter` decided.
-pub enum SharedEnter<'db> {
+pub enum SharedEnter<'db, 'cx> {
     /// Not an eligible declaration: the worker computes it, nothing to do after.
     Plain,
     /// From the store.
-    Imported(P<'db, Type<'db>>),
+    Imported(P<'cx, Type<'db, 'cx>>),
     /// The worker computes it, then `shared_results_exit` gets this.
     Compute(Box<Pending<'db>>),
 }
@@ -301,7 +301,7 @@ struct Effects {
     too_complex: u32,
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     fn shared_results_effects(&self) -> Effects {
         Effects {
             diagnostics: self.diagnostic_adds,
@@ -310,7 +310,7 @@ impl<'db> Checker<'db> {
         }
     }
 
-    fn shared_results_intrinsics(&self) -> [P<'db, Type<'db>>; 20] {
+    fn shared_results_intrinsics(&self) -> [P<'cx, Type<'db, 'cx>>; 20] {
         [
             self.any_type,
             self.unknown_type,
@@ -410,7 +410,7 @@ impl<'db> Checker<'db> {
         decl_file: P<'db, SourceFile<'db>>,
         key: usize,
         found: Option<Entry<'db>>,
-    ) -> SharedEnter<'db> {
+    ) -> SharedEnter<'db, 'cx> {
         let before = self.shared_results_effects();
         let events_before = std::mem::take(&mut self.shared_track.events);
         let reentry_before = std::mem::replace(&mut self.shared_track.reentry_min, usize::MAX);
@@ -439,7 +439,10 @@ impl<'db> Checker<'db> {
     /// when it has one (on mode), otherwise what `shared_results_exit` needs after the worker (eligible declarations).
     /// The worker keeps its single call site, as without the prototype.
     #[inline(never)]
-    pub(crate) fn shared_results_enter(&mut self, symbol: P<'db, Symbol<'db>>) -> SharedEnter<'db> {
+    pub(crate) fn shared_results_enter(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> SharedEnter<'db, 'cx> {
         let (declaration, decl_file) = match symbol.value_declaration() {
             Some(d) => match Self::shared_results_eligible(d) {
                 Some(sf) => (d, sf),
@@ -469,7 +472,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn return_type_from_body_shared(
         &mut self,
         declaration: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.shared_results == SharedResultsMode::Off {
             return self.get_return_type_from_body(declaration, CheckMode::Normal);
         }
@@ -490,7 +493,7 @@ impl<'db> Checker<'db> {
     fn shared_results_enter_fn_return(
         &mut self,
         declaration: P<'db, Node<'db>>,
-    ) -> SharedEnter<'db> {
+    ) -> SharedEnter<'db, 'cx> {
         let Some(decl_file) = self.shared_results_fn_eligible(declaration) else {
             return SharedEnter::Plain;
         };
@@ -515,7 +518,7 @@ impl<'db> Checker<'db> {
         &mut self,
         symbol: P<'db, Symbol<'db>>,
         pending: Pending<'db>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         self.shared_results_finish_compute(symbol.name(), pending, t, false);
     }
@@ -526,7 +529,7 @@ impl<'db> Checker<'db> {
         &mut self,
         declaration: P<'db, Node<'db>>,
         pending: Pending<'db>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) {
         let name = declaration.symbol().map_or("<fn>", |s| s.name());
         self.shared_results_finish_compute(name, pending, t, true);
@@ -537,7 +540,7 @@ impl<'db> Checker<'db> {
         &mut self,
         name: &str,
         pending: Pending<'db>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         is_fn: bool,
     ) {
         let Pending {
@@ -733,12 +736,12 @@ impl<'db> Checker<'db> {
     /// The post-order description of `t`, or what part of it is outside the category.
     fn shared_results_describe(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         root_decl: P<'db, Node<'db>>,
     ) -> Result<Vec<Desc<'db>>, &'db str> {
         let mut out = Vec::new();
-        let mut index: FxHashMap<P<'db, Type<'db>>, u32> = FxHashMap::default();
-        let mut visiting: FxHashSet<P<'db, Type<'db>>> = FxHashSet::default();
+        let mut index: FxHashMap<P<'cx, Type<'db, 'cx>>, u32> = FxHashMap::default();
+        let mut visiting: FxHashSet<P<'cx, Type<'db, 'cx>>> = FxHashSet::default();
         let intrinsics = self.shared_results_intrinsics();
         self.shared_results_describe_into(
             t,
@@ -752,7 +755,10 @@ impl<'db> Checker<'db> {
     }
 
     /// The declaration that anchors a class or interface target, if it leads back to `target` in this checker.
-    fn shared_results_anchor(&mut self, target: P<'db, Type<'db>>) -> Option<P<'db, Node<'db>>> {
+    fn shared_results_anchor(
+        &mut self,
+        target: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let found = self.shared_results_anchor_worker(target);
         if let Err(why) = found
             && log_on()
@@ -768,7 +774,7 @@ impl<'db> Checker<'db> {
 
     fn shared_results_anchor_worker(
         &mut self,
-        target: P<'db, Type<'db>>,
+        target: P<'cx, Type<'db, 'cx>>,
     ) -> Result<P<'db, Node<'db>>, &'db str> {
         if !target.object_flags().intersects(ObjectFlags::ClassOrInterface) {
             return Err("not a class or interface");
@@ -796,7 +802,7 @@ impl<'db> Checker<'db> {
     /// not `root_decl`, the declaration being described.
     fn shared_results_symbol_type_anchor(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         root_decl: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let symbol = t.symbol()?;
@@ -824,9 +830,9 @@ impl<'db> Checker<'db> {
     /// The declaration and type arguments of `t`'s alias (`Desc::Alias`), if they lead back to `t` in this checker.
     fn shared_results_alias_anchor(
         &mut self,
-        t: P<'db, Type<'db>>,
-        alias: P<'db, TypeAlias<'db>>,
-    ) -> Option<(P<'db, Node<'db>>, &'db [P<'db, Type<'db>>])> {
+        t: P<'cx, Type<'db, 'cx>>,
+        alias: P<'cx, TypeAlias<'db, 'cx>>,
+    ) -> Option<(P<'db, Node<'db>>, &'cx [P<'cx, Type<'db, 'cx>>])> {
         let symbol = alias.symbol()?;
         let declaration = *symbol.declarations().first()?;
         if node_in_leaf_file(declaration) {
@@ -848,12 +854,12 @@ impl<'db> Checker<'db> {
     /// Describes `t` once, after its arguments and members, and returns its index in `out`.
     fn shared_results_describe_into(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         root_decl: P<'db, Node<'db>>,
-        intrinsics: &[P<'db, Type<'db>>; 20],
+        intrinsics: &[P<'cx, Type<'db, 'cx>>; 20],
         out: &mut Vec<Desc<'db>>,
-        index: &mut FxHashMap<P<'db, Type<'db>>, u32>,
-        visiting: &mut FxHashSet<P<'db, Type<'db>>>,
+        index: &mut FxHashMap<P<'cx, Type<'db, 'cx>>, u32>,
+        visiting: &mut FxHashSet<P<'cx, Type<'db, 'cx>>>,
     ) -> Result<u32, &'db str> {
         if let Some(&i) = index.get(&t) {
             return Ok(i);
@@ -876,12 +882,12 @@ impl<'db> Checker<'db> {
     /// The description node of `t`, whose arguments and members `shared_results_describe_into` adds first.
     fn shared_results_describe_node(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         root_decl: P<'db, Node<'db>>,
-        intrinsics: &[P<'db, Type<'db>>; 20],
+        intrinsics: &[P<'cx, Type<'db, 'cx>>; 20],
         out: &mut Vec<Desc<'db>>,
-        index: &mut FxHashMap<P<'db, Type<'db>>, u32>,
-        visiting: &mut FxHashSet<P<'db, Type<'db>>>,
+        index: &mut FxHashMap<P<'cx, Type<'db, 'cx>>, u32>,
+        visiting: &mut FxHashSet<P<'cx, Type<'db, 'cx>>>,
     ) -> Result<Desc<'db>, &'db str> {
         if let Some(i) = intrinsics.iter().position(|&x| x == t) {
             return Ok(Desc::Intrinsic(i as u8));
@@ -1011,15 +1017,15 @@ impl<'db> Checker<'db> {
     fn shared_results_declared(
         &mut self,
         declaration: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let s = self.get_symbol_of_declaration(declaration)?;
         let t = self.get_declared_type_of_symbol(s);
         t.object_flags().intersects(ObjectFlags::ClassOrInterface).then_some(t)
     }
 
-    fn shared_results_build(&mut self, desc: &[Desc<'db>]) -> Option<P<'db, Type<'db>>> {
+    fn shared_results_build(&mut self, desc: &[Desc<'db>]) -> Option<P<'cx, Type<'db, 'cx>>> {
         let intrinsics = self.shared_results_intrinsics();
-        let mut built: Vec<P<'db, Type<'db>>> = Vec::with_capacity(desc.len());
+        let mut built: Vec<P<'cx, Type<'db, 'cx>>> = Vec::with_capacity(desc.len());
         for d in desc {
             let t = match d {
                 Desc::Intrinsic(i) => intrinsics[*i as usize],
@@ -1033,7 +1039,9 @@ impl<'db> Checker<'db> {
                 }
                 Desc::BigInt { negative, value, fresh } => {
                     let r = self.get_big_int_literal_type(jsnum::new_pseudo_big_int(
-                        self.db, value, *negative,
+                        self.db.config,
+                        value,
+                        *negative,
                     ));
                     if *fresh { self.get_fresh_type_of_literal_type(r) } else { r }
                 }
@@ -1044,7 +1052,7 @@ impl<'db> Checker<'db> {
                 }
                 Desc::Reference { declaration, args } => {
                     let target = self.shared_results_declared(*declaration)?;
-                    let args: Vec<P<'db, Type<'db>>> =
+                    let args: Vec<P<'cx, Type<'db, 'cx>>> =
                         args.iter().map(|&i| built[i as usize]).collect();
                     self.create_type_reference(target, &args)
                 }
@@ -1053,7 +1061,7 @@ impl<'db> Checker<'db> {
                     if args.is_empty() {
                         self.get_declared_type_of_symbol(s)
                     } else {
-                        let args: Vec<P<'db, Type<'db>>> =
+                        let args: Vec<P<'cx, Type<'db, 'cx>>> =
                             args.iter().map(|&i| built[i as usize]).collect();
                         self.get_type_alias_instantiation(s, &args, None)
                     }
@@ -1063,17 +1071,17 @@ impl<'db> Checker<'db> {
                     if !target.object_flags().intersects(ObjectFlags::Tuple) {
                         return None;
                     }
-                    let args: Vec<P<'db, Type<'db>>> =
+                    let args: Vec<P<'cx, Type<'db, 'cx>>> =
                         args.iter().map(|&i| built[i as usize]).collect();
                     self.create_type_reference(target, &args)
                 }
                 Desc::Union { members } => {
-                    let members: Vec<P<'db, Type<'db>>> =
+                    let members: Vec<P<'cx, Type<'db, 'cx>>> =
                         members.iter().map(|&i| built[i as usize]).collect();
                     self.get_union_type(&members)
                 }
                 Desc::Intersection { members } => {
-                    let members: Vec<P<'db, Type<'db>>> =
+                    let members: Vec<P<'cx, Type<'db, 'cx>>> =
                         members.iter().map(|&i| built[i as usize]).collect();
                     self.get_intersection_type(&members)
                 }

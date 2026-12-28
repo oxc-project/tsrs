@@ -10,7 +10,7 @@ use tsrs_diagnostics::Message;
 
 use crate::NameResolver;
 
-pub struct ReferenceResolverHooks<'db, H: 'db> {
+pub struct ReferenceResolverHooks<'db, H> {
     pub resolve_name: Option<
         fn(
             &mut H,
@@ -35,7 +35,7 @@ pub struct ReferenceResolverHooks<'db, H: 'db> {
     pub get_element_access_expression_name: Option<fn(&mut H, P<'db, Node<'db>>) -> (String, bool)>,
 }
 
-impl<'db, H: 'db> Default for ReferenceResolverHooks<'db, H> {
+impl<H> Default for ReferenceResolverHooks<'_, H> {
     fn default() -> Self {
         ReferenceResolverHooks {
             resolve_name: None,
@@ -50,21 +50,21 @@ impl<'db, H: 'db> Default for ReferenceResolverHooks<'db, H> {
     }
 }
 
-pub struct ReferenceResolver<'db, H: 'db> {
-    resolver: OnceCell<P<'db, NameResolver<'db, H>>>,
+pub struct ReferenceResolver<'db, 'cx, H> {
+    resolver: OnceCell<P<'cx, NameResolver<'db, H>>>,
     options: P<'db, CompilerOptions>,
     hooks: ReferenceResolverHooks<'db, H>,
 }
 
-pub fn new_reference_resolver<'db, H: 'db>(
-    db: tsrs_ast::Db<'db>,
+pub fn new_reference_resolver<'db: 'cx, 'cx, H: 'cx>(
+    db: &'cx tsrs_core::arena::GraphArena<impl Sized>,
     options: P<'db, CompilerOptions>,
     hooks: ReferenceResolverHooks<'db, H>,
-) -> P<'db, ReferenceResolver<'db, H>> {
+) -> P<'cx, ReferenceResolver<'db, 'cx, H>> {
     P::new(db, ReferenceResolver { resolver: OnceCell::new(), options, hooks })
 }
 
-impl<'db, H: 'db> ReferenceResolver<'db, H> {
+impl<'db: 'cx, 'cx, H> ReferenceResolver<'db, 'cx, H> {
     fn get_resolved_symbol(
         &self,
         h: &mut H,

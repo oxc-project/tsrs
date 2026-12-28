@@ -2,7 +2,10 @@ use tsrs_checker::inference::new_inference_info;
 use tsrs_checker::*;
 use tsrs_core::{P, alloc_slice};
 
-fn mapper_type(db: tsrs_checker::CheckerDb<'_>, id: u32) -> P<'_, Type<'_>> {
+fn mapper_type<'db: 'cx, 'cx>(
+    db: tsrs_checker::CheckerDb<'db, 'cx>,
+    id: u32,
+) -> P<'cx, Type<'db, 'cx>> {
     Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(id), IntrinsicType::default())
 }
 
@@ -187,26 +190,28 @@ fn lazy_inference_mappers_follow_the_context_across_nested_regions() {
         let config_storage = tsrs_tsoptions::ConfigStorage::new();
         let db = &tsrs_checker::CheckerStorage::new(&config_storage);
 
-        let context = P::new(db, InferenceContext::default());
+        let context = db.local_records().alloc_dropless(InferenceContext::default());
         let (fixing, non_fixing) = {
             let _outer = Region::new_scratch(4096).enter();
             let scratch = Region::new_scratch(4096).enter_scratch();
             let fixing = context.mapper(db).unwrap();
-            assert!(db.local().contains(fixing.addr()));
+            assert!(db.local_records().contains(context.addr()));
+            assert!(db.local_records().contains(fixing.addr()));
+            assert!(!db.config.local().contains(fixing.addr()));
             let temp_config = tsrs_tsoptions::ConfigStorage::new();
             let local_db = &tsrs_checker::CheckerStorage::new(&temp_config);
-            let local = P::new(local_db, InferenceContext::default());
+            let local = local_db.local_records().alloc_dropless(InferenceContext::default());
             let other = local.mapper(local_db).unwrap();
-            assert!(local_db.local().contains(other.addr()));
-            assert!(!db.local().contains(other.addr()));
-            assert!(!local_db.local().contains(fixing.addr()));
+            assert!(local_db.local_records().contains(other.addr()));
+            assert!(!db.local_records().contains(other.addr()));
+            assert!(!local_db.local_records().contains(fixing.addr()));
             drop(scratch);
             let non_fixing = context.non_fixing_mapper(db).unwrap();
-            assert!(db.local().contains(non_fixing.addr()));
+            assert!(db.local_records().contains(non_fixing.addr()));
             (fixing, non_fixing)
         };
-        assert!(db.local().contains(fixing.addr()));
-        assert!(db.local().contains(non_fixing.addr()));
+        assert!(db.local_records().contains(fixing.addr()));
+        assert!(db.local_records().contains(non_fixing.addr()));
         assert_eq!(context.own_mappers(), [Some(fixing), Some(non_fixing)]);
         assert!(
             matches!(fixing.data(), TypeMapperData::Inference { n, fixing: true } if n == context)

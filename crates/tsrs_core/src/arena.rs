@@ -1130,6 +1130,12 @@ impl<T> RecordArena<T> {
         self.storage.arena.used_ranges().into_iter().map(|(_, len)| len).sum()
     }
 
+    /// Bytes reserved by this worker, including the unused ends of its chunks.
+    /// Reading the bump allocator's counter is constant time even for large graphs.
+    pub fn allocated_bytes(&self) -> usize {
+        self.storage.arena.capacity()
+    }
+
     /// Whether this worker's occupied storage includes the given address.
     /// This is an accounting query. It cannot turn an address into a handle.
     pub fn contains(&self, address: usize) -> bool {

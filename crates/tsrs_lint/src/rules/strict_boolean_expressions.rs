@@ -258,7 +258,7 @@ impl<'db> Rule<'db> for StrictBooleanExpressions<'db> {
 }
 
 fn find_truthiness_asserted_argument<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
@@ -287,8 +287,8 @@ fn find_truthiness_asserted_argument<'db>(
 }
 
 fn find_truthiness_asserted_argument_in_union_signatures<'db>(
-    checker: &mut Checker<'db>,
-    union_types: &[P<'db, Type<'db>>],
+    checker: &mut Checker<'db, 'db>,
+    union_types: &[P<'db, Type<'db, 'db>>],
     arguments: &[P<'db, Node<'db>>],
 ) -> Option<P<'db, Node<'db>>> {
     for &t in union_types {
@@ -305,7 +305,7 @@ fn find_truthiness_asserted_argument_in_union_signatures<'db>(
 }
 
 fn find_truthiness_asserted_argument_in_predicate<'db>(
-    predicate: Option<P<'db, TypePredicate<'db>>>,
+    predicate: Option<P<'db, TypePredicate<'db, 'db>>>,
     arguments: &[P<'db, Node<'db>>],
 ) -> Option<P<'db, Node<'db>>> {
     let predicate = predicate?;
@@ -386,7 +386,7 @@ struct TypeInfo {
     is_enum: bool,
 }
 
-fn analyze_type_parts<'db>(types: &[P<'db, Type<'db>>]) -> TypeInfo {
+fn analyze_type_parts<'db>(types: &[P<'db, Type<'db, 'db>>]) -> TypeInfo {
     let mut info = TypeInfo::default();
     let mut variants = Vec::new();
     let mut met_not_truthy = false;
@@ -420,7 +420,7 @@ fn analyze_type_parts<'db>(types: &[P<'db, Type<'db>>]) -> TypeInfo {
     info
 }
 
-fn analyze_type_part<'db>(t: P<'db, Type<'db>>) -> TypeInfo {
+fn analyze_type_part<'db>(t: P<'db, Type<'db, 'db>>) -> TypeInfo {
     let mut info = TypeInfo::default();
     let flags = t.flags();
     // A primitive intersected with an object type, such as a branded primitive
@@ -496,7 +496,7 @@ fn analyze_type_part<'db>(t: P<'db, Type<'db>>) -> TypeInfo {
 fn check_condition<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-    types: &[P<'db, Type<'db>>],
+    types: &[P<'db, Type<'db, 'db>>],
     options: StrictBooleanExpressionsOptions,
 ) {
     let info = analyze_type_parts(types);

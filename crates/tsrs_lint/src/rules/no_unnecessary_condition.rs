@@ -105,13 +105,16 @@ fn truncate_type_name(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
-fn type_name<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> Option<String> {
+fn type_name<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db, 'db>>,
+) -> Option<String> {
     truncate_type_name(context.checker.type_to_string_bytes_exported(ty))
 }
 
 fn typed_message<'db>(
     context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
     node: P<'db, Node<'db>>,
     id: MessageId,
     returning: bool,
@@ -140,8 +143,8 @@ fn typed_message<'db>(
 
 fn comparison_message<'db>(
     context: &mut RuleContext<'db, '_>,
-    left: P<'db, Type<'db>>,
-    right: P<'db, Type<'db>>,
+    left: P<'db, Type<'db, 'db>>,
+    right: P<'db, Type<'db, 'db>>,
     mut message: RuleMessage,
 ) -> Option<RuleMessage> {
     let left = type_name(context, left)?;
@@ -153,8 +156,8 @@ fn comparison_message<'db>(
 
 fn guard_message<'db>(
     context: &mut RuleContext<'db, '_>,
-    value: P<'db, Type<'db>>,
-    predicate: P<'db, Type<'db>>,
+    value: P<'db, Type<'db, 'db>>,
+    predicate: P<'db, Type<'db, 'db>>,
 ) -> Option<RuleMessage> {
     let value = type_name(context, value)?;
     let predicate = type_name(context, predicate)?;
@@ -165,7 +168,7 @@ fn guard_message<'db>(
     Some(result)
 }
 
-fn is_true_literal_type_value<'db>(t: P<'db, Type<'db>>) -> Option<bool> {
+fn is_true_literal_type_value<'db>(t: P<'db, Type<'db, 'db>>) -> Option<bool> {
     if !t.flags().intersects(TypeFlags::BooleanLiteral) {
         return None;
     }
@@ -183,7 +186,7 @@ fn is_true_literal_type_value<'db>(t: P<'db, Type<'db>>) -> Option<bool> {
     }
 }
 
-fn is_static_value<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_static_value<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     let flags = t.flags();
     if flags.intersects(TypeFlags::BooleanLiteral) {
         return is_true_literal_type_value(t).is_some();
@@ -194,7 +197,7 @@ fn is_static_value<'db>(t: P<'db, Type<'db>>) -> bool {
         ) && matches!(t.data(), TypeData::Literal(_))
 }
 
-fn literal_string<'db>(t: P<'db, Type<'db>>) -> Option<String> {
+fn literal_string<'db>(t: P<'db, Type<'db, 'db>>) -> Option<String> {
     match t.data() {
         TypeData::Literal(literal) => match literal.value() {
             Some(LiteralValue::String(value)) => Some(value.into()),
@@ -207,7 +210,7 @@ fn literal_string<'db>(t: P<'db, Type<'db>>) -> Option<String> {
     }
 }
 
-fn check_type_condition<'db>(t: P<'db, Type<'db>>) -> (bool, bool) {
+fn check_type_condition<'db>(t: P<'db, Type<'db, 'db>>) -> (bool, bool) {
     let flags = t.flags();
     if flags.intersects(TypeFlags::Never) {
         return (false, true);
@@ -272,7 +275,7 @@ fn check_type_condition<'db>(t: P<'db, Type<'db>>) -> (bool, bool) {
     (false, false)
 }
 
-fn is_nullish_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_nullish_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     if t.flags().intersects(TypeFlags::Union) {
         return t.types().iter().any(|&part| is_nullish_type(part));
     }
@@ -281,8 +284,8 @@ fn is_nullish_type<'db>(t: P<'db, Type<'db>>) -> bool {
 
 fn resolve_indexed_access_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
-) -> P<'db, Type<'db>> {
+    t: P<'db, Type<'db, 'db>>,
+) -> P<'db, Type<'db, 'db>> {
     if !t.flags().intersects(TypeFlags::IndexedAccess) {
         return t;
     }
@@ -319,15 +322,15 @@ fn resolve_indexed_access_type<'db>(
 
 fn string_index_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
-) -> Option<P<'db, Type<'db>>> {
+    t: P<'db, Type<'db, 'db>>,
+) -> Option<P<'db, Type<'db, 'db>>> {
     context.checker.get_index_type_of_type(t, context.checker.string_type)
 }
 
 fn get_resolved_type<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     let mut t = context.checker.get_type_at_location(node);
     if t.flags().intersects(TypeFlags::TypeParameter) {
         let constraint = context.checker.get_base_constraint_of_type(t)?;
@@ -363,7 +366,7 @@ fn is_array_index_expression<'db>(
             && ast::skip_parentheses(argument).kind() != Kind::NumericLiteral
 }
 
-fn is_conditional_always_necessary<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_conditional_always_necessary<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     union_type_parts(&t).iter().any(|part| {
         part.flags().intersects(
             TypeFlags::Any | TypeFlags::Unknown | TypeFlags::TypeVariable | TypeFlags::Conditional,
@@ -398,7 +401,7 @@ fn has_optional_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     has_question_dot(node) || chain_expression(node).is_some_and(has_optional_chain)
 }
 
-fn get_property_name_from_literal_type<'db>(t: P<'db, Type<'db>>) -> Option<String> {
+fn get_property_name_from_literal_type<'db>(t: P<'db, Type<'db, 'db>>) -> Option<String> {
     if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
         literal_string(t)
     } else {
@@ -408,8 +411,8 @@ fn get_property_name_from_literal_type<'db>(t: P<'db, Type<'db>>) -> Option<Stri
 
 fn is_nullable_property_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    object: P<'db, Type<'db>>,
-    property: P<'db, Type<'db>>,
+    object: P<'db, Type<'db, 'db>>,
+    property: P<'db, Type<'db, 'db>>,
 ) -> bool {
     if property.flags().intersects(TypeFlags::Union) {
         return property
@@ -727,7 +730,7 @@ fn is_only_used_for_truthiness<'db>(
 fn nullish_coalescing_type<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
-) -> (Option<P<'db, Type<'db>>>, bool) {
+) -> (Option<P<'db, Type<'db, 'db>>>, bool) {
     let mut ty = get_resolved_type(context, node);
     let node = ast::skip_parentheses(node);
     if !ast::is_assignment_target(node) {
@@ -812,7 +815,7 @@ fn has_possibly_non_nullish_indexed_read<'db>(
     union_type_parts(&flow_type).iter().any(|&part| !is_always_nullish_type(part))
 }
 
-fn is_always_nullish_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_always_nullish_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|part| part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined))
@@ -949,7 +952,7 @@ fn check_node_for_nullish<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, 
     }
 }
 
-fn is_comparable<'db>(t: P<'db, Type<'db>>, mut flags: TypeFlags, operator: Kind) -> bool {
+fn is_comparable<'db>(t: P<'db, Type<'db, 'db>>, mut flags: TypeFlags, operator: Kind) -> bool {
     flags |=
         TypeFlags::Any | TypeFlags::Unknown | TypeFlags::TypeParameter | TypeFlags::TypeVariable;
     if matches!(operator, Kind::EqualsEqualsToken | Kind::ExclamationEqualsToken) {

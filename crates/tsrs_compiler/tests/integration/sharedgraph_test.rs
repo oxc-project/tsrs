@@ -126,7 +126,7 @@ fn lazy_member_slots_are_local_to_each_fork() {
         assert!(frozen(pair.get()));
         assert!(frozen(ready.get()));
 
-        let lookup = |fork: &mut Checker<'db>| {
+        let lookup = |fork: &mut Checker<'db, 'db>| {
             let _overlay = enter_overlay(&fork.overlay);
             assert_eq!(fork.get_property_of_type(pair, "ready"), Some(ready));
             let pending = fork.get_property_of_type(pair, "pending").unwrap();

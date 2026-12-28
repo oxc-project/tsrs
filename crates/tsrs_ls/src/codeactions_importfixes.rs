@@ -155,7 +155,7 @@ fn get_all_import_code_actions<'db>(
 // codeactions_importfixes.go:150
 // addImportFromDiagnostic finds the best import fix for a diagnostic and adds it to the adder.
 fn add_import_from_diagnostic<'db>(
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     import_adder: &mut dyn ImportAdder<'db>,
     diag: P<'db, Diagnostic<'db>>,
     fix_context: &CodeFixContext<'db, '_>,
@@ -186,7 +186,7 @@ fn add_import_from_diagnostic<'db>(
 
 // codeactions_importfixes.go:169
 fn get_fix_infos<'db>(
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     fix_context: &CodeFixContext<'db, '_>,
     error_code: i32,
     pos: u32,
@@ -263,7 +263,7 @@ fn get_fix_infos<'db>(
 fn get_fixes_info_for_umd_import<'db>(
     token: P<'db, Node<'db>>,
     view: &View<'db>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Vec<FixInfo<'db>> {
     let Some(umd_symbol) = get_umd_symbol(token, ch) else {
         return Vec::new();
@@ -294,7 +294,7 @@ fn get_fixes_info_for_umd_import<'db>(
 // codeactions_importfixes.go:264
 fn get_umd_symbol<'db>(
     token: P<'db, Node<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     // try the identifier to see if it is the umd symbol
     let mut umd_symbol: Option<P<'db, Symbol<'db>>> = None;
@@ -337,7 +337,7 @@ fn get_fixes_info_for_non_umd_import<'db>(
     fix_context: &CodeFixContext<'db, '_>,
     symbol_token: P<'db, Node<'db>>,
     view: &View<'db>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Vec<FixInfo<'db>> {
     let compiler_options = fix_context.program.options();
 
@@ -404,7 +404,7 @@ fn get_type_only_promotion_fix<'db>(
     source_file: P<'db, SourceFile<'db>>,
     symbol_token: P<'db, Node<'db>>,
     symbol_name: &str,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> Option<autoimport::Fix<'db>> {
     // Get the symbol at the token location
     let symbol = ch.resolve_name_exported(
@@ -439,7 +439,7 @@ struct SymbolNameInfo {
 // codeactions_importfixes.go:377
 fn get_symbol_names_to_import<'db>(
     source_file: P<'db, SourceFile<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     symbol_token: P<'db, Node<'db>>,
     compiler_options: &CompilerOptions,
 ) -> Vec<SymbolNameInfo> {
@@ -502,7 +502,7 @@ fn get_symbol_names_to_import<'db>(
 fn needs_jsx_namespace_fix<'db>(
     jsx_namespace: &str,
     symbol_token: P<'db, Node<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
 ) -> bool {
     if scanner::is_intrinsic_jsx_name(symbol_token.text()) {
         return true;

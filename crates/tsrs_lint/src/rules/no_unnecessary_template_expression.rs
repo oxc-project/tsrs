@@ -26,7 +26,7 @@ fn suggest_remove_message() -> RuleMessage {
     }
 }
 
-fn is_underlying_type_string<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_underlying_type_string<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     union_type_parts(&t).iter().all(|&part| {
         let parts = if part.flags().intersects(TypeFlags::Intersection) {
             part.types()
@@ -247,7 +247,7 @@ fn is_trivial_interpolation<'db>(
         && !has_comments_in_interpolation(context, expression, literal)
 }
 
-fn is_enum_member_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_enum_member_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     utils::type_recurser(t, &mut |part| {
         part.symbol()
             .and_then(|symbol| symbol.value_declaration())

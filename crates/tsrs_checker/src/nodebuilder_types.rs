@@ -19,9 +19,9 @@ pub type IdentifierSymbols<'db> = Rc<RefCell<FxHashMap<P<'db, Node<'db>>, P<'db,
 /// The checker caches a shared builder per thread
 /// (`Checker::get_node_builder`) and serialization re-enters it (a diagnostic reported during lazy
 /// resolution formats a type with the same builder, pushing a new context).
-pub struct NodeBuilder<'db> {
-    pub(crate) impl_: Rc<NodeBuilderImpl<'db>>,
-    pub(crate) verbosity: Cell<Option<P<'db, VerbosityContext>>>, // nil for non-hover callers
+pub struct NodeBuilder<'db, 'cx> {
+    pub(crate) impl_: Rc<NodeBuilderImpl<'db, 'cx>>,
+    pub(crate) verbosity: Cell<Option<P<'cx, VerbosityContext>>>, // nil for non-hover callers
 }
 
 // nodebuilderimpl.go
@@ -59,9 +59,9 @@ pub struct CompositeTypeCacheIdentity {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ModuleSpecifierResult<'db> {
+pub struct ModuleSpecifierResult<'db, 'cx> {
     pub(crate) specifier: ModuleSpecifier<'db>,
-    pub(crate) import_attributes_type: Option<P<'db, Type<'db>>>,
+    pub(crate) import_attributes_type: Option<P<'cx, Type<'db, 'cx>>>,
 }
 
 /// A module name normally comes from a literal or generated text. When there is
@@ -94,8 +94,8 @@ impl std::ops::Deref for ModuleSpecifier<'_> {
 /// Handled as `Rc<NodeBuilderContext>` (Go swaps `b.impl.ctx` pointers, `SymbolTrackerImpl` and the
 /// `cloneNodeBuilderContext` restore closure hold it); every field Go assigns is a `Cell`/`RefCell`. Build
 /// with `NodeBuilderContext { …, ..NodeBuilderContext::new(tracker) }`.
-pub struct NodeBuilderContext<'db> {
-    pub(crate) tracker: RefCell<Rc<SymbolTrackerImpl<'db>>>,
+pub struct NodeBuilderContext<'db, 'cx> {
+    pub(crate) tracker: RefCell<Rc<SymbolTrackerImpl<'db, 'cx>>>,
     pub(crate) approximate_length: Cell<usize>,
     pub(crate) max_truncation_length: Cell<usize>,
     pub(crate) encountered_error: Cell<bool>,
@@ -106,20 +106,20 @@ pub struct NodeBuilderContext<'db> {
     pub(crate) depth: Cell<usize>,
     pub(crate) max_expansion_depth: Cell<Option<usize>>,
     /// `ExpandSymbolForHover` pushes a nil sentinel, hence `Option`.
-    pub(crate) type_stack: RefCell<Vec<Option<P<'db, Type<'db>>>>>,
+    pub(crate) type_stack: RefCell<Vec<Option<P<'cx, Type<'db, 'cx>>>>>,
     pub(crate) can_increase_expansion_depth: Cell<bool>,
     pub(crate) expansion_truncated: Cell<bool>,
     pub(crate) enclosing_declaration: Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) enclosing_file: Cell<Option<P<'db, SourceFile<'db>>>>,
     /// Go assigns whole slices (`t.root.inferTypeParameters`) and restores the saved one.
-    pub(crate) infer_type_parameters: Cell<&'db [P<'db, Type<'db>>]>,
+    pub(crate) infer_type_parameters: Cell<&'cx [P<'cx, Type<'db, 'cx>>]>,
     pub(crate) visited_types: RefCell<Set<TypeId>>,
     pub(crate) symbol_depth: RefCell<FxHashMap<CompositeSymbolIdentity, usize>>,
     /// Go saves the slice, sets it to nil, and stores/restores it around `visitAndTransformType`.
     pub(crate) tracked_symbols: RefCell<Vec<TrackedSymbolArgs<'db>>>,
-    pub(crate) mapper: MapperCell<'db>,
+    pub(crate) mapper: MapperCell<'db, 'cx>,
     pub(crate) reverse_mapped_stack: RefCell<Vec<P<'db, Symbol<'db>>>>,
-    pub(crate) enclosing_symbol_types: RefCell<FxHashMap<SymbolId, P<'db, Type<'db>>>>,
+    pub(crate) enclosing_symbol_types: RefCell<FxHashMap<SymbolId, P<'cx, Type<'db, 'cx>>>>,
     pub(crate) suppress_report_inference_fallback: Cell<bool>,
     pub(crate) remapped_symbol_references: RefCell<FxHashMap<SymbolId, P<'db, Symbol<'db>>>>,
 
@@ -130,12 +130,12 @@ pub struct NodeBuilderContext<'db> {
     pub(crate) type_parameter_symbol_list: RefCell<CopyOnWriteSet<SymbolId>>,
 }
 
-impl<'db> NodeBuilderContext<'db> {
-    pub(crate) fn tracker(&self) -> Rc<SymbolTrackerImpl<'db>> {
+impl<'db: 'cx, 'cx> NodeBuilderContext<'db, 'cx> {
+    pub(crate) fn tracker(&self) -> Rc<SymbolTrackerImpl<'db, 'cx>> {
         Rc::clone(&self.tracker.borrow())
     }
 
-    pub(crate) fn new(tracker: Rc<SymbolTrackerImpl<'db>>) -> NodeBuilderContext<'db> {
+    pub(crate) fn new(tracker: Rc<SymbolTrackerImpl<'db, 'cx>>) -> NodeBuilderContext<'db, 'cx> {
         NodeBuilderContext {
             tracker: RefCell::new(tracker),
             approximate_length: Cell::new(0),
@@ -171,7 +171,7 @@ impl<'db> NodeBuilderContext<'db> {
 
 /// Go `NodeBuilderImpl`. Its methods take `&self` plus `c: &mut Checker`
 /// (Go's `ch` field is dropped: `b.ch.foo()` -> `c.foo()`).
-pub struct NodeBuilderImpl<'db> {
+pub struct NodeBuilderImpl<'db, 'cx> {
     // host members
     /// Go `f = e.Factory.AsNodeFactory()`: a handle to the emit context's factory (same hooks, so created nodes are
     /// marked synthesized). All factory methods take `&self`, so calls nest: `b.f.new_x(b.f.new_y())`.
@@ -184,29 +184,30 @@ pub struct NodeBuilderImpl<'db> {
         FxHashMap<(P<'db, Node<'db>>, CompositeTypeCacheIdentity), Rc<SerializedTypeEntry<'db>>>,
     >,
     pub(crate) fake_scopes: RefCell<FxHashMap<P<'db, Node<'db>>, &'db str>>,
-    pub(crate) specifiers:
-        RefCell<FxHashMap<(P<'db, Symbol<'db>>, Path, ResolutionMode), ModuleSpecifierResult<'db>>>,
+    pub(crate) specifiers: RefCell<
+        FxHashMap<(P<'db, Symbol<'db>>, Path, ResolutionMode), ModuleSpecifierResult<'db, 'cx>>,
+    >,
 
     // state
-    pub(crate) ctx: RefCell<Option<Rc<NodeBuilderContext<'db>>>>,
+    pub(crate) ctx: RefCell<Option<Rc<NodeBuilderContext<'db, 'cx>>>>,
 
     // symbols for synthesized identifiers, needed for e.g. inlay hints
     pub(crate) id_to_symbol: Option<IdentifierSymbols<'db>>,
 
     /// Rust only: this builder's own handle, for closures that capture `b` (`b.as_rc()`). Set by `new_node_builder_impl`.
-    pub(crate) this: std::rc::Weak<NodeBuilderImpl<'db>>,
+    pub(crate) this: std::rc::Weak<NodeBuilderImpl<'db, 'cx>>,
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     /// Go `b.ctx` (always set while a `NodeBuilder` entry point runs).
     #[inline]
-    pub(crate) fn ctx(&self) -> Rc<NodeBuilderContext<'db>> {
+    pub(crate) fn ctx(&self) -> Rc<NodeBuilderContext<'db, 'cx>> {
         Rc::clone(self.ctx.borrow().as_ref().unwrap())
     }
 
     /// `b` as a shared handle, for closures (Go captures the `*NodeBuilderImpl`).
     #[inline]
-    pub(crate) fn as_rc(&self) -> Rc<NodeBuilderImpl<'db>> {
+    pub(crate) fn as_rc(&self) -> Rc<NodeBuilderImpl<'db, 'cx>> {
         self.this.upgrade().expect("node builder is alive while visiting")
     }
 }
@@ -253,7 +254,7 @@ pub struct LocalsRecord<'db> {
 
 /// `modulespecifiers.CheckerShape` is implemented by `*Checker` in Go (exported `GetSymbolAtLocation` /
 /// `GetAliasedSymbol`).
-impl<'db> modulespecifiers::CheckerShape<'db> for Checker<'db> {
+impl<'db: 'cx, 'cx> modulespecifiers::CheckerShape<'db> for Checker<'db, 'cx> {
     fn get_symbol_at_location(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>> {
         self.get_symbol_at_location_exported(node)
     }
@@ -266,11 +267,11 @@ impl<'db> modulespecifiers::CheckerShape<'db> for Checker<'db> {
 
 /// Go `recoveryBoundary`, handled as `Rc<RecoveryBoundary>` (the wrapping tracker holds it). Fields Go sets at
 /// construction and only reads are plain; the rest are `Cell`/`RefCell`.
-pub struct RecoveryBoundary<'db> {
-    pub(crate) ctx: std::rc::Weak<NodeBuilderContext<'db>>,
+pub struct RecoveryBoundary<'db, 'cx> {
+    pub(crate) ctx: std::rc::Weak<NodeBuilderContext<'db, 'cx>>,
     pub(crate) had_error: Cell<bool>,
-    pub(crate) deferred_reports: RefCell<Vec<Box<dyn FnOnce() + 'db>>>,
-    pub(crate) old_tracker: Rc<SymbolTrackerImpl<'db>>,
+    pub(crate) deferred_reports: RefCell<Vec<Box<dyn FnOnce() + 'cx>>>,
+    pub(crate) old_tracker: Rc<SymbolTrackerImpl<'db, 'cx>>,
     /// `finalizeBoundary` moves it back into the context (`take()`).
     pub(crate) old_tracked_symbols: RefCell<Vec<TrackedSymbolArgs<'db>>>,
     pub(crate) tracked_symbols: RefCell<Vec<TrackedSymbolArgs<'db>>>,
@@ -289,15 +290,15 @@ pub struct OriginalRecoveryScopeState {
 /// inherent methods are in nodecopy.rs.
 ///
 /// A deferred report clones the wrapped tracker so it can run after the boundary is restored.
-pub struct WrappingTracker<'db> {
-    pub(crate) wrapped: Rc<dyn SymbolTracker<'db> + 'db>,
-    pub(crate) bound: Rc<RecoveryBoundary<'db>>,
+pub struct WrappingTracker<'db, 'cx> {
+    pub(crate) wrapped: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
+    pub(crate) bound: Rc<RecoveryBoundary<'db, 'cx>>,
 }
 
-impl<'db> SymbolTracker<'db> for WrappingTracker<'db> {
+impl<'db: 'cx, 'cx> SymbolTracker<'db, 'cx> for WrappingTracker<'db, 'cx> {
     fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -338,7 +339,7 @@ impl<'db> SymbolTracker<'db> for WrappingTracker<'db> {
     fn report_non_serializable_property(&self, property_name: &str) {
         WrappingTracker::report_non_serializable_property(self, property_name);
     }
-    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    fn report_inference_fallback(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) {
         WrappingTracker::report_inference_fallback(self, c, node);
     }
     fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
@@ -367,10 +368,10 @@ pub struct EmitResolverLinks<'db> {
 /// transformer serializes access to the checker itself (`tsrs_declarations` `Resolver::lock`).
 /// `isValueAliasDeclaration` / `aliasMarkingVisitor` are Go method values of `isValueAliasDeclarationWorker`
 /// / `aliasMarkingVisitorWorker`; Rust calls those methods directly.
-pub struct EmitResolver<'db> {
+pub struct EmitResolver<'db, 'cx> {
     pub(crate) reference_resolver:
-        std::cell::OnceCell<P<'db, tsrs_binder::ReferenceResolver<'db, Checker<'db>>>>,
+        std::cell::OnceCell<P<'cx, tsrs_binder::ReferenceResolver<'db, 'cx, Checker<'db, 'cx>>>>,
     pub(crate) emit_context: Rc<EmitContext<'db>>,
-    pub(crate) request_node_builder: std::cell::OnceCell<Rc<NodeBuilder<'db>>>,
-    pub(crate) checker_slot: CheckerSlot<'db>,
+    pub(crate) request_node_builder: std::cell::OnceCell<Rc<NodeBuilder<'db, 'cx>>>,
+    pub(crate) checker_slot: CheckerSlot<'db, 'cx>,
 }

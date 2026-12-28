@@ -28,7 +28,7 @@ enum MessageId {
 }
 
 impl MessageId {
-    fn message<'db>(self, sender: P<'db, Type<'db>>) -> RuleMessage {
+    fn message<'db>(self, sender: P<'db, Type<'db, 'db>>) -> RuleMessage {
         let sender = if utils::is_intrinsic_error_type(sender) { "error typed" } else { "any" };
         let (id, description) = match self {
             Self::AnyAssignment => {
@@ -63,7 +63,10 @@ impl MessageId {
     }
 }
 
-fn type_text<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> Option<String> {
+fn type_text<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db, 'db>>,
+) -> Option<String> {
     if utils::is_intrinsic_error_type(ty) {
         Some("error".into())
     } else {
@@ -73,8 +76,8 @@ fn type_text<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> 
 
 fn assignment_message<'db>(
     context: &mut RuleContext<'db, '_>,
-    sender: P<'db, Type<'db>>,
-    receiver: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
+    receiver: P<'db, Type<'db, 'db>>,
     inferred: bool,
     mut message: RuleMessage,
 ) -> Option<RuleMessage> {
@@ -101,7 +104,7 @@ fn assignment_message<'db>(
 fn report_destructure<'db>(
     context: &mut RuleContext<'db, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
     array: bool,
 ) {
     let Some(source) = type_text(context, sender) else {
@@ -147,7 +150,7 @@ fn skip_sender_check<'db>(node: P<'db, Node<'db>>, comparison: Comparison) -> bo
     }
 }
 
-fn any_array<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
+fn any_array<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db, 'db>>) -> bool {
     context.checker.is_array_type(ty)
         && context.checker.get_type_arguments(ty)[0].flags().intersects(TypeFlags::Any)
 }
@@ -155,7 +158,7 @@ fn any_array<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> 
 fn check_nested_pattern<'db>(
     context: &mut RuleContext<'db, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if sender.flags().intersects(TypeFlags::Any) {
@@ -177,7 +180,7 @@ fn check_object_property<'db>(
     context: &mut RuleContext<'db, '_>,
     key: P<'db, Node<'db>>,
     value: P<'db, Node<'db>>,
-    properties: &FxHashMap<&'db str, P<'db, Type<'db>>>,
+    properties: &FxHashMap<&'db str, P<'db, Type<'db, 'db>>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let name = if key.kind() == Kind::ComputedPropertyName {
@@ -198,7 +201,7 @@ fn check_object_property<'db>(
 fn check_object_destructure<'db>(
     context: &mut RuleContext<'db, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let properties: FxHashMap<_, _> = context
@@ -260,7 +263,7 @@ fn check_object_destructure<'db>(
 fn check_array_destructure<'db>(
     context: &mut RuleContext<'db, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if any_array(context, sender) {
@@ -301,9 +304,9 @@ fn receiver_type<'db>(
     context: &mut RuleContext<'db, '_>,
     receiver: P<'db, Node<'db>>,
     sender_node: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db>>,
+    sender: P<'db, Type<'db, 'db>>,
     comparison: Comparison,
-) -> P<'db, Type<'db>> {
+) -> P<'db, Type<'db, 'db>> {
     if comparison == Comparison::Contextual {
         if (receiver.parent().is_none_or(|parent| parent.kind() != Kind::JsxAttribute)
             || !sender.flags().intersects(TypeFlags::Any))

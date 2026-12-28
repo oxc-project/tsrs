@@ -4,7 +4,7 @@ use tsrs_ast::NodeHandle as _;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // jsdoc.go:9
     pub(crate) fn check_unmatched_jsdoc_parameters(&mut self, node: P<'db, Node<'db>>) {
         let mut jsdoc_parameters: Vec<P<'db, Node<'db>>> = Vec::new();
@@ -109,13 +109,13 @@ pub fn get_all_jsdoc_tags<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>
     Vec::new()
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // jsdoc.go:102
     pub(crate) fn check_jsdoc_augments_tag_matches_extends(
         &mut self,
         node: P<'db, Node<'db>>,
         base_type_node: P<'db, Node<'db>>,
-        base_type: P<'db, Type<'db>>,
+        base_type: P<'cx, Type<'db, 'cx>>,
     ) {
         if !ast::is_in_js_file(node) {
             return;

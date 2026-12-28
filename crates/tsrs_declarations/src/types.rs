@@ -189,7 +189,7 @@ pub struct SymbolTrackerImpl<'db> {
 /// Go `func(node *ast.Node) *ast.Diagnostic` built by `createGetIsolatedDeclarationErrors`; it runs inside
 /// node-builder calls (from `ReportInferenceFallback`), so it receives the checker.
 pub type GetIsolatedDeclarationError<'db> =
-    Rc<dyn Fn(&mut Checker<'db>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'db>;
+    Rc<dyn Fn(&mut Checker<'db, 'db>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'db>;
 
 // tracker.go:229
 pub struct SymbolTrackerSharedState<'db> {
@@ -240,10 +240,10 @@ pub struct SupplementalReferencesTransformer<'db> {
 
 // Go: `*SymbolTrackerImpl` implements `nodebuilder.SymbolTracker` (checker.SymbolTracker); the methods are in
 // tracker.rs.
-impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
+impl<'db> SymbolTracker<'db, 'db> for SymbolTrackerImpl<'db> {
     fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -289,7 +289,7 @@ impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
     fn report_non_serializable_property(&self, property_name: &str) {
         SymbolTrackerImpl::report_non_serializable_property(self, self.db, property_name);
     }
-    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    fn report_inference_fallback(&self, c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) {
         SymbolTrackerImpl::report_inference_fallback(self, c, node);
     }
     fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {

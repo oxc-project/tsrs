@@ -353,7 +353,7 @@ fn get_source_def_checker_info<'db>(
     node: P<'db, Node<'db>>,
 ) -> (Vec<P<'db, Node<'db>>>, String) {
     let mut c = program.get_type_checker_for_file(ctx, file);
-    let c: &mut Checker<'db> = &mut c;
+    let c: &mut Checker<'db, 'db> = &mut c;
 
     let mut declarations = get_declarations_from_location(c, node);
     let is_property_name =

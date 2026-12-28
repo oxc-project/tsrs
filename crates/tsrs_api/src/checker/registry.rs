@@ -25,8 +25,8 @@ use super::host::{CheckerError, CheckerResult};
 #[derive(Default)]
 struct ProjectRegistry<'db> {
     checker_id: u32,
-    types: FxHashMap<u32, P<'db, Type<'db>>>,
-    signatures: FxHashMap<u64, P<'db, Signature<'db>>>,
+    types: FxHashMap<u32, P<'db, Type<'db, 'db>>>,
+    signatures: FxHashMap<u64, P<'db, Signature<'db, 'db>>>,
 }
 
 #[derive(Default)]
@@ -143,7 +143,7 @@ impl<'db> CheckerRegistry<'db> {
         &self,
         project: Handle,
         checker_id: u32,
-        t: P<'db, Type<'db>>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> CheckerResult<u32> {
         assert!(project.0 != 0, "registerType: empty project ID");
         let id = t.id().0;
@@ -170,7 +170,7 @@ impl<'db> CheckerRegistry<'db> {
         project: Handle,
         id: u32,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<'db, Type<'db>>> {
+    ) -> CheckerResult<P<'db, Type<'db, 'db>>> {
         if id == 0 {
             return Err(CheckerError::client("empty type handle"));
         }
@@ -200,7 +200,7 @@ impl<'db> CheckerRegistry<'db> {
         &self,
         project: Handle,
         checker_id: u32,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'db, Signature<'db, 'db>>,
     ) -> CheckerResult<u64> {
         assert!(project.0 != 0, "registerSignature: empty project ID");
         let id = sig.id().0 as u64;
@@ -222,7 +222,7 @@ impl<'db> CheckerRegistry<'db> {
         project: Handle,
         id: u64,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<'db, Signature<'db>>> {
+    ) -> CheckerResult<P<'db, Signature<'db, 'db>>> {
         if id == 0 {
             return Err(CheckerError::client("empty signature handle"));
         }

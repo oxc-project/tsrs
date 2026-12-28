@@ -269,7 +269,7 @@ impl<'db> Program<'db> {
         // the emit context and the node builder's per-request state are allocated there and freed once the file is
         // printed and written; the checker escapes to its own arena (`CheckerSlot::with`), and so do diagnostics
         // and the program's caches (`EmitHost`).
-        let transform = |c: &mut tsrs_checker::PooledChecker<'db>,
+        let transform = |c: &mut tsrs_checker::PooledChecker<'db, 'db>,
                          source_file: P<'db, SourceFile<'db>>|
          -> Option<(Emitter<'db, '_>, Region)> {
             if ctx.is_canceled() {

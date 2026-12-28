@@ -13,7 +13,7 @@ use tsrs_core::*;
 //     propertyNameNodeKindStringLiteral
 
 // Go `b.ctx.approximateLength += n`.
-fn add_approximate_length(b: &NodeBuilderImpl<'_>, n: usize) {
+fn add_approximate_length(b: &NodeBuilderImpl<'_, '_>, n: usize) {
     let ctx = b.ctx();
     ctx.approximate_length.set(ctx.approximate_length.get() + n);
 }
@@ -27,12 +27,12 @@ impl Drop for Defer<'_> {
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:1864
     pub(crate) fn signature_to_signature_declaration_helper(
         &self,
-        c: &mut Checker<'db>,
-        signature: P<'db, Signature<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         kind: Kind,
         options: Option<P<'db, SignatureToSignatureDeclarationOptions<'db>>>,
     ) -> P<'db, Node<'db>> {
@@ -263,8 +263,8 @@ impl<'db> NodeBuilderImpl<'db> {
 }
 
 // Go's `getUniqAssociatedNamesFromTupleType` closure in getExpandedParameters.
-fn get_uniq_associated_names_from_tuple_type<'db>(
-    t: P<'db, Type<'db>>,
+fn get_uniq_associated_names_from_tuple_type<'db: 'cx, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     rest_symbol: P<'db, Symbol<'db>>,
 ) -> Vec<String> {
     let element_infos = t.target().unwrap().as_tuple_type().element_infos.get();
@@ -310,10 +310,10 @@ fn get_uniq_associated_names_from_tuple_type<'db>(
 }
 
 // Go's `expandSignatureParametersWithTupleMembers` closure in getExpandedParameters.
-fn expand_signature_parameters_with_tuple_members<'db>(
-    c: &mut Checker<'db>,
-    sig: P<'db, Signature<'db>>,
-    rest_type: P<'db, Type<'db>>,
+fn expand_signature_parameters_with_tuple_members<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    sig: P<'cx, Signature<'db, 'cx>>,
+    rest_type: P<'cx, Type<'db, 'cx>>,
     rest_index: usize,
     rest_symbol: P<'db, Symbol<'db>>,
 ) -> Vec<P<'db, Symbol<'db>>> {
@@ -331,7 +331,7 @@ fn expand_signature_parameters_with_tuple_members<'db>(
             // } else {
             // 	name = c.getParameterNameAtPosition(sig, restIndex+i, restType)
             // }
-            let name = alloc_str(c.db, &associated_names[i]);
+            let name = alloc_str(c.db.config, &associated_names[i]);
             let flags = rest_type.target().unwrap().as_tuple_type().element_infos.get()[i].flags;
             let check_flags = if flags.intersects(ElementFlags::Variable) {
                 CheckFlags::RestParameter
@@ -356,11 +356,11 @@ fn expand_signature_parameters_with_tuple_members<'db>(
     result
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // nodebuilderimpl.go:1984
     pub(crate) fn get_expanded_parameters(
         &mut self,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
         skip_union_expanding: bool,
     ) -> Vec<Vec<P<'db, Symbol<'db>>>> {
         if signature_has_rest_parameter(sig) {
@@ -399,12 +399,12 @@ impl<'db> Checker<'db> {
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:2072
     fn try_get_this_parameter_declaration(
         &self,
-        c: &mut Checker<'db>,
-        signature: P<'db, Signature<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         if let Some(this_parameter) = signature.this_parameter() {
             return Some(self.symbol_to_parameter_declaration(c, this_parameter, false));
@@ -431,8 +431,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2095
     pub(crate) fn serialize_return_type_for_signature(
         &self,
-        c: &mut Checker<'db>,
-        signature: P<'db, Signature<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         try_reuse: bool,
     ) -> Option<P<'db, Node<'db>>> {
         let suppress_any = self.ctx().flags.get().intersects(Flags::SuppressAnyReturnType);
@@ -443,7 +443,7 @@ impl<'db> NodeBuilderImpl<'db> {
         let mut return_type_node: Option<P<'db, Node<'db>>> = None;
 
         let declaration = signature.declaration();
-        let return_type: P<'db, Type<'db>> = if let Some(declaration) = declaration
+        let return_type: P<'cx, Type<'db, 'cx>> = if let Some(declaration) = declaration
             && !ast::node_is_synthesized(declaration)
         {
             let symbol = c.get_symbol_of_declaration(declaration);
@@ -518,7 +518,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2150
     fn is_trivially_serializable_computed_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         e: Option<P<'db, Node<'db>>>,
     ) -> bool {
         let shape_good = e.is_some()
@@ -544,8 +544,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2159
     fn index_info_to_object_computed_names_or_signature_declaration(
         &self,
-        c: &mut Checker<'db>,
-        index_info: P<'db, IndexInfo<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        index_info: P<'cx, IndexInfo<'db, 'cx>>,
         type_node: Option<P<'db, Node<'db>>>,
     ) -> Vec<P<'db, Node<'db>>> {
         let components = index_info.components.get();
@@ -619,8 +619,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2210
     pub(crate) fn index_info_to_index_signature_declaration_helper(
         &self,
-        c: &mut Checker<'db>,
-        index_info: P<'db, IndexInfo<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        index_info: P<'cx, IndexInfo<'db, 'cx>>,
         type_node: Option<P<'db, Node<'db>>>,
     ) -> P<'db, Node<'db>> {
         let name = get_name_from_index_info(index_info);
@@ -673,7 +673,7 @@ fn has_type_annotation<'db>(declaration: Option<P<'db, Node<'db>>>) -> bool {
     !(ast::is_type_alias_declaration(declaration) || ast::is_js_type_alias_declaration(declaration))
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     /**
      * Unlike `typeToTypeNodeHelper`, this handles setting up the `AllowUniqueESSymbolType` flag
      * so a `unique symbol` is returned when appropriate for the input symbol, rather than `typeof sym`
@@ -684,9 +684,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2253
     pub(crate) fn serialize_type_for_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         declaration: Option<P<'db, Node<'db>>>,
-        t: Option<P<'db, Type<'db>>>,
+        t: Option<P<'cx, Type<'db, 'cx>>>,
         symbol: Option<P<'db, Symbol<'db>>>,
         try_reuse: bool,
     ) -> P<'db, Node<'db>> {
@@ -798,7 +798,7 @@ impl<'db> NodeBuilderImpl<'db> {
                     && !ast::node_is_synthesized(declaration)
                     && !t.object_flags().intersects(ObjectFlags::RequiresWidening)))
         {
-            let mut remove: Option<Box<dyn FnMut(&mut Checker<'db>) + 'db>> = None;
+            let mut remove: Option<Box<dyn FnMut(&mut Checker<'db, 'cx>) + 'cx>> = None;
             if let Some(symbol) = symbol {
                 remove = Some(self.add_symbol_type_to_context(c, symbol, t));
             }
@@ -898,7 +898,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2374
     fn should_use_placeholder_for_property(
         &self,
-        c: &Checker<'db>,
+        c: &Checker<'db, 'cx>,
         property_symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         // Reverse mapped type placeholders are for display, not declaration emit.
@@ -968,7 +968,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2433
     pub(crate) fn track_computed_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         access_expression: P<'db, Node<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) {
@@ -1024,11 +1024,11 @@ pub(crate) fn classify_property_name(
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:2466
     fn create_property_name_node_for_identifier_or_literal(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         name: &str,
         single_quote: bool,
         string_named: bool,
@@ -1048,7 +1048,7 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilderimpl.go:2477
-    fn is_string_named(c: &mut Checker<'db>, d: P<'db, Node<'db>>) -> bool {
+    fn is_string_named(c: &mut Checker<'db, 'cx>, d: P<'db, Node<'db>>) -> bool {
         let name = ast::get_name_of_declaration(d);
         let Some(name) = name else {
             return false;
@@ -1065,7 +1065,7 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilderimpl.go:2493
-    fn is_single_quoted_string_named(_c: &mut Checker<'db>, d: P<'db, Node<'db>>) -> bool {
+    fn is_single_quoted_string_named(_c: &mut Checker<'db, 'cx>, d: P<'db, Node<'db>>) -> bool {
         let name = ast::get_name_of_declaration(d);
         name.is_some()
             && ast::is_string_literal(name.unwrap())
@@ -1075,7 +1075,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2498
     fn get_property_name_node_for_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> Option<P<'db, Node<'db>>> {
@@ -1129,7 +1129,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2527
     fn get_property_name_node_for_symbol_from_name_type(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         single_quote: bool,
@@ -1212,7 +1212,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2578
     pub(crate) fn add_property_to_element_list(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         property_symbol: P<'db, Symbol<'db>>,
         type_elements: &[P<'db, Node<'db>>],
     ) -> Vec<P<'db, Node<'db>>> {
@@ -1477,8 +1477,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2719
     fn create_type_nodes_from_resolved_type(
         &self,
-        c: &mut Checker<'db>,
-        resolved_type: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        resolved_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, NodeList<'db>>> {
         if self.check_truncation_length(c) {
             if self.ctx().flags.get().intersects(Flags::NoTruncation) {
@@ -1590,8 +1590,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2782
     fn create_type_node_from_object_type(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         if c.is_generic_mapped_type(t)
             || (t.object_flags().intersects(ObjectFlags::Mapped)
@@ -1635,13 +1635,13 @@ impl<'db> NodeBuilderImpl<'db> {
             }
         }
 
-        let abstract_signatures: Vec<P<'db, Signature<'db>>> = ctor_sigs
+        let abstract_signatures: Vec<P<'cx, Signature<'db, 'cx>>> = ctor_sigs
             .iter()
             .copied()
             .filter(|signature| signature.flags().intersects(SignatureFlags::Abstract))
             .collect();
         if !abstract_signatures.is_empty() {
-            let mut types: Vec<P<'db, Type<'db>>> = abstract_signatures
+            let mut types: Vec<P<'cx, Type<'db, 'cx>>> = abstract_signatures
                 .iter()
                 .map(|&s| c.get_or_create_type_from_signature(s))
                 .collect();
@@ -1694,9 +1694,9 @@ impl<'db> NodeBuilderImpl<'db> {
 }
 
 // nodebuilderimpl.go:2842
-fn get_type_alias_for_type_literal<'db>(
-    c: &mut Checker<'db>,
-    t: P<'db, Type<'db>>,
+fn get_type_alias_for_type_literal<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if let Some(symbol) = t.symbol()
         && symbol.flags().intersects(SymbolFlags::TypeLiteral)
@@ -1711,11 +1711,11 @@ fn get_type_alias_for_type_literal<'db>(
     None
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:2852
     fn should_write_type_of_function_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         type_id: TypeId,
     ) -> (bool, Option<P<'db, Symbol<'db>>>) {
@@ -1780,8 +1780,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2890
     fn create_anonymous_type_node(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.create_anonymous_type_node_ex(c, t, false, false)
     }
@@ -1789,7 +1789,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2894
     fn should_emit_type_of_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         force_expansion: bool,
         force_class_expansion: bool,
         is_instance_type: SymbolFlags,
@@ -1822,8 +1822,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2905
     fn create_anonymous_type_node_ex(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         force_class_expansion: bool,
         force_expansion: bool,
     ) -> Option<P<'db, Node<'db>>> {
@@ -1920,10 +1920,10 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2978
     pub(crate) fn get_type_from_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         no_mapped_types: bool,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // !!! noMappedTypes optional param support
         if node.parent().is_none() {
             return Some(c.error_type);
@@ -1943,8 +1943,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:2995
     fn type_to_type_node_or_circularity_elision(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         if t.flags().intersects(TypeFlags::Union) {
             if self.ctx().visited_types.borrow().has(&t.id) {
@@ -1962,8 +1962,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3009
     fn conditional_type_to_type_node(
         &self,
-        c: &mut Checker<'db>,
-        typ: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        typ: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         if self.check_truncation_length(c) {
             return self.create_elided_information_placeholder(c);
@@ -2054,8 +2054,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // Go takes `*TypeParameter`; the Rust port passes the type because `symbol` lives on the `Type` header.
     // nodebuilderimpl.go:3055
     fn get_parent_symbol_of_type_parameter(
-        c: &mut Checker<'db>,
-        type_parameter: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        type_parameter: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         let tp =
             ast::get_declaration_of_kind(type_parameter.symbol().unwrap(), Kind::TypeParameter);
@@ -2072,10 +2072,10 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3070
     fn array_or_tuple_type_to_node(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
-        let mut type_arguments: Vec<P<'db, Type<'db>>> = c.get_type_arguments(t).to_vec();
+        let mut type_arguments: Vec<P<'cx, Type<'db, 'cx>>> = c.get_type_arguments(t).to_vec();
         let target = t.target().unwrap();
         if target == c.global_array_type || target == c.global_readonly_array_type {
             if self.ctx().flags.get().intersects(Flags::WriteArrayAsGenericType) {
@@ -2192,10 +2192,10 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3159
     fn type_reference_to_type_node(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
-        let type_arguments: Vec<P<'db, Type<'db>>> = c.get_type_arguments(t).to_vec();
+        let type_arguments: Vec<P<'cx, Type<'db, 'cx>>> = c.get_type_arguments(t).to_vec();
         let target = t.target().unwrap();
         if self.ctx().flags.get().intersects(Flags::WriteClassExpressionAsTypeLiteral)
             && t.symbol().unwrap().value_declaration().is_some()
@@ -2346,12 +2346,12 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3212
     fn visit_and_transform_type(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         mut transform: impl FnMut(
-            &mut Checker<'db>,
-            &NodeBuilderImpl<'db>,
-            P<'db, Type<'db>>,
+            &mut Checker<'db, 'cx>,
+            &NodeBuilderImpl<'db, 'cx>,
+            P<'cx, Type<'db, 'cx>>,
         ) -> Option<P<'db, Node<'db>>>,
     ) -> Option<P<'db, Node<'db>>> {
         if self.check_truncation_length(c) {
@@ -2536,8 +2536,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3303
     pub(crate) fn type_to_type_node(
         &self,
-        c: &mut Checker<'db>,
-        t: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        t: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Option<P<'db, Node<'db>>> {
         let in_type_alias = self.ctx().flags.get() & Flags::InTypeAlias;
         self.ctx().flags.set(self.ctx().flags.get() & !Flags::InTypeAlias);
@@ -2928,7 +2928,7 @@ impl<'db> NodeBuilderImpl<'db> {
             t = t.as_union_type().origin().unwrap();
         }
         if t.flags().intersects(TypeFlags::Union | TypeFlags::Intersection) {
-            let types: Vec<P<'db, Type<'db>>> = if t.flags().intersects(TypeFlags::Union) {
+            let types: Vec<P<'cx, Type<'db, 'cx>>> = if t.flags().intersects(TypeFlags::Union) {
                 c.format_union_types(t.as_union_type().types(), expanding_enum)
             } else {
                 t.as_intersection_type().types().to_vec()
@@ -3034,14 +3034,18 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilderimpl.go:3624
-    pub(crate) fn new_string_literal(&self, c: &mut Checker<'db>, text: &str) -> P<'db, Node<'db>> {
+    pub(crate) fn new_string_literal(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        text: &str,
+    ) -> P<'db, Node<'db>> {
         self.new_string_literal_ex(c, text, false /*isSingleQuote*/)
     }
 
     // nodebuilderimpl.go:3628
     pub(crate) fn new_string_literal_ex(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         text: &str,
         is_single_quote: bool,
     ) -> P<'db, Node<'db>> {
@@ -3071,12 +3075,12 @@ impl<'db> NodeBuilderImpl<'db> {
 
 // Direct serialization core functions for types, type aliases, and symbols
 
-impl<'db> TypeAlias<'db> {
+impl<'db: 'cx, 'cx> TypeAlias<'db, 'cx> {
     // nodebuilderimpl.go:3639
     fn to_type_reference_node(
         &self,
-        c: &mut Checker<'db>,
-        b: &NodeBuilderImpl<'db>,
+        c: &mut Checker<'db, 'cx>,
+        b: &NodeBuilderImpl<'db, 'cx>,
     ) -> P<'db, Node<'db>> {
         let type_name = b.symbol_to_entity_name_node(c, self.symbol().unwrap());
         let type_arguments =
@@ -3085,11 +3089,11 @@ impl<'db> TypeAlias<'db> {
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:3643
     pub(crate) fn new_identifier(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         text: &str,
         symbol: Option<P<'db, Symbol<'db>>>,
     ) -> P<'db, Node<'db>> {
@@ -3135,7 +3139,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3669
     pub(crate) fn lookup_instantiated_type_argument_nodes(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> Option<P<'db, NodeList<'db>>> {
@@ -3170,7 +3174,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3696
     pub(crate) fn lookup_expression_chain_type_argument_nodes(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> Option<P<'db, NodeList<'db>>> {
@@ -3199,7 +3203,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:3716
     fn should_write_type_parameters_in_qualified_name(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> bool {

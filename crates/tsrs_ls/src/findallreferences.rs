@@ -518,7 +518,7 @@ pub fn is_for_rename_with_prefix_and_suffix_text(options: RefOptions) -> bool {
 pub fn skip_past_export_or_import_specifier_or_union<'db>(
     symbol: P<'db, Symbol<'db>>,
     node: Option<P<'db, Node<'db>>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     use_local_symbol_for_export_specifier: bool,
 ) -> Option<P<'db, Symbol<'db>>> {
     let node = node?;
@@ -746,7 +746,7 @@ impl<'db> LanguageService<'db> {
 
         let program = self.get_program();
         let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker<'db> = &mut checker;
+        let checker: &mut Checker<'db, 'db> = &mut checker;
         let emit_resolver = checker.new_emit_resolver(printer::new_emit_context(db));
         if let Some(result) =
             entry.definition.as_ref().unwrap().symbol.unwrap().declarations().iter().find_map(
@@ -786,8 +786,8 @@ impl<'db> LanguageService<'db> {
 // But we want to handle them specially so that they are visible if their parent is visible
 // findallreferences.go:561
 pub fn is_definition_visible<'db>(
-    emit_resolver: &EmitResolver<'db>,
-    c: &mut Checker<'db>,
+    emit_resolver: &EmitResolver<'db, 'db>,
+    c: &mut Checker<'db, 'db>,
     declaration: P<'db, Node<'db>>,
 ) -> bool {
     if emit_resolver.is_declaration_visible_exported(c, declaration) {
@@ -1385,7 +1385,7 @@ impl<'db> LanguageService<'db> {
     ) -> lsproto::VSClassifiedTextElement {
         let program = self.get_program();
         let mut c = program.get_type_checker(ctx);
-        let c: &mut Checker<'db> = &mut c;
+        let c: &mut Checker<'db, 'db> = &mut c;
 
         let meaning = get_intersecting_meaning_from_declarations(
             Some(original_node),
@@ -1815,7 +1815,7 @@ impl<'db> LanguageService<'db> {
         }
 
         let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker<'db> = &mut checker;
+        let checker: &mut Checker<'db, 'db> = &mut checker;
 
         if node.kind() == Kind::SourceFile {
             let resolved_ref =
@@ -1969,7 +1969,7 @@ impl<'db> LanguageService<'db> {
         ctx: &Context,
         node: P<'db, Node<'db>>, /*StringLiteralLike*/
         source_files: &[P<'db, SourceFile<'db>>],
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
     ) -> Vec<SymbolAndEntries<'db>> {
         let t = get_contextual_type_from_parent_or_ancestor_type_node(node, checker);
         let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
@@ -2024,7 +2024,7 @@ impl<'db> LanguageService<'db> {
 // findallreferences.go:1394
 pub fn is_string_literal_property_reference<'db>(
     node: P<'db, Node<'db>>, /*StringLiteralLike*/
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> bool {
     let parent = node.parent().unwrap();
     if ast::is_property_signature_declaration(parent) {
@@ -2043,7 +2043,7 @@ impl<'db> LanguageService<'db> {
         symbol: Option<P<'db, Symbol<'db>>>,
         program: &Program<'db>,
         source_files: &[P<'db, SourceFile<'db>>],
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         options: RefOptions,
         source_files_set: &Set<String>,
     ) -> Option<Vec<SymbolAndEntries<'db>>> {
@@ -2489,7 +2489,7 @@ pub fn get_references_for_non_module<'db>(
 pub fn get_merged_aliased_symbol_of_namespace_export_declaration<'db>(
     node: P<'db, Node<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if node.parent().is_some_and(|parent| parent.kind() == Kind::NamespaceExportDeclaration)
         && let (Some(aliased_symbol), true) = checker.resolve_alias_exported(Some(symbol))
@@ -2505,7 +2505,7 @@ pub fn get_merged_aliased_symbol_of_namespace_export_declaration<'db>(
 impl<'db> LanguageService<'db> {
     // findallreferences.go:1735
     fn get_referenced_symbols_for_module(
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         program: &Program<'db>,
         symbol: P<'db, Symbol<'db>>,
         exclude_import_type_of_export_equals: bool,
@@ -2664,7 +2664,7 @@ pub fn get_referenced_symbols_for_symbol<'db>(
     node: Option<P<'db, Node<'db>>>,
     source_files: &[P<'db, SourceFile<'db>>],
     source_files_set: &Set<String>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     options: RefOptions,
 ) -> Vec<SymbolAndEntries<'db>> {
     // Core find-all-references algorithm for a normal symbol.
@@ -2870,7 +2870,7 @@ pub struct RefState<'db, 'a> {
     source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
     special_search_kind: &'db str, // "none", "constructor", or "class"
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     ctx: &'a Context,
     program: &'a Program<'db>,
     search_meaning: SemanticMeaning,
@@ -2892,7 +2892,7 @@ pub fn new_state<'db, 'a>(
     source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
     node: Option<P<'db, Node<'db>>>,
-    checker: &'a mut Checker<'db>,
+    checker: &'a mut Checker<'db, 'db>,
     search_meaning: SemanticMeaning,
     options: RefOptions,
 ) -> RefState<'db, 'a> {
@@ -3045,7 +3045,7 @@ impl<'db> RefState<'db, '_> {
 // findallreferences.go:2017
 pub fn get_reference_entries_for_shorthand_property_assignment<'db>(
     node: P<'db, Node<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     add_reference: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     let Some(ref_symbol) = checker.get_symbol_at_location_exported(node) else {

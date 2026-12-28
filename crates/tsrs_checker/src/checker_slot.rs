@@ -7,24 +7,24 @@ use std::ops::{Deref, DerefMut};
 /// The pool owns the box except while its resolver is running. During
 /// that interval the pool cannot observe the empty slot through the
 /// exclusive borrow held by `Transfer`.
-pub struct PooledChecker<'db>(Option<Box<Checker<'db>>>);
+pub struct PooledChecker<'db, 'cx>(Option<Box<Checker<'db, 'cx>>>);
 
-impl<'db> PooledChecker<'db> {
-    pub fn new(checker: Box<Checker<'db>>) -> Self {
+impl<'db: 'cx, 'cx> PooledChecker<'db, 'cx> {
+    pub fn new(checker: Box<Checker<'db, 'cx>>) -> Self {
         Self(Some(checker))
     }
 }
 
-impl<'db> Deref for PooledChecker<'db> {
-    type Target = Checker<'db>;
+impl<'db: 'cx, 'cx> Deref for PooledChecker<'db, 'cx> {
+    type Target = Checker<'db, 'cx>;
 
-    fn deref(&self) -> &Checker<'db> {
+    fn deref(&self) -> &Checker<'db, 'cx> {
         self.0.as_deref().expect("checker is on loan")
     }
 }
 
-impl<'db> DerefMut for PooledChecker<'db> {
-    fn deref_mut(&mut self) -> &mut Checker<'db> {
+impl<'db: 'cx, 'cx> DerefMut for PooledChecker<'db, 'cx> {
+    fn deref_mut(&mut self) -> &mut Checker<'db, 'cx> {
         self.0.as_deref_mut().expect("checker is on loan")
     }
 }
@@ -38,33 +38,33 @@ thread_local! {
 /// The resolver holds the checker between callbacks. Taking the box
 /// prevents recursive access unless the callback explicitly lends it again.
 #[derive(Default)]
-pub struct CheckerSlot<'db> {
-    held: Cell<Option<Box<Checker<'db>>>>,
+pub struct CheckerSlot<'db, 'cx> {
+    held: Cell<Option<Box<Checker<'db, 'cx>>>>,
 }
 
-struct Transfer<'db, 'a> {
-    slot: &'a CheckerSlot<'db>,
-    owner: &'a mut PooledChecker<'db>,
+struct Transfer<'db, 'cx, 'a> {
+    slot: &'a CheckerSlot<'db, 'cx>,
+    owner: &'a mut PooledChecker<'db, 'cx>,
     previous: usize,
 }
 
-impl Drop for Transfer<'_, '_> {
+impl Drop for Transfer<'_, '_, '_> {
     fn drop(&mut self) {
         self.slot.exchange(self.owner);
         ACTIVE_RESOLVER.set(self.previous);
     }
 }
 
-impl<'db> CheckerSlot<'db> {
+impl<'db: 'cx, 'cx> CheckerSlot<'db, 'cx> {
     fn id(&self) -> usize {
         std::ptr::from_ref(self).addr()
     }
 
-    fn exchange(&self, owner: &mut PooledChecker<'db>) {
+    fn exchange(&self, owner: &mut PooledChecker<'db, 'cx>) {
         owner.0 = self.held.replace(owner.0.take());
     }
 
-    fn transfer<'a>(&'a self, owner: &'a mut PooledChecker<'db>) -> Transfer<'db, 'a> {
+    fn transfer<'a>(&'a self, owner: &'a mut PooledChecker<'db, 'cx>) -> Transfer<'db, 'cx, 'a> {
         let previous = ACTIVE_RESOLVER.replace(self.id());
         self.exchange(owner);
         Transfer { slot: self, owner, previous }
@@ -72,13 +72,13 @@ impl<'db> CheckerSlot<'db> {
 
     /// Make the checker available during the transform. Nesting temporarily
     /// displaces the outer box, which the guard restores even on unwind.
-    pub fn lend<R>(&self, checker: &mut PooledChecker<'db>, f: impl FnOnce() -> R) -> R {
+    pub fn lend<R>(&self, checker: &mut PooledChecker<'db, 'cx>, f: impl FnOnce() -> R) -> R {
         let _transfer = self.transfer(checker);
         f()
     }
 
     /// Check out the active resolver's box for one callback.
-    pub fn with<R>(&self, f: impl FnOnce(&mut PooledChecker<'db>) -> R) -> R {
+    pub fn with<R>(&self, f: impl FnOnce(&mut PooledChecker<'db, 'cx>) -> R) -> R {
         assert_eq!(ACTIVE_RESOLVER.get(), self.id(), "inactive emit resolver");
         let mut owner = PooledChecker(None);
         let transfer = self.transfer(&mut owner);

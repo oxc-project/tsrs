@@ -73,7 +73,7 @@ fn build_use_unknown_object_destructuring_pattern_message(method: &str) -> RuleM
 
 fn is_flaggable_handler_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     for &part in union_type_parts(&t) {
         for &signature in context.checker.get_signatures_of_type(part, SignatureKind::Call) {

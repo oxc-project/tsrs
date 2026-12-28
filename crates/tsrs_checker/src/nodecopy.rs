@@ -9,11 +9,11 @@ use tsrs_core::*;
 //   type originalRecoveryScopeState (nodecopy.go:116)
 //   type wrappingTracker (nodecopy.go:134)
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodecopy.go:12
     pub(crate) fn reuse_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.try_reuse_existing_node_helper(c, node)
@@ -22,7 +22,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:20
     pub(crate) fn try_js_type_node_to_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.reuse_node(c, node)
@@ -31,7 +31,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:24
     pub(crate) fn reuse_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         is_method: bool,
     ) -> Option<P<'db, Node<'db>>> {
@@ -63,7 +63,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:56
     pub(crate) fn reuse_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let r = self.reuse_node(c, node);
@@ -86,7 +86,11 @@ impl<'db> NodeBuilderImpl<'db> {
     // walkNodeForExpandability walks a reused AST node tree, calling checkTypeExpandability
     // on each type reference, type predicate, or import type node.
     // Short-circuits once canIncreaseExpansionDepth is set.
-    fn walk_node_for_expandability(&self, c: &mut Checker<'db>, node: Option<P<'db, Node<'db>>>) {
+    fn walk_node_for_expandability(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: Option<P<'db, Node<'db>>>,
+    ) {
         let Some(node) = node else {
             return;
         };
@@ -114,9 +118,9 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 }
 
-impl<'db> RecoveryBoundary<'db> {
+impl<'db: 'cx, 'cx> RecoveryBoundary<'db, 'cx> {
     // nodecopy.go:109
-    fn mark_error(&self, f: Option<Box<dyn FnOnce() + 'db>>) {
+    fn mark_error(&self, f: Option<Box<dyn FnOnce() + 'cx>>) {
         self.had_error.set(true);
         if let Some(f) = f {
             self.deferred_reports.borrow_mut().push(f);
@@ -153,7 +157,7 @@ impl<'db> RecoveryBoundary<'db> {
     }
 }
 
-impl<'db> WrappingTracker<'db> {
+impl<'db: 'cx, 'cx> WrappingTracker<'db, 'cx> {
     // nodecopy.go:139
     pub(crate) fn pop_error_fallback_node(&self) {
         self.wrapped.pop_error_fallback_node();
@@ -189,7 +193,11 @@ impl<'db> WrappingTracker<'db> {
     }
 
     // nodecopy.go:159
-    pub(crate) fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    pub(crate) fn report_inference_fallback(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+    ) {
         self.wrapped.report_inference_fallback(c, node); // Should this also be deferred?
     }
 
@@ -247,7 +255,7 @@ impl<'db> WrappingTracker<'db> {
     // nodecopy.go:183
     pub(crate) fn track_symbol(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -262,16 +270,16 @@ impl<'db> WrappingTracker<'db> {
 }
 
 // nodecopy.go:188
-pub fn new_wrapping_tracker<'db>(
-    inner: Rc<dyn SymbolTracker<'db> + 'db>,
-    bound: Rc<RecoveryBoundary<'db>>,
-) -> Rc<WrappingTracker<'db>> {
+pub fn new_wrapping_tracker<'db: 'cx, 'cx>(
+    inner: Rc<dyn SymbolTracker<'db, 'cx> + 'cx>,
+    bound: Rc<RecoveryBoundary<'db, 'cx>>,
+) -> Rc<WrappingTracker<'db, 'cx>> {
     Rc::new(WrappingTracker { wrapped: inner, bound })
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodecopy.go:195
-    fn create_recovery_boundary(&self, c: &Checker<'db>) -> Rc<RecoveryBoundary<'db>> {
+    fn create_recovery_boundary(&self, c: &Checker<'db, 'cx>) -> Rc<RecoveryBoundary<'db, 'cx>> {
         c.check_not_canceled();
         let ctx = self.ctx();
         let bound = Rc::new(RecoveryBoundary {
@@ -288,7 +296,7 @@ impl<'db> NodeBuilderImpl<'db> {
         let new_tracker = new_symbol_tracker_impl(
             Rc::downgrade(&ctx),
             Some(new_wrapping_tracker(
-                Rc::<SymbolTrackerImpl<'db>>::clone(&bound.old_tracker),
+                Rc::<SymbolTrackerImpl<'db, 'cx>>::clone(&bound.old_tracker),
                 Rc::clone(&bound),
             )),
         );
@@ -297,10 +305,14 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodecopy.go:204
-    fn finalize_boundary(&self, c: &mut Checker<'db>, bound: &RecoveryBoundary<'db>) -> bool {
+    fn finalize_boundary(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        bound: &RecoveryBoundary<'db, 'cx>,
+    ) -> bool {
         let _ = c;
         let ctx = self.ctx();
-        ctx.tracker.replace(Rc::<SymbolTrackerImpl<'db>>::clone(&bound.old_tracker));
+        ctx.tracker.replace(Rc::<SymbolTrackerImpl<'db, 'cx>>::clone(&bound.old_tracker));
         *ctx.tracked_symbols.borrow_mut() = bound.old_tracked_symbols.take();
         ctx.encountered_error.set(bound.old_encountered_error);
         ctx.approximate_length.set(bound.old_approximate_length);
@@ -322,7 +334,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:222
     pub(crate) fn try_reuse_existing_node_helper(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         existing: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let bound = self.create_recovery_boundary(c);
@@ -341,7 +353,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:234
     fn get_module_specifier_override(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parent: P<'db, Node<'db>>,
         lit: P<'db, Node<'db>>,
     ) -> String {
@@ -399,7 +411,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:270
     fn rewrite_module_specifier(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parent: P<'db, Node<'db>>,
         lit: P<'db, Node<'db>>,
     ) -> P<'db, Node<'db>> {
@@ -422,7 +434,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodecopy.go:280
     fn get_enclosing_declaration_ignoring_fake_scope(
         &self,
-        c: &Checker<'db>,
+        c: &Checker<'db, 'cx>,
     ) -> Option<P<'db, Node<'db>>> {
         let _ = c;
         let mut enc = self.ctx().enclosing_declaration.get();
@@ -438,26 +450,27 @@ impl<'db> NodeBuilderImpl<'db> {
 
 // nodecopy.go:288
 /// State shared by all callbacks while copying one existing tree.
-struct ExistingNodeTree<'db, 'a> {
-    b: &'a NodeBuilderImpl<'db>,
-    bound: &'a RecoveryBoundary<'db>,
+struct ExistingNodeTree<'db, 'cx, 'a> {
+    b: &'a NodeBuilderImpl<'db, 'cx>,
+    bound: &'a RecoveryBoundary<'db, 'cx>,
     non_local_node: Cell<bool>,
 }
 
-struct ExistingVisitor<'db, 'a> {
-    tree: &'a ExistingNodeTree<'db, 'a>,
-    checker: &'a mut Checker<'db>,
+struct ExistingVisitor<'db, 'cx, 'a> {
+    tree: &'a ExistingNodeTree<'db, 'cx, 'a>,
+    checker: &'a mut Checker<'db, 'cx>,
 }
 
-impl<'db, 'a> ChildVisitor<'db> for ExistingVisitor<'db, 'a> {
+impl<'db: 'cx, 'cx, 'a> ChildVisitor<'db> for ExistingVisitor<'db, 'cx, 'a> {
     fn factory(&self) -> &NodeFactory<'db> {
         &self.tree.b.f
     }
 
     fn callback(
         &self,
-    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'a>>
-    {
+    ) -> Option<
+        impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'cx, 'a>,
+    > {
         Some(|v: &mut Self, node| {
             let _outer = tsrs_core::arena::escape_scratch_one_level();
             v.tree.visit(v.checker, node)
@@ -500,28 +513,28 @@ impl<'db, 'a> ChildVisitor<'db> for ExistingVisitor<'db, 'a> {
     }
 }
 
-impl<'db> ExistingNodeTree<'db, '_> {
-    fn visitor<'a>(&'a self, checker: &'a mut Checker<'db>) -> ExistingVisitor<'db, 'a> {
+impl<'db: 'cx, 'cx> ExistingNodeTree<'db, 'cx, '_> {
+    fn visitor<'a>(&'a self, checker: &'a mut Checker<'db, 'cx>) -> ExistingVisitor<'db, 'cx, 'a> {
         ExistingVisitor { tree: self, checker }
     }
 
     fn set_text_range(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         range_: P<'db, Node<'db>>,
         location: P<'db, Node<'db>>,
     ) -> P<'db, Node<'db>> {
         self.b.set_text_range(c, range_, Some(location))
     }
 
-    fn tracker(&self) -> Rc<dyn SymbolTracker<'db> + 'db> {
+    fn tracker(&self) -> Rc<dyn SymbolTracker<'db, 'cx> + 'cx> {
         self.b.ctx().tracker()
     }
 
     // note: also handles renaming type parameters renamed within the current context
     fn attach_symbol_to_leftmost_identifier(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         leftmost: P<'db, Node<'db>>,
         node: P<'db, Node<'db>>,
         sym: Option<P<'db, Symbol<'db>>>,
@@ -532,7 +545,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
     // visitorFunc of attachSymbolToLeftmostIdentifier
     fn attach_symbol_visitor_func(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         leftmost: P<'db, Node<'db>>,
         sym: Option<P<'db, Symbol<'db>>>,
         node: P<'db, Node<'db>>,
@@ -566,7 +579,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn track_existing_entity_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         override_enclosing: Option<P<'db, Node<'db>>>,
     ) -> (bool, P<'db, Node<'db>>, Option<P<'db, Symbol<'db>>>) {
@@ -695,7 +708,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn try_visit_indexed_access(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let result_object_type =
@@ -711,7 +724,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn try_visit_key_of(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let to = node.as_type_operator_node();
@@ -722,7 +735,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn try_visit_type_query(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let expr_name_node = node.as_type_query_node().expr_name;
@@ -744,7 +757,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn try_visit_type_reference(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let b = self.b;
@@ -786,7 +799,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn try_visit_simple_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let inner_node = ast::skip_parentheses(node);
@@ -806,7 +819,7 @@ impl<'db> ExistingNodeTree<'db, '_> {
 
     fn visit_existing_node_tree_symbols_worker(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let b = self.b;
@@ -1246,7 +1259,11 @@ impl<'db> ExistingNodeTree<'db, '_> {
     }
 
     // The visit callback of getExistingNodeTreeVisitor.
-    fn visit(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+    fn visit(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let b = self.b;
         let bound = self.bound;
         // If there was an error in a sibling node bail early, the result will be discarded anyway
@@ -1255,10 +1272,10 @@ impl<'db> ExistingNodeTree<'db, '_> {
         }
         let recover_ = bound.start_recovery_scope();
         let introduces_new_scope = ast::is_function_like(node) || ast::is_mapped_type_node(node);
-        let mut exit: Option<Box<dyn FnMut(&mut Checker<'db>) + 'db>> = None;
+        let mut exit: Option<Box<dyn FnMut(&mut Checker<'db, 'cx>) + 'cx>> = None;
         if introduces_new_scope {
-            let mut params: &'db [P<'db, Symbol<'db>>] = &[];
-            let mut type_params: Vec<P<'db, Type<'db>>> = Vec::new();
+            let mut params: &'cx [P<'db, Symbol<'db>>] = &[];
+            let mut type_params: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
             if ast::is_function_like(node) {
                 let sig = c.get_signature_from_declaration(node);
                 params = sig.parameters.get();

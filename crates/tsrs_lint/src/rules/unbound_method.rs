@@ -226,7 +226,7 @@ impl UnboundMethod {
     }
 
     fn is_spec_bound_builtin_method<'db>(
-        object_type: P<'db, Type<'db>>,
+        object_type: P<'db, Type<'db, 'db>>,
         property: P<'db, Node<'db>>,
         context: &mut RuleContext<'db, '_>,
     ) -> bool {

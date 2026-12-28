@@ -151,9 +151,12 @@ pub(crate) fn count_global_symbols<'db>(files: &[P<'db, SourceFile<'db>>]) -> us
     count
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:1146
-    pub(crate) fn report_unreliable_worker(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub(crate) fn report_unreliable_worker(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if t == self.marker_super_type || t == self.marker_sub_type || t == self.marker_other_type {
             self.reliability_flags |= RelationComparisonResult::ReportsUnreliable;
         }
@@ -161,7 +164,10 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:1153
-    pub(crate) fn report_unmeasurable_worker(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    pub(crate) fn report_unmeasurable_worker(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if t == self.marker_super_type || t == self.marker_sub_type || t == self.marker_other_type {
             self.reliability_flags |= RelationComparisonResult::ReportsUnmeasurable;
         }
@@ -208,7 +214,7 @@ impl<'db> Checker<'db> {
     pub fn get_type_alias_type_parameters(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         assert!(
             symbol.flags().intersects(SymbolFlags::TypeAlias),
             "Attempted to fetch type alias parameters for non-type-alias symbol"
@@ -223,7 +229,7 @@ impl<'db> Checker<'db> {
         name: &str,
         arity: usize,
         report_errors: bool,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let symbol = self.get_global_symbol(
             name,
             SymbolFlags::Type,
@@ -277,7 +283,7 @@ fn get_global_type_declaration<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db
     None
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:1251
     pub(crate) fn get_global_symbol(
         &mut self,
@@ -307,14 +313,14 @@ impl<'db> Checker<'db> {
     pub(crate) fn initialize_iteration_resolvers(&mut self) {
         // The resolvers' function-valued fields are methods of IterationTypesResolver (checker.rs) that dispatch on
         // `is_async` to the matching lazily resolved globals.
-        self.sync_iteration_types_resolver = P::new(self.db, IterationTypesResolver {
+        self.sync_iteration_types_resolver = P::new(&self.db.data, IterationTypesResolver {
             is_async: false,
             iterator_symbol_name: "iterator",
             must_have_a_next_method_diagnostic: &diagnostics::AN_ITERATOR_MUST_HAVE_A_NEXT_METHOD,
             must_be_a_method_diagnostic: &diagnostics::THE_0_PROPERTY_OF_AN_ITERATOR_MUST_BE_A_METHOD,
             must_have_a_value_diagnostic: &diagnostics::THE_TYPE_RETURNED_BY_THE_0_METHOD_OF_AN_ITERATOR_MUST_HAVE_A_VALUE_PROPERTY,
         });
-        self.async_iteration_types_resolver = P::new(self.db, IterationTypesResolver {
+        self.async_iteration_types_resolver = P::new(&self.db.data, IterationTypesResolver {
             is_async: true,
             iterator_symbol_name: "asyncIterator",
             must_have_a_next_method_diagnostic: &diagnostics::AN_ASYNC_ITERATOR_MUST_HAVE_A_NEXT_METHOD,
@@ -338,7 +344,7 @@ impl<'db> Checker<'db> {
                 {
                     let declarations = file_global_this_symbol.declarations();
                     for &d in declarations {
-                        self.add_diagnostic(new_diagnostic_for_node(self.db,
+                        self.add_diagnostic(new_diagnostic_for_node(self.db.config,
                             Some(d),
                             Some(&diagnostics::DECLARATION_NAME_CONFLICTS_WITH_BUILT_IN_GLOBAL_IDENTIFIER_0),
                             &[&"globalThis"],
@@ -366,7 +372,7 @@ impl<'db> Checker<'db> {
                 if let Some(global_exports) = file.global_exports() {
                     for (name, symbol) in global_exports.entries() {
                         if !self.globals.has(name) {
-                            self.globals.set(self.db, name, symbol);
+                            self.globals.set(self.db.config, name, symbol);
                         }
                     }
                 }
@@ -460,7 +466,7 @@ impl<'db> Checker<'db> {
         } else {
             self.get_merged_symbol(symbol)
         };
-        self.globals.set(self.db, symbol.name(), merged);
+        self.globals.set(self.db.config, symbol.name(), merged);
     }
 
     // Pattern ambient modules are merged together if they have the same pattern and identical import attributes type.
@@ -499,13 +505,13 @@ impl<'db> Checker<'db> {
         for module in &modules {
             if self.globals.has(module.symbol.name()) {
                 let merged = self.get_merged_symbol(module.symbol);
-                self.globals.set(self.db, module.symbol.name(), merged);
+                self.globals.set(self.db.config, module.symbol.name(), merged);
             }
         }
         self.pattern_ambient_modules = grouped
             .into_iter()
             .map(|(pattern, symbol)| {
-                tsrs_ast::store(self.db, ast::PatternAmbientModule { pattern, symbol })
+                tsrs_ast::store(self.db.config, ast::PatternAmbientModule { pattern, symbol })
             })
             .collect();
     }
@@ -577,12 +583,12 @@ impl<'db> Checker<'db> {
                     // moduleName will be a StringLiteral since this is not `declare global`.
                     let augmentations_table = *self
                         .pattern_ambient_module_augmentations
-                        .get_or_insert_with(|| SymbolTable::new(self.db));
-                    augmentations_table.set(self.db, module_name.text(), merged);
+                        .get_or_insert_with(|| SymbolTable::new(self.db.config));
+                    augmentations_table.set(self.db.config, module_name.text(), merged);
                     let targets_table = *self
                         .pattern_ambient_module_augmentation_targets
-                        .get_or_insert_with(|| SymbolTable::new(self.db));
-                    targets_table.set(self.db, module_name.text(), main_module);
+                        .get_or_insert_with(|| SymbolTable::new(self.db.config));
+                    targets_table.set(self.db.config, module_name.text(), main_module);
                 } else {
                     let augmentation_exports = module_augmentation_symbol.exports();
                     if main_module
@@ -638,15 +644,15 @@ impl<'db> Checker<'db> {
                 }
             }
         } else {
-            self.globals.set(self.db, name, self.undefined_symbol);
+            self.globals.set(self.db.config, name, self.undefined_symbol);
         }
     }
 
     // checker.go:1507
-    pub(crate) fn create_name_resolver(&self) -> P<'db, NameResolver<'db, Checker<'db>>> {
+    pub(crate) fn create_name_resolver(&self) -> P<'cx, NameResolver<'db, Checker<'db, 'cx>>> {
         P::new(
-            self.db,
-            NameResolver::<Checker<'db>> {
+            &self.db.data,
+            NameResolver::<Checker<'db, 'cx>> {
                 compiler_options: self.compiler_options,
                 get_symbol_of_declaration: Some(super::checker::Checker::get_symbol_of_declaration),
                 error: Some(|c, location, message, args| c.error(location, message, args)),
@@ -706,10 +712,10 @@ impl<'db> Checker<'db> {
     // checker.go:1525
     pub(crate) fn create_name_resolver_for_suggestion(
         &self,
-    ) -> P<'db, NameResolver<'db, Checker<'db>>> {
+    ) -> P<'cx, NameResolver<'db, Checker<'db, 'cx>>> {
         P::new(
-            self.db,
-            NameResolver::<Checker<'db>> {
+            &self.db.data,
+            NameResolver::<Checker<'db, 'cx>> {
                 compiler_options: self.compiler_options,
                 get_symbol_of_declaration: Some(super::checker::Checker::get_symbol_of_declaration),
                 error: Some(|c, location, message, args| c.error(location, message, args)),
@@ -922,14 +928,14 @@ impl<'db> Checker<'db> {
                 &diagnostics::CANNOT_FIND_NAME_0_DID_YOU_MEAN_1
             };
             let diagnostic = new_diagnostic_for_node(
-                self.db,
+                self.db.config,
                 error_location,
                 Some(message),
                 &[&declaration_name, &suggestion_name],
             );
             if let Some(value_declaration) = suggestion.value_declaration() {
                 diagnostic.add_related_info(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(value_declaration),
                     Some(&diagnostics::X_0_IS_DECLARED_HERE),
                     &[&suggestion_name],
@@ -1015,7 +1021,7 @@ fn is_primitive_type_name(s: &str) -> bool {
     s == "any" || s == "string" || s == "number" || s == "boolean" || s == "never" || s == "unknown"
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:1682
     fn check_and_report_error_for_using_namespace_as_type_or_value(
         &mut self,
@@ -1164,7 +1170,7 @@ fn is_es2015_or_later_constructor_name(s: &str) -> bool {
     s == "Promise" || s == "Symbol" || s == "Map" || s == "WeakMap" || s == "Set" || s == "WeakSet"
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:1749
     fn maybe_mapped_type(&mut self, node: P<'db, Node<'db>>, symbol: P<'db, Symbol<'db>>) -> bool {
         let mut node = node;
@@ -1242,8 +1248,8 @@ impl<'db> Checker<'db> {
 }
 
 // checker.go:1804
-fn get_primitive_type_alias_suggestions<'db>(
-    db: crate::CheckerDb<'db>,
+fn get_primitive_type_alias_suggestions<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     symbols: Option<P<'db, SymbolTable<'db>>>,
 ) -> Vec<P<'db, Symbol<'db>>> {
     let mut result = Vec::new();
@@ -1259,7 +1265,7 @@ fn get_primitive_type_alias_suggestions<'db>(
     result
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:1816
     fn get_suggestion_for_symbol_name_lookup(
         &mut self,

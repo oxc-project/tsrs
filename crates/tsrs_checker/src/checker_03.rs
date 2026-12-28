@@ -15,7 +15,7 @@ use crate::*;
 // Non-function declarations in checker.go:4321-6526 (hand-ported by checker-foundation):
 //   type InheritanceInfo (checker.go:5122)
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:4321
     pub(crate) fn check_class_like_declaration(&mut self, node: P<'db, Node<'db>>) {
         self.check_grammar_class_like_declaration(node);
@@ -250,9 +250,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn are_type_parameters_identical(
         &mut self,
         declarations: &[P<'db, Node<'db>>],
-        target_parameters: &[P<'db, Type<'db>>],
+        target_parameters: &[P<'cx, Type<'db, 'cx>>],
         mut get_type_parameter_declarations: impl FnMut(
-            &mut Checker<'db>,
+            &mut Checker<'db, 'cx>,
             P<'db, Node<'db>>,
         ) -> Vec<P<'db, Node<'db>>>,
     ) -> bool {
@@ -307,7 +307,11 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:4538
-    fn check_base_type_accessibility(&mut self, t: P<'db, Type<'db>>, node: P<'db, Node<'db>>) {
+    fn check_base_type_accessibility(
+        &mut self,
+        t: P<'cx, Type<'db, 'cx>>,
+        node: P<'db, Node<'db>>,
+    ) {
         let signatures = self.get_signatures_of_type(t, SignatureKind::Construct);
         let accessibility_error =
             self.get_constructor_accessibility_error(node, signatures, ModifierFlags::Private);
@@ -328,8 +332,8 @@ impl<'db> Checker<'db> {
     fn issue_member_specific_error(
         &mut self,
         node: P<'db, Node<'db>>,
-        type_with_this: P<'db, Type<'db>>,
-        base_with_this: P<'db, Type<'db>>,
+        type_with_this: P<'cx, Type<'db, 'cx>>,
+        base_with_this: P<'cx, Type<'db, 'cx>>,
         broad_diag: &'static Message,
     ) {
         // iterate over all implemented properties and issue errors on each one which isn't compatible, rather than the class as a whole, if possible
@@ -357,7 +361,7 @@ impl<'db> Checker<'db> {
                         let a0 = self.symbol_to_string(declared_prop);
                         let a1 = self.type_to_string(type_with_this, None);
                         let a2 = self.type_to_string(base_with_this, None);
-                        self.add_diagnostic(ast::new_diagnostic_chain(self.db, diags[0], &diagnostics::PROPERTY_0_IN_TYPE_1_IS_NOT_ASSIGNABLE_TO_THE_SAME_PROPERTY_IN_BASE_TYPE_2, &[&a0, &a1, &a2]));
+                        self.add_diagnostic(ast::new_diagnostic_chain(self.db.config, diags[0], &diagnostics::PROPERTY_0_IN_TYPE_1_IS_NOT_ASSIGNABLE_TO_THE_SAME_PROPERTY_IN_BASE_TYPE_2, &[&a0, &a1, &a2]));
                         issued_member_error = true;
                     }
                 }
@@ -375,7 +379,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:4571
-    fn get_type_without_signatures(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    fn get_type_without_signatures(&mut self, t: P<'cx, Type<'db, 'cx>>) -> P<'cx, Type<'db, 'cx>> {
         if t.flags().intersects(TypeFlags::Object) {
             let resolved = self.resolve_structured_type_members(&t);
             if !resolved.signatures().is_empty() {
@@ -388,7 +392,7 @@ impl<'db> Checker<'db> {
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {
-            let types: Vec<P<'db, Type<'db>>> = t
+            let types: Vec<P<'cx, Type<'db, 'cx>>> = t
                 .as_intersection_type()
                 .types()
                 .iter()
@@ -402,8 +406,8 @@ impl<'db> Checker<'db> {
     // checker.go:4588
     fn check_kinds_of_property_member_overrides(
         &mut self,
-        t: P<'db, Type<'db>>,
-        base_type: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        base_type: P<'cx, Type<'db, 'cx>>,
     ) {
         // TypeScript 1.0 spec (April 2014): 8.2.3
         // A derived class inherits all members from its base class it doesn't override.
@@ -662,11 +666,11 @@ impl<'db> Checker<'db> {
     fn check_members_for_override_modifier(
         &mut self,
         node: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
-        type_with_this: P<'db, Type<'db>>,
-        static_type: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        type_with_this: P<'cx, Type<'db, 'cx>>,
+        static_type: P<'cx, Type<'db, 'cx>>,
     ) {
-        let mut base_with_this: Option<P<'db, Type<'db>>> = None;
+        let mut base_with_this: Option<P<'cx, Type<'db, 'cx>>> = None;
         let base_type_node = get_class_extends_heritage_element(node);
         if base_type_node.is_some() {
             let base_types = self.get_base_types(t);
@@ -714,11 +718,11 @@ impl<'db> Checker<'db> {
     fn check_member_for_override_modifier(
         &mut self,
         node: P<'db, Node<'db>>,
-        static_type: P<'db, Type<'db>>,
-        base_static_type: P<'db, Type<'db>>,
-        base_with_this: Option<P<'db, Type<'db>>>,
-        t: P<'db, Type<'db>>,
-        type_with_this: P<'db, Type<'db>>,
+        static_type: P<'cx, Type<'db, 'cx>>,
+        base_static_type: P<'cx, Type<'db, 'cx>>,
+        base_with_this: Option<P<'cx, Type<'db, 'cx>>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        type_with_this: P<'cx, Type<'db, 'cx>>,
         member: P<'db, Node<'db>>,
     ) {
         let Some(symbol) = self.get_symbol_of_declaration(member) else {
@@ -763,7 +767,7 @@ impl<'db> Checker<'db> {
         let type_with_this = self.get_type_with_this_argument(t, None, false);
         let static_type = self.get_type_of_symbol(class_symbol);
 
-        let mut base_with_this: Option<P<'db, Type<'db>>> = None;
+        let mut base_with_this: Option<P<'cx, Type<'db, 'cx>>> = None;
         if get_class_extends_heritage_element(node).is_some() {
             let base_types = self.get_base_types(t);
             if !base_types.is_empty() {
@@ -800,11 +804,11 @@ impl<'db> Checker<'db> {
     fn check_member_for_override_modifier_worker(
         &mut self,
         node: P<'db, Node<'db>>,
-        static_type: P<'db, Type<'db>>,
-        base_static_type: P<'db, Type<'db>>,
-        base_with_this: Option<P<'db, Type<'db>>>,
-        t: P<'db, Type<'db>>,
-        type_with_this: P<'db, Type<'db>>,
+        static_type: P<'cx, Type<'db, 'cx>>,
+        base_static_type: P<'cx, Type<'db, 'cx>>,
+        base_with_this: Option<P<'cx, Type<'db, 'cx>>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        type_with_this: P<'cx, Type<'db, 'cx>>,
         member_has_override_modifier: bool,
         member_has_abstract_modifier: bool,
         member_is_static: bool,
@@ -902,7 +906,7 @@ impl<'db> Checker<'db> {
     fn get_suggested_symbol_for_nonexistent_class_member(
         &mut self,
         name: &str,
-        base_type: P<'db, Type<'db>>,
+        base_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         let properties = self.get_properties_of_type(base_type);
         self.get_spelling_suggestion_for_name(name, properties, SymbolFlags::ClassMember)
@@ -911,7 +915,7 @@ impl<'db> Checker<'db> {
     // checker.go:4877
     pub(crate) fn check_index_constraints(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         symbol: P<'db, Symbol<'db>>,
         is_static_index: bool,
     ) {
@@ -953,10 +957,10 @@ impl<'db> Checker<'db> {
     // checker.go:4904
     fn check_index_constraint_for_property(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         prop: P<'db, Symbol<'db>>,
-        prop_name_type: P<'db, Type<'db>>,
-        prop_type: P<'db, Type<'db>>,
+        prop_name_type: P<'cx, Type<'db, 'cx>>,
+        prop_type: P<'cx, Type<'db, 'cx>>,
     ) {
         let declaration = prop.value_declaration();
         let name = get_name_of_declaration(declaration);
@@ -1011,7 +1015,7 @@ impl<'db> Checker<'db> {
                 let a2 = self.type_to_string(info.key_type(), None);
                 let a3 = self.type_to_string(info.value_type(), None);
                 let diagnostic = new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(error_node),
                     Some(&diagnostics::PROPERTY_0_OF_TYPE_1_IS_NOT_ASSIGNABLE_TO_2_INDEX_TYPE_3),
                     &[&a0, &a1, &a2, &a3],
@@ -1019,7 +1023,7 @@ impl<'db> Checker<'db> {
                 if let Some(prop_declaration) = prop_declaration.filter(|&d| d != error_node) {
                     let a0 = self.symbol_to_string(prop);
                     diagnostic.add_related_info(new_diagnostic_for_node(
-                        self.db,
+                        self.db.config,
                         Some(prop_declaration),
                         Some(&diagnostics::X_0_IS_DECLARED_HERE),
                         &[&a0],
@@ -1033,8 +1037,8 @@ impl<'db> Checker<'db> {
     // checker.go:4950
     fn check_index_constraint_for_index_signature(
         &mut self,
-        t: P<'db, Type<'db>>,
-        check_info: P<'db, IndexInfo<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        check_info: P<'cx, IndexInfo<'db, 'cx>>,
     ) {
         let declaration = check_info.declaration();
         let index_infos = self.get_applicable_index_infos(t, check_info.key_type());
@@ -1116,7 +1120,7 @@ impl<'db> Checker<'db> {
         };
         // Go iterates a map here (random order); an insertion-ordered map keeps diagnostics deterministic.
         let mut index_signature_map: collections::OrderedMap<
-            P<'db, Type<'db>>,
+            P<'cx, Type<'db, 'cx>>,
             Vec<P<'db, Node<'db>>>,
         > = tsrs_core::collections::OrderedMap::default();
         let declarations = index_symbol.declarations();
@@ -1196,7 +1200,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn is_property_initialized_in_static_blocks(
         &mut self,
         prop_name: P<'db, Node<'db>>,
-        prop_type: P<'db, Type<'db>>,
+        prop_type: P<'cx, Type<'db, 'cx>>,
         static_blocks: &[P<'db, Node<'db>>],
         start_pos: TextPos,
         end_pos: TextPos,
@@ -1237,7 +1241,7 @@ impl<'db> Checker<'db> {
     fn is_property_initialized_in_constructor(
         &mut self,
         prop_name: P<'db, Node<'db>>,
-        prop_type: P<'db, Type<'db>>,
+        prop_type: P<'cx, Type<'db, 'cx>>,
         constructor: P<'db, Node<'db>>,
     ) -> bool {
         let reference = if is_computed_property_name(prop_name) {
@@ -1364,14 +1368,14 @@ impl<'db> Checker<'db> {
     // checker.go:5127
     fn check_inherited_properties_are_identical(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         type_node: Option<P<'db, Node<'db>>>,
     ) -> bool {
         let base_types = self.get_base_types(t);
         if base_types.len() < 2 {
             return true;
         }
-        let mut seen: FxHashMap<&'db str, InheritanceInfo<'db>> = FxHashMap::default();
+        let mut seen: FxHashMap<&'db str, InheritanceInfo<'db, 'cx>> = FxHashMap::default();
         let declared_members = self.resolve_declared_members(&t).declared_members.get();
         if let Some(declared_members) = declared_members {
             seen.extend(declared_members.entries().into_iter().filter_map(|(id, p)| {
@@ -1409,9 +1413,9 @@ impl<'db> Checker<'db> {
                             let type_name1 = self.type_to_string(existing_containing_type, None);
                             let type_name2 = self.type_to_string(base, None);
                             let a0 = self.symbol_to_string(prop);
-                            let error_info = new_diagnostic_for_node(self.db, Some(type_node), Some(&diagnostics::NAMED_PROPERTY_0_OF_TYPES_1_AND_2_ARE_NOT_IDENTICAL), &[&a0, &type_name1, &type_name2]);
+                            let error_info = new_diagnostic_for_node(self.db.config, Some(type_node), Some(&diagnostics::NAMED_PROPERTY_0_OF_TYPES_1_AND_2_ARE_NOT_IDENTICAL), &[&a0, &type_name1, &type_name2]);
                             let a0 = self.type_to_string(t, None);
-                            self.add_diagnostic(ast::new_diagnostic_chain(self.db, error_info, &diagnostics::INTERFACE_0_CANNOT_SIMULTANEOUSLY_EXTEND_TYPES_1_AND_2, &[&a0, &type_name1, &type_name2]));
+                            self.add_diagnostic(ast::new_diagnostic_chain(self.db.config, error_info, &diagnostics::INTERFACE_0_CANNOT_SIMULTANEOUSLY_EXTEND_TYPES_1_AND_2, &[&a0, &type_name1, &type_name2]));
                         }
                     }
                 }
@@ -1670,7 +1674,7 @@ impl<'db> Checker<'db> {
     fn get_type_of_module_declaration_import_attributes(
         &mut self,
         attributes: Option<P<'db, Node<'db>>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let Some(attributes) = attributes else {
             return self.empty_object_type;
         };
@@ -1681,7 +1685,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_type_of_module_import_attributes(
         &mut self,
         symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(&t) = self.module_import_attributes_types.get(&symbol) {
             return t;
         }
@@ -1725,7 +1729,7 @@ fn get_first_non_ambient_class_or_function_declaration<'db>(
     None
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:5366
     pub(crate) fn get_isolated_modules_like_flag_name(&self) -> String {
         if self.compiler_options.verbatim_module_syntax.is_true() {
@@ -1983,7 +1987,7 @@ fn has_type_json_import_attribute<'db>(node: P<'db, Node<'db>>) -> bool {
     })
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:5537
     pub(crate) fn check_import_attributes(&mut self, declaration: P<'db, Node<'db>>) {
         let Some(node) = get_import_attributes(declaration) else {
@@ -2029,7 +2033,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_type_from_import_attributes(
         &mut self,
         node: Option<P<'db, Node<'db>>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let node = node?;
         if is_import_attributes(node) {
             return Some(self.check_import_attributes_expression(node));
@@ -2041,12 +2045,12 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_import_attributes_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let links = self.type_node_links.ensure(node);
         if self.type_node_links[links].resolved_type.get().is_none() {
             let symbol =
                 self.new_symbol(SymbolFlags::ObjectLiteral, INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES);
-            let members = SymbolTable::new(self.db);
+            let members = SymbolTable::new(self.db.config);
             for &attribute in node.as_import_attributes().attributes.nodes() {
                 let member =
                     self.new_symbol(SymbolFlags::Property, attribute.name().unwrap().text());
@@ -2054,7 +2058,7 @@ impl<'db> Checker<'db> {
                     self.check_expression_cached(attribute.as_import_attribute().value);
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
                 self.value_symbol_links.get(member).resolved_type.set(Some(resolved_type));
-                members.set(self.db, member.name(), member);
+                members.set(self.db.config, member.name(), member);
             }
             let t = self.new_anonymous_type(Some(symbol), Some(members), &[], &[], &[]);
             t.set_object_flags(
@@ -2069,7 +2073,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_import_attributes_type_for_module_specifier(
         &mut self,
         module_specifier: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let parent = module_specifier.parent().unwrap();
         if is_import_declaration_or_js_import_declaration(parent) || is_export_declaration(parent) {
             return self.get_type_from_import_attributes(get_import_attributes(parent));
@@ -2327,7 +2331,7 @@ pub(crate) fn is_contained_by_namespace<'db>(node: P<'db, Node<'db>>) -> bool {
     is_module_declaration(container) && !is_ambient_module(container)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:5748
     pub(crate) fn check_export_assignment(&mut self, node: P<'db, Node<'db>>) {
         let is_export_equals = node.as_export_assignment().is_export_equals;
@@ -2545,7 +2549,7 @@ pub(crate) fn get_verbatim_module_syntax_error_message<'db>(
     &diagnostics::ECMA_SCRIPT_IMPORTS_AND_EXPORTS_CANNOT_BE_WRITTEN_IN_A_COMMON_JS_FILE_UNDER_VERBATIM_MODULE_SYNTAX_ADJUST_THE_TYPE_FIELD_IN_THE_NEAREST_PACKAGE_JSON_TO_MAKE_THIS_FILE_AN_ECMA_SCRIPT_MODULE_OR_ADJUST_YOUR_VERBATIM_MODULE_SYNTAX_MODULE_AND_MODULE_RESOLUTION_SETTINGS_IN_TYPE_SCRIPT
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:5858
     pub(crate) fn check_external_module_exports(&mut self, node: P<'db, Node<'db>>) {
         let module_symbol = self.get_symbol_of_declaration(node).unwrap();
@@ -2651,7 +2655,7 @@ fn is_not_overload<'db>(node: P<'db, Node<'db>>) -> bool {
     !is_function_declaration(node) && !is_method_declaration(node) || node.body().is_some()
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:5925
     pub(crate) fn check_missing_declaration(&mut self, node: P<'db, Node<'db>>) {
         self.check_decorators(node);
@@ -2926,7 +2930,7 @@ impl<'db> Checker<'db> {
                                     optional_async_disposable_type,
                                 )
                             {
-                                diags[0].add_message_chain(ast::new_diagnostic_chain(self.db,
+                                diags[0].add_message_chain(ast::new_diagnostic_chain(self.db.config,
                                     None,
                                     &diagnostics::THIS_INITIALIZER_HAS_A_SYMBOL_ASYNC_DISPOSE_METHOD_DID_YOU_MEAN_TO_USE_AWAIT_USING,
                                     &[],
@@ -3003,9 +3007,9 @@ impl<'db> Checker<'db> {
     fn error_next_variable_or_property_declaration_must_have_same_type(
         &mut self,
         first_declaration: Option<P<'db, Node<'db>>>,
-        first_type: P<'db, Type<'db>>,
+        first_type: P<'cx, Type<'db, 'cx>>,
         next_declaration: P<'db, Node<'db>>,
-        next_type: P<'db, Type<'db>>,
+        next_type: P<'cx, Type<'db, 'cx>>,
     ) {
         let next_declaration_name = get_name_of_declaration(next_declaration);
         let message = if is_property_declaration(next_declaration)
@@ -3223,10 +3227,10 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_iterated_type_or_element_type(
         &mut self,
         use_: IterationUse,
-        input_type: P<'db, Type<'db>>,
-        sent_type: P<'db, Type<'db>>,
+        input_type: P<'cx, Type<'db, 'cx>>,
+        sent_type: P<'cx, Type<'db, 'cx>>,
         error_node: Option<P<'db, Node<'db>>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if is_type_any(Some(input_type)) {
             return input_type;
         }
@@ -3243,11 +3247,11 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_iterated_type_or_element_type(
         &mut self,
         use_: IterationUse,
-        input_type: P<'db, Type<'db>>,
-        sent_type: P<'db, Type<'db>>,
+        input_type: P<'cx, Type<'db, 'cx>>,
+        sent_type: P<'cx, Type<'db, 'cx>>,
         error_node: Option<P<'db, Node<'db>>>,
         check_assignability: bool,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let allow_async_iterables = use_.intersects(IterationUse::AllowsAsyncIterablesFlag);
         if input_type == self.never_type {
             if let Some(error_node) = error_node {
@@ -3298,7 +3302,7 @@ impl<'db> Checker<'db> {
                 // After we remove all types that are StringLike, we will know if there was a string constituent
                 // based on whether the result of filter is a new array.
                 let array_types = input_type.types();
-                let filtered_types: Vec<P<'db, Type<'db>>> = array_types
+                let filtered_types: Vec<P<'cx, Type<'db, 'cx>>> = array_types
                     .iter()
                     .copied()
                     .filter(|t| !t.flags().intersects(TypeFlags::StringLike))
@@ -3396,9 +3400,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_iteration_type_of_generator_function_return_type(
         &mut self,
         type_kind: IterationTypeKind,
-        return_type: P<'db, Type<'db>>,
+        return_type: P<'cx, Type<'db, 'cx>>,
         is_async_generator: bool,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if is_type_any(Some(return_type)) {
             return None;
         }
@@ -3410,9 +3414,9 @@ impl<'db> Checker<'db> {
     // checker.go:6394
     pub(crate) fn get_iteration_types_of_generator_function_return_type(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         is_async_generator: bool,
-    ) -> IterationTypes<'db> {
+    ) -> IterationTypes<'db, 'cx> {
         if is_type_any(Some(t)) {
             return IterationTypes {
                 yield_type: Some(self.any_type),
@@ -3446,9 +3450,9 @@ impl<'db> Checker<'db> {
         &mut self,
         use_: IterationUse,
         type_kind: IterationTypeKind,
-        input_type: P<'db, Type<'db>>,
+        input_type: P<'cx, Type<'db, 'cx>>,
         error_node: Option<P<'db, Node<'db>>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if is_type_any(Some(input_type)) {
             return None;
         }
@@ -3478,10 +3482,10 @@ impl<'db> Checker<'db> {
     // checker.go:6435
     pub(crate) fn get_iteration_types_of_iterable(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         use_: IterationUse,
         error_node: Option<P<'db, Node<'db>>>,
-    ) -> IterationTypes<'db> {
+    ) -> IterationTypes<'db, 'cx> {
         let t = self.get_reduced_type(t);
         if is_type_any(Some(t)) {
             return IterationTypes {
@@ -3510,12 +3514,12 @@ impl<'db> Checker<'db> {
     // checker.go:6457
     fn get_iteration_types_of_iterable_worker(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         use_: IterationUse,
         error_node: Option<P<'db, Node<'db>>>,
-    ) -> IterationTypes<'db> {
+    ) -> IterationTypes<'db, 'cx> {
         if t.flags().intersects(TypeFlags::Union) {
-            let mut all_iteration_types: Vec<IterationTypes<'db>> =
+            let mut all_iteration_types: Vec<IterationTypes<'db, 'cx>> =
                 Vec::with_capacity(t.types().len());
             all_iteration_types = match t.types().iter().try_fold(
                 all_iteration_types,

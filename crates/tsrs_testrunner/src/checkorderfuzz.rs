@@ -392,7 +392,7 @@ static FUZZ_SYMBOL_IDS: LazyLock<Regex> =
 // fuzzQueryResult answers a query of a node, returning its result as text,
 // or "" if it has none.
 pub(crate) fn fuzz_query_result<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     kind: FuzzQueryKind,
 ) -> String {
@@ -400,7 +400,7 @@ pub(crate) fn fuzz_query_result<'db>(
 }
 
 fn fuzz_query_result_with_ids<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     kind: FuzzQueryKind,
 ) -> String {
@@ -465,7 +465,7 @@ fn fuzz_query_result_with_ids<'db>(
 
 // fuzzMembers returns the properties, signatures and base types of the type
 // of a declaration name, the first few of each.
-fn fuzz_members<'db>(c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> String {
+fn fuzz_members<'db>(c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> String {
     const LIMIT: usize = 12;
     let mut b = String::new();
     let t = c.get_type_at_location(node);

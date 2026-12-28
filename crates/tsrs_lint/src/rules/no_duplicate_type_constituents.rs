@@ -359,7 +359,7 @@ fn check_duplicate_recursively<'db>(
     kind: UnionOrIntersection,
     constituent: P<'db, Node<'db>>,
     unique_constituents: &mut Vec<P<'db, Node<'db>>>,
-    cached_types: &mut FxHashMap<P<'db, Type<'db>>, P<'db, Node<'db>>>,
+    cached_types: &mut FxHashMap<P<'db, Type<'db, 'db>>, P<'db, Node<'db>>>,
     optional_parameter: bool,
 ) -> bool {
     if let Some(&previous) =

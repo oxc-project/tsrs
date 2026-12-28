@@ -335,7 +335,7 @@ fn group_by_module_specifier<'db>(imports: &[P<'db, Node<'db>>]) -> Vec<Vec<P<'d
 fn remove_unused_imports<'db>(
     old_imports: &[P<'db, Node<'db>>],
     source_file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     program: &Program<'db>,
     change_tracker: &change::Tracker<'db>,
 ) -> Vec<P<'db, Node<'db>>> {
@@ -452,7 +452,7 @@ fn remove_unused_imports<'db>(
 // organizeimports.go:322
 fn filter_used_import_specifiers<'db>(
     elements: &[P<'db, Node<'db>>],
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     source_file: P<'db, SourceFile<'db>>,
     jsx_elements_present: bool,
     jsx_mode_needs_explicit_import: bool,

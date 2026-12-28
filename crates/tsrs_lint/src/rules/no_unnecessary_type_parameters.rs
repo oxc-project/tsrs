@@ -170,7 +170,7 @@ struct UsageCounts<'db, 'a> {
     targets: &'a FxHashSet<P<'db, Symbol<'db>>>,
     remaining: usize,
     from_class: bool,
-    type_usages: FxHashMap<P<'db, Type<'db>>, u32>,
+    type_usages: FxHashMap<P<'db, Type<'db, 'db>>, u32>,
     visited_constraints: FxHashSet<P<'db, Node<'db>>>,
     visited_default: bool,
     function_like_type: bool,
@@ -194,7 +194,7 @@ impl<'db> UsageCounts<'db, '_> {
     fn visit_types(
         &mut self,
         context: &mut RuleContext<'db, '_>,
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'db, Type<'db, 'db>>],
         multiple: bool,
     ) {
         for &ty in types {
@@ -223,7 +223,7 @@ impl<'db> UsageCounts<'db, '_> {
     fn visit_signature(
         &mut self,
         context: &mut RuleContext<'db, '_>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'db, Signature<'db, 'db>>,
     ) {
         if self.remaining == 0 {
             return;
@@ -252,7 +252,7 @@ impl<'db> UsageCounts<'db, '_> {
     fn visit_type(
         &mut self,
         context: &mut RuleContext<'db, '_>,
-        ty: Option<P<'db, Type<'db>>>,
+        ty: Option<P<'db, Type<'db, 'db>>>,
         multiple: bool,
         return_type: bool,
     ) {

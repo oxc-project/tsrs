@@ -1675,7 +1675,7 @@ fn run_program<'db>(
 }
 
 type FileVisitor<'db, 'a> = dyn Fn(
-        &mut tsrs_checker::PooledChecker<'db>,
+        &mut tsrs_checker::PooledChecker<'db, 'db>,
         usize,
         P<'db, SourceFile<'db>>,
         &mut Vec<u8>,
@@ -1697,7 +1697,7 @@ fn lint_file<'db>(
     file: P<'db, SourceFile<'db>>,
     configured: &[ConfiguredRule],
     options: Options,
-    checker: &mut tsrs_checker::Checker<'db>,
+    checker: &mut tsrs_checker::Checker<'db, 'db>,
     timings: &mut BTreeMap<String, (u64, u64)>,
 ) -> Result<Vec<Diagnostic>, String> {
     checker.remember_types_at_locations(share_types_between_rules());

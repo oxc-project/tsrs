@@ -10,16 +10,16 @@ use tsrs_diagnostics as diagnostics;
 
 /// Go's `getInvalidTextDiagnostic func() (*diagnostics.Message, []any)`; shared (`Rc`) because the
 /// `createDiagnostic` closure of a JSX text elaboration element captures it.
-pub type InvalidTextDiagnosticFn<'db> =
-    Rc<dyn Fn(&mut Checker<'db>) -> (&'static Message, Vec<String>) + 'db>;
+pub type InvalidTextDiagnosticFn<'db, 'cx> =
+    Rc<dyn Fn(&mut Checker<'db, 'cx>) -> (&'static Message, Vec<String>) + 'cx>;
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // jsx.go:72
     pub(crate) fn check_jsx_element(
         &mut self,
         node: P<'db, Node<'db>>,
         _check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_node_deferred(node);
         self.get_jsx_element_type_at(node)
     }
@@ -42,7 +42,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_grammar_jsx_expression(node);
         let Some(expression) = node.expression() else {
             return self.error_type;
@@ -62,7 +62,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         _check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_node_deferred(node);
         self.get_jsx_element_type_at(node)
     }
@@ -73,7 +73,7 @@ impl<'db> Checker<'db> {
     }
 
     // jsx.go:110
-    pub(crate) fn check_jsx_fragment(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
+    pub(crate) fn check_jsx_fragment(&mut self, node: P<'db, Node<'db>>) -> P<'cx, Type<'db, 'cx>> {
         self.check_jsx_opening_like_element_or_opening_fragment(
             node.as_jsx_fragment().opening_fragment,
         );
@@ -104,7 +104,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_node_deferred(node);
         self.create_jsx_attributes_type_from_attributes_property(node.parent().unwrap(), check_mode)
     }
@@ -140,7 +140,7 @@ impl<'db> Checker<'db> {
                 ) {
                     let text = tsrs_scanner::get_text_of_node(tag_name);
                     self.add_diagnostic(ast::new_diagnostic_chain(
-                        self.db,
+                        self.db.config,
                         diags[0],
                         &diagnostics::X_0_CANNOT_BE_USED_AS_A_JSX_COMPONENT,
                         &[&text],
@@ -178,7 +178,7 @@ impl<'db> Checker<'db> {
     fn check_jsx_return_assignable_to_appropriate_bound(
         &mut self,
         ref_kind: JsxReferenceKind,
-        elem_instance_type: P<'db, Type<'db>>,
+        elem_instance_type: P<'cx, Type<'db, 'cx>>,
         opening_like_element: P<'db, Node<'db>>,
     ) {
         let mut diags: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
@@ -231,7 +231,7 @@ impl<'db> Checker<'db> {
         if !diags.is_empty() {
             let text = tsrs_scanner::get_text_of_node(opening_like_element.tag_name());
             self.add_diagnostic(ast::new_diagnostic_chain(
-                self.db,
+                self.db.config,
                 diags[0],
                 &diagnostics::X_0_CANNOT_BE_USED_AS_A_JSX_COMPONENT,
                 &[&text],
@@ -243,10 +243,10 @@ impl<'db> Checker<'db> {
     pub(crate) fn infer_jsx_type_arguments(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         check_mode: CheckMode,
-        context: P<'db, InferenceContext<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+        context: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         let param_type = self.get_effective_first_argument_for_jsx_signature(signature, node);
         let check_attr_type = self.check_expression_with_contextual_type(
             node.attributes().unwrap(),
@@ -269,7 +269,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let parent = node.parent().unwrap();
         if ast::is_jsx_attribute_like(parent) {
             return self.get_contextual_type(node, context_flags);
@@ -284,7 +284,7 @@ impl<'db> Checker<'db> {
         &mut self,
         attribute: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // When we trying to resolve JsxOpeningLikeElement as a stateless function element, we will already give its attributes a contextual type
         // which is a type of the parameter of the signature we are trying out.
         // If there is no contextual type (e.g. we are trying to resolve stateful component), get attributes type from resolving element's tagName
@@ -308,7 +308,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if ast::is_jsx_opening_element(node)
             && context_flags != ContextFlags::IgnoreNodeInferences
             && let Some(index) = self
@@ -328,7 +328,7 @@ impl<'db> Checker<'db> {
         node: P<'db, Node<'db>>,
         child: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let attributes_type = self.get_apparent_type_of_contextual_type(
             node.as_jsx_element().opening_element.attributes().unwrap(),
             context_flags,
@@ -375,8 +375,8 @@ impl<'db> Checker<'db> {
     pub(crate) fn discriminate_contextual_type_by_jsx_attributes(
         &mut self,
         node: P<'db, Node<'db>>,
-        contextual_type: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        contextual_type: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let key = DiscriminatedContextualTypeKey {
             node_id: ast::get_node_id(node),
             type_id: contextual_type.id,
@@ -440,8 +440,8 @@ impl<'db> Checker<'db> {
     pub(crate) fn elaborate_jsx_components(
         &mut self,
         node: P<'db, Node<'db>>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         relation: Relation,
         mut diagnostic_output: Option<&mut Vec<P<'db, Diagnostic<'db>>>>,
     ) -> bool {
@@ -510,8 +510,8 @@ impl<'db> Checker<'db> {
             let invalid_text_diagnostic: RefCell<Option<(&'static Message, Vec<String>)>> =
                 RefCell::new(None);
             let children_prop_name_for_diagnostic = children_prop_name.clone();
-            let get_invalid_textual_child_diagnostic: InvalidTextDiagnosticFn<'db> = Rc::new(
-                move |c: &mut Checker<'db>| {
+            let get_invalid_textual_child_diagnostic: InvalidTextDiagnosticFn<'db, 'cx> = Rc::new(
+                move |c: &mut Checker<'db, 'cx>| {
                     if invalid_text_diagnostic.borrow().is_none() {
                         let tag_name_text =
                             tsrs_scanner::get_text_of_node(node.parent().unwrap().tag_name());
@@ -571,10 +571,9 @@ impl<'db> Checker<'db> {
                     Rc::clone(&get_invalid_textual_child_diagnostic),
                 );
                 if let Some(error_node) = e.error_node {
-                    let mut create_diagnostic = e
-                        .create_diagnostic
-                        .clone()
-                        .map(|f| move |c: &mut Checker<'db>, prop: P<'db, Node<'db>>| f(c, prop));
+                    let mut create_diagnostic = e.create_diagnostic.clone().map(|f| {
+                        move |c: &mut Checker<'db, 'cx>, prop: P<'db, Node<'db>>| f(c, prop)
+                    });
                     reported_error = self.elaborate_element(
                         source,
                         target,
@@ -585,7 +584,7 @@ impl<'db> Checker<'db> {
                         None,
                         create_diagnostic.as_mut().map(|f| {
                             f as &mut dyn FnMut(
-                                &mut Checker<'db>,
+                                &mut Checker<'db, 'cx>,
                                 P<'db, Node<'db>>,
                             )
                                 -> P<'db, Diagnostic<'db>>
@@ -616,14 +615,16 @@ impl<'db> Checker<'db> {
     // Go returns a lazy iter.Seq; the port returns the equivalent pull function (`None` = exhausted) so that
     // element creation interleaves with the consumer's work exactly as in Go.
     fn generate_jsx_children(
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         node: P<'db, Node<'db>>,
-        get_invalid_text_diagnostic: InvalidTextDiagnosticFn<'db>,
-    ) -> impl FnMut(&mut Checker<'db>) -> Option<JsxElaborationElement<'db>> + 'db + use<'db> {
+        get_invalid_text_diagnostic: InvalidTextDiagnosticFn<'db, 'cx>,
+    ) -> impl FnMut(&mut Checker<'db, 'cx>) -> Option<JsxElaborationElement<'db, 'cx>>
+    + 'cx
+    + use<'db, 'cx> {
         let children = node.children().nodes();
         let mut i = 0usize;
         let mut member_offset = 0usize;
-        move |c: &mut Checker<'db>| {
+        move |c: &mut Checker<'db, 'cx>| {
             while i < children.len() {
                 let child = children[i];
                 let name_type = c.get_number_literal_type(Number((i - member_offset) as f64));
@@ -645,11 +646,11 @@ impl<'db> Checker<'db> {
 
     // jsx.go:393
     fn get_elaboration_element_for_jsx_child(
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         child: P<'db, Node<'db>>,
-        name_type: P<'db, Type<'db>>,
-        get_invalid_text_diagnostic: InvalidTextDiagnosticFn<'db>,
-    ) -> JsxElaborationElement<'db> {
+        name_type: P<'cx, Type<'db, 'cx>>,
+        get_invalid_text_diagnostic: InvalidTextDiagnosticFn<'db, 'cx>,
+    ) -> JsxElaborationElement<'db, 'cx> {
         match child.kind() {
             Kind::JsxExpression => {
                 // child is of the type of the expression
@@ -671,11 +672,16 @@ impl<'db> Checker<'db> {
                     inner_expression: None,
                     name_type: Some(name_type),
                     create_diagnostic: Some(Rc::new(
-                        move |c: &mut Checker<'db>, prop: P<'db, Node<'db>>| {
+                        move |c: &mut Checker<'db, 'cx>, prop: P<'db, Node<'db>>| {
                             let (error_message, error_args) = get_invalid_text_diagnostic(c);
                             let args: Vec<&dyn Display> =
                                 error_args.iter().map(|a| a as &dyn Display).collect();
-                            new_diagnostic_for_node(db, Some(prop), Some(error_message), &args)
+                            new_diagnostic_for_node(
+                                db.config,
+                                Some(prop),
+                                Some(error_message),
+                                &args,
+                            )
                         },
                     )),
                 }
@@ -696,9 +702,9 @@ impl<'db> Checker<'db> {
     // jsx.go:420
     fn elaborate_iterable_or_array_like_target_elementwise(
         &mut self,
-        mut iterator: impl FnMut(&mut Checker<'db>) -> Option<JsxElaborationElement<'db>>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        mut iterator: impl FnMut(&mut Checker<'db, 'cx>) -> Option<JsxElaborationElement<'db, 'cx>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         relation: Relation,
         mut diagnostic_output: Option<&mut Vec<P<'db, Diagnostic<'db>>>>,
     ) -> bool {
@@ -707,7 +713,7 @@ impl<'db> Checker<'db> {
         let non_tuple_or_array_like_target_parts =
             self.filter_type(target, |c, t| !c.is_array_or_tuple_like_type(t));
         // If `nonTupleOrArrayLikeTargetParts` is not `never`, then that should mean `Iterable` is defined.
-        let mut iteration_type: Option<P<'db, Type<'db>>> = None;
+        let mut iteration_type: Option<P<'cx, Type<'db, 'cx>>> = None;
         if non_tuple_or_array_like_target_parts != self.never_type {
             iteration_type = self.get_iteration_type_of_iterable(
                 IterationUse::ForOf,
@@ -722,7 +728,7 @@ impl<'db> Checker<'db> {
             let next = e.inner_expression;
             let name_type = e.name_type.unwrap();
             let mut target_prop_type = iteration_type;
-            let mut target_indexed_prop_type: Option<P<'db, Type<'db>>> = None;
+            let mut target_indexed_prop_type: Option<P<'cx, Type<'db, 'cx>>> = None;
             if tuple_or_array_like_target_parts != self.never_type {
                 target_indexed_prop_type = self.get_best_match_indexed_access_type_or_undefined(
                     source,
@@ -848,7 +854,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_suggested_symbol_for_nonexistent_jsx_attribute(
         &mut self,
         name: &str,
-        containing_type: P<'db, Type<'db>>,
+        containing_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         let properties = self.get_properties_of_type(containing_type);
         let mut jsx_specific: Option<P<'db, Symbol<'db>>> = None;
@@ -870,7 +876,7 @@ impl<'db> Checker<'db> {
     }
 
     // jsx.go:500
-    fn get_jsx_fragment_type(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
+    fn get_jsx_fragment_type(&mut self, node: P<'db, Node<'db>>) -> P<'cx, Type<'db, 'cx>> {
         // An opening fragment is required in order for `getJsxNamespace` to give the fragment factory
         let links = self.source_file_links.ensure(ast::get_source_file_of_node(node).unwrap());
         if let Some(jsx_fragment_type) = self.source_file_links[links].jsx_fragment_type.get() {
@@ -932,9 +938,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_jsx_opening_like_element(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let is_jsx_open_fragment = ast::is_jsx_opening_fragment(node);
 
         let expr_types = if is_jsx_open_fragment {
@@ -978,7 +984,7 @@ impl<'db> Checker<'db> {
                             .expect_source("parsed node lists have source positions"),
                     );
                     self.add_diagnostic(ast::new_diagnostic(
-                        self.db,
+                        self.db.config,
                         Some(source_file),
                         loc,
                         &diagnostics::EXPECTED_0_TYPE_ARGUMENTS_BUT_GOT_1,
@@ -1039,7 +1045,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_applicable_signature_for_jsx_call_like_element(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         relation: Relation,
         check_mode: CheckMode,
         report_errors: bool,
@@ -1107,13 +1113,13 @@ impl<'db> Checker<'db> {
         &mut self,
         opening_like_element: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
-        fn create_jsx_attributes_type<'db>(
-            c: &mut Checker<'db>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        fn create_jsx_attributes_type<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             object_flags: &mut ObjectFlags,
             attributes_symbol: Option<P<'db, Symbol<'db>>>,
             attributes_table: P<'db, SymbolTable<'db>>,
-        ) -> P<'db, Type<'db>> {
+        ) -> P<'cx, Type<'db, 'cx>> {
             *object_flags |= ObjectFlags::FreshLiteral;
             let result =
                 c.new_anonymous_type(attributes_symbol, Some(attributes_table), &[], &[], &[]);
@@ -1149,12 +1155,12 @@ impl<'db> Checker<'db> {
         // Local to this call: owned here, not allocated in the arena (as `checkObjectLiteral`'s table).
         let all_attributes_table: Option<SymbolTable<'db>> =
             self.strict_null_checks.then(SymbolTable::default);
-        let mut attributes_table = SymbolTable::new(self.db);
+        let mut attributes_table = SymbolTable::new(self.db.config);
         let mut attributes_symbol: Option<P<'db, Symbol<'db>>> = None;
         let mut attribute_parent = opening_like_element;
         let mut spread = self.empty_jsx_object_type;
         let mut has_spread_any_type = false;
-        let mut type_to_intersect: Option<P<'db, Type<'db>>> = None;
+        let mut type_to_intersect: Option<P<'cx, Type<'db, 'cx>>> = None;
         let mut explicitly_specify_children_attribute = false;
         let mut object_flags = ObjectFlags::JsxAttributes;
         let jsx_namespace = self.get_jsx_namespace_at(Some(opening_like_element));
@@ -1176,18 +1182,19 @@ impl<'db> Checker<'db> {
                     object_flags |= expr_type.object_flags() & ObjectFlags::PropagatingFlags;
                     let attribute_symbol =
                         self.new_symbol(SymbolFlags::Property | member.flags(), member.name());
-                    attribute_symbol.set_declarations_static(self.db, member.declarations());
+                    attribute_symbol.set_declarations_static(self.db.config, member.declarations());
                     attribute_symbol.set_parent(member.parent());
                     if member.value_declaration().is_some() {
-                        attribute_symbol.set_value_declaration(self.db, member.value_declaration());
+                        attribute_symbol
+                            .set_value_declaration(self.db.config, member.value_declaration());
                     }
                     let links = self.value_symbol_links.get(attribute_symbol);
                     links.resolved_type.set(Some(expr_type));
                     links.set_target(self.db, Some(member));
-                    attributes_table.set(self.db, attribute_symbol.name(), attribute_symbol);
+                    attributes_table.set(self.db.config, attribute_symbol.name(), attribute_symbol);
                     if let Some(all_attributes_table) = &all_attributes_table {
                         all_attributes_table.set(
-                            self.db,
+                            self.db.config,
                             attribute_symbol.name(),
                             attribute_symbol,
                         );
@@ -1230,7 +1237,7 @@ impl<'db> Checker<'db> {
                             object_flags,
                             false, /*readonly*/
                         );
-                        attributes_table = SymbolTable::new(self.db);
+                        attributes_table = SymbolTable::new(self.db.config);
                     }
                     let checked = self.check_expression_ex(
                         attribute_decl.expression().unwrap(),
@@ -1286,7 +1293,7 @@ impl<'db> Checker<'db> {
             }
         }
         if parent_has_semantic_jsx_children(opening_like_element) {
-            let child_types: Vec<P<'db, Type<'db>>> =
+            let child_types: Vec<P<'cx, Type<'db, 'cx>>> =
                 self.check_jsx_children(opening_like_element.parent().unwrap(), check_mode);
             if !has_spread_any_type
                 && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING
@@ -1298,7 +1305,7 @@ impl<'db> Checker<'db> {
                 if explicitly_specify_children_attribute {
                     self.error(Some(attribute_parent), &diagnostics::X_0_ARE_SPECIFIED_TWICE_THE_ATTRIBUTE_NAMED_0_WILL_BE_OVERWRITTEN, &[&jsx_children_property_name]);
                 }
-                let mut children_contextual_type: Option<P<'db, Type<'db>>> = None;
+                let mut children_contextual_type: Option<P<'cx, Type<'db, 'cx>>> = None;
                 if ast::is_jsx_opening_element(opening_like_element)
                     && let Some(contextual_type) = self.get_apparent_type_of_contextual_type(
                         opening_like_element.attributes().unwrap(),
@@ -1313,7 +1320,7 @@ impl<'db> Checker<'db> {
                 // If there are children in the body of JSX element, create dummy attribute "children" with the union of children types so that it will pass the attribute checking process
                 let children_prop_symbol = self.new_symbol(
                     SymbolFlags::Property,
-                    alloc_str(self.db, &jsx_children_property_name),
+                    alloc_str(self.db.config, &jsx_children_property_name),
                 );
                 let links = self.value_symbol_links.ensure(children_prop_symbol);
                 if child_types.len() == 1 {
@@ -1334,21 +1341,25 @@ impl<'db> Checker<'db> {
                 }
                 // Fake up a property declaration for the children
                 let name = crate::checker::checker_factory(self.db)
-                    .new_identifier(alloc_str(self.db, &jsx_children_property_name));
+                    .new_identifier(alloc_str(self.db.config, &jsx_children_property_name));
                 let value_declaration = crate::checker::checker_factory(self.db)
                     .new_property_signature_declaration(
                         None, name, None, /*postfixToken*/
                         None, /*type*/
                         None, /*initializer*/
                     );
-                children_prop_symbol.set_value_declaration(self.db, Some(value_declaration));
+                children_prop_symbol.set_value_declaration(self.db.config, Some(value_declaration));
                 value_declaration.set_parent(Some(attribute_parent));
                 value_declaration
                     .as_property_signature_declaration()
                     .declaration_base
                     .set_symbol(Some(children_prop_symbol));
-                let child_prop_map = SymbolTable::new(self.db);
-                child_prop_map.set(self.db, children_prop_symbol.name(), children_prop_symbol);
+                let child_prop_map = SymbolTable::new(self.db.config);
+                child_prop_map.set(
+                    self.db.config,
+                    children_prop_symbol.name(),
+                    children_prop_symbol,
+                );
                 let children_type =
                     self.new_anonymous_type(attributes_symbol, Some(child_prop_map), &[], &[], &[]);
                 let propagating_flags =
@@ -1387,7 +1398,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(initializer) = node.initializer() {
             return self.check_expression_for_mutable_location(initializer, check_mode);
         }
@@ -1400,8 +1411,8 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> Vec<P<'db, Type<'db>>> {
-        let mut child_types: Vec<P<'db, Type<'db>>> = Vec::new();
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
+        let mut child_types: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
         child_types.extend(node.children().nodes().iter().filter_map(|&child| {
             // In React, JSX text that contains only whitespaces will be ignored so we don't want to type-check that
             // because then type of children property will have constituent of string type.
@@ -1426,9 +1437,9 @@ impl<'db> Checker<'db> {
     // jsx.go:896
     fn get_uninstantiated_jsx_signatures_of_type(
         &mut self,
-        element_type: P<'db, Type<'db>>,
+        element_type: P<'cx, Type<'db, 'cx>>,
         caller: P<'db, Node<'db>>,
-    ) -> Vec<P<'db, Signature<'db>>> {
+    ) -> Vec<P<'cx, Signature<'db, 'cx>>> {
         if element_type.flags().intersects(TypeFlags::String) {
             return vec![self.any_signature];
         }
@@ -1459,7 +1470,7 @@ impl<'db> Checker<'db> {
         }
         if signatures.is_empty() && apparent_elem_type.flags().intersects(TypeFlags::Union) {
             // If each member has some combination of new/call signatures; make a union signature list for those
-            let signature_lists: Vec<Vec<P<'db, Signature<'db>>>> = apparent_elem_type
+            let signature_lists: Vec<Vec<P<'cx, Signature<'db, 'cx>>>> = apparent_elem_type
                 .types()
                 .iter()
                 .map(|&t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
@@ -1472,9 +1483,9 @@ impl<'db> Checker<'db> {
     // jsx.go:925
     pub(crate) fn get_effective_first_argument_for_jsx_signature(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if ast::is_jsx_opening_fragment(node)
             || self.get_jsx_reference_kind(node) != JsxReferenceKind::Component
         {
@@ -1486,9 +1497,9 @@ impl<'db> Checker<'db> {
     // jsx.go:932
     fn get_jsx_props_type_from_call_signature(
         &mut self,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
         context: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let unknown_type = self.unknown_type;
         let mut props_type =
             self.get_type_of_first_parameter_of_signature_with_fallback(sig, unknown_type);
@@ -1508,12 +1519,12 @@ impl<'db> Checker<'db> {
     // jsx.go:942
     fn get_jsx_props_type_from_class_type(
         &mut self,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
         context: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let ns = self.get_jsx_namespace_at(Some(context));
         let forced_lookup_location = self.get_jsx_element_properties_name(ns);
-        let attributes_type: Option<P<'db, Type<'db>>>;
+        let attributes_type: Option<P<'cx, Type<'db, 'cx>>>;
         if forced_lookup_location == INTERNAL_SYMBOL_NAME_MISSING {
             let unknown_type = self.unknown_type;
             attributes_type = Some(
@@ -1564,10 +1575,10 @@ impl<'db> Checker<'db> {
                     min_type_argument_count,
                     ast::is_in_js_file(context),
                 );
-                let type_params = alloc_vec(self.db, type_params);
+                let type_params = alloc_vec(&self.db.data, type_params);
                 let inferred_args = match inferred_args {
-                    std::borrow::Cow::Borrowed(args) => alloc_slice(self.db, args),
-                    std::borrow::Cow::Owned(args) => alloc_vec(self.db, args),
+                    std::borrow::Cow::Borrowed(args) => alloc_slice(&self.db.data, args),
+                    std::borrow::Cow::Owned(args) => alloc_vec(&self.db.data, args),
                 };
                 let mapper = new_type_mapper(self.db, type_params, inferred_args);
                 self.instantiate_type(intrinsic_class_attribs, Some(mapper))
@@ -1591,16 +1602,16 @@ impl<'db> Checker<'db> {
     // jsx.go:989
     fn get_jsx_props_type_for_signature_from_member(
         &mut self,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
         forced_lookup_location: &str,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if let Some(composite) = sig.composite() {
             // JSX Elements using the legacy `props`-field based lookup (eg, react class components) need to treat the `props` member as an input
             // instead of an output position when resolving the signature. We need to go back to the input signatures of the composite signature,
             // get the type of `props` on each return type individually, and then _intersect them_, rather than union them (as would normally occur
             // for a union signature). It's an unfortunate quirk of looking in the output of the signature for the type we want to use for the input.
             // The default behavior of `getTypeOfFirstParameterOfSignatureWithFallback` when no `props` member name is defined is much more sane.
-            let mut results: Vec<P<'db, Type<'db>>> = Vec::new();
+            let mut results: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
             for &signature in composite.signatures.get() {
                 let instance = self.get_return_type_of_signature(signature);
                 if is_type_any(Some(instance)) {
@@ -1626,8 +1637,8 @@ impl<'db> Checker<'db> {
         &mut self,
         context: P<'db, Node<'db>>,
         ns: Option<P<'db, Symbol<'db>>>,
-        attributes_type: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        attributes_type: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let managed_sym = self.get_jsx_library_managed_attributes(ns);
         if let Some(managed_sym) = managed_sym {
             let ctor_type = self.get_static_type_of_referenced_jsx_constructor(context);
@@ -1647,9 +1658,9 @@ impl<'db> Checker<'db> {
     fn instantiate_alias_or_interface_with_defaults(
         &mut self,
         managed_sym: P<'db, Symbol<'db>>,
-        type_arguments: &[P<'db, Type<'db>>],
+        type_arguments: &[P<'cx, Type<'db, 'cx>>],
         in_java_script: bool,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let declared_managed_type = self.get_declared_type_of_symbol(managed_sym);
         // fetches interface type, or initializes symbol links type parameters
         if managed_sym.flags().intersects(SymbolFlags::TypeAlias) {
@@ -1805,7 +1816,7 @@ impl<'db> Checker<'db> {
     fn get_static_type_of_referenced_jsx_constructor(
         &mut self,
         context: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if ast::is_jsx_opening_fragment(context) {
             return self.get_jsx_fragment_type(context);
         }
@@ -1831,9 +1842,9 @@ impl<'db> Checker<'db> {
     // jsx.go:1135
     fn get_intrinsic_attributes_type_from_string_literal_type(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         location: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // If the elemType is a stringLiteral type, we can then provide a check to make sure that the string literal type is one of the Jsx intrinsic element type
         // For example:
         //      var CustomTag: "h1" = "h1";
@@ -1878,8 +1889,8 @@ impl<'db> Checker<'db> {
     fn create_signature_for_jsx_intrinsic(
         &mut self,
         node: P<'db, Node<'db>>,
-        result: P<'db, Type<'db>>,
-    ) -> P<'db, Signature<'db>> {
+        result: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let mut element_type = self.error_type;
         if let Some(namespace) = self.get_jsx_namespace_at(Some(node)) {
             let exports = self.get_exports_of_symbol(namespace);
@@ -1912,7 +1923,7 @@ impl<'db> Checker<'db> {
     fn get_intrinsic_attributes_type_from_jsx_opening_like_element(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
         let links = self.jsx_element_links.ensure(node);
         if self.jsx_element_links[links].resolved_jsx_element_attributes_type.get().is_some() {
@@ -2027,7 +2038,7 @@ impl<'db> Checker<'db> {
     fn get_jsx_stateless_element_type_at(
         &mut self,
         location: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         let jsx_element_type = self.get_jsx_element_type_at(location);
         // getJsxElementTypeAt never returns nil (getJsxType falls back to errorType), so Go's nil check is always false.
         let null_type = self.null_type;
@@ -2038,7 +2049,7 @@ impl<'db> Checker<'db> {
     fn get_jsx_element_class_type_at(
         &mut self,
         location: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let t = self.get_jsx_type(JSX_NAMES.element_class, location);
         if self.is_error_type(t) {
             return None;
@@ -2047,7 +2058,7 @@ impl<'db> Checker<'db> {
     }
 
     // jsx.go:1273
-    fn get_jsx_element_type_at(&mut self, location: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
+    fn get_jsx_element_type_at(&mut self, location: P<'db, Node<'db>>) -> P<'cx, Type<'db, 'cx>> {
         self.get_jsx_type(JSX_NAMES.element, location)
     }
 
@@ -2055,7 +2066,7 @@ impl<'db> Checker<'db> {
     fn get_jsx_element_type_type_at(
         &mut self,
         location: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let ns = self.get_jsx_namespace_at(Some(location));
         ns?;
         let sym = self.get_jsx_element_type_symbol(ns)?;
@@ -2075,7 +2086,7 @@ impl<'db> Checker<'db> {
         &mut self,
         name: &str,
         location: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if let Some(namespace) = self.get_jsx_namespace_at(Some(location))
             && let Some(exports) = self.get_exports_of_symbol(namespace)
             && let Some(type_symbol) = self.get_symbol(Some(exports), name, SymbolFlags::Type)
@@ -2189,7 +2200,7 @@ impl<'db> Checker<'db> {
                     if !local_jsx_namespace.is_empty() {
                         self.source_file_links[links]
                             .local_jsx_namespace
-                            .set(alloc_str(self.db, &local_jsx_namespace));
+                            .set(alloc_str(self.db.config, &local_jsx_namespace));
                         return self.source_file_links[links].local_jsx_namespace.get().to_string();
                     }
                 }
@@ -2211,7 +2222,7 @@ impl<'db> Checker<'db> {
         }
         if self.jsx_factory_entity.is_none() {
             let left = crate::checker::checker_factory(self.db)
-                .new_identifier(alloc_str(self.db, &self.jsx_namespace));
+                .new_identifier(alloc_str(self.db.config, &self.jsx_namespace));
             let right = crate::checker::checker_factory(self.db).new_identifier("createElement");
             self.jsx_factory_entity =
                 Some(crate::checker::checker_factory(self.db).new_qualified_name(left, right));
@@ -2292,10 +2303,10 @@ impl<'db> Checker<'db> {
     // jsx.go:1435
     // parser.ParseIsolatedEntityName returns nil for an invalid entity name, so the result is nil-able.
     fn parse_isolated_entity_name(
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         name: &str,
     ) -> Option<P<'db, Node<'db>>> {
-        let result = tsrs_parser::parse_isolated_entity_name(db, name);
+        let result = tsrs_parser::parse_isolated_entity_name(db.config, name);
         if let Some(result) = result {
             mark_as_synthetic(result);
         }
@@ -2315,7 +2326,7 @@ pub fn mark_as_synthetic<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // jsx.go:1449
     pub(crate) fn get_jsx_namespace_container_for_implicit_import(
         &mut self,
@@ -2332,7 +2343,10 @@ impl<'db> Checker<'db> {
         }
         let mut canonical_error_tag = links.first_jsx_tag_in_file.get();
         if canonical_error_tag.is_none() {
-            fn visit<'db>(links: &JsxElementLinks<'db>, node: P<'db, Node<'db>>) -> bool {
+            fn visit<'db: 'cx, 'cx>(
+                links: &JsxElementLinks<'db, 'cx>,
+                node: P<'db, Node<'db>>,
+            ) -> bool {
                 if ast::is_jsx_element(node) || ast::is_jsx_self_closing_element(node) {
                     links.first_jsx_tag_in_file.set(Some(node));
                     return true;
@@ -2385,8 +2399,8 @@ impl<'db> Checker<'db> {
 }
 
 /// Go closure `checkTagNameDoesNotExpectTooManyArguments` of checkApplicableSignatureForJsxCallLikeElement.
-fn check_tag_name_does_not_expect_too_many_arguments<'db>(
-    c: &mut Checker<'db>,
+fn check_tag_name_does_not_expect_too_many_arguments<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     node: P<'db, Node<'db>>,
     report_errors: bool,
     diagnostic_output: Option<&mut Vec<P<'db, Diagnostic<'db>>>>,
@@ -2395,7 +2409,7 @@ fn check_tag_name_does_not_expect_too_many_arguments<'db>(
         return true; // factory is implicitly jsx/jsxdev - assume it fits the bill, since we don't strongly look for the jsx/jsxs/jsxDEV factory APIs anywhere else (at least not yet)
     }
     // We assume fragments have the correct arity since the node does not have attributes
-    let mut tag_type: Option<P<'db, Type<'db>>> = None;
+    let mut tag_type: Option<P<'cx, Type<'db, 'cx>>> = None;
     if (ast::is_jsx_opening_element(node) || ast::is_jsx_self_closing_element(node))
         && !(is_jsx_intrinsic_tag_name(node.tag_name())
             || ast::is_jsx_namespaced_name(node.tag_name()))
@@ -2469,7 +2483,7 @@ fn check_tag_name_does_not_expect_too_many_arguments<'db>(
         // We will not report errors in this function for fragments, since we do not check them in this function
         let tag_name_text = crate::entity_name_to_string(tag_name);
         let factory_text = crate::entity_name_to_string(factory);
-        let diag = new_diagnostic_for_node(c.db,
+        let diag = new_diagnostic_for_node(c.db.config,
             Some(tag_name),
             Some(&diagnostics::TAG_0_EXPECTS_AT_LEAST_1_ARGUMENTS_BUT_THE_JSX_FACTORY_2_PROVIDES_AT_MOST_3),
             &[&tag_name_text, &absolute_min_arg_count, &factory_text, &max_param_count],
@@ -2480,7 +2494,7 @@ fn check_tag_name_does_not_expect_too_many_arguments<'db>(
         {
             let tag_name_text = crate::entity_name_to_string(tag_name);
             diag.add_related_info(new_diagnostic_for_node(
-                c.db,
+                c.db.config,
                 Some(value_declaration),
                 Some(&diagnostics::X_0_IS_DECLARED_HERE),
                 &[&tag_name_text],

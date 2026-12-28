@@ -75,6 +75,54 @@ fn shared_results_follow_the_last_checker_of_each_program_version() {
 }
 
 #[test]
+fn checker_records_drop_between_batches_while_diagnostics_retain_their_file() {
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let source = "interface Array<T> {}
+interface Boolean {}
+interface CallableFunction {}
+interface Function {}
+interface IArguments {}
+interface NewableFunction {}
+interface Number {}
+interface Object {}
+interface RegExp {}
+interface String { readonly length: number }
+const value: number = 'bad';";
+    let program = checker_program(db, source);
+    let file = program.get_source_file("/src/a.ts").unwrap();
+    let ctx = Context::default();
+    let check = || {
+        let storage = tsrs_checker::CheckerStorage::new(&config);
+        let mut checker = tsrs_checker::new_checker(&storage, program.checker_host());
+        let result = program.get_semantic_diagnostics_with_checker(&ctx, &mut checker, file);
+        let records = checker.db.local_records();
+        let string = checker.get_string_type();
+        let properties = checker.get_properties_of_type(string);
+        assert!(records.contains(string.addr()));
+        assert_eq!(properties[0].name(), "length");
+        assert!(records.contains(properties.as_ptr().addr()));
+        assert!(!records.contains(file.addr()));
+        assert!(records.allocated_bytes() >= records.used_bytes());
+        let marker = Arc::new(());
+        let released = Arc::downgrade(&marker);
+        let _ = records.alloc_owned(marker);
+        (result, released)
+    };
+    let (first, released) = check();
+    assert!(released.upgrade().is_none());
+    let (next, released) = check();
+    assert!(released.upgrade().is_none());
+    for diagnostics in [first, next] {
+        assert_eq!(diagnostics.len(), 1);
+        let report = diagnostics[0];
+        assert_eq!(report.file(), Some(file));
+        assert_eq!(report.code(), 2322);
+        assert_eq!(report.pos(), file.text().find("value").map(|pos| pos as u32));
+    }
+}
+
+#[test]
 fn checker_moved_out_of_a_pool_retains_its_region_until_drop() {
     let config_storage = tsrs_compiler::ConfigStorage::new();
     let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
@@ -114,7 +162,7 @@ fn forks_keep_the_seed_and_diagnostics_alive_without_keeping_sibling_regions() {
         };
         assert!(records.upgrade().is_some());
         assert!(diagnostics.upgrade().is_some());
-        let fork = |seed: &mut tsrs_checker::Checker<'db>| {
+        let fork = |seed: &mut tsrs_checker::Checker<'db, 'db>| {
             let local = Region::new_scratch(64 << 10);
             let _scope = local.enter_scratch();
             (tsrs_checker::Checker::fork(seed), local.weak())
@@ -218,7 +266,7 @@ fn deferred_conditional_keeps_its_mapper_across_shorter_instantiations() {
         );
         let mut checker = program.get_type_checker(&Context::default());
         let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
-        let resolve = |checker: &mut tsrs_checker::Checker<'db>, name| {
+        let resolve = |checker: &mut tsrs_checker::Checker<'db, 'db>, name| {
             checker.get_declared_type_of_symbol_exported(locals.lookup(name).unwrap())
         };
         let deferred = resolve(&mut checker, "Deferred");

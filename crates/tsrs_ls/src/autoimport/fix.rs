@@ -875,7 +875,7 @@ impl<'db> View<'db> {
     // fix.go:554
     pub(crate) fn get_fixes(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         export: &Export,
         for_jsx: bool,
         is_valid_type_only_use_site: bool,
@@ -989,7 +989,7 @@ impl<'db> View<'db> {
     // fix.go:635
     fn try_use_existing_namespace_import(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         export: &Export,
         usage_position: Option<lsproto::Position>,
     ) -> Option<Fix<'db>> {
@@ -1065,7 +1065,7 @@ impl<'db> View<'db> {
     // fix.go:690
     fn try_add_to_existing_import(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
         export: &Export,
         is_valid_type_only_use_site: bool,
     ) -> Option<Fix<'db>> {
@@ -1288,7 +1288,7 @@ impl<'db> View<'db> {
     // fix.go:844
     fn get_existing_imports(
         &self,
-        checker: &mut Checker<'db>,
+        checker: &mut Checker<'db, 'db>,
     ) -> &FxHashMap<ModuleID, Vec<ExistingImport<'db>>> {
         self.existing_imports_cell().get_or_init(|| {
             let mut result: FxHashMap<ModuleID, Vec<ExistingImport<'db>>> = FxHashMap::default();

@@ -81,8 +81,8 @@ impl PromiseFunctionAsync {
 
     fn contains_all_types_by_name<'db>(
         &self,
-        checker: &mut Checker<'db>,
-        mut t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db, 'db>,
+        mut t: P<'db, Type<'db, 'db>>,
         match_any_instead: bool,
     ) -> bool {
         if t.flags().intersects(TypeFlags::AnyOrUnknown) {

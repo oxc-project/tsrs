@@ -38,7 +38,7 @@ impl MessageId {
     }
 }
 
-fn can_be_undefined<'db>(ty: P<'db, Type<'db>>) -> bool {
+fn can_be_undefined<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
     ty.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
         || utils::union_type_parts(&ty)
             .iter()
@@ -61,9 +61,9 @@ fn property_name<'db>(mut node: P<'db, Node<'db>>) -> Option<&'db str> {
 
 fn array_element_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
     index: usize,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     if ty.is_tuple_type()
         && let Some(&argument) = context.checker.get_type_arguments(ty).get(index)
     {
@@ -91,7 +91,7 @@ fn property_in_all_branches<'db>(expression: P<'db, Node<'db>>, name: &str) -> b
 fn binding_element_type<'db>(
     context: &mut RuleContext<'db, '_>,
     element: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     if element.kind() != Kind::BindingElement {
         return None;
     }
@@ -123,7 +123,7 @@ fn binding_element_type<'db>(
 fn pattern_source_type<'db>(
     context: &mut RuleContext<'db, '_>,
     pattern: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db>>> {
+) -> Option<P<'db, Type<'db, 'db>>> {
     let parent = pattern.parent()?;
     match parent.kind() {
         Kind::VariableDeclaration if parent.initializer().is_some() => {
@@ -177,7 +177,7 @@ fn remove_default<'db>(node: P<'db, Node<'db>>) -> Fix {
     }
 }
 
-fn simple_type<'db>(ty: P<'db, Type<'db>>) -> bool {
+fn simple_type<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
     !ty.flags().intersects(TypeFlags::Union | TypeFlags::Intersection)
         && (ty.flags().intersects(
             TypeFlags::StringLike
@@ -192,7 +192,7 @@ fn report_default<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
     assignment: &str,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
 ) {
     let Some(initializer) = node.initializer() else {
         return;

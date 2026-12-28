@@ -247,7 +247,7 @@ pub(crate) fn add_project_reference_output_mappings(
 // so the pool holds the one checker the first request creates.
 pub(crate) struct CheckerPoolImpl<'db> {
     program: std::sync::Arc<dyn checker::Program<'db> + 'db>,
-    checker: Option<Box<Checker<'db>>>,
+    checker: Option<Box<Checker<'db, 'db>>>,
     created: usize,
 }
 
@@ -258,7 +258,10 @@ pub(crate) fn create_checker_pool<'db>(
 }
 
 impl<'db> CheckerPoolImpl<'db> {
-    pub(crate) fn get_checker(&mut self, db: tsrs_checker::CheckerDb<'db>) -> &mut Checker<'db> {
+    pub(crate) fn get_checker(
+        &mut self,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
+    ) -> &mut Checker<'db, 'db> {
         if self.checker.is_none() {
             self.checker = Some(checker::new_checker(db, std::sync::Arc::clone(&self.program)));
             self.created += 1;
@@ -379,7 +382,7 @@ impl ResolutionHost<'_> for ResolutionHostImpl {
 
 // util.go:333
 pub(crate) fn get_module_resolver<'db>(
-    db: tsrs_checker::CheckerDb<'db>,
+    db: tsrs_checker::CheckerDb<'db, 'db>,
     host: &dyn RegistryCloneHost<'db>,
     realpath: PathFunc,
 ) -> DefaultResolver<'db, 'db> {

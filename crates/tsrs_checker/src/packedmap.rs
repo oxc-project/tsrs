@@ -21,7 +21,7 @@ impl PackedKey for CacheHashKey {
     }
 }
 
-impl PackedKey for CachedSignatureKey<'_> {
+impl PackedKey for CachedSignatureKey<'_, '_> {
     #[inline]
     fn packed_hash(&self) -> u64 {
         self.key.lo ^ (self.sig.key() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -111,31 +111,31 @@ impl std::hash::Hash for CacheKey {
         h.write_u64(self.0.lo);
     }
 }
-pub(crate) type CacheTable<'db> = rustc_hash::FxHashMap<CacheKey, P<'db, Type<'db>>>;
+pub(crate) type CacheTable<'db, 'cx> = rustc_hash::FxHashMap<CacheKey, P<'cx, Type<'db, 'cx>>>;
 /// `GoMap` (a nil-able shared map in the arena) over a `PackedMap`, for the `CacheHashKey`-keyed instantiation maps
 /// of arena objects (conditional roots, type aliases). Same `make` / `get` / `set` behavior as `GoMap`.
-pub struct GoPackedMap<'db>(
-    tsrs_core::sharedgraph::OvExact<Option<P<'db, tsrs_core::FrozenCell<CacheTable<'db>>>>>,
+pub struct GoPackedMap<'db, 'cx>(
+    tsrs_core::sharedgraph::OvExact<Option<P<'cx, tsrs_core::FrozenCell<CacheTable<'db, 'cx>>>>>,
 );
-impl Clone for GoPackedMap<'_> {
+impl Clone for GoPackedMap<'_, '_> {
     fn clone(&self) -> Self {
         Self(tsrs_core::sharedgraph::OvExact::new(self.0.get()))
     }
 }
-impl Default for GoPackedMap<'_> {
+impl Default for GoPackedMap<'_, '_> {
     fn default() -> Self {
         GoPackedMap(tsrs_core::sharedgraph::OvExact::new(None))
     }
 }
-impl<'db> GoPackedMap<'db> {
+impl<'db: 'cx, 'cx> GoPackedMap<'db, 'cx> {
     /// Go `m = make(map[K]V)`.
-    pub(crate) fn make(&self, db: crate::CheckerDb<'db>) {
+    pub(crate) fn make(&self, db: crate::CheckerDb<'db, 'cx>) {
         self.0.set(Some(db.record(tsrs_core::FrozenCell::new(CacheTable::default()))));
     }
 
     /// Go `v, ok := m[k]` (reading a nil map is allowed).
     #[inline]
-    pub(crate) fn get(&self, key: &CacheHashKey) -> Option<P<'db, Type<'db>>> {
+    pub(crate) fn get(&self, key: &CacheHashKey) -> Option<P<'cx, Type<'db, 'cx>>> {
         let m = self.0.get()?;
         tsrs_core::sharedgraph::with_ref(&m, |m| m.get(&CacheKey(*key)).copied())
     }
@@ -143,9 +143,9 @@ impl<'db> GoPackedMap<'db> {
     /// Go `m[k] = v`. Creates the map if it is nil, as `GoMap::set` does.
     pub(crate) fn set(
         &self,
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         key: CacheHashKey,
-        value: P<'db, Type<'db>>,
+        value: P<'cx, Type<'db, 'cx>>,
     ) {
         let m = match self.0.get() {
             Some(m) if tsrs_core::sharedgraph::frozen(m.get()) => {
@@ -173,13 +173,13 @@ impl<'db> GoPackedMap<'db> {
 /// stores only the type and compares its value (one 4-byte slot instead of a 32-byte `(String, P<Type>)` slot
 /// plus the copied text).
 #[derive(Default, Clone)]
-pub struct StringLiteralTypes<'db> {
-    table: hashbrown::HashTable<P<'db, Type<'db>>>,
+pub struct StringLiteralTypes<'db, 'cx> {
+    table: hashbrown::HashTable<P<'cx, Type<'db, 'cx>>>,
     /// Shared graph: the frozen seed's table, read through.
-    base: Option<std::sync::Arc<hashbrown::HashTable<P<'db, Type<'db>>>>>,
+    base: Option<std::sync::Arc<hashbrown::HashTable<P<'cx, Type<'db, 'cx>>>>>,
 }
 
-impl<'db> StringLiteralTypes<'db> {
+impl<'db: 'cx, 'cx> StringLiteralTypes<'db, 'cx> {
     #[inline]
     fn hash(value: &str) -> u64 {
         use std::hash::BuildHasher;
@@ -187,7 +187,7 @@ impl<'db> StringLiteralTypes<'db> {
     }
 
     #[inline]
-    fn value_of(t: P<'db, Type<'db>>) -> &'db str {
+    fn value_of(t: P<'cx, Type<'db, 'cx>>) -> &'db str {
         match t.as_literal_type().value() {
             Some(LiteralValue::String(s)) => s,
             _ => unreachable!("string literal cache entry without a string value"),
@@ -195,7 +195,7 @@ impl<'db> StringLiteralTypes<'db> {
     }
 
     #[inline]
-    pub(crate) fn get(&self, value: &str) -> Option<P<'db, Type<'db>>> {
+    pub(crate) fn get(&self, value: &str) -> Option<P<'cx, Type<'db, 'cx>>> {
         let h = Self::hash(value);
         match self.table.find(h, |&t| Self::value_of(t) == value) {
             Some(&t) => Some(t),
@@ -217,7 +217,7 @@ impl<'db> StringLiteralTypes<'db> {
     }
 
     /// Adds a string literal type whose value is not in the table yet.
-    pub(crate) fn insert_new(&mut self, t: P<'db, Type<'db>>) {
+    pub(crate) fn insert_new(&mut self, t: P<'cx, Type<'db, 'cx>>) {
         let value = Self::value_of(t);
         debug_assert!(self.get(value).is_none());
         self.table.insert_unique(Self::hash(value), t, |&t| Self::hash(Self::value_of(t)));

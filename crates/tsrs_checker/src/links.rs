@@ -527,7 +527,7 @@ impl<'db, K: IdKey<'db>, S> SplitIdStore<'db, K, S> {
     }
 }
 
-impl<'db, K: IdKey<'db>, V: 'db> SplitIdStore<'db, K, InlineIdStore<V>> {
+impl<'db, K: IdKey<'db>, V> SplitIdStore<'db, K, InlineIdStore<V>> {
     #[must_use]
     pub fn fork(&self) -> Self
     where
@@ -574,7 +574,7 @@ impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, InlineIdStore<V>> {
     }
 }
 
-impl<'db, K: IdKey<'db>, V: 'db> SplitIdStore<'db, K, IdLinkStore<V>> {
+impl<'db, K: IdKey<'db>, V> SplitIdStore<'db, K, IdLinkStore<V>> {
     #[must_use]
     pub(crate) fn fork(&self) -> Self
     where
@@ -724,16 +724,16 @@ pub(crate) struct ResolutionLink {
     ordinary: bool,
 }
 
-impl<'db> From<LinkId<ValueSymbolLinks<'db>>> for ResolutionLink {
+impl<'db: 'cx, 'cx> From<LinkId<ValueSymbolLinks<'db, 'cx>>> for ResolutionLink {
     #[inline]
-    fn from(id: LinkId<ValueSymbolLinks<'db>>) -> Self {
+    fn from(id: LinkId<ValueSymbolLinks<'db, 'cx>>) -> Self {
         Self { index: id.index, ordinary: id.ordinary }
     }
 }
 
 impl ResolutionLink {
     #[inline]
-    pub(crate) fn id<'db>(self) -> LinkId<ValueSymbolLinks<'db>> {
+    pub(crate) fn id<'db: 'cx, 'cx>(self) -> LinkId<ValueSymbolLinks<'db, 'cx>> {
         LinkId::new(self.index, self.ordinary)
     }
 }
@@ -858,7 +858,7 @@ impl<V> StorageBytes for NodeValueLinkStore<V> {
     }
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Estimated heap capacity of this checker's link tables. Excludes allocations owned
     /// by individual records, the graph arena, and allocator overhead.
     pub fn link_storage_bytes(&self) -> usize {

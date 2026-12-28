@@ -39,7 +39,7 @@ struct SwitchMetadata<'db> {
     contains_non_literal_type: bool,
     default_case: Option<P<'db, Node<'db>>>,
     default_case_comment: Option<Range>,
-    missing_literal_branch_types: Vec<P<'db, Type<'db>>>,
+    missing_literal_branch_types: Vec<P<'db, Type<'db, 'db>>>,
     symbol_name: String,
 }
 
@@ -49,13 +49,13 @@ impl SwitchMetadata<'_> {
     }
 }
 
-fn is_literal_like_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_literal_like_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     t.flags().intersects(
         TypeFlags::Literal | TypeFlags::Undefined | TypeFlags::Null | TypeFlags::UniqueESSymbol,
     )
 }
 
-fn does_type_contain_non_literal_type<'db>(t: P<'db, Type<'db>>) -> bool {
+fn does_type_contain_non_literal_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     union_type_parts(&t)
         .iter()
         .any(|part| intersection_type_parts(part).iter().all(|&t| !is_literal_like_type(t)))
@@ -101,7 +101,7 @@ fn get_comment_default_case<'db>(
 
 fn get_switch_metadata<'db>(
     source_file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     pattern: Option<&regress::Regex>,
 ) -> SwitchMetadata<'db> {
@@ -161,8 +161,8 @@ fn get_node_indent<'db>(source_file: P<'db, SourceFile<'db>>, node: P<'db, Node<
 }
 
 fn build_case_test<'db>(
-    checker: &mut Checker<'db>,
-    missing_branch_type: P<'db, Type<'db>>,
+    checker: &mut Checker<'db, 'db>,
+    missing_branch_type: P<'db, Type<'db, 'db>>,
     symbol_name: &str,
 ) -> String {
     let missing_branch_name = missing_branch_type.symbol().map_or("", |symbol| symbol.name());
@@ -178,8 +178,8 @@ fn build_case_test<'db>(
 }
 
 fn build_missing_case_line<'db>(
-    checker: &mut Checker<'db>,
-    missing_branch_type: Option<P<'db, Type<'db>>>,
+    checker: &mut Checker<'db, 'db>,
+    missing_branch_type: Option<P<'db, Type<'db, 'db>>>,
     symbol_name: &str,
 ) -> String {
     let Some(missing_branch_type) = missing_branch_type else {
@@ -191,8 +191,8 @@ fn build_missing_case_line<'db>(
 }
 
 fn build_missing_cases<'db>(
-    checker: &mut Checker<'db>,
-    missing_branch_types: &[Option<P<'db, Type<'db>>>],
+    checker: &mut Checker<'db, 'db>,
+    missing_branch_types: &[Option<P<'db, Type<'db, 'db>>>],
     symbol_name: &str,
 ) -> Vec<String> {
     missing_branch_types.iter().map(|&t| build_missing_case_line(checker, t, symbol_name)).collect()
@@ -236,9 +236,9 @@ fn apply_missing_cases<'db>(
 
 fn fix_switch<'db>(
     source_file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-    missing_branch_types: &[Option<P<'db, Type<'db>>>],
+    missing_branch_types: &[Option<P<'db, Type<'db, 'db>>>],
     default_case: Option<P<'db, Node<'db>>>,
     symbol_name: &str,
 ) -> Vec<Fix> {
@@ -544,7 +544,7 @@ impl SwitchExhaustivenessCheck {
         node: P<'db, Node<'db>>,
         metadata: &SwitchMetadata<'db>,
         missing_branches: &str,
-        types: &[Option<P<'db, Type<'db>>>],
+        types: &[Option<P<'db, Type<'db, 'db>>>],
     ) {
         let suggestions = if context.options.fix_suggestions {
             vec![Suggestion {

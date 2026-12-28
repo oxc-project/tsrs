@@ -282,7 +282,7 @@ impl<'db> LanguageService<'db> {
     // semantictokens.go:222
     fn collect_semantic_tokens(
         ctx: &Context,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         file: P<'db, SourceFile<'db>>,
         program: &Program<'db>,
     ) -> Vec<SemanticToken<'db>> {
@@ -299,7 +299,7 @@ impl<'db> LanguageService<'db> {
     // semantictokens.go:226
     fn collect_semantic_tokens_in_range(
         ctx: &Context,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         file: P<'db, SourceFile<'db>>,
         program: &Program<'db>,
         span_start: u32,
@@ -331,7 +331,7 @@ impl<'db> LanguageService<'db> {
 // The `visit` closure of collectSemanticTokensInRange and the state it captures.
 struct SemanticTokensVisitor<'db, 'a> {
     ctx: &'a Context,
-    c: &'a mut Checker<'db>,
+    c: &'a mut Checker<'db, 'db>,
     file: P<'db, SourceFile<'db>>,
     program: &'a Program<'db>,
     span_start: u32,
@@ -521,15 +521,15 @@ fn token_from_declaration_mapping(kind: Kind) -> Option<TokenType> {
 
 // semantictokens.go:418
 fn reclassify_by_type<'db>(
-    c: &mut Checker<'db>,
+    c: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     tt: TokenType,
 ) -> TokenType {
     // Type-based reclassification for variables, properties, and parameters
     if tt == TOKEN_TYPE_VARIABLE || tt == TOKEN_TYPE_PROPERTY || tt == TOKEN_TYPE_PARAMETER {
         let typ = c.get_type_at_location(node);
-        let test = |c: &mut Checker<'db>,
-                    condition: &dyn Fn(&mut Checker<'db>, P<'db, Type<'db>>) -> bool|
+        let test = |c: &mut Checker<'db, 'db>,
+                    condition: &dyn Fn(&mut Checker<'db, 'db>, P<'db, Type<'db, 'db>>) -> bool|
          -> bool {
             if condition(c, typ) {
                 return true;

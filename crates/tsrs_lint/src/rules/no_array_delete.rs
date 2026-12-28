@@ -10,7 +10,10 @@ use crate::utils;
 
 pub struct NoArrayDelete;
 
-fn is_underlying_type_array<'db>(checker: &mut Checker<'db>, ty: P<'db, Type<'db>>) -> bool {
+fn is_underlying_type_array<'db>(
+    checker: &mut Checker<'db, 'db>,
+    ty: P<'db, Type<'db, 'db>>,
+) -> bool {
     if ty.flags().intersects(TypeFlags::Union) {
         ty.types().iter().all(|&member| is_underlying_type_array(checker, member))
     } else if ty.flags().intersects(TypeFlags::Intersection) {
@@ -44,7 +47,7 @@ fn is_all_digits(s: &str) -> bool {
     s.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn can_be_array_index_key<'db>(ty: P<'db, Type<'db>>) -> bool {
+fn can_be_array_index_key<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
     let flags = ty.flags();
 
     if flags.intersects(TypeFlags::Union) {
@@ -105,8 +108,8 @@ fn can_be_array_index_key<'db>(ty: P<'db, Type<'db>>) -> bool {
 }
 
 fn has_callable_splice<'db>(
-    checker: &mut Checker<'db>,
-    ty: P<'db, Type<'db>>,
+    checker: &mut Checker<'db, 'db>,
+    ty: P<'db, Type<'db, 'db>>,
     location: P<'db, Node<'db>>,
 ) -> bool {
     let Some(splice_prop) = checker.get_property_of_type(ty, "splice") else {

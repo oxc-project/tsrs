@@ -8,14 +8,14 @@ use tsrs_diagnostics as diagnostics;
 //   type constructorAccessibilityError (checker.go:8829)
 //   type CallState (checker.go:9014)
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:8749
     pub(crate) fn resolve_new_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let mut expression_type = self.check_non_null_expression(node.expression().unwrap());
         if expression_type == self.silent_never_type {
             return self.silent_never_signature;
@@ -145,9 +145,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_constructor_accessibility_error(
         &mut self,
         node: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         modifiers_mask: ModifierFlags,
-    ) -> Option<P<'db, ConstructorAccessibilityError<'db>>> {
+    ) -> Option<P<'cx, ConstructorAccessibilityError<'db, 'cx>>> {
         if let Some(result) = signatures.iter().find_map(|&signature| {
             let declaration = signature.declaration()?;
             let modifiers = get_selected_modifier_flags(declaration, modifiers_mask);
@@ -170,7 +170,7 @@ impl<'db> Checker<'db> {
                 }
                 let declaring_class = self.get_declared_type_of_symbol(parent_symbol);
                 return Some(Some(P::new(
-                    self.db,
+                    &self.db.data,
                     ConstructorAccessibilityError { kind: modifiers, declaring_class },
                 )));
             }
@@ -186,7 +186,7 @@ impl<'db> Checker<'db> {
     fn type_has_protected_accessible_base(
         &mut self,
         target: P<'db, Symbol<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let target_type = Self::get_target_type(t).unwrap();
         let base_types = self.get_base_types(target_type);
@@ -226,9 +226,9 @@ impl<'db> Checker<'db> {
 }
 
 // checker.go:8894
-pub fn some_signature<'db>(
-    signatures: &[P<'db, Signature<'db>>],
-    mut f: impl FnMut(P<'db, Signature<'db>>) -> bool,
+pub fn some_signature<'db: 'cx, 'cx>(
+    signatures: &[P<'cx, Signature<'db, 'cx>>],
+    mut f: impl FnMut(P<'cx, Signature<'db, 'cx>>) -> bool,
 ) -> bool {
     signatures.iter().any(|&sig| {
         let composite = sig.composite();
@@ -238,14 +238,14 @@ pub fn some_signature<'db>(
     })
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:8903
     pub(crate) fn resolve_tagged_template_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let tag = node.as_tagged_template_expression().tag;
         let tag_type = self.check_expression(tag);
         let apparent_type = self.get_apparent_type(tag_type);
@@ -286,9 +286,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_decorator(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         if !can_have_decorators(node.parent().unwrap()) {
             return self.resolve_error_call(node);
         }
@@ -320,7 +320,7 @@ impl<'db> Checker<'db> {
         if call_signatures.is_empty() {
             let details =
                 self.invocation_error_details(expression, apparent_type, SignatureKind::Call);
-            let mut diag = ast::new_diagnostic_chain(self.db, details, head_message, &[]);
+            let mut diag = ast::new_diagnostic_chain(self.db.config, details, head_message, &[]);
             diag = self.add_diagnostic(diag);
             self.invocation_error_recovery(apparent_type, SignatureKind::Call, diag);
             return self.resolve_error_call(node);
@@ -346,7 +346,7 @@ impl<'db> Checker<'db> {
     fn is_potentially_uncalled_decorator(
         &mut self,
         decorator: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
     ) -> bool {
         if signatures.is_empty() {
             return false;
@@ -376,9 +376,9 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_instanceof_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         // if rightType is an object type with a custom `[Symbol.hasInstance]` method, then it is potentially
         // valid on the right-hand side of the `instanceof` operator. This allows normal `object` types to
         // participate in `instanceof`, as per Step 2 of https://tc39.es/ecma262/#sec-instanceofoperator.
@@ -438,12 +438,12 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_call(
         &mut self,
         node: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
         call_chain_flags: SignatureFlags,
         head_message: Option<&'static Message>,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         if self.census_on() {
             let callee = signatures.first().and_then(|s| s.declaration());
             let generic =
@@ -486,12 +486,12 @@ impl<'db> Checker<'db> {
     fn resolve_call_worker(
         &mut self,
         node: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
-        candidates_out_array: Option<&mut Vec<P<'db, Signature<'db>>>>,
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
+        candidates_out_array: Option<&mut Vec<P<'cx, Signature<'db, 'cx>>>>,
         check_mode: CheckMode,
         call_chain_flags: SignatureFlags,
         head_message: Option<&'static Message>,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let mut candidates_out_array = candidates_out_array;
         let mut head_message = head_message;
         let is_tagged_template = node.kind() == Kind::TaggedTemplateExpression;
@@ -589,7 +589,7 @@ impl<'db> Checker<'db> {
         // Whether the call is an error is determined by assignability of the arguments. The subtype pass
         // is just important for choosing the best signature. So in the case where there is only one
         // signature, the subtype pass is useless. So skipping it is an optimization.
-        let mut result: Option<P<'db, Signature<'db>>> = None;
+        let mut result: Option<P<'cx, Signature<'db, 'cx>>> = None;
         let s_node = s.node.unwrap();
         s.recursive_resolution = self.call_resolution_stack.contains(&s_node);
         self.call_resolution_stack.push(s_node);
@@ -646,16 +646,16 @@ impl<'db> Checker<'db> {
     // checker.go:9145
     fn reorder_candidates(
         &mut self,
-        signatures: &[P<'db, Signature<'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         call_chain_flags: SignatureFlags,
-    ) -> Vec<P<'db, Signature<'db>>> {
+    ) -> Vec<P<'cx, Signature<'db, 'cx>>> {
         let mut last_parent: Option<P<'db, Node<'db>>> = None;
         let mut last_symbol: Option<P<'db, Symbol<'db>>> = None;
         let mut index: usize = 0;
         let mut cutoff_index: usize = 0;
         let mut splice_index: usize;
         let mut specialized_count = 0;
-        let mut result: Vec<P<'db, Signature<'db>>> = Vec::with_capacity(signatures.len());
+        let mut result: Vec<P<'cx, Signature<'db, 'cx>>> = Vec::with_capacity(signatures.len());
         for &signature in signatures {
             let mut signature = signature;
             let mut symbol: Option<P<'db, Symbol<'db>>> = None;
@@ -701,17 +701,17 @@ impl<'db> Checker<'db> {
 }
 
 // checker.go:9195
-pub fn signature_has_literal_types<'db>(s: P<'db, Signature<'db>>) -> bool {
+pub fn signature_has_literal_types<'db: 'cx, 'cx>(s: P<'cx, Signature<'db, 'cx>>) -> bool {
     s.flags().intersects(SignatureFlags::HasLiteralTypes)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:9199
     fn get_optional_call_signature(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         call_chain_flags: SignatureFlags,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         if signature.flags() & SignatureFlags::CallChainFlags == call_chain_flags {
             return signature;
         }
@@ -735,9 +735,9 @@ impl<'db> Checker<'db> {
     // checker.go:9213
     fn choose_overload(
         &mut self,
-        s: &mut CallState<'db>,
+        s: &mut CallState<'db, 'cx>,
         relation: Relation,
-    ) -> Option<P<'db, Signature<'db>>> {
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         s.candidates_for_argument_error = Vec::new();
         s.candidate_for_argument_arity_error = None;
         s.candidate_for_type_argument_error = None;
@@ -772,7 +772,7 @@ impl<'db> Checker<'db> {
             {
                 continue;
             }
-            let mut inference_context: Option<P<'db, InferenceContext<'db>>> = None;
+            let mut inference_context: Option<P<'cx, InferenceContext<'db, 'cx>>> = None;
             let chosen = self.choose_overload_candidate(
                 s,
                 relation,
@@ -797,21 +797,21 @@ impl<'db> Checker<'db> {
     /// One iteration of `chooseOverload`'s candidate loop (`None` = `continue`).
     fn choose_overload_candidate(
         &mut self,
-        s: &mut CallState<'db>,
+        s: &mut CallState<'db, 'cx>,
         relation: Relation,
         node: P<'db, Node<'db>>,
         args: &[P<'db, Node<'db>>],
         type_arguments: &[P<'db, Node<'db>>],
         candidate_index: usize,
-        inference_context: &mut Option<P<'db, InferenceContext<'db>>>,
-    ) -> Option<P<'db, Signature<'db>>> {
+        inference_context: &mut Option<P<'cx, InferenceContext<'db, 'cx>>>,
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         {
             let candidate = s.candidates[candidate_index];
-            let mut check_candidate: P<'db, Signature<'db>>;
+            let mut check_candidate: P<'cx, Signature<'db, 'cx>>;
             if candidate.type_parameters().is_empty() {
                 check_candidate = candidate;
             } else {
-                let type_argument_types: Vec<P<'db, Type<'db>>>;
+                let type_argument_types: Vec<P<'cx, Type<'db, 'cx>>>;
                 if type_arguments.is_empty() {
                     // When we are recursively resolving a call with a single candidate, we skip constraints checks during
                     // type inference to avoid circularity errors. For example, see #64192.
@@ -854,7 +854,7 @@ impl<'db> Checker<'db> {
                         return None;
                     }
                 }
-                let inferred_type_parameters: &[P<'db, Type<'db>>] = match *inference_context {
+                let inferred_type_parameters: &[P<'cx, Type<'db, 'cx>>] = match *inference_context {
                     Some(ctx) => ctx.inferred_type_parameters(),
                     None => &[],
                 };
@@ -943,7 +943,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         args: &[P<'db, Node<'db>>],
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         signature_help_trailing_comma: bool,
     ) -> bool {
         if is_jsx_opening_fragment(node) {
@@ -1027,16 +1027,16 @@ impl<'db> Checker<'db> {
 }
 
 // checker.go:9371
-pub fn accepts_void<'db>(t: P<'db, Type<'db>>) -> bool {
+pub fn accepts_void<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.flags().intersects(TypeFlags::Void)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:9375
     fn get_decorator_argument_count(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) -> usize {
         if self.compiler_options.experimental_decorators.is_true() {
             return self.get_legacy_decorator_argument_count(node, signature);
@@ -1051,7 +1051,7 @@ impl<'db> Checker<'db> {
     fn get_legacy_decorator_argument_count(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) -> usize {
         let parent = node.parent().unwrap();
         match parent.kind() {
@@ -1076,7 +1076,7 @@ impl<'db> Checker<'db> {
 
     // checker.go:9406
     pub(crate) fn has_correct_type_argument_arity(
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         type_arguments: &[P<'db, Node<'db>>],
     ) -> bool {
         // If the user supplied type arguments, but the number of type arguments does not match
@@ -1091,11 +1091,11 @@ impl<'db> Checker<'db> {
     // checker.go:9414
     pub(crate) fn check_type_arguments(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         type_argument_nodes: &[P<'db, Node<'db>>],
         report_errors: bool,
         head_message: Option<&'static Message>,
-    ) -> Vec<P<'db, Type<'db>>> {
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         let is_java_script = is_in_js_file(signature.declaration());
         let type_parameters = signature.type_parameters();
         let mut type_argument_node_types = Vec::with_capacity(type_argument_nodes.len());
@@ -1108,7 +1108,7 @@ impl<'db> Checker<'db> {
             min_type_argument_count,
             is_java_script,
         );
-        let mut mapper: Option<P<'db, TypeMapper<'db>>> = None;
+        let mut mapper: Option<P<'cx, TypeMapper<'db, 'cx>>> = None;
         for (i, element) in type_argument_nodes.iter().enumerate() {
             assert!(
                 i < type_parameters.len(),
@@ -1122,7 +1122,7 @@ impl<'db> Checker<'db> {
                     mapper = Some(new_type_mapper(
                         self.db,
                         type_parameters,
-                        alloc_slice(self.db, &type_argument_types),
+                        alloc_slice(&self.db.data, &type_argument_types),
                     ));
                 }
                 let type_argument = type_argument_types[i];
@@ -1145,7 +1145,7 @@ impl<'db> Checker<'db> {
                             let constraint_string =
                                 self.type_to_string(instantiated_constraint, None);
                             diagnostic = ast::new_diagnostic_chain(
-                                self.db,
+                                self.db.config,
                                 diagnostic,
                                 &diagnostics::TYPE_0_DOES_NOT_SATISFY_THE_CONSTRAINT_1,
                                 &[&type_argument_string, &constraint_string],
@@ -1165,7 +1165,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         args: &[P<'db, Node<'db>>],
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         relation: Relation,
         check_mode: CheckMode,
         report_errors: bool,
@@ -1313,8 +1313,8 @@ impl<'db> Checker<'db> {
     fn maybe_add_missing_await_info(
         &mut self,
         error_node: Option<P<'db, Node<'db>>>,
-        source: P<'db, Type<'db>>,
-        target: P<'db, Type<'db>>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
         relation: Relation,
         report_errors: bool,
         diagnostic_output: Option<&mut Vec<P<'db, Diagnostic<'db>>>>,
@@ -1334,7 +1334,7 @@ impl<'db> Checker<'db> {
                 && self.is_type_related_to(awaited_type_of_source, target, relation)
             {
                 diagnostic_output[0].add_related_info(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(error_node),
                     Some(&diagnostics::DID_YOU_FORGET_TO_USE_AWAIT),
                     &[],
@@ -1367,7 +1367,10 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:9559
-    fn get_this_argument_type(&mut self, node: Option<P<'db, Node<'db>>>) -> P<'db, Type<'db>> {
+    fn get_this_argument_type(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let Some(node) = node else {
             return self.void_type;
         };
@@ -1405,11 +1408,11 @@ impl<'db> Checker<'db> {
     fn infer_type_arguments(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         args: &[P<'db, Node<'db>>],
         check_mode: CheckMode,
-        context: P<'db, InferenceContext<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+        context: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         if self.census_on() {
             let start = self.census.as_ref().unwrap().infer_args.len();
             let span = self.census_begin(crate::workcensus::Cat::Infer, || {
@@ -1451,11 +1454,11 @@ impl<'db> Checker<'db> {
     fn infer_type_arguments_worker(
         &mut self,
         node: P<'db, Node<'db>>,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         args: &[P<'db, Node<'db>>],
         check_mode: CheckMode,
-        context: P<'db, InferenceContext<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
+        context: P<'cx, InferenceContext<'db, 'cx>>,
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         if is_jsx_opening_like_element(node) {
             return self.infer_jsx_type_arguments(node, signature, check_mode, context);
         }
@@ -1565,7 +1568,7 @@ impl<'db> Checker<'db> {
                         context.flags.get(),
                         None,
                     );
-                    let mut outer_return_mapper: Option<P<'db, TypeMapper<'db>>> = None;
+                    let mut outer_return_mapper: Option<P<'cx, TypeMapper<'db, 'cx>>> = None;
                     if let Some(outer_context) = outer_context {
                         outer_return_mapper =
                             Some(Self::create_outer_return_mapper(self.db, outer_context));
@@ -1689,11 +1692,11 @@ impl<'db> Checker<'db> {
     fn get_candidate_for_overload_failure(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates: &mut [P<'db, Signature<'db>>],
+        candidates: &mut [P<'cx, Signature<'db, 'cx>>],
         args: &[P<'db, Node<'db>>],
         has_candidates_out_array: bool,
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         // Else should not have called this.
         self.check_node_deferred(node);
         // Normally we will combine overloads. Skip this if they have type parameters since that's hard to combine.
@@ -1712,10 +1715,10 @@ impl<'db> Checker<'db> {
     fn pick_longest_candidate_signature(
         &mut self,
         node: P<'db, Node<'db>>,
-        candidates: &mut [P<'db, Signature<'db>>],
+        candidates: &mut [P<'cx, Signature<'db, 'cx>>],
         args: &[P<'db, Node<'db>>],
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         // Pick the longest signature. This way we can get a contextual type for cases like:
         //     declare function f(a: { xa: number; xb: number; }, b: number);
         //     f({ |
@@ -1756,7 +1759,7 @@ impl<'db> Checker<'db> {
     // checker.go:9733
     fn get_longest_candidate_index(
         &mut self,
-        candidates: &[P<'db, Signature<'db>>],
+        candidates: &[P<'cx, Signature<'db, 'cx>>],
         args_count: usize,
     ) -> usize {
         let mut max_params_index = 0;
@@ -1778,13 +1781,14 @@ impl<'db> Checker<'db> {
     fn get_type_arguments_from_nodes(
         &mut self,
         type_argument_nodes: &[P<'db, Node<'db>>],
-        type_parameters: &[P<'db, Type<'db>>],
-    ) -> Vec<P<'db, Type<'db>>> {
+        type_parameters: &[P<'cx, Type<'db, 'cx>>],
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         let mut type_argument_nodes = type_argument_nodes;
         if type_argument_nodes.len() > type_parameters.len() {
             type_argument_nodes = &type_argument_nodes[..type_parameters.len()];
         }
-        let mut type_arguments: Vec<P<'db, Type<'db>>> = Vec::with_capacity(type_parameters.len());
+        let mut type_arguments: Vec<P<'cx, Type<'db, 'cx>>> =
+            Vec::with_capacity(type_parameters.len());
         type_arguments.extend(type_argument_nodes.iter().map(|&n| self.get_type_from_type_node(n)));
         while type_arguments.len() < type_parameters.len() {
             let mut t = self.get_default_from_type_parameter(type_parameters[type_arguments.len()]);
@@ -1803,11 +1807,11 @@ impl<'db> Checker<'db> {
     fn infer_signature_instantiation_for_overload_failure(
         &mut self,
         node: P<'db, Node<'db>>,
-        type_parameters: &[P<'db, Type<'db>>],
-        candidate: P<'db, Signature<'db>>,
+        type_parameters: &[P<'cx, Type<'db, 'cx>>],
+        candidate: P<'cx, Signature<'db, 'cx>>,
         args: &[P<'db, Node<'db>>],
         check_mode: CheckMode,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let inference_context = Self::new_inference_context(
             self.db,
             type_parameters,
@@ -1828,8 +1832,8 @@ impl<'db> Checker<'db> {
     // checker.go:9773
     fn create_union_of_signatures_for_overload_failure(
         &mut self,
-        candidates: &[P<'db, Signature<'db>>],
-    ) -> P<'db, Signature<'db>> {
+        candidates: &[P<'cx, Signature<'db, 'cx>>],
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let this_parameters: Vec<P<'db, Symbol<'db>>> =
             candidates.iter().filter_map(|c| c.this_parameter()).collect();
         let mut this_parameter: Option<P<'db, Symbol<'db>>> = None;
@@ -1906,7 +1910,7 @@ impl<'db> Checker<'db> {
     fn create_combined_symbol_from_types(
         &mut self,
         sources: &[P<'db, Symbol<'db>>],
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'cx, Type<'db, 'cx>>],
     ) -> P<'db, Symbol<'db>> {
         let t = self.get_union_type_ex(types, UnionReduction::Subtype, AliasArg::None, None);
         self.create_combined_symbol_for_overload_failure(sources, t)
@@ -1916,7 +1920,7 @@ impl<'db> Checker<'db> {
     fn create_combined_symbol_for_overload_failure(
         &mut self,
         sources: &[P<'db, Symbol<'db>>],
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Symbol<'db>> {
         // This function is currently only used for erroneous overloads, so it's good enough to just use the first source.
         self.create_symbol_with_type(sources.first().copied().unwrap(), Some(t))
@@ -1925,8 +1929,8 @@ impl<'db> Checker<'db> {
     // checker.go:9823
     pub(crate) fn get_rest_type_of_signature(
         &mut self,
-        signature: P<'db, Signature<'db>>,
-    ) -> P<'db, Type<'db>> {
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         match self.try_get_rest_type_of_signature(signature) {
             Some(t) => t,
             None => self.any_type,
@@ -1936,8 +1940,8 @@ impl<'db> Checker<'db> {
     // checker.go:9827
     fn try_get_rest_type_of_signature(
         &mut self,
-        signature: P<'db, Signature<'db>>,
-    ) -> Option<P<'db, Type<'db>>> {
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         if !signature_has_rest_parameter(signature) {
             return None;
         }
@@ -1954,8 +1958,8 @@ impl<'db> Checker<'db> {
     fn report_call_resolution_errors(
         &mut self,
         node: P<'db, Node<'db>>,
-        s: &CallState<'db>,
-        signatures: &[P<'db, Signature<'db>>],
+        s: &CallState<'db, 'cx>,
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         head_message: Option<&'static Message>,
     ) {
         let s_node = s.node.unwrap();
@@ -1977,24 +1981,25 @@ impl<'db> Checker<'db> {
                 let mut diagnostic = diagnostic;
                 if s.candidates_for_argument_error.len() > 1 {
                     diagnostic = ast::new_diagnostic_chain(
-                        self.db,
+                        self.db.config,
                         diagnostic,
                         &diagnostics::THE_LAST_OVERLOAD_GAVE_THE_FOLLOWING_ERROR,
                         &[],
                     );
                     diagnostic = ast::new_diagnostic_chain(
-                        self.db,
+                        self.db.config,
                         diagnostic,
                         &diagnostics::NO_OVERLOAD_MATCHES_THIS_CALL,
                         &[],
                     );
                 }
                 if let Some(head_message) = head_message {
-                    diagnostic = ast::new_diagnostic_chain(self.db, diagnostic, head_message, &[]);
+                    diagnostic =
+                        ast::new_diagnostic_chain(self.db.config, diagnostic, head_message, &[]);
                 }
                 if last.declaration().is_some() && s.candidates_for_argument_error.len() > 1 {
                     diagnostic.add_related_info(new_diagnostic_for_node(
-                        self.db,
+                        self.db.config,
                         last.declaration(),
                         Some(&diagnostics::THE_LAST_OVERLOAD_IS_DECLARED_HERE),
                         &[],
@@ -2059,8 +2064,8 @@ impl<'db> Checker<'db> {
     // checker.go:9877
     fn add_implementation_success_elaboration(
         &mut self,
-        s: &CallState<'db>,
-        failed: P<'db, Signature<'db>>,
+        s: &CallState<'db, 'cx>,
+        failed: P<'cx, Signature<'db, 'cx>>,
         diagnostic: P<'db, Diagnostic<'db>>,
     ) {
         if let Some(failed_declaration) = failed.declaration()
@@ -2080,7 +2085,7 @@ impl<'db> Checker<'db> {
                         candidate.type_parameters().is_empty();
                     let assignable_relation = Relation::Assignable;
                     if self.choose_overload(&mut local_state, assignable_relation).is_some() {
-                        diagnostic.add_related_info(new_diagnostic_for_node(self.db, Some(implementation), Some(&diagnostics::THE_CALL_WOULD_HAVE_SUCCEEDED_AGAINST_THIS_IMPLEMENTATION_BUT_IMPLEMENTATION_SIGNATURES_OF_OVERLOADS_ARE_NOT_EXTERNALLY_VISIBLE), &[]));
+                        diagnostic.add_related_info(new_diagnostic_for_node(self.db.config, Some(implementation), Some(&diagnostics::THE_CALL_WOULD_HAVE_SUCCEEDED_AGAINST_THIS_IMPLEMENTATION_BUT_IMPLEMENTATION_SIGNATURES_OF_OVERLOADS_ARE_NOT_EXTERNALLY_VISIBLE), &[]));
                     }
                 }
             }
@@ -2091,20 +2096,20 @@ impl<'db> Checker<'db> {
     fn get_argument_arity_error(
         &mut self,
         node: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         args: &[P<'db, Node<'db>>],
         head_message: Option<&'static Message>,
     ) -> P<'db, Diagnostic<'db>> {
         let spread_index = Self::get_spread_argument_index(args);
         if let Some(spread_index) = spread_index {
-            return new_diagnostic_for_node(self.db, Some(args[spread_index]), Some(&diagnostics::A_SPREAD_ARGUMENT_MUST_EITHER_HAVE_A_TUPLE_TYPE_OR_BE_PASSED_TO_A_REST_PARAMETER), &[]);
+            return new_diagnostic_for_node(self.db.config, Some(args[spread_index]), Some(&diagnostics::A_SPREAD_ARGUMENT_MUST_EITHER_HAVE_A_TUPLE_TYPE_OR_BE_PASSED_TO_A_REST_PARAMETER), &[]);
         }
         let args_len = args.len() as i64;
         let mut min_count = i64::MAX; // smallest parameter count
         let mut max_count = i64::MIN; // largest parameter count
         let mut max_below = i64::MIN; // largest parameter count that is smaller than the number of arguments
         let mut min_above = i64::MAX; // smallest parameter count that is larger than the number of arguments
-        let mut closest_signature: Option<P<'db, Signature<'db>>> = None;
+        let mut closest_signature: Option<P<'cx, Signature<'db, 'cx>>> = None;
         for &sig in signatures {
             let min_parameter = self.get_min_argument_count(sig) as i64;
             let max_parameter = self.get_parameter_count(sig) as i64;
@@ -2137,7 +2142,7 @@ impl<'db> Checker<'db> {
             && self.is_promise_resolve_arity_error(node);
         let error_node = get_error_node_for_call_node(node);
         if is_void_promise_error && is_in_js_file(node) {
-            return new_diagnostic_for_node(self.db, Some(error_node), Some(&diagnostics::EXPECTED_1_ARGUMENT_BUT_GOT_0_NEW_PROMISE_NEEDS_A_JSDOC_HINT_TO_PRODUCE_A_RESOLVE_THAT_CAN_BE_CALLED_WITHOUT_ARGUMENTS), &[]);
+            return new_diagnostic_for_node(self.db.config, Some(error_node), Some(&diagnostics::EXPECTED_1_ARGUMENT_BUT_GOT_0_NEW_PROMISE_NEEDS_A_JSDOC_HINT_TO_PRODUCE_A_RESOLVE_THAT_CAN_BE_CALLED_WITHOUT_ARGUMENTS), &[]);
         }
         let message: &'static Message = if is_decorator(node) {
             if has_rest_parameter {
@@ -2154,21 +2159,23 @@ impl<'db> Checker<'db> {
         };
         if min_count < args_len && args_len < max_count {
             // between min and max, but with no matching overload
-            let mut diagnostic = new_diagnostic_for_node(self.db, Some(error_node), Some(&diagnostics::NO_OVERLOAD_EXPECTS_0_ARGUMENTS_BUT_OVERLOADS_DO_EXIST_THAT_EXPECT_EITHER_1_OR_2_ARGUMENTS), &[&args_len, &max_below, &min_above]);
+            let mut diagnostic = new_diagnostic_for_node(self.db.config, Some(error_node), Some(&diagnostics::NO_OVERLOAD_EXPECTS_0_ARGUMENTS_BUT_OVERLOADS_DO_EXIST_THAT_EXPECT_EITHER_1_OR_2_ARGUMENTS), &[&args_len, &max_below, &min_above]);
             if let Some(head_message) = head_message {
-                diagnostic = ast::new_diagnostic_chain(self.db, diagnostic, head_message, &[]);
+                diagnostic =
+                    ast::new_diagnostic_chain(self.db.config, diagnostic, head_message, &[]);
             }
             diagnostic
         } else if args_len < min_count {
             // too short: put the error span on the call expression, not any of the args
             let mut diagnostic = new_diagnostic_for_node(
-                self.db,
+                self.db.config,
                 Some(error_node),
                 Some(message),
                 &[&parameter_range, &args_len],
             );
             if let Some(head_message) = head_message {
-                diagnostic = ast::new_diagnostic_chain(self.db, diagnostic, head_message, &[]);
+                diagnostic =
+                    ast::new_diagnostic_chain(self.db.config, diagnostic, head_message, &[]);
             }
             let mut parameter: Option<P<'db, Node<'db>>> = None;
             if let Some(closest_signature) = closest_signature
@@ -2181,17 +2188,17 @@ impl<'db> Checker<'db> {
             }
             if let Some(parameter) = parameter {
                 let related = if is_binding_pattern(parameter.name().unwrap()) {
-                    new_diagnostic_for_node(self.db, Some(parameter), Some(&diagnostics::AN_ARGUMENT_MATCHING_THIS_BINDING_PATTERN_WAS_NOT_PROVIDED), &[])
+                    new_diagnostic_for_node(self.db.config, Some(parameter), Some(&diagnostics::AN_ARGUMENT_MATCHING_THIS_BINDING_PATTERN_WAS_NOT_PROVIDED), &[])
                 } else if is_rest_parameter(parameter) {
                     new_diagnostic_for_node(
-                        self.db,
+                        self.db.config,
                         Some(parameter),
                         Some(&diagnostics::ARGUMENTS_FOR_THE_REST_PARAMETER_0_WERE_NOT_PROVIDED),
                         &[&parameter.name().unwrap().text()],
                     )
                 } else {
                     new_diagnostic_for_node(
-                        self.db,
+                        self.db.config,
                         Some(parameter),
                         Some(&diagnostics::AN_ARGUMENT_FOR_0_WAS_NOT_PROVIDED),
                         &[&parameter.name().unwrap().text()],
@@ -2207,13 +2214,14 @@ impl<'db> Checker<'db> {
             // causing signature resolution to fail for other reasons).
             if max_count >= args_len {
                 let mut diagnostic = new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(error_node),
                     Some(message),
                     &[&parameter_range, &args_len],
                 );
                 if let Some(head_message) = head_message {
-                    diagnostic = ast::new_diagnostic_chain(self.db, diagnostic, head_message, &[]);
+                    diagnostic =
+                        ast::new_diagnostic_chain(self.db.config, diagnostic, head_message, &[]);
                 }
                 return diagnostic;
             }
@@ -2230,14 +2238,15 @@ impl<'db> Checker<'db> {
                 end = pos;
             }
             let mut diagnostic = ast::new_diagnostic(
-                self.db,
+                self.db.config,
                 Some(source_file),
                 TextRange::new(pos, end),
                 message,
                 &[&parameter_range, &args_len],
             );
             if let Some(head_message) = head_message {
-                diagnostic = ast::new_diagnostic_chain(self.db, diagnostic, head_message, &[]);
+                diagnostic =
+                    ast::new_diagnostic_chain(self.db.config, diagnostic, head_message, &[]);
             }
             diagnostic
         }
@@ -2293,12 +2302,12 @@ pub fn get_error_node_for_call_node<'db>(node: P<'db, Node<'db>>) -> P<'db, Node
     node
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:10045
     fn get_type_argument_arity_error(
-        db: crate::CheckerDb<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         node: P<'db, Node<'db>>,
-        signatures: &[P<'db, Signature<'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         type_arguments: &[P<'db, Node<'db>>],
         head_message: Option<&'static Message>,
     ) -> P<'db, Diagnostic<'db>> {
@@ -2331,7 +2340,7 @@ impl<'db> Checker<'db> {
                 expected = expected + "-" + &max_count.to_string();
             }
             diagnostic = ast::new_diagnostic(
-                db,
+                db.config,
                 Some(source_file),
                 loc,
                 &diagnostics::EXPECTED_0_TYPE_ARGUMENTS_BUT_GOT_1,
@@ -2351,12 +2360,12 @@ impl<'db> Checker<'db> {
                 }
             }
             if below_arg_count != i64::MIN && above_arg_count != i64::MAX {
-                diagnostic = ast::new_diagnostic(db, Some(source_file), loc, &diagnostics::NO_OVERLOAD_EXPECTS_0_TYPE_ARGUMENTS_BUT_OVERLOADS_DO_EXIST_THAT_EXPECT_EITHER_1_OR_2_TYPE_ARGUMENTS, &[&arg_count, &below_arg_count, &above_arg_count]);
+                diagnostic = ast::new_diagnostic(db.config, Some(source_file), loc, &diagnostics::NO_OVERLOAD_EXPECTS_0_TYPE_ARGUMENTS_BUT_OVERLOADS_DO_EXIST_THAT_EXPECT_EITHER_1_OR_2_TYPE_ARGUMENTS, &[&arg_count, &below_arg_count, &above_arg_count]);
             } else {
                 let expected =
                     if below_arg_count == i64::MIN { above_arg_count } else { below_arg_count };
                 diagnostic = ast::new_diagnostic(
-                    db,
+                    db.config,
                     Some(source_file),
                     loc,
                     &diagnostics::EXPECTED_0_TYPE_ARGUMENTS_BUT_GOT_1,
@@ -2365,7 +2374,7 @@ impl<'db> Checker<'db> {
             }
         }
         if let Some(head_message) = head_message {
-            diagnostic = ast::new_diagnostic_chain(db, diagnostic, head_message, &[]);
+            diagnostic = ast::new_diagnostic_chain(db.config, diagnostic, head_message, &[]);
         }
         diagnostic
     }
@@ -2392,7 +2401,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn resolve_untyped_call(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Signature<'db>> {
+    ) -> P<'cx, Signature<'db, 'cx>> {
         if Self::call_like_expression_may_have_type_arguments(node) {
             // Check type arguments even though we will give an error that untyped calls may not accept type arguments.
             // This gets us diagnostics for the type arguments and marks them as referenced.
@@ -2419,7 +2428,10 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:10115
-    pub(crate) fn resolve_error_call(&mut self, node: P<'db, Node<'db>>) -> P<'db, Signature<'db>> {
+    pub(crate) fn resolve_error_call(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'cx, Signature<'db, 'cx>> {
         self.resolve_untyped_call(node);
         self.unknown_signature
     }
@@ -2432,8 +2444,8 @@ impl<'db> Checker<'db> {
     // checker.go:10125
     pub(crate) fn is_untyped_function_call(
         &mut self,
-        func_type: P<'db, Type<'db>>,
-        apparent_func_type: P<'db, Type<'db>>,
+        func_type: P<'cx, Type<'db, 'cx>>,
+        apparent_func_type: P<'cx, Type<'db, 'cx>>,
         num_call_signatures: usize,
         num_construct_signatures: usize,
     ) -> bool {
@@ -2455,7 +2467,7 @@ impl<'db> Checker<'db> {
     fn invocation_error_details(
         &mut self,
         error_target: P<'db, Node<'db>>,
-        apparent_type: P<'db, Type<'db>>,
+        apparent_type: P<'cx, Type<'db, 'cx>>,
         kind: SignatureKind,
     ) -> P<'db, Diagnostic<'db>> {
         let mut diagnostic: Option<P<'db, Diagnostic<'db>>> = None;
@@ -2481,7 +2493,7 @@ impl<'db> Checker<'db> {
                     if diagnostic.is_none() {
                         let s = self.type_to_string_exported(constituent);
                         let d = new_diagnostic_for_node(
-                            self.db,
+                            self.db.config,
                             Some(target),
                             Some(if is_call {
                                 &diagnostics::TYPE_0_HAS_NO_CALL_SIGNATURES
@@ -2492,7 +2504,7 @@ impl<'db> Checker<'db> {
                         );
                         let s = self.type_to_string_exported(apparent_type);
                         diagnostic = Some(new_diagnostic_chain_for_node(
-                            self.db,
+                            self.db.config,
                             Some(d),
                             target,
                             Some(if is_call {
@@ -2518,7 +2530,7 @@ impl<'db> Checker<'db> {
             if !has_signatures {
                 let s = self.type_to_string_exported(apparent_type);
                 diagnostic = Some(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(target),
                     Some(if is_call {
                         &diagnostics::NO_CONSTITUENT_OF_TYPE_0_IS_CALLABLE
@@ -2531,7 +2543,7 @@ impl<'db> Checker<'db> {
             if diagnostic.is_none() {
                 let s = self.type_to_string_exported(apparent_type);
                 diagnostic = Some(new_diagnostic_for_node(
-                    self.db,
+                    self.db.config,
                     Some(target),
                     Some(if is_call {
                         &diagnostics::EACH_MEMBER_OF_THE_UNION_TYPE_0_HAS_SIGNATURES_BUT_NONE_OF_THOSE_SIGNATURES_ARE_COMPATIBLE_WITH_EACH_OTHER
@@ -2544,7 +2556,7 @@ impl<'db> Checker<'db> {
         } else {
             let s = self.type_to_string_exported(apparent_type);
             diagnostic = Some(new_diagnostic_chain_for_node(
-                self.db,
+                self.db.config,
                 diagnostic,
                 target,
                 Some(if is_call {
@@ -2570,11 +2582,16 @@ impl<'db> Checker<'db> {
                 head_message = &diagnostics::THIS_EXPRESSION_IS_NOT_CALLABLE_BECAUSE_IT_IS_A_GET_ACCESSOR_DID_YOU_MEAN_TO_USE_IT_WITHOUT;
             }
         }
-        let diagnostic =
-            new_diagnostic_chain_for_node(self.db, diagnostic, target, Some(head_message), &[]);
+        let diagnostic = new_diagnostic_chain_for_node(
+            self.db.config,
+            diagnostic,
+            target,
+            Some(head_message),
+            &[],
+        );
         if maybe_missing_await {
             diagnostic.add_related_info(new_diagnostic_for_node(
-                self.db,
+                self.db.config,
                 Some(error_target),
                 Some(&diagnostics::DID_YOU_FORGET_TO_USE_AWAIT),
                 &[],
@@ -2587,7 +2604,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn invocation_error(
         &mut self,
         error_target: P<'db, Node<'db>>,
-        apparent_type: P<'db, Type<'db>>,
+        apparent_type: P<'cx, Type<'db, 'cx>>,
         kind: SignatureKind,
         related_information: Option<P<'db, Diagnostic<'db>>>,
     ) {
@@ -2602,7 +2619,7 @@ impl<'db> Checker<'db> {
     // checker.go:10197
     fn invocation_error_recovery(
         &mut self,
-        apparent_type: P<'db, Type<'db>>,
+        apparent_type: P<'cx, Type<'db, 'cx>>,
         kind: SignatureKind,
         diagnostic: P<'db, Diagnostic<'db>>,
     ) {
@@ -2621,14 +2638,14 @@ impl<'db> Checker<'db> {
             if sigs.is_empty() {
                 return;
             }
-            diagnostic.add_related_info(new_diagnostic_for_node(self.db, Some(import_node), Some(&diagnostics::TYPE_ORIGINATES_AT_THIS_IMPORT_A_NAMESPACE_STYLE_IMPORT_CANNOT_BE_CALLED_OR_CONSTRUCTED_AND_WILL_CAUSE_A_FAILURE_AT_RUNTIME_CONSIDER_USING_A_DEFAULT_IMPORT_OR_IMPORT_REQUIRE_HERE_INSTEAD), &[]));
+            diagnostic.add_related_info(new_diagnostic_for_node(self.db.config, Some(import_node), Some(&diagnostics::TYPE_ORIGINATES_AT_THIS_IMPORT_A_NAMESPACE_STYLE_IMPORT_CANNOT_BE_CALLED_OR_CONSTRUCTED_AND_WILL_CAUSE_A_FAILURE_AT_RUNTIME_CONSIDER_USING_A_DEFAULT_IMPORT_OR_IMPORT_REQUIRE_HERE_INSTEAD), &[]));
         }
     }
 
     // checker.go:10213
     pub(crate) fn is_generic_function_returning_function(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) -> bool {
         if signature.type_parameters().is_empty() {
             return false;
@@ -2651,7 +2668,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_tagged_template_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if !self.check_grammar_tagged_template_chain(node) {
             self.check_grammar_type_arguments(node, node.type_argument_list());
         }
@@ -2665,12 +2682,15 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_expression_ex(node.expression().unwrap(), check_mode)
     }
 
     // checker.go:10239
-    pub(crate) fn check_class_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
+    pub(crate) fn check_class_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_class_like_declaration(node);
         self.check_node_deferred(node);
         self.check_class_expression_external_helpers(node);
@@ -2769,7 +2789,7 @@ impl<'db> Checker<'db> {
         &mut self,
         node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_node_deferred(node);
         if let Some(full_signature) = node.function_like_data().unwrap().full_signature() {
             self.check_source_element(Some(full_signature));
@@ -2862,8 +2882,9 @@ impl<'db> Checker<'db> {
                 if self.is_context_sensitive(node) {
                     if let Some(contextual_signature) = contextual_signature {
                         let inference_context = self.get_inference_context(node);
-                        let mut instantiated_contextual_signature: Option<P<'db, Signature<'db>>> =
-                            None;
+                        let mut instantiated_contextual_signature: Option<
+                            P<'cx, Signature<'db, 'cx>>,
+                        > = None;
                         if check_mode.intersects(CheckMode::Inferential) {
                             self.infer_from_annotated_parameters_and_return(
                                 signature,
@@ -2981,9 +3002,9 @@ impl<'db> Checker<'db> {
     // checker.go:10436
     fn infer_from_annotated_parameters_and_return(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-        context: P<'db, Signature<'db>>,
-        inference_context: Option<P<'db, InferenceContext<'db>>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
+        context: P<'cx, Signature<'db, 'cx>>,
+        inference_context: Option<P<'cx, InferenceContext<'db, 'cx>>>,
     ) {
         let length = sig.parameters().len() - usize::from(signature_has_rest_parameter(sig));
         for i in 0..length {
@@ -3030,12 +3051,12 @@ impl<'db> Checker<'db> {
     pub(crate) fn get_contextual_signature(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Signature<'db>>> {
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         let t = self.get_apparent_type_of_contextual_type(node, ContextFlags::Signature)?;
         if !t.flags().intersects(TypeFlags::Union) {
             return self.get_contextual_call_signature(t, node);
         }
-        let mut signature_list: Vec<P<'db, Signature<'db>>> = Vec::new();
+        let mut signature_list: Vec<P<'cx, Signature<'db, 'cx>>> = Vec::new();
         let types = t.types();
         for &current in types {
             let signature = self.get_contextual_call_signature(current, node);
@@ -3069,19 +3090,19 @@ impl<'db> Checker<'db> {
     // checker.go:10492
     pub(crate) fn create_union_signature(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-        union_signatures: &[P<'db, Signature<'db>>],
-    ) -> P<'db, Signature<'db>> {
+        sig: P<'cx, Signature<'db, 'cx>>,
+        union_signatures: &[P<'cx, Signature<'db, 'cx>>],
+    ) -> P<'cx, Signature<'db, 'cx>> {
         let result = self.clone_signature(sig);
         result.set_composite(
             self.db,
             Some(P::new(
-                self.db,
+                &self.db.data,
                 CompositeSignature {
                     is_union: tsrs_core::SharedCell::new(true),
                     signatures: tsrs_core::ThinSliceCell::new(
                         self.db,
-                        alloc_slice(self.db, union_signatures),
+                        alloc_slice(&self.db.data, union_signatures),
                     ),
                 },
             )),
@@ -3096,9 +3117,9 @@ impl<'db> Checker<'db> {
     // checker.go:10502
     pub(crate) fn get_contextual_call_signature(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         node: P<'db, Node<'db>>,
-    ) -> Option<P<'db, Signature<'db>>> {
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         let signatures = self.get_signatures_of_type(t, SignatureKind::Call);
         let mut applicable_by_arity = Vec::new();
         applicable_by_arity.extend(
@@ -3115,12 +3136,12 @@ impl<'db> Checker<'db> {
     // checker.go:10511
     fn get_intersected_signatures(
         &mut self,
-        signatures: &[P<'db, Signature<'db>>],
-    ) -> Option<P<'db, Signature<'db>>> {
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         if !self.no_implicit_any {
             return None;
         }
-        let mut combined: Option<P<'db, Signature<'db>>> = None;
+        let mut combined: Option<P<'cx, Signature<'db, 'cx>>> = None;
         combined = match signatures.iter().try_fold(combined, |mut combined, &sig| {
             match combined {
                 None => combined = Some(sig),
@@ -3149,7 +3170,7 @@ impl<'db> Checker<'db> {
     // checker.go:10530
     fn is_arity_smaller(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         target: P<'db, Node<'db>>,
     ) -> bool {
         let parameters = target.parameters();
@@ -3174,8 +3195,8 @@ impl<'db> Checker<'db> {
     // checker.go:10546
     fn assign_contextual_parameter_types(
         &mut self,
-        sig: P<'db, Signature<'db>>,
-        context: P<'db, Signature<'db>>,
+        sig: P<'cx, Signature<'db, 'cx>>,
+        context: P<'cx, Signature<'db, 'cx>>,
     ) {
         if !context.type_parameters().is_empty() {
             if !sig.type_parameters().is_empty() {
@@ -3242,7 +3263,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:10592
-    fn assign_non_contextual_parameter_types(&mut self, signature: P<'db, Signature<'db>>) {
+    fn assign_non_contextual_parameter_types(&mut self, signature: P<'cx, Signature<'db, 'cx>>) {
         if let Some(this_parameter) = signature.this_parameter() {
             self.assign_parameter_type(this_parameter, None);
         }
@@ -3255,7 +3276,7 @@ impl<'db> Checker<'db> {
     fn assign_parameter_type(
         &mut self,
         parameter: P<'db, Symbol<'db>>,
-        contextual_type: Option<P<'db, Type<'db>>>,
+        contextual_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         let links = self.value_symbol_links.ensure(parameter);
         if self.value_symbol_links[links].resolved_type.get().is_some() {
@@ -3299,7 +3320,7 @@ impl<'db> Checker<'db> {
     fn assign_binding_element_types(
         &mut self,
         pattern: P<'db, Node<'db>>,
-        parent_type: P<'db, Type<'db>>,
+        parent_type: P<'cx, Type<'db, 'cx>>,
     ) {
         for &element in pattern.elements() {
             let name = element.name();
@@ -3619,7 +3640,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_type_of_expression(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_expression(node.expression().unwrap());
         self.typeof_type
     }
@@ -3628,7 +3649,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_non_null_assertion(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         if node.flags().intersects(NodeFlags::OptionalChain) {
             // checkNonNullChain checks the same operand expression (node.Expression()),
             // so the child is still visited on this branch.
@@ -3639,7 +3660,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:10828
-    fn check_non_null_chain(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
+    fn check_non_null_chain(&mut self, node: P<'db, Node<'db>>) -> P<'cx, Type<'db, 'cx>> {
         let expression = node.expression().unwrap();
         let left_type = self.check_expression(expression);
         let non_optional_type = self.get_optional_expression_type(left_type, expression);
@@ -3651,7 +3672,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_expression_with_type_arguments(
         &mut self,
         node: P<'db, Node<'db>>,
-    ) -> P<'db, Type<'db>> {
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.check_grammar_expression_with_type_arguments(node);
         self.check_source_elements(node.type_arguments());
         if is_expression_with_type_arguments(node) {

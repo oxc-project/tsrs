@@ -136,10 +136,10 @@ fn get_implicit_return_range<'db>(
 }
 
 fn is_promise_void<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
-    visited: &mut FxHashSet<P<'db, Type<'db>>>,
+    t: P<'db, Type<'db, 'db>>,
+    visited: &mut FxHashSet<P<'db, Type<'db, 'db>>>,
 ) -> bool {
     if !visited.insert(t) {
         return false;

@@ -359,7 +359,7 @@ pub(crate) fn has_dot_dot_dot_token<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 // utilities.go:286
-pub fn is_type_any<'db>(t: Option<P<'db, Type<'db>>>) -> bool {
+pub fn is_type_any<'db: 'cx, 'cx>(t: Option<P<'cx, Type<'db, 'cx>>>) -> bool {
     matches!(t, Some(t) if t.flags().intersects(TypeFlags::Any))
 }
 
@@ -373,7 +373,7 @@ pub(crate) fn is_optional_declaration<'db>(declaration: P<'db, Node<'db>>) -> bo
     ast::has_question_token(declaration)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:302
     pub(crate) fn is_optional_parameter(&mut self, node: P<'db, Node<'db>>) -> bool {
         // !!! TODO: JSDoc support
@@ -460,7 +460,7 @@ pub(crate) fn create_symbol_table<'db>(
     Some(result)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:361
     pub(crate) fn sort_symbols(&mut self, symbols: &mut [P<'db, Symbol<'db>>]) {
         if self.program.source_files_complete() {
@@ -602,7 +602,7 @@ impl<'db> Checker<'db> {
     }
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// `get_source_file_of_node(n)` (as a key, 0 for none) and its `file_index_map` index (0 for none), through a
     /// direct-mapped cache. tsrs-only: `compare_nodes` orders the declarations of union constituents, which walked
     /// both nodes' parents to their files and hashed the files for every comparison; a node's file never changes.
@@ -658,10 +658,10 @@ fn compare_numbers(a: jsnum::Number, b: jsnum::Number) -> Ordering {
 /// The identity and flag-order answers inline (union construction sorts and binary-searches with this: on large
 /// projects it runs >100M times, mostly decided by the flags); the rest out of line.
 #[inline]
-pub(crate) fn compare_types<'db>(
-    c: &mut Checker<'db>,
-    t1: Option<P<'db, Type<'db>>>,
-    t2: Option<P<'db, Type<'db>>>,
+pub(crate) fn compare_types<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t1: Option<P<'cx, Type<'db, 'cx>>>,
+    t2: Option<P<'cx, Type<'db, 'cx>>>,
 ) -> Ordering {
     if t1 == t2 {
         return Ordering::Equal;
@@ -686,15 +686,18 @@ pub(crate) fn compare_types<'db>(
 }
 
 #[inline(never)]
-fn compare_string_literal_types<'db>(t1: P<'db, Type<'db>>, t2: P<'db, Type<'db>>) -> Ordering {
+fn compare_string_literal_types<'db: 'cx, 'cx>(
+    t1: P<'cx, Type<'db, 'cx>>,
+    t2: P<'cx, Type<'db, 'cx>>,
+) -> Ordering {
     literal_string_value(t1).cmp(literal_string_value(t2)).then_with(|| t1.id().0.cmp(&t2.id().0))
 }
 
 #[inline(never)]
-fn compare_types_same_flags<'db>(
-    c: &mut Checker<'db>,
-    t1: P<'db, Type<'db>>,
-    t2: P<'db, Type<'db>>,
+fn compare_types_same_flags<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t1: P<'cx, Type<'db, 'cx>>,
+    t2: P<'cx, Type<'db, 'cx>>,
 ) -> Ordering {
     // Order named types by name and, in the case of aliased types, by alias type arguments.
     let r = compare_type_names(c, t1, t2);
@@ -989,7 +992,9 @@ fn compare_types_same_flags<'db>(
 }
 
 // Go `m.data.(*CompositeTypeMapper).m2` (panics like the Go type assertion on any other mapper kind).
-fn composite_mapper_m2<'db>(m: P<'db, TypeMapper<'db>>) -> P<'db, TypeMapper<'db>> {
+fn composite_mapper_m2<'db: 'cx, 'cx>(
+    m: P<'cx, TypeMapper<'db, 'cx>>,
+) -> P<'cx, TypeMapper<'db, 'cx>> {
     match m.data() {
         TypeMapperData::Composite { m2, .. } => m2,
         _ => panic!("interface conversion: expected *CompositeTypeMapper"),
@@ -997,21 +1002,21 @@ fn composite_mapper_m2<'db>(m: P<'db, TypeMapper<'db>>) -> P<'db, TypeMapper<'db
 }
 
 // Go `t.AsLiteralType().value.(string)` and friends.
-fn literal_string_value<'db>(t: P<'db, Type<'db>>) -> &'db str {
+fn literal_string_value<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> &'db str {
     match t.as_literal_type().value() {
         Some(LiteralValue::String(s)) => s,
         _ => panic!("interface conversion: literal value is not a string"),
     }
 }
 
-fn literal_number_value<'db>(t: P<'db, Type<'db>>) -> jsnum::Number {
+fn literal_number_value<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> jsnum::Number {
     match t.as_literal_type().value() {
         Some(LiteralValue::Number(n)) => n,
         _ => panic!("interface conversion: literal value is not a jsnum.Number"),
     }
 }
 
-fn literal_bool_value<'db>(t: P<'db, Type<'db>>) -> bool {
+fn literal_bool_value<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     match t.as_literal_type().value() {
         Some(LiteralValue::Boolean(b)) => b,
         _ => panic!("interface conversion: literal value is not a bool"),
@@ -1019,7 +1024,7 @@ fn literal_bool_value<'db>(t: P<'db, Type<'db>>) -> bool {
 }
 
 // utilities.go:624
-fn get_sort_order_flags<'db>(t: P<'db, Type<'db>>) -> u32 {
+fn get_sort_order_flags<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> u32 {
     // Return TypeFlagsEnum for all enum-like unit types (they'll be sorted by their symbols)
     if t.flags().intersects(TypeFlags::EnumLiteral | TypeFlags::Enum)
         && !t.flags().intersects(TypeFlags::Union)
@@ -1030,10 +1035,10 @@ fn get_sort_order_flags<'db>(t: P<'db, Type<'db>>) -> u32 {
 }
 
 // utilities.go:632
-fn compare_type_names<'db>(
-    c: &mut Checker<'db>,
-    t1: P<'db, Type<'db>>,
-    t2: P<'db, Type<'db>>,
+fn compare_type_names<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t1: P<'cx, Type<'db, 'cx>>,
+    t2: P<'cx, Type<'db, 'cx>>,
 ) -> Ordering {
     let s1 = get_type_name_symbol(t1);
     let s2 = get_type_name_symbol(t2);
@@ -1069,7 +1074,7 @@ fn compare_names(a: &str, b: &str) -> Ordering {
 }
 
 // utilities.go:651
-fn get_type_name_symbol<'db>(t: P<'db, Type<'db>>) -> Option<P<'db, Symbol<'db>>> {
+fn get_type_name_symbol<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> Option<P<'db, Symbol<'db>>> {
     if let Some(alias) = t.alias() {
         return alias.symbol();
     }
@@ -1082,7 +1087,10 @@ fn get_type_name_symbol<'db>(t: P<'db, Type<'db>>) -> Option<P<'db, Symbol<'db>>
 }
 
 // utilities.go:668
-fn compare_tuple_types<'db>(t1: &TupleType<'db>, t2: &TupleType<'db>) -> Ordering {
+fn compare_tuple_types<'db: 'cx, 'cx>(
+    t1: &TupleType<'db, 'cx>,
+    t2: &TupleType<'db, 'cx>,
+) -> Ordering {
     if std::ptr::eq(t1, t2) {
         return Ordering::Equal;
     }
@@ -1127,10 +1135,10 @@ fn compare_element_labels<'db>(
 }
 
 // utilities.go:704
-fn compare_type_lists<'db>(
-    c: &mut Checker<'db>,
-    s1: &[P<'db, Type<'db>>],
-    s2: &[P<'db, Type<'db>>],
+fn compare_type_lists<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    s1: &[P<'cx, Type<'db, 'cx>>],
+    s2: &[P<'cx, Type<'db, 'cx>>],
 ) -> Ordering {
     if s1.len() != s2.len() {
         return s1.len().cmp(&s2.len());
@@ -1149,10 +1157,10 @@ fn compare_type_lists<'db>(
 }
 
 // utilities.go:716
-fn compare_type_mappers<'db>(
-    c: &mut Checker<'db>,
-    m1: Option<P<'db, TypeMapper<'db>>>,
-    m2: Option<P<'db, TypeMapper<'db>>>,
+fn compare_type_mappers<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    m1: Option<P<'cx, TypeMapper<'db, 'cx>>>,
+    m2: Option<P<'cx, TypeMapper<'db, 'cx>>>,
 ) -> Ordering {
     if m1 == m2 {
         return Ordering::Equal;
@@ -1322,7 +1330,7 @@ fn is_shift_operator_or_higher(kind: Kind) -> bool {
 }
 
 // utilities.go:867
-pub(crate) fn is_object_literal_type<'db>(t: P<'db, Type<'db>>) -> bool {
+pub(crate) fn is_object_literal_type<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.object_flags().intersects(ObjectFlags::ObjectLiteral)
 }
 
@@ -1428,13 +1436,15 @@ pub(crate) fn is_node_descendant_of<'db>(
 }
 
 // utilities.go:922
-pub(crate) fn is_type_usable_as_property_name<'db>(t: P<'db, Type<'db>>) -> bool {
+pub(crate) fn is_type_usable_as_property_name<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.flags().intersects(TypeFlags::StringOrNumberLiteralOrUnique)
 }
 
 // Gets the symbolic name for a member from its type.
 // utilities.go:929
-pub(crate) fn get_property_name_from_type<'db>(t: P<'db, Type<'db>>) -> std::borrow::Cow<'db, str> {
+pub(crate) fn get_property_name_from_type<'db: 'cx, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+) -> std::borrow::Cow<'db, str> {
     if t.flags().intersects(TypeFlags::StringLiteral) {
         return literal_string_value(t).into();
     }
@@ -1545,7 +1555,7 @@ pub(crate) fn is_late_bound_name(name: &str) -> bool {
 }
 
 // utilities.go:1033
-pub(crate) fn is_object_or_array_literal_type<'db>(t: P<'db, Type<'db>>) -> bool {
+pub(crate) fn is_object_or_array_literal_type<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.object_flags().intersects(ObjectFlags::ObjectLiteral | ObjectFlags::ArrayLiteral)
 }
 
@@ -1572,7 +1582,7 @@ pub(crate) fn get_containing_class_excluding_class_decorators<'db>(
 }
 
 // utilities.go:1056
-pub(crate) fn is_this_type_parameter<'db>(t: P<'db, Type<'db>>) -> bool {
+pub(crate) fn is_this_type_parameter<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
     t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_this_type.get()
 }
 
@@ -1615,7 +1625,7 @@ pub(crate) fn is_this_initialized_declaration<'db>(node: Option<P<'db, Node<'db>
         && matches!(node.initializer(), Some(init) if init.kind() == Kind::ThisKeyword)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:1083
     pub(crate) fn is_constant_variable(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         symbol.flags().intersects(SymbolFlags::Variable)
@@ -1686,7 +1696,7 @@ pub(crate) fn is_call_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_call_expression(node) && node.flags().intersects(NodeFlags::OptionalChain)
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:1132
     pub(crate) fn call_like_expression_may_have_type_arguments(node: P<'db, Node<'db>>) -> bool {
         ast::is_call_or_new_expression(node)
@@ -1955,7 +1965,9 @@ pub(crate) fn has_type<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 // utilities.go:1312
-pub(crate) fn get_non_rest_parameter_count<'db>(sig: P<'db, Signature<'db>>) -> usize {
+pub(crate) fn get_non_rest_parameter_count<'db: 'cx, 'cx>(
+    sig: P<'cx, Signature<'db, 'cx>>,
+) -> usize {
     sig.parameters.get().len() - usize::from(signature_has_rest_parameter(sig))
 }
 
@@ -2045,9 +2057,9 @@ pub(crate) fn all_declarations_in_same_source_file<'db>(symbol: P<'db, Symbol<'d
 }
 
 // utilities.go:1647
-pub(crate) fn contains_non_missing_undefined_type<'db>(
-    c: &Checker<'db>,
-    t: P<'db, Type<'db>>,
+pub(crate) fn contains_non_missing_undefined_type<'db: 'cx, 'cx>(
+    c: &Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let candidate =
         if t.flags().intersects(TypeFlags::Union) { t.as_union_type().types.get()[0] } else { t };
@@ -2104,9 +2116,9 @@ pub(crate) fn symbols_to_array<'db>(
 }
 
 // utilities.go:1700
-pub fn skip_alias<'db>(
+pub fn skip_alias<'db: 'cx, 'cx>(
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'cx>,
 ) -> P<'db, Symbol<'db>> {
     if symbol.flags().intersects(SymbolFlags::Alias) {
         return checker.get_aliased_symbol(symbol);
@@ -2120,7 +2132,7 @@ pub fn is_external_module_symbol<'db>(module_symbol: P<'db, Symbol<'db>>) -> boo
     module_symbol.is_external_module()
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     // utilities.go:1712
     pub(crate) fn is_canceled(&self) -> bool {
         self.ctx.as_ref().is_some_and(|ctx| ctx.err().is_some())
@@ -2160,7 +2172,7 @@ pub(crate) fn node_starts_new_lexical_environment<'db>(node: P<'db, Node<'db>>) 
     )
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // Determines whether a did-you-mean error should be a suggestion in an unchecked JS file.
     // Only applies to unchecked JS files without checkJS, // @ts-check or // @ts-nocheck
     // It does not suggest when the suggestion:
@@ -2217,7 +2229,7 @@ impl<'db> Checker<'db> {
     // Should all count as literals and not print errors on access or assignment of possibly existing properties.
     // This mirrors the behavior of the index signature propagation, to which this behaves similarly (but doesn't affect assignability or inference).
     // utilities.go:1807
-    pub(crate) fn is_js_literal_type(&mut self, t: P<'db, Type<'db>>) -> bool {
+    pub(crate) fn is_js_literal_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
         if self.no_implicit_any {
             return false;
             // Flag is meaningless under `noImplicitAny` mode

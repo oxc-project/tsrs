@@ -706,7 +706,7 @@ fn add_referenced_files_from_symbol<'db>(
 fn add_referenced_files_from_import_literal<'db>(
     file: P<'db, SourceFile<'db>>,
     referenced_files: &mut Vec<P<'db, SourceFile<'db>>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     import_name: P<'db, Node<'db>>,
 ) {
     let symbol = checker.get_symbol_at_location_exported(import_name);
@@ -753,7 +753,7 @@ struct CheckerReferences<'db> {
 
 fn checker_references_of<'db>(
     file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     ambient_module_files_by_checker: &AmbientModuleFilesByChecker<'db>,
 ) -> CheckerReferences<'db> {
     let mut import_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
@@ -775,7 +775,7 @@ fn checker_references_of<'db>(
     }
     // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
     // so their declaring files are collected once per checker and only filtered per file.
-    let key = std::ptr::from_ref::<Checker<'db>>(&*checker) as usize;
+    let key = std::ptr::from_ref::<Checker<'db, 'db>>(&*checker) as usize;
     let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
     let ambient_module_files = declaring_files.unwrap_or_else(|| {
         let mut declaring_files = Vec::new();

@@ -17,12 +17,12 @@ use tsrs_core::*;
 //   type sortedSymbolNamePair (nodebuilderimpl.go:1081)
 
 // nodebuilderimpl.go:125
-pub(crate) fn new_node_builder_impl<'db>(
-    ch: &Checker<'db>,
+pub(crate) fn new_node_builder_impl<'db: 'cx, 'cx>(
+    ch: &Checker<'db, 'cx>,
     e: Rc<EmitContext<'db>>,
     id_to_symbol: Option<IdentifierSymbols<'db>>,
-) -> Rc<NodeBuilderImpl<'db>> {
-    Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl<'db>>| NodeBuilderImpl {
+) -> Rc<NodeBuilderImpl<'db, 'cx>> {
+    Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl<'db, 'cx>>| NodeBuilderImpl {
         f: e.factory.as_node_factory().clone(),
         e,
         pc: new_pseudo_checker(ch.strict_null_checks),
@@ -35,23 +35,23 @@ pub(crate) fn new_node_builder_impl<'db>(
     })
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // Go `b.ctx.tracker` (always set while a node builder entry point runs).
-    pub(crate) fn tracker(&self) -> Rc<dyn SymbolTracker<'db> + 'db> {
+    pub(crate) fn tracker(&self) -> Rc<dyn SymbolTracker<'db, 'cx> + 'cx> {
         self.ctx().tracker()
     }
 
     // nodebuilderimpl.go:134
     pub(crate) fn save_restore_flags(
         &self,
-        _c: &mut Checker<'db>,
-    ) -> Box<dyn FnMut(&mut Checker<'db>) + 'db> {
+        _c: &mut Checker<'db, 'cx>,
+    ) -> Box<dyn FnMut(&mut Checker<'db, 'cx>) + 'cx> {
         let flags = self.ctx().flags.get();
         let internal_flags = self.ctx().internal_flags.get();
         let depth = self.ctx().depth.get();
 
         let b = self.as_rc();
-        Box::new(move |_c: &mut Checker<'db>| {
+        Box::new(move |_c: &mut Checker<'db, 'cx>| {
             b.ctx().flags.set(flags);
             b.ctx().internal_flags.set(internal_flags);
             b.ctx().depth.set(depth);
@@ -59,7 +59,7 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilderimpl.go:146
-    pub(crate) fn check_truncation_length(&self, _c: &mut Checker<'db>) -> bool {
+    pub(crate) fn check_truncation_length(&self, _c: &mut Checker<'db, 'cx>) -> bool {
         let ctx = self.ctx();
         if ctx.truncating.get() {
             return ctx.truncating.get();
@@ -78,7 +78,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // checkTruncationLengthIfExpanding returns true if maxExpansionDepth >= 0 and truncation length exceeded.
     // When expanding, we need to mark the output as truncated so we know not to offer further expansion.
     // nodebuilderimpl.go:164
-    pub(crate) fn check_truncation_length_if_expanding(&self, c: &mut Checker<'db>) -> bool {
+    pub(crate) fn check_truncation_length_if_expanding(&self, c: &mut Checker<'db, 'cx>) -> bool {
         if self.ctx().max_expansion_depth.get().is_some() && self.check_truncation_length(c) {
             self.ctx().expansion_truncated.set(true);
             return true;
@@ -90,7 +90,11 @@ impl<'db> NodeBuilderImpl<'db> {
     // as its structural form during hover expansion. Filters out lib types.
     // When isAlias is true, checks whether t's alias symbol is from user code (not lib).
     // nodebuilderimpl.go:175
-    fn is_expandable_type(c: &Checker<'db>, t: P<'db, Type<'db>>, is_alias: bool) -> bool {
+    fn is_expandable_type(
+        c: &Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+        is_alias: bool,
+    ) -> bool {
         if is_alias {
             return !c.is_lib_symbol_for_hover_verbosity(t.alias().symbol());
         }
@@ -122,7 +126,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // isTypeOnStack reports whether t is already being processed in the current expansion,
     // excluding the last element (which is the type currently being serialized by typeToTypeNode).
     // nodebuilderimpl.go:197
-    fn is_type_on_stack(&self, _c: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
+    fn is_type_on_stack(&self, _c: &mut Checker<'db, 'cx>, t: P<'cx, Type<'db, 'cx>>) -> bool {
         let ctx = self.ctx();
         let type_stack = ctx.type_stack.borrow();
 
@@ -138,8 +142,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:212
     pub(crate) fn should_expand_type(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         is_alias: bool,
     ) -> bool {
         let Some(max_expansion_depth) = self.ctx().max_expansion_depth.get() else {
@@ -161,7 +165,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // isActivelyExpanding reports whether the current depth is below maxExpansionDepth,
     // meaning type-node reuse should be skipped so typeToTypeNode can expand named types.
     // nodebuilderimpl.go:231
-    pub(crate) fn is_actively_expanding(&self, _c: &mut Checker<'db>) -> bool {
+    pub(crate) fn is_actively_expanding(&self, _c: &mut Checker<'db, 'cx>) -> bool {
         self.ctx()
             .max_expansion_depth
             .get()
@@ -175,8 +179,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:239
     pub(crate) fn check_type_expandability(
         &self,
-        c: &mut Checker<'db>,
-        t: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        t: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         if self.ctx().max_expansion_depth.get().is_none()
             || t.is_none()
@@ -196,7 +200,11 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // The part of checkTypeExpandability that runs while t is pushed (Go's deferred pop).
-    fn check_type_expandability_worker(&self, c: &mut Checker<'db>, t: P<'db, Type<'db>>) {
+    fn check_type_expandability_worker(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) {
         // If t is an ancestor in the current expansion, return early to avoid unbounded recursion.
         if self.is_type_on_stack(c, t) {
             return;
@@ -224,7 +232,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:273
     pub(crate) fn append_reference_to_type(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         root: P<'db, Node<'db>>,
         ref_: P<'db, Node<'db>>,
     ) -> P<'db, Node<'db>> {
@@ -309,7 +317,10 @@ fn get_access_stack<'db>(ref_: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
 }
 
 // nodebuilderimpl.go:368
-pub(crate) fn is_class_instance_side<'db>(c: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
+pub(crate) fn is_class_instance_side<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     t.symbol().is_some()
         && t.symbol().unwrap().flags().intersects(SymbolFlags::Class)
         && (t == c.get_declared_type_of_class_or_interface(t.symbol().unwrap())
@@ -317,11 +328,11 @@ pub(crate) fn is_class_instance_side<'db>(c: &mut Checker<'db>, t: P<'db, Type<'
                 && t.object_flags().intersects(ObjectFlags::IsClassInstanceClone)))
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:341
     pub(crate) fn create_elided_information_placeholder(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
     ) -> P<'db, Node<'db>> {
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 3);
@@ -342,13 +353,13 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:349
     pub(crate) fn map_to_type_nodes(
         &self,
-        c: &mut Checker<'db>,
-        list: &[P<'db, Type<'db>>],
+        c: &mut Checker<'db, 'cx>,
+        list: &[P<'cx, Type<'db, 'cx>>],
         is_bare_list: bool,
     ) -> Option<P<'db, NodeList<'db>>> {
         #[derive(Clone, Copy)]
-        struct SeenName<'db> {
-            t: P<'db, Type<'db>>,
+        struct SeenName<'db, 'cx> {
+            t: P<'cx, Type<'db, 'cx>>,
             i: usize,
         }
 
@@ -396,7 +407,7 @@ impl<'db> NodeBuilderImpl<'db> {
 
         let may_have_name_collisions =
             !self.ctx().flags.get().intersects(Flags::UseFullyQualifiedType);
-        let mut seen_names: Option<tsrs_core::collections::MultiMap<&'db str, SeenName<'db>>> =
+        let mut seen_names: Option<tsrs_core::collections::MultiMap<&'db str, SeenName<'db, 'cx>>> =
             None;
         if may_have_name_collisions {
             seen_names = Some(tsrs_core::collections::MultiMap::default());
@@ -455,7 +466,7 @@ impl<'db> NodeBuilderImpl<'db> {
             let ctx = self.ctx();
             ctx.flags.set(ctx.flags.get() | Flags::UseFullyQualifiedType);
             for types in seen_names.values() {
-                if !array_is_homogeneous(types, |a: SeenName<'db>, b: SeenName<'db>| {
+                if !array_is_homogeneous(types, |a: SeenName<'db, 'cx>, b: SeenName<'db, 'cx>| {
                     types_are_same_reference(a.t, b.t)
                 }) {
                     for seen in types {
@@ -473,7 +484,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:442
     pub(crate) fn serialize_type_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         is_type_of: bool,
         type_arguments: Option<P<'db, NodeList<'db>>>,
@@ -518,17 +529,20 @@ fn array_is_homogeneous<T: Clone>(array: &[T], mut comparer: impl FnMut(T, T) ->
 }
 
 // nodebuilderimpl.go:481
-fn types_are_same_reference<'db>(a: P<'db, Type<'db>>, b: P<'db, Type<'db>>) -> bool {
+fn types_are_same_reference<'db: 'cx, 'cx>(
+    a: P<'cx, Type<'db, 'cx>>,
+    b: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     a == b
         || a.symbol().is_some() && a.symbol() == b.symbol()
         || a.alias().is_some() && a.alias() == b.alias()
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:485
     pub(crate) fn set_comment_range(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
         range_: Option<P<'db, Node<'db>>>,
     ) {
@@ -543,10 +557,10 @@ impl<'db> NodeBuilderImpl<'db> {
 
     // nodebuilderimpl.go:492
     fn type_node_is_equivalent_to_type(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         annotated_declaration: Option<P<'db, Node<'db>>>,
-        t: P<'db, Type<'db>>,
-        type_from_type_node: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+        type_from_type_node: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         if type_from_type_node == t {
             return true;
@@ -564,16 +578,16 @@ impl<'db> NodeBuilderImpl<'db> {
 
     // nodebuilderimpl.go:507
     pub(crate) fn can_reuse_existing_js_type_node(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         existing: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         c.get_intended_type_from_jsdoc_type_reference(existing).is_none() && Self::existing_type_node_is_not_reference_or_is_reference_with_compatible_type_argument_count(c, existing, t)
     }
 
     // nodebuilderimpl.go:511
     pub(crate) fn try_get_resolved_symbol_from_type_node(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         node.parent()?;
@@ -585,9 +599,9 @@ impl<'db> NodeBuilderImpl<'db> {
 
     // nodebuilderimpl.go:524
     fn existing_type_node_is_not_reference_or_is_reference_with_compatible_type_argument_count(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         existing: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         // In JS, you can say something like `Foo` and get a `Foo<any>` implicitly - we don't want to preserve that original `Foo` in these cases, though.
         if !t.object_flags().intersects(ObjectFlags::Reference) {
@@ -617,11 +631,11 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:548
     pub(crate) fn try_reuse_existing_non_parameter_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         existing: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         host: Option<P<'db, Node<'db>>>,
-        annotation_type: Option<P<'db, Type<'db>>>,
+        annotation_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Option<P<'db, Node<'db>>> {
         let mut host = host;
         if host.is_none() {
@@ -647,9 +661,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // `Type` header, which carries `symbol` and is what Go's `t.AsType()` returns).
     // nodebuilderimpl.go:564
     pub(crate) fn get_resolved_type_without_abstract_construct_signatures(
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
-    ) -> P<'db, Type<'db>> {
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let st = t.as_structured_type();
         if st.construct_signatures().is_empty() {
             return t;
@@ -657,7 +671,7 @@ impl<'db> NodeBuilderImpl<'db> {
         if let Some(&existing) = c.object_types_without_abstract_construct_signatures.get(&t) {
             return existing;
         }
-        let construct_signatures: Vec<P<'db, Signature<'db>>> = st
+        let construct_signatures: Vec<P<'cx, Signature<'db, 'cx>>> = st
             .construct_signatures()
             .iter()
             .copied()
@@ -683,7 +697,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:584
     pub(crate) fn symbol_to_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
     ) -> P<'db, Node<'db>> {
@@ -718,7 +732,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:606
     pub(crate) fn symbol_to_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
         expects_identifier: bool,
@@ -738,7 +752,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:614
     fn create_entity_name_from_symbol_chain(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> P<'db, Node<'db>> {
@@ -772,7 +786,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:642
     pub(crate) fn symbol_to_entity_name_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> P<'db, Node<'db>> {
         let identifier = self.new_identifier(c, symbol.name(), Some(symbol));
@@ -787,7 +801,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:650
     pub(crate) fn symbol_to_type_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         mask: SymbolFlags,
         type_arguments: Option<P<'db, NodeList<'db>>>,
@@ -953,11 +967,11 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:752
     fn create_access_from_symbol_chain(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
         stopper: usize,
@@ -1137,7 +1151,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:848
     pub(crate) fn symbol_to_expression(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         mask: SymbolFlags,
     ) -> P<'db, Node<'db>> {
@@ -1148,7 +1162,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:853
     pub(crate) fn symbol_to_expression_worker(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         mask: SymbolFlags,
     ) -> P<'db, Node<'db>> {
@@ -1159,7 +1173,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:858
     fn create_expression_from_symbol_chain(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> P<'db, Node<'db>> {
@@ -1276,12 +1290,12 @@ fn is_default_binding_context<'db>(location: P<'db, Node<'db>>) -> bool {
     location.kind() == Kind::SourceFile || is_ambient_module(location)
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:936
     fn get_name_of_symbol_from_name_type(
         &self,
-        c: &mut Checker<'db>,
-        name_type: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        name_type: P<'cx, Type<'db, 'cx>>,
     ) -> String {
         if name_type.flags().intersects(TypeFlags::StringOrNumberLiteral) {
             let value = name_type.as_literal_type().value();
@@ -1317,7 +1331,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:973
     fn get_name_of_symbol_as_written(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> String {
         let mut symbol = symbol;
@@ -1399,10 +1413,10 @@ impl<'db> NodeBuilderImpl<'db> {
     // its locally declared type parameters.
     // nodebuilderimpl.go:1029
     pub(crate) fn get_type_parameters_of_class_or_interface(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
-    ) -> Vec<P<'db, Type<'db>>> {
-        let mut result: Vec<P<'db, Type<'db>>> = Vec::new();
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
+        let mut result: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
         result.extend(c.get_outer_type_parameters_of_class_or_interface(symbol));
         result.extend(c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol));
         result
@@ -1411,7 +1425,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1036
     fn lookup_type_parameter_nodes(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         chain: &[P<'db, Symbol<'db>>],
         index: usize,
     ) -> Option<P<'db, NodeList<'db>>> {
@@ -1446,7 +1460,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1061
     pub(crate) fn lookup_symbol_chain(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
         yield_module_symbol: bool,
@@ -1458,7 +1472,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1066
     fn lookup_symbol_chain_worker(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
         yield_module_symbol: bool,
@@ -1491,7 +1505,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1087
     fn get_symbol_chain(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
         end_of_chain: bool,
@@ -1613,7 +1627,7 @@ impl<'db> NodeBuilderImpl<'db> {
 
     // nodebuilderimpl.go:1153
     fn sort_by_best_name(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         a: &SortedSymbolNamePair<'db>,
         b: &SortedSymbolNamePair<'db>,
     ) -> std::cmp::Ordering {
@@ -1708,21 +1722,21 @@ fn try_get_module_specifier_from_declaration_worker<'db>(
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:1249
     pub(crate) fn get_specifier_for_module_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         override_import_mode: ModuleKind,
-    ) -> ModuleSpecifierResult<'db> {
+    ) -> ModuleSpecifierResult<'db, 'cx> {
         let enclosing_declaration = self.e.most_original(self.ctx().enclosing_declaration.get());
         let mut original_module_specifier: Option<P<'db, Node<'db>>> = None;
         if can_have_module_specifier(enclosing_declaration) {
             original_module_specifier =
                 try_get_module_specifier_from_declaration(enclosing_declaration.unwrap());
         }
-        let mut original_import_attributes_type: Option<P<'db, Type<'db>>> = None;
+        let mut original_import_attributes_type: Option<P<'cx, Type<'db, 'cx>>> = None;
         if let Some(original_module_specifier) = original_module_specifier {
             original_import_attributes_type =
                 c.get_import_attributes_type_for_module_specifier(original_module_specifier);
@@ -1849,11 +1863,11 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1340
     fn module_specifier_result_for_symbol(
         &self,
-        c: &mut Checker<'db>,
-        result: ModuleSpecifierResult<'db>,
-        import_attributes_type: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        result: ModuleSpecifierResult<'db, 'cx>,
+        import_attributes_type: Option<P<'cx, Type<'db, 'cx>>>,
         symbol: P<'db, Symbol<'db>>,
-    ) -> ModuleSpecifierResult<'db> {
+    ) -> ModuleSpecifierResult<'db, 'cx> {
         let mut result = result;
         if let Some(import_attributes_type) = import_attributes_type
             && self.module_specifier_resolves_to_symbol(
@@ -1874,7 +1888,7 @@ impl<'db> NodeBuilderImpl<'db> {
 
     pub(crate) fn rewrite_content_mapped_module_specifier(
         &self,
-        c: &Checker<'db>,
+        c: &Checker<'db, 'cx>,
         specifier: &str,
     ) -> Option<String> {
         let ctx = self.ctx();
@@ -1906,9 +1920,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1347
     fn module_specifier_resolves_to_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         specifier: &str,
-        import_attributes_type: P<'db, Type<'db>>,
+        import_attributes_type: P<'cx, Type<'db, 'cx>>,
         symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         let mut location = self.ctx().enclosing_declaration.get();
@@ -1937,8 +1951,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1359
     fn create_import_attributes_for_module_specifier(
         &self,
-        c: &mut Checker<'db>,
-        result: ModuleSpecifierResult<'db>,
+        c: &mut Checker<'db, 'cx>,
+        result: ModuleSpecifierResult<'db, 'cx>,
         import_mode_override: ModuleKind,
     ) -> Option<P<'db, Node<'db>>> {
         let is_empty_attributes_type = result.import_attributes_type.is_none()
@@ -2001,8 +2015,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1401
     pub(crate) fn type_parameter_to_declaration_with_constraint(
         &self,
-        c: &mut Checker<'db>,
-        type_parameter: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        type_parameter: P<'cx, Type<'db, 'cx>>,
         constraint_node: Option<P<'db, Node<'db>>>,
     ) -> P<'db, Node<'db>> {
         let mut restore_flags = self.save_restore_flags(c);
@@ -2043,7 +2057,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1434
     pub(crate) fn set_text_range(
         &self,
-        _c: &mut Checker<'db>,
+        _c: &mut Checker<'db, 'cx>,
         range_: P<'db, Node<'db>>,
         location: Option<P<'db, Node<'db>>>,
     ) -> P<'db, Node<'db>> {
@@ -2094,9 +2108,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1468
     fn type_parameter_shadows_other_type_parameter_in_scope(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         name: &str,
-        type_parameter: P<'db, Type<'db>>,
+        type_parameter: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let result = c.resolve_name(
             self.ctx().enclosing_declaration.get(),
@@ -2117,8 +2131,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1476
     pub(crate) fn type_parameter_to_name(
         &self,
-        c: &mut Checker<'db>,
-        type_parameter: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        type_parameter: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         if self.ctx().flags.get().intersects(Flags::GenerateNamesForShadowedTypeParams) {
             let cached = self.ctx().type_parameter_names.borrow().get(&type_parameter.id).copied();
@@ -2189,15 +2203,18 @@ impl<'db> NodeBuilderImpl<'db> {
     }
 
     // nodebuilderimpl.go:1522
-    fn is_mapped_type_homomorphic(c: &mut Checker<'db>, mapped: P<'db, Type<'db>>) -> bool {
+    fn is_mapped_type_homomorphic(
+        c: &mut Checker<'db, 'cx>,
+        mapped: P<'cx, Type<'db, 'cx>>,
+    ) -> bool {
         c.get_homomorphic_type_variable(mapped).is_some()
     }
 
     // Go passes the `*MappedType`; Rust passes the type itself (the payload has no back pointer for `mapped.AsType()`).
     // nodebuilderimpl.go:1526
     fn is_homomorphic_mapped_type_with_non_homomorphic_instantiation(
-        c: &mut Checker<'db>,
-        mapped: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        mapped: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let target = mapped.as_mapped_type().target.get();
         target.is_some()
@@ -2208,8 +2225,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1530
     pub(crate) fn create_mapped_type_node_from_type(
         &self,
-        c: &mut Checker<'db>,
-        t: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         assert!(t.flags().intersects(TypeFlags::Object));
         let mapped = t.as_mapped_type();
@@ -2402,8 +2419,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1646
     pub(crate) fn type_predicate_to_type_predicate_node(
         &self,
-        c: &mut Checker<'db>,
-        predicate: P<'db, TypePredicate<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         let kind = predicate.kind;
         let mut asserts_modifier: Option<P<'db, Node<'db>>> = None;
@@ -2427,8 +2444,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1669
     fn type_to_type_node_helper_with_possible_reusable_type_node(
         &self,
-        c: &mut Checker<'db>,
-        t: Option<P<'db, Type<'db>>>,
+        c: &mut Checker<'db, 'cx>,
+        t: Option<P<'cx, Type<'db, 'cx>>>,
         type_node: Option<P<'db, Node<'db>>>,
     ) -> Option<P<'db, Node<'db>>> {
         let Some(t) = t else {
@@ -2450,8 +2467,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1683
     pub(crate) fn type_parameter_to_declaration(
         &self,
-        c: &mut Checker<'db>,
-        parameter: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        parameter: P<'cx, Type<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         let constraint = c.get_constraint_of_type_parameter(parameter);
         let mut constraint_node: Option<P<'db, Node<'db>>> = None;
@@ -2469,7 +2486,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1692
     pub(crate) fn symbol_to_type_parameter_declarations(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
         self.type_parameters_to_type_parameter_declarations(c, symbol)
@@ -2478,7 +2495,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1696
     pub(crate) fn type_parameters_to_type_parameter_declarations(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
         let target_symbol = c.get_target_symbol(symbol).unwrap();
@@ -2519,11 +2536,11 @@ fn get_effective_parameter_declaration<'db>(
     None
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // nodebuilderimpl.go:1726
     pub(crate) fn symbol_to_parameter_declaration(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter_symbol: P<'db, Symbol<'db>>,
         preserve_modifier_flags: bool,
     ) -> P<'db, Node<'db>> {
@@ -2592,7 +2609,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1763
     pub(crate) fn parameter_to_parameter_declaration_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         parameter_symbol: P<'db, Symbol<'db>>,
         parameter_declaration: Option<P<'db, Node<'db>>>,
     ) -> P<'db, Node<'db>> {
@@ -2625,7 +2642,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1785
     fn clone_binding_name(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> P<'db, Node<'db>> {
         if is_computed_property_name(node) && c.is_late_bindable_name(node) {
@@ -2666,7 +2683,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1811
     pub(crate) fn serialize_type_for_expression(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         expr: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         // !!! TODO: shim, add node reuse
@@ -2679,9 +2696,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1817
     pub(crate) fn serialize_inferred_return_type_for_signature(
         &self,
-        c: &mut Checker<'db>,
-        signature: P<'db, Signature<'db>>,
-        return_type: P<'db, Type<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        signature: P<'cx, Signature<'db, 'cx>>,
+        return_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         let old_suppress_report_inference_fallback =
             self.ctx().suppress_report_inference_fallback.get();
@@ -2706,8 +2723,8 @@ impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderimpl.go:1837
     fn type_predicate_to_type_predicate_node_helper(
         &self,
-        c: &mut Checker<'db>,
-        type_predicate: P<'db, TypePredicate<'db>>,
+        c: &mut Checker<'db, 'cx>,
+        type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> P<'db, Node<'db>> {
         let kind = type_predicate.kind;
         let asserts_modifier: Option<P<'db, Node<'db>>> = if kind == TypePredicateKind::AssertsThis

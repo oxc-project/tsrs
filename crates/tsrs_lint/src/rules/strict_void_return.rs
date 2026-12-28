@@ -37,7 +37,7 @@ impl MessageId {
 
 fn is_void_returning_function_type<'db>(
     context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
 ) -> bool {
     let mut return_types = Vec::new();
     for &part in union_type_parts(&t) {
@@ -53,7 +53,7 @@ fn is_void_returning_function_type<'db>(
         })
 }
 
-fn is_nullish_or_any<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_nullish_or_any<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     t.flags().intersects(
         TypeFlags::VoidLike
             | TypeFlags::Undefined
@@ -98,7 +98,7 @@ fn get_member_name<'db>(
 fn get_base_member_types<'db>(
     context: &mut RuleContext<'db, '_>,
     member: P<'db, Node<'db>>,
-) -> Vec<P<'db, Type<'db>>> {
+) -> Vec<P<'db, Type<'db, 'db>>> {
     let Some(clauses) = member.parent().and_then(get_heritage_clauses) else {
         return Vec::new();
     };
@@ -146,7 +146,7 @@ impl StrictVoidReturn {
         Ok(Self { allowed_return_type_flags })
     }
 
-    fn is_allowed_type<'db>(&self, t: P<'db, Type<'db>>) -> bool {
+    fn is_allowed_type<'db>(&self, t: P<'db, Type<'db, 'db>>) -> bool {
         union_type_parts(&t)
             .iter()
             .all(|part| part.flags().intersects(self.allowed_return_type_flags))

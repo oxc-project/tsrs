@@ -7,7 +7,7 @@ use tsrs_core::{TextRange, stringutil, tspath};
 use tsrs_diagnostics as diagnostics;
 use tsrs_scanner as scanner;
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // grammarchecks.go:19
     pub(crate) fn grammar_error_on_first_token(
         &mut self,
@@ -22,7 +22,7 @@ impl<'db> Checker<'db> {
                 node.pos().expect_source("parsed nodes have source positions"),
             );
             self.add_diagnostic(ast::new_diagnostic(
-                self.db,
+                self.db.config,
                 Some(source_file),
                 span,
                 message,
@@ -45,7 +45,7 @@ impl<'db> Checker<'db> {
         let source_file = ast::get_source_file_of_node(node_for_source_file).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
             self.add_diagnostic(ast::new_diagnostic(
-                self.db,
+                self.db.config,
                 Some(source_file),
                 TextRange::new(
                     start,
@@ -83,7 +83,7 @@ impl<'db> Checker<'db> {
     ) -> bool {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
-            let d = new_diagnostic_for_node(self.db, Some(node), Some(message), args);
+            let d = new_diagnostic_for_node(self.db.config, Some(node), Some(message), args);
             d.set_skipped_on_no_emit();
             self.add_diagnostic(d);
             return true;
@@ -123,8 +123,8 @@ pub(crate) fn get_identifier_from_entity_name_expression<'db>(
 
 // Body of the scanner error callback installed by checkGrammarRegularExpressionLiteral. The Rust scanner buffers
 // errors instead of calling back, so they are drained (in report order) right after every scanner call.
-fn on_reg_exp_scanner_errors<'db>(
-    c: &mut Checker<'db>,
+fn on_reg_exp_scanner_errors<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     s: &mut Scanner,
     source_file: P<'db, SourceFile<'db>>,
     last_error: &mut Option<P<'db, Diagnostic<'db>>>,
@@ -137,7 +137,7 @@ fn on_reg_exp_scanner_errors<'db>(
         {
             // For providing spelling suggestions.
             let err = ast::new_diagnostic(
-                c.db,
+                c.db.config,
                 None,
                 TextRange::new(start, start + length),
                 message,
@@ -146,7 +146,7 @@ fn on_reg_exp_scanner_errors<'db>(
             last_error.unwrap().add_related_info(err);
         } else if last_error.is_none_or(|le| Some(start) != le.pos()) {
             let d = ast::new_diagnostic(
-                c.db,
+                c.db.config,
                 Some(source_file),
                 TextRange::new(start, start + length),
                 message,
@@ -157,7 +157,7 @@ fn on_reg_exp_scanner_errors<'db>(
     }
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // grammarchecks.go:69
     pub(crate) fn check_grammar_regular_expression_literal(
         &mut self,
@@ -2853,8 +2853,13 @@ impl<'db> Checker<'db> {
                         } else {
                             &diagnostics::X_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_AT_THE_TOP_LEVEL_OF_A_FILE_WHEN_THAT_FILE_IS_A_MODULE_BUT_THIS_FILE_HAS_NO_IMPORTS_OR_EXPORTS_CONSIDER_ADDING_AN_EMPTY_EXPORT_TO_MAKE_THIS_FILE_A_MODULE
                         };
-                        let diagnostic =
-                            ast::new_diagnostic(self.db, Some(source_file), span, message, &[]);
+                        let diagnostic = ast::new_diagnostic(
+                            self.db.config,
+                            Some(source_file),
+                            span,
+                            message,
+                            &[],
+                        );
                         self.add_diagnostic(diagnostic);
                         has_error = true;
                     }
@@ -2875,7 +2880,7 @@ impl<'db> Checker<'db> {
                                             .expect_source("parsed nodes have source positions"),
                                     );
                                 }
-                                self.add_diagnostic(ast::new_diagnostic(self.db, Some(source_file), span, &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
+                                self.add_diagnostic(ast::new_diagnostic(self.db.config, Some(source_file), span, &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
                                 has_error = true;
                             } else {
                                 fallthrough_es = true;
@@ -2903,7 +2908,7 @@ impl<'db> Checker<'db> {
                             &diagnostics::TOP_LEVEL_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_WHEN_THE_MODULE_OPTION_IS_SET_TO_ES2022_ESNEXT_SYSTEM_NODE16_NODE18_NODE20_NODENEXT_OR_PRESERVE_AND_THE_TARGET_OPTION_IS_SET_TO_ES2017_OR_HIGHER
                         };
                         self.add_diagnostic(ast::new_diagnostic(
-                            self.db,
+                            self.db.config,
                             Some(source_file),
                             span,
                             message,
@@ -2926,13 +2931,13 @@ impl<'db> Checker<'db> {
                         &diagnostics::X_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_WITHIN_ASYNC_FUNCTIONS_AND_AT_THE_TOP_LEVELS_OF_MODULES
                     };
                     let diagnostic =
-                        ast::new_diagnostic(self.db, Some(source_file), span, message, &[]);
+                        ast::new_diagnostic(self.db.config, Some(source_file), span, message, &[]);
                     if let Some(container) = container
                         && container.kind() != Kind::Constructor
                         && !has_async_modifier(container)
                     {
                         let related_info = new_diagnostic_for_node(
-                            self.db,
+                            self.db.config,
                             Some(container),
                             Some(&diagnostics::DID_YOU_MEAN_TO_MARK_THIS_FUNCTION_AS_ASYNC),
                             &[],
@@ -3300,7 +3305,7 @@ fn is_initializer_big_int_literal_expression<'db>(expr: P<'db, Node<'db>>) -> bo
     false
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // grammarchecks.go:1978
     fn is_initializer_simple_literal_enum_reference(&mut self, expr: P<'db, Node<'db>>) -> bool {
         if is_property_access_expression(expr) {

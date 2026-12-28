@@ -212,7 +212,7 @@ fn needs_trailing_space(source_text: &str, end: u32, replacement: &str) -> bool 
         && tsrs_scanner::is_identifier_part(u32::from(next_char))
 }
 
-fn does_underlying_type_match_flag<'db>(t: P<'db, Type<'db>>, flag: TypeFlags) -> bool {
+fn does_underlying_type_match_flag<'db>(t: P<'db, Type<'db, 'db>>, flag: TypeFlags) -> bool {
     union_type_parts(&t).iter().all(|part| part.flags().intersects(flag))
 }
 
@@ -225,7 +225,7 @@ fn is_empty_string_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     clippy::float_cmp,
     reason = "Go tests integer literals by comparing the parsed value with math.Trunc(value)."
 )]
-fn is_all_number_literal_integers<'db>(t: P<'db, Type<'db>>) -> bool {
+fn is_all_number_literal_integers<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
     let parts = union_type_parts(&t);
     !parts.is_empty()
         && parts.iter().all(|part| {
@@ -356,7 +356,7 @@ fn report_conversion<'db>(
     context: &mut RuleContext<'db, '_>,
     conversion: Range,
     expression: Range,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     suggestions: Vec<Suggestion>,
 ) {
     let text = context.checker.type_to_string_exported(t);
@@ -381,7 +381,7 @@ fn report_with_suggestions<'db>(
     context: &mut RuleContext<'db, '_>,
     node: P<'db, Node<'db>>,
     inner: P<'db, Node<'db>>,
-    t: P<'db, Type<'db>>,
+    t: P<'db, Type<'db, 'db>>,
     conversion: Range,
     primitive: &str,
 ) {

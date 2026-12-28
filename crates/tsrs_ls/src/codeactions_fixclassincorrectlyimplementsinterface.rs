@@ -164,7 +164,7 @@ fn add_changes<'db>(
     fix_context: &CodeFixContext<'db, '_>,
     change_tracker: &mut change::Tracker<'db>,
     mut import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     class_declaration: P<'db, Node<'db>>,
     implemented_type_node: P<'db, Node<'db>>,
 ) {
@@ -316,9 +316,9 @@ fn get_constructor<'db>(class_declaration: Option<P<'db, Node<'db>>>) -> Option<
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:185
 fn get_missing_members<'db>(
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     class_declaration: P<'db, Node<'db>>,
-    implemented_types: &[P<'db, Type<'db>>],
+    implemented_types: &[P<'db, Type<'db, 'db>>],
 ) -> Vec<P<'db, Symbol<'db>>> {
     let inherited_members = get_inherited_members(type_checker, class_declaration);
     let mut seen_members: FxHashMap<&'db str, P<'db, Symbol<'db>>> = FxHashMap::default();
@@ -353,7 +353,7 @@ fn get_missing_members<'db>(
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:216
 fn get_inherited_members<'db>(
-    type_checker: &mut Checker<'db>,
+    type_checker: &mut Checker<'db, 'db>,
     class_declaration: P<'db, Node<'db>>,
 ) -> FxHashMap<&'db str, P<'db, Symbol<'db>>> {
     let Some(type_node) = ast::get_class_extends_heritage_element(class_declaration) else {

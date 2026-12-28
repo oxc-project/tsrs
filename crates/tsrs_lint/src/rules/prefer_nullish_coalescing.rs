@@ -301,7 +301,7 @@ impl PreferNullishCoalescing {
         })
     }
 
-    fn is_type_eligible_for_prefer_nullish<'db>(&self, t: P<'db, Type<'db>>) -> bool {
+    fn is_type_eligible_for_prefer_nullish<'db>(&self, t: P<'db, Type<'db, 'db>>) -> bool {
         let is_any_or_unknown = t.flags().intersects(TypeFlags::Any | TypeFlags::Unknown);
         let nullable = is_any_or_unknown
             || union_type_parts(&t).iter().any(|part| part.flags().intersects(TypeFlags::Nullable));

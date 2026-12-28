@@ -509,7 +509,7 @@ impl Registry {
     // to a scratch region freed before this returns. Directories share owned package.json entries.
     pub fn clone_registry<'db>(
         &self,
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         ctx: &Context,
         change: &RegistryChange,
         host: Arc<dyn RegistryCloneHost<'db> + 'db>,
@@ -525,7 +525,7 @@ impl Registry {
 
     fn clone_registry_in_scratch<'db>(
         &self,
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         ctx: &Context,
         change: &RegistryChange,
         host: Arc<dyn RegistryCloneHost<'db> + 'db>,
@@ -1065,7 +1065,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:781
     fn update_indexes(
         &mut self,
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         ctx: &Context,
         change: &RegistryChange,
         logger: &LogTree,
@@ -1647,7 +1647,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:1229
     fn build_project_bucket(
         &self,
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         ctx: &Context,
         result: &mut BucketBuildResult,
         project_id: &ProjectID,
@@ -1928,7 +1928,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // builder keeps until the update is done, since the extraction results point into it.
     fn extract_packages(
         &mut self,
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         ctx: &Context,
         extractions: Vec<PackageExtraction>,
         project_reference_outputs: &FxHashMap<Path, String>,
@@ -1978,7 +1978,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
     fn extract_package(
-        db: tsrs_checker::CheckerDb<'db>,
+        db: tsrs_checker::CheckerDb<'db, 'db>,
         host: Arc<dyn RegistryCloneHost<'db> + 'db>,
         base: &Registry,
         ctx: &Context,

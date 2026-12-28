@@ -47,7 +47,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     }
 
     // tracker.go:60
-    fn is_bound_expando(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+    fn is_bound_expando(&self, c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> bool {
         if !(ast::is_expando_property_declaration(node)
             && ast::is_property_access_expression(node.as_binary_expression().left))
         {
@@ -66,7 +66,11 @@ impl<'db> SymbolTrackerImpl<'db> {
     }
 
     // tracker.go:77
-    fn is_child_of_bound_expando(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+    fn is_child_of_bound_expando(
+        &self,
+        c: &mut Checker<'db, 'db>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         ast::find_ancestor_or_quit(node, |n| {
             if ast::is_source_file(n) || ast::is_block(n) {
                 return FindAncestorResult::Quit;
@@ -78,7 +82,11 @@ impl<'db> SymbolTrackerImpl<'db> {
 
     // tracker.go:87
     // ReportInferenceFallback implements checker.SymbolTracker.
-    pub(crate) fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    pub(crate) fn report_inference_fallback(
+        &self,
+        c: &mut Checker<'db, 'db>,
+        node: P<'db, Node<'db>>,
+    ) {
         if !self.state.isolated_declarations {
             return;
         }
@@ -234,7 +242,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     // TrackSymbol implements checker.SymbolTracker.
     pub(crate) fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -336,7 +344,7 @@ impl<'db> SymbolTrackerSharedState<'db> {
     // Called with the checker already borrowed, including by nested builder calls.
     pub(crate) fn report_expando_function_errors(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'db>,
         node: P<'db, Node<'db>>,
     ) {
         if !self.isolated_declarations {

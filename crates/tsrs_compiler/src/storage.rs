@@ -2,11 +2,11 @@ use crate::fileloader::JsxRuntimeImportSpecifier;
 pub type ProgramDb<'db> = &'db ProgramStorage<'db>;
 pub struct ProgramStorage<'db> {
     pub workers: tsrs_core::scoped::Workers<'db>,
-    pub checker: tsrs_checker::CheckerStorage<'db>,
+    pub checker: tsrs_checker::CheckerStorage<'db, 'db>,
     data: tsrs_core::arena::GraphArena<JsxRuntimeImportSpecifier<'db>>,
 }
 impl<'db> std::ops::Deref for ProgramStorage<'db> {
-    type Target = tsrs_checker::CheckerStorage<'db>;
+    type Target = tsrs_checker::CheckerStorage<'db, 'db>;
     fn deref(&self) -> &Self::Target {
         &self.checker
     }

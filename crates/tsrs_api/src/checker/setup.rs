@@ -59,7 +59,7 @@ impl<'db, 'h> SnapshotCtx<'db, 'h> {
     pub(crate) fn signature_response(
         &self,
         checker_id: u32,
-        sig: P<'db, Signature<'db>>,
+        sig: P<'db, Signature<'db, 'db>>,
     ) -> CheckerResult<Value> {
         let id = self.scope.registry.register_signature(self.project, checker_id, sig)?;
         let mut o = Obj::new();
@@ -93,7 +93,7 @@ impl<'db, 'h> SnapshotCtx<'db, 'h> {
         &self,
         id: u32,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<'db, Type<'db>>> {
+    ) -> CheckerResult<P<'db, Type<'db, 'db>>> {
         self.scope.registry.resolve_type(self.project, id, checker_id)
     }
 
@@ -101,7 +101,7 @@ impl<'db, 'h> SnapshotCtx<'db, 'h> {
         &self,
         id: u64,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<'db, Signature<'db>>> {
+    ) -> CheckerResult<P<'db, Signature<'db, 'db>>> {
         self.scope.registry.resolve_signature(self.project, id, checker_id)
     }
 
@@ -158,7 +158,7 @@ impl<'db, 'h> Setup<'db, 'h> {
         Ok(Setup { checker, lease, checker_id, sd })
     }
 
-    pub(crate) fn c(&mut self) -> &mut Checker<'db> {
+    pub(crate) fn c(&mut self) -> &mut Checker<'db, 'db> {
         &mut self.checker
     }
 
@@ -183,20 +183,23 @@ impl<'db, 'h> Setup<'db, 'h> {
         ))
     }
 
-    pub(crate) fn signature_response(&self, sig: P<'db, Signature<'db>>) -> CheckerResult<Value> {
+    pub(crate) fn signature_response(
+        &self,
+        sig: P<'db, Signature<'db, 'db>>,
+    ) -> CheckerResult<Value> {
         self.sd.signature_response(self.checker_id, sig)
     }
 
-    fn register_type(&self, t: P<'db, Type<'db>>) -> CheckerResult<u32> {
+    fn register_type(&self, t: P<'db, Type<'db, 'db>>) -> CheckerResult<u32> {
         self.sd.scope.registry.register_type(self.sd.project, self.checker_id, t)
     }
 
-    fn register_opt_type(&self, t: Option<P<'db, Type<'db>>>) -> CheckerResult<u32> {
+    fn register_opt_type(&self, t: Option<P<'db, Type<'db, 'db>>>) -> CheckerResult<u32> {
         t.map_or(Ok(0), |t| self.register_type(t))
     }
 
     /// Go `snapshotData.newTypeResponse(projectID, t, checker)`.
-    pub(crate) fn type_response(&mut self, t: P<'db, Type<'db>>) -> CheckerResult<Value> {
+    pub(crate) fn type_response(&mut self, t: P<'db, Type<'db, 'db>>) -> CheckerResult<Value> {
         let id = self.register_type(t)?;
         let mut o = type_response_base(t, id);
         if let Some(symbol) = t.symbol() {
@@ -241,12 +244,15 @@ impl<'db, 'h> Setup<'db, 'h> {
 
     pub(crate) fn opt_type_response(
         &mut self,
-        t: Option<P<'db, Type<'db>>>,
+        t: Option<P<'db, Type<'db, 'db>>>,
     ) -> CheckerResult<Value> {
         t.map_or(Ok(Value::Null), |t| self.type_response(t))
     }
 
-    pub(crate) fn types_response(&mut self, types: &[P<'db, Type<'db>>]) -> CheckerResult<Value> {
+    pub(crate) fn types_response(
+        &mut self,
+        types: &[P<'db, Type<'db, 'db>>],
+    ) -> CheckerResult<Value> {
         let mut out = Vec::with_capacity(types.len());
         out = types.iter().try_fold(out, |mut out, t| {
             out.push(self.type_response(*t)?);
@@ -259,7 +265,7 @@ impl<'db, 'h> Setup<'db, 'h> {
     /// Go `checkerSetup.newIndexInfoResponse`.
     pub(crate) fn index_info_response(
         &mut self,
-        info: P<'db, IndexInfo<'db>>,
+        info: P<'db, IndexInfo<'db, 'db>>,
     ) -> CheckerResult<Value> {
         let mut o = Obj::new();
         o.set("keyType", self.type_response(info.key_type())?);
@@ -271,11 +277,11 @@ impl<'db, 'h> Setup<'db, 'h> {
         Ok(o.build())
     }
 
-    pub(crate) fn resolve_type(&self, id: u32) -> CheckerResult<P<'db, Type<'db>>> {
+    pub(crate) fn resolve_type(&self, id: u32) -> CheckerResult<P<'db, Type<'db, 'db>>> {
         self.sd.resolve_type(id, Some(self.checker_id))
     }
 
-    pub(crate) fn resolve_signature(&self, id: u64) -> CheckerResult<P<'db, Signature<'db>>> {
+    pub(crate) fn resolve_signature(&self, id: u64) -> CheckerResult<P<'db, Signature<'db, 'db>>> {
         self.sd.resolve_signature(id, Some(self.checker_id))
     }
 
@@ -465,7 +471,7 @@ fn compact_reference(id: u64, node_id: Option<u64>) -> Value {
 }
 
 /// Go package-level `newTypeResponse(t, id)` (everything except symbol/alias symbol/mapped/tuple labels).
-fn type_response_base<'db>(t: P<'db, Type<'db>>, id: u32) -> Obj {
+fn type_response_base<'db>(t: P<'db, Type<'db, 'db>>, id: u32) -> Obj {
     let mut o = Obj::new();
     o.num("id", id as f64);
     let flags = t.flags();
@@ -666,6 +672,6 @@ pub(crate) fn resolve_symbol_for_program<'db>(
 
 // Go's ObjectFlags end at 1 << 29 (checker/types.go); tsrs keeps its isWeakType and shouldNormalizeIntersection memos
 // in bits 30 and 31 (tsrs_checker types.rs). proto.go:1261 sends `uint32(t.ObjectFlags())`, which never has them.
-fn go_object_flags<'db>(t: P<'db, Type<'db>>) -> ObjectFlags {
+fn go_object_flags<'db>(t: P<'db, Type<'db, 'db>>) -> ObjectFlags {
     t.object_flags() - ObjectFlags::WeakTypeMemo
 }

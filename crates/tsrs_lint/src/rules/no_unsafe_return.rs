@@ -13,8 +13,8 @@ pub struct NoUnsafeReturn;
 fn report<'db>(
     context: &mut RuleContext<'db, '_>,
     reporting_node: P<'db, Node<'db>>,
-    returned_type: P<'db, Type<'db>>,
-    signatures: &[P<'db, Signature<'db>>],
+    returned_type: P<'db, Type<'db, 'db>>,
+    signatures: &[P<'db, Signature<'db, 'db>>],
     expects_type: bool,
     mut message: RuleMessage,
 ) {

@@ -181,7 +181,7 @@ impl<'db> LanguageService<'db> {
 
         let mut mapped_edits: Vec<MappedRenameEdit> = Vec::new();
         let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker<'db> = &mut ch;
+        let ch: &mut Checker<'db, 'db> = &mut ch;
 
         let quote_preference = lsutil::get_quote_preference(source_file, self.user_preferences());
         let use_aliases_for_rename =
@@ -308,7 +308,7 @@ impl<'db> LanguageService<'db> {
         program: &Program<'db>,
     ) -> Option<RenameInfo> {
         let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker<'db> = &mut ch;
+        let ch: &mut Checker<'db, 'db> = &mut ch;
 
         let symbol = ch.get_symbol_at_location_exported(node);
         let Some(symbol) = symbol else {
@@ -321,7 +321,7 @@ impl<'db> LanguageService<'db> {
                             && typ
                                 .types()
                                 .iter()
-                                .all(|t: &P<'db, Type<'db>>| t.is_string_literal())))
+                                .all(|t: &P<'db, Type<'db, 'db>>| t.is_string_literal())))
                 {
                     return Some(get_rename_info_success(
                         node,
@@ -389,7 +389,7 @@ impl<'db> LanguageService<'db> {
         source_file: P<'db, SourceFile<'db>>,
         node: P<'db, Node<'db>>,
         symbol: P<'db, Symbol<'db>>,
-        ch: &mut Checker<'db>,
+        ch: &mut Checker<'db, 'db>,
         program: &Program<'db>,
     ) -> Option<&'static Message> {
         if let Some(result) = symbol.declarations().iter().find_map(|&declaration| {
@@ -433,7 +433,7 @@ fn is_defined_in_library_file<'db>(program: &Program<'db>, declaration: P<'db, N
 fn would_rename_in_other_node_modules<'db>(
     original_file: P<'db, SourceFile<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db>,
+    ch: &mut Checker<'db, 'db>,
     preferences: &UserPreferences,
 ) -> Option<&'static Message> {
     let mut sym = symbol;
@@ -611,7 +611,7 @@ impl<'db> LanguageService<'db> {
         original_node: P<'db, Node<'db>>,
         entry: &ReferenceEntry<'db>,
         new_text: &str,
-        ch: &mut Checker<'db>,
+        ch: &mut Checker<'db, 'db>,
         quote_preference: QuotePreference,
         use_aliases_for_rename: bool,
     ) -> String {
@@ -731,7 +731,7 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
 fn is_renaming_import_specifier_local<'db>(
     original: P<'db, Node<'db>>,
     spec: P<'db, Node<'db>>,
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
 ) -> bool {
     let symbol = if let Some(parent) =
         original.parent().filter(|&parent| ast::is_export_specifier(parent))

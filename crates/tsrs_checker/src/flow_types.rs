@@ -5,15 +5,15 @@ use std::sync::LazyLock;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct FlowType<'db> {
-    pub(crate) t: Option<P<'db, Type<'db>>>,
+pub struct FlowType<'db, 'cx> {
+    pub(crate) t: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) incomplete: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SharedFlow<'db> {
+pub struct SharedFlow<'db, 'cx> {
     pub(crate) flow: P<'db, FlowNode<'db>>,
-    pub(crate) flow_type: FlowType<'db>,
+    pub(crate) flow_type: FlowType<'db, 'cx>,
     /// Flow memo (flowmemo.rs): the taint sources and flags of the frame that computed the value, and the height of
     /// the sub-walk it stands for.
     pub(crate) transient: u32,
@@ -25,16 +25,16 @@ pub struct SharedFlow<'db> {
 /// A walk owns one boxed state. Nested walks borrow it or take their own
 /// state from the checker pool. Only idle states have a next link.
 #[derive(Default)]
-pub struct FlowState<'db> {
+pub struct FlowState<'db, 'cx> {
     pub(crate) reference: std::cell::Cell<Option<P<'db, Node<'db>>>>,
-    pub(crate) declared_type: std::cell::Cell<Option<P<'db, Type<'db>>>>,
-    pub(crate) initial_type: std::cell::Cell<Option<P<'db, Type<'db>>>>,
+    pub(crate) declared_type: std::cell::Cell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) initial_type: std::cell::Cell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) flow_container: std::cell::Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) ref_key: std::cell::Cell<CacheHashKey>,
     pub(crate) depth: std::cell::Cell<u32>,
     pub(crate) shared_flow_start: std::cell::Cell<usize>,
     pub(crate) reduce_labels: std::cell::RefCell<Vec<P<'db, ast::Node<'db>>>>,
-    pub(crate) next: Option<Box<FlowState<'db>>>,
+    pub(crate) next: Option<Box<FlowState<'db, 'cx>>>,
     // Flow memo (flowmemo.rs), per walk.
     /// The memo key; `memo_key_state` is 0 before it is computed, 1 if the reference has none, 2 if `memo_key` is it.
     pub(crate) memo_key: std::cell::Cell<u128>,

@@ -138,8 +138,8 @@ impl RestrictPlusOperands {
 
     fn check_invalid_plus_operand<'db>(
         &self,
-        base_type: P<'db, Type<'db>>,
-        other_type: P<'db, Type<'db>>,
+        base_type: P<'db, Type<'db, 'db>>,
+        other_type: P<'db, Type<'db, 'db>>,
         context: &mut RuleContext<'db, '_>,
     ) -> (TypeFlags, Option<String>) {
         let mut found_invalid = false;

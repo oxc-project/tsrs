@@ -2,7 +2,7 @@ use crate::*;
 use pseudochecker::{PseudoObjectElementKind, PseudoTypeKind};
 use tsrs_ast::*;
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // pseudotypenodebuilder.go:15
     // pseudoTypeToNodeWithCheckerFallback is like pseudoTypeToNode but when the top-level pseudo type
     // is PseudoTypeInferred, it reports any error nodes and then serializes from the checker's type.
@@ -10,9 +10,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // original declaration expression in an instantiated context.
     pub(crate) fn pseudo_type_to_node_with_checker_fallback(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         t: PseudoTypeRef<'db, '_>,
-        checker_type: P<'db, Type<'db>>,
+        checker_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
         if t.kind == PseudoTypeKind::Inferred {
             let ctx = self.ctx();
@@ -53,7 +53,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // Maps a pseudochecker's pseudotypes into ast nodes and reports any inference fallback errors the pseudotype structure implies
     fn pseudo_type_to_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         t: Option<PseudoTypeRef<'db, '_>>,
     ) -> Option<P<'db, Node<'db>>> {
         assert!(t.is_some(), "Attempted to serialize nil pseudotype");
@@ -292,7 +292,7 @@ impl<'db> NodeBuilderImpl<'db> {
                                 self.f.new_modifier(Kind::ReadonlyKeyword),
                             ]));
                     }
-                    let mut cleanup: Option<Box<dyn FnMut(&mut Checker<'db>) + 'db>> = None;
+                    let mut cleanup: Option<Box<dyn FnMut(&mut Checker<'db, 'cx>) + 'cx>> = None;
                     if e.kind != PseudoObjectElementKind::PropertyAssignment {
                         let signature = c.get_signature_from_declaration(e.signature().unwrap());
                         let expanded_params = c
@@ -413,7 +413,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // pseudotypenodebuilder.go:327
     fn pseudo_parameters_to_node_list(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         params: &[PseudoParameterRef<'db, '_>],
     ) -> P<'db, NodeList<'db>> {
         let mut res: Vec<P<'db, Node<'db>>> = Vec::with_capacity(params.len());
@@ -424,7 +424,7 @@ impl<'db> NodeBuilderImpl<'db> {
     // pseudotypenodebuilder.go:335
     fn pseudo_parameter_to_node(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         p: PseudoParameterRef<'db, '_>,
     ) -> P<'db, Node<'db>> {
         let mut dot_dot_dot: Option<P<'db, Node<'db>>> = None;
@@ -464,9 +464,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // over-invalidation by the ID inference engine to not emit incorrect types.
     pub(crate) fn pseudo_type_equivalent_to_type(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         t: Option<PseudoTypeRef<'db, '_>>,
-        type_: Option<P<'db, Type<'db>>>,
+        type_: Option<P<'cx, Type<'db, 'cx>>>,
         is_optional_annotated: bool,
         report_errors: bool,
     ) -> bool {
@@ -813,9 +813,9 @@ impl<'db> NodeBuilderImpl<'db> {
     // pseudotypenodebuilder.go:585
     fn pseudo_parameters_equivalent_to_parameters(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         params: &[PseudoParameterRef<'db, '_>],
-        target_sig: P<'db, Signature<'db>>,
+        target_sig: P<'cx, Signature<'db, 'cx>>,
         report_errors: bool,
         non_param_error_location: P<'db, Node<'db>>,
     ) -> bool {
@@ -897,14 +897,14 @@ pub fn is_structural_pseudo_type(t: PseudoTypeRef<'_, '_>) -> bool {
     }
 }
 
-impl<'db> NodeBuilderImpl<'db> {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     // pseudotypenodebuilder.go:645
     // pseudoReturnTypeMatchesPredicate checks if a pseudo return type (which should be a Direct type
     // wrapping a TypePredicate) matches the given type predicate from the checker.
     pub(crate) fn pseudo_return_type_matches_predicate(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         rt: Option<PseudoTypeRef<'db, '_>>,
-        predicate: P<'db, TypePredicate<'db>>,
+        predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> bool {
         let rt = rt.unwrap();
         if rt.kind != PseudoTypeKind::Direct {
@@ -953,9 +953,9 @@ impl<'db> NodeBuilderImpl<'db> {
 
     // pseudotypenodebuilder.go:689
     pub(crate) fn pseudo_type_to_type(
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         t: Option<PseudoTypeRef<'db, '_>>,
-    ) -> Option<P<'db, Type<'db>>> {
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
         // !!! TODO: only literal types currently mapped because this is only used to determine if literal contextual typing need apply to the pseudotype
         // If this is used more broadly, the implementation needs to be filled out more to handle the structural pseudotypes - signatures, objects, tuples, etc
         assert!(t.is_some(), "Attempted to realize nil pseudotype");
@@ -988,7 +988,7 @@ impl<'db> NodeBuilderImpl<'db> {
                 Self::pseudo_type_to_type(c, Some(d.regular_type))
             }
             PseudoTypeKind::Union => {
-                let mut res: Vec<P<'db, Type<'db>>> = Vec::new();
+                let mut res: Vec<P<'cx, Type<'db,'cx>>> = Vec::new();
                 let mut has_elided_type = false;
                 let members = t.as_pseudo_type_union().types();
                 res = members.iter().try_fold(res, |mut res, &m| {

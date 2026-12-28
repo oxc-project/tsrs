@@ -69,8 +69,8 @@ impl RestrictTemplateExpressions {
     fn is_type_allowed<'db>(
         &self,
         context: &mut RuleContext<'db, '_>,
-        inner_type: P<'db, Type<'db>>,
-        active_arrays: &mut FxHashSet<P<'db, Type<'db>>>,
+        inner_type: P<'db, Type<'db, 'db>>,
+        active_arrays: &mut FxHashSet<P<'db, Type<'db, 'db>>>,
     ) -> bool {
         utils::union_type_parts(&inner_type).iter().all(|t| {
             utils::intersection_type_parts(t).iter().any(|&t| {

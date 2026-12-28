@@ -13,20 +13,20 @@ fn is_identifier_export_name(name: &str) -> bool {
 
 // TODO: Memoize once per checker to retain threadsafety
 // printer.go:13
-fn create_printer_with_defaults<'db>(
-    db: crate::CheckerDb<'db>,
+fn create_printer_with_defaults<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     emit_context: Rc<EmitContext<'db>>,
 ) -> Printer<'db> {
-    new_printer(db, PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
+    new_printer(db.config, PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
 }
 
 // printer.go:17
-fn create_printer_with_remove_comments<'db>(
-    db: crate::CheckerDb<'db>,
+fn create_printer_with_remove_comments<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     emit_context: Rc<EmitContext<'db>>,
 ) -> Printer<'db> {
     new_printer(
-        db,
+        db.config,
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
         Some(emit_context),
@@ -34,12 +34,12 @@ fn create_printer_with_remove_comments<'db>(
 }
 
 // printer.go:21
-fn create_printer_with_remove_comments_omit_trailing_semicolon<'db>(
-    db: crate::CheckerDb<'db>,
+fn create_printer_with_remove_comments_omit_trailing_semicolon<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     emit_context: Rc<EmitContext<'db>>,
 ) -> Printer<'db> {
     new_printer(
-        db,
+        db.config,
         PrinterOptions {
             remove_comments: true,
             omit_trailing_semicolon: true,
@@ -51,12 +51,12 @@ fn create_printer_with_remove_comments_omit_trailing_semicolon<'db>(
 }
 
 // printer.go:28
-fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape<'db>(
-    db: crate::CheckerDb<'db>,
+fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
     emit_context: Rc<EmitContext<'db>>,
 ) -> Printer<'db> {
     new_printer(
-        db,
+        db.config,
         PrinterOptions {
             remove_comments: true,
             omit_trailing_semicolon: true,
@@ -68,14 +68,14 @@ fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escap
     )
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // printer.go:43
-    pub fn type_to_string_exported(&mut self, t: P<'db, Type<'db>>) -> String {
+    pub fn type_to_string_exported(&mut self, t: P<'cx, Type<'db, 'cx>>) -> String {
         self.type_to_string(t, None)
     }
 
     /// Preserves Go's byte truncation, including a possible incomplete UTF-8 character.
-    pub fn type_to_string_bytes_exported(&mut self, t: P<'db, Type<'db>>) -> Vec<u8> {
+    pub fn type_to_string_bytes_exported(&mut self, t: P<'cx, Type<'db, 'cx>>) -> Vec<u8> {
         self.type_to_string_ex_with(
             t,
             None,
@@ -96,7 +96,7 @@ impl<'db> Checker<'db> {
     // printer.go:47
     pub(crate) fn type_to_string(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> String {
         self.type_to_string_ex(
@@ -114,14 +114,14 @@ fn to_node_builder_flags(flags: TypeFormatFlags) -> Flags {
     Flags::from_bits_retain((flags & TypeFormatFlags::NodeBuilderFlagsMask).bits())
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // printer.go:55
     pub fn type_to_string_ex_exported(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
     ) -> String {
         self.type_to_string_ex(t, enclosing_declaration, flags, vc)
     }
@@ -129,10 +129,10 @@ impl<'db> Checker<'db> {
     // printer.go:59
     pub fn type_to_string_ex(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
     ) -> String {
         self.type_to_string_ex_with(t, enclosing_declaration, flags, vc, |result, cut| {
             if let Some(cut) = cut {
@@ -145,10 +145,10 @@ impl<'db> Checker<'db> {
 
     fn type_to_string_ex_with<R>(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
         finish: impl FnOnce(String, Option<usize>) -> R,
     ) -> R {
         // Serialization of types can lead to (lazy) resolution of members, which can cause diagnostics that again require
@@ -321,17 +321,17 @@ impl<'db> Checker<'db> {
     }
 
     // printer.go:179
-    pub(crate) fn signature_to_string(&mut self, signature: P<'db, Signature<'db>>) -> String {
+    pub(crate) fn signature_to_string(&mut self, signature: P<'cx, Signature<'db, 'cx>>) -> String {
         self.signature_to_string_ex(signature, None, TypeFormatFlags::None, None)
     }
 
     // printer.go:187
     pub fn signature_to_string_ex(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
     ) -> String {
         let is_constructor = signature.flags.get().intersects(SignatureFlags::Construct)
             && !flags.intersects(TypeFormatFlags::WriteCallStyleSignature);
@@ -385,7 +385,7 @@ impl<'db> Checker<'db> {
     // printer.go:229
     pub(crate) fn type_predicate_to_string(
         &mut self,
-        type_predicate: P<'db, TypePredicate<'db>>,
+        type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> String {
         self.type_predicate_to_string_ex(
             type_predicate,
@@ -397,7 +397,7 @@ impl<'db> Checker<'db> {
     // printer.go:233
     pub fn type_predicate_to_string_ex_exported(
         &mut self,
-        type_predicate: P<'db, TypePredicate<'db>>,
+        type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
     ) -> String {
@@ -407,7 +407,7 @@ impl<'db> Checker<'db> {
     // printer.go:237
     fn type_predicate_to_string_ex(
         &mut self,
-        type_predicate: P<'db, TypePredicate<'db>>,
+        type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
     ) -> String {
@@ -445,9 +445,9 @@ impl<'db> Checker<'db> {
     // printer.go:257
     pub(crate) fn format_union_types(
         &mut self,
-        types: &[P<'db, Type<'db>>],
+        types: &[P<'cx, Type<'db, 'cx>>],
         expanding_enum: bool,
-    ) -> Vec<P<'db, Type<'db>>> {
+    ) -> Vec<P<'cx, Type<'db, 'cx>>> {
         let mut result = Vec::new();
         let mut flags = TypeFlags::None;
         let mut i = 0;
@@ -497,11 +497,11 @@ impl<'db> Checker<'db> {
 const HOVER_ONLY_NODE_BUILDER_FLAGS: Flags =
     Flags::WriteTypeArgumentsOfSignature.union(Flags::UseInstantiationExpressions);
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // printer.go:296
     pub fn type_to_type_node(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         id_to_symbol: Option<&IdentifierSymbols<'db>>,
@@ -521,7 +521,7 @@ impl<'db> Checker<'db> {
     // printer.go:302
     pub fn signature_to_signature_declaration(
         &mut self,
-        signature: P<'db, Signature<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         kind: Kind,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
@@ -628,7 +628,7 @@ impl<'db> Checker<'db> {
     // printer.go:333
     pub fn type_parameter_to_declaration(
         &mut self,
-        parameter: P<'db, Type<'db>>,
+        parameter: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
     ) -> Option<P<'db, Node<'db>>> {
@@ -648,7 +648,7 @@ impl<'db> Checker<'db> {
     // printer.go:339
     pub fn index_info_to_index_signature_declaration(
         &mut self,
-        info: P<'db, IndexInfo<'db>>,
+        info: P<'cx, IndexInfo<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
     ) -> Option<P<'db, Node<'db>>> {
@@ -671,7 +671,7 @@ impl<'db> Checker<'db> {
         &mut self,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
     ) -> String {
         let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
@@ -703,9 +703,9 @@ impl<'db> Checker<'db> {
     // printer.go:374
     pub fn type_parameter_to_string_ex(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
-        vc: Option<P<'db, VerbosityContext>>,
+        vc: Option<P<'cx, VerbosityContext>>,
     ) -> String {
         let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
@@ -738,7 +738,7 @@ impl<'db> Checker<'db> {
     // printer.go:394
     pub fn type_to_type_node_ex(
         &mut self,
-        t: P<'db, Type<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
@@ -751,7 +751,7 @@ impl<'db> Checker<'db> {
     // printer.go:399
     pub fn type_predicate_to_type_predicate_node(
         &mut self,
-        t: P<'db, TypePredicate<'db>>,
+        t: P<'cx, TypePredicate<'db, 'cx>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         id_to_symbol: Option<&IdentifierSymbols<'db>>,
@@ -770,7 +770,7 @@ impl<'db> Checker<'db> {
 
 // ---- symbolaccessibility.go ----
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:11
     pub(crate) fn is_type_symbol_accessible(
         &mut self,
@@ -831,7 +831,7 @@ impl<'db> Checker<'db> {
         meaning: SymbolFlags,
         should_compute_aliases_to_make_visible: bool,
         allow_modules: bool,
-    ) -> Option<P<'db, SymbolAccessibilityResult<'db>>> {
+    ) -> Option<P<'cx, SymbolAccessibilityResult<'db>>> {
         if symbols.is_empty() {
             return None;
         }
@@ -963,7 +963,7 @@ pub(crate) fn get_qualified_left_meaning(right_meaning: SymbolFlags) -> SymbolFl
     SymbolFlags::Namespace
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:117
     fn get_with_alternative_containers(
         &mut self,
@@ -1079,7 +1079,7 @@ impl<'db> Checker<'db> {
             if !results.is_empty() {
                 self.symbol_container_links[links]
                     .extended_containers_by_file
-                    .insert(id, alloc_slice(self.db, &results));
+                    .insert(id, alloc_slice(&self.db.data, &results));
                 return results;
             }
         }
@@ -1120,7 +1120,7 @@ impl<'db> Checker<'db> {
         }
         self.symbol_container_links[links]
             .extended_containers
-            .set(Some(alloc_slice(self.db, &results)));
+            .set(Some(alloc_slice(&self.db.data, &results)));
         results
     }
 
@@ -1163,7 +1163,7 @@ fn has_external_module_symbol<'db>(declaration: P<'db, Node<'db>>) -> bool {
             && ast::is_external_or_common_js_module(declaration.as_source_file_p()))
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:253
     fn get_external_module_container(
         &mut self,
@@ -1634,7 +1634,7 @@ fn symbol_table_id_from_globals() -> SymbolTableID {
     ST_KIND_GLOBALS
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:441
     fn get_accessible_symbol_chain_ex(
         &mut self,
@@ -1685,7 +1685,7 @@ impl<'db> Checker<'db> {
         );
         self.symbol_container_links[links]
             .accessible_chain_cache
-            .insert(link_key, alloc_slice(self.db, &result));
+            .insert(link_key, alloc_slice(&self.db.data, &result));
         // A location in a file's emit scratch region (a synthesized node) dies with it; its handle may then name a
         // new node, so the entry is forgotten when the file's transform ends (`forget_scratch_keyed_caches`).
         if let Some(location) = first_relevant_location
@@ -1758,7 +1758,7 @@ impl<'db> Checker<'db> {
             );
         }
         if kind == ST_KIND_GLOBALS || kind == ST_KIND_EXPORTS || kind == ST_KIND_RESOLVED_EXPORTS {
-            self.symbol_table_alias_cache.insert(table_id, alloc_slice(self.db, &aliases));
+            self.symbol_table_alias_cache.insert(table_id, alloc_slice(&self.db.data, &aliases));
         }
         aliases
     }
@@ -1881,7 +1881,7 @@ fn is_namespace_reexport_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_namespace_export(node) && node.parent().unwrap().module_specifier().is_some()
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:620
     fn get_candidate_list_for_symbol(
         &mut self,
@@ -2071,13 +2071,13 @@ fn is_property_or_method_declaration_symbol<'db>(symbol: P<'db, Symbol<'db>>) ->
     false
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // symbolaccessibility.go:746
     fn some_symbol_table_in_scope(
         &mut self,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         mut callback: impl FnMut(
-            &mut Checker<'db>,
+            &mut Checker<'db, 'cx>,
             Option<P<'db, SymbolTable<'db>>>,
             SymbolTableID,
             bool,
@@ -2142,9 +2142,9 @@ impl<'db> Checker<'db> {
                                 .intersects(SymbolFlags::Type & !SymbolFlags::Assignment)
                             {
                                 if table.is_none() {
-                                    table = Some(SymbolTable::new(self.db));
+                                    table = Some(SymbolTable::new(self.db.config));
                                 }
-                                table.unwrap().set(self.db, key, member_symbol);
+                                table.unwrap().set(self.db.config, key, member_symbol);
                             }
                         }
                     }
@@ -2209,8 +2209,8 @@ impl<'db> Checker<'db> {
         if name_text.is_empty() || class_symbol.is_none() {
             return None;
         }
-        let table = SymbolTable::new(self.db);
-        table.set(self.db, name_text, class_symbol.unwrap());
+        let table = SymbolTable::new(self.db.config);
+        table.set(self.db.config, name_text, class_symbol.unwrap());
         self.class_expression_name_tables.insert(node_id, table);
         Some(table)
     }
@@ -2316,10 +2316,10 @@ impl<'db> Checker<'db> {
 //   type SymbolTrackerImpl (symboltracker.go:8)
 
 // symboltracker.go:14
-pub(crate) fn new_symbol_tracker_impl<'db>(
-    context: std::rc::Weak<NodeBuilderContext<'db>>,
-    tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
-) -> Rc<SymbolTrackerImpl<'db>> {
+pub(crate) fn new_symbol_tracker_impl<'db: 'cx, 'cx>(
+    context: std::rc::Weak<NodeBuilderContext<'db, 'cx>>,
+    tracker: Option<Rc<dyn SymbolTracker<'db, 'cx> + 'cx>>,
+) -> Rc<SymbolTrackerImpl<'db, 'cx>> {
     let mut tracker = tracker;
     while let Some(t) = tracker.as_ref().and_then(|t| t.as_symbol_tracker_impl()) {
         tracker = t.inner.as_ref().map(Rc::clone);
@@ -2328,11 +2328,11 @@ pub(crate) fn new_symbol_tracker_impl<'db>(
     Rc::new(SymbolTrackerImpl { context, inner: tracker, disable_track_symbol: Cell::new(false) })
 }
 
-impl<'db> SymbolTrackerImpl<'db> {
+impl<'db: 'cx, 'cx> SymbolTrackerImpl<'db, 'cx> {
     // symboltracker.go:28
     pub(crate) fn track_symbol(
         &self,
-        c: &mut Checker<'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -2450,7 +2450,11 @@ impl<'db> SymbolTrackerImpl<'db> {
     }
 
     // symboltracker.go:110
-    pub(crate) fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
+    pub(crate) fn report_inference_fallback(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+    ) {
         let Some(inner) = &self.inner else {
             return;
         };

@@ -10,7 +10,7 @@ use tsrs_core::alloc_str;
 
 use crate::program_test::{config_for, host_for};
 
-fn new_checker(db: tsrs_compiler::ProgramDb<'_>) -> Box<tsrs_checker::Checker<'_>> {
+fn new_checker(db: tsrs_compiler::ProgramDb<'_>) -> Box<tsrs_checker::Checker<'_, '_>> {
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export {};"),

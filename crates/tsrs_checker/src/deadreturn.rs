@@ -72,10 +72,12 @@ fn names_any<'db>(node: P<'db, Node<'db>>, names: &[&'db str]) -> bool {
     node.for_each_child(&mut |child| names_any(child, names))
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// True if inferring from a contextual type to `signature`'s return type cannot add a candidate, because its
     /// declared return type names none of its type parameters (see the module docs). Cached per signature.
-    pub(crate) fn return_type_names_no_type_parameter(signature: P<'db, Signature<'db>>) -> bool {
+    pub(crate) fn return_type_names_no_type_parameter(
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) -> bool {
         if signature.target().is_some() || signature.type_parameters().is_empty() {
             return false;
         }
@@ -95,7 +97,9 @@ impl<'db> Checker<'db> {
         result
     }
 
-    fn declared_return_type_names_no_type_parameter(signature: P<'db, Signature<'db>>) -> bool {
+    fn declared_return_type_names_no_type_parameter(
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) -> bool {
         if signature.composite().is_some() {
             return false;
         }

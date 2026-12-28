@@ -21,7 +21,7 @@ pub struct NoFloatingPromises {
 
 struct UnhandledPromise<'db> {
     node: P<'db, Node<'db>>,
-    ty: P<'db, Type<'db>>,
+    ty: P<'db, Type<'db, 'db>>,
     promise_array: bool,
     non_function_handler: Option<P<'db, Node<'db>>>,
 }
@@ -188,7 +188,7 @@ impl NoFloatingPromises {
         &self,
         context: &mut RuleContext<'db, '_>,
         node: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> bool {
         if type_matches_some_specifier(t, &self.allow_for_known_safe_promises, context.program) {
             return false;
@@ -231,7 +231,7 @@ impl NoFloatingPromises {
         &self,
         context: &mut RuleContext<'db, '_>,
         node: P<'db, Node<'db>>,
-        t: P<'db, Type<'db>>,
+        t: P<'db, Type<'db, 'db>>,
     ) -> bool {
         for &part in union_type_parts(&t) {
             let apparent = context.checker.get_apparent_type(part);

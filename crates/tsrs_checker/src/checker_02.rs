@@ -5,7 +5,7 @@ use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
     // checker.go:2174
     pub fn get_type_only_alias_declaration(
@@ -427,7 +427,7 @@ impl<'db> Checker<'db> {
         );
 
         let diagnostic = ast::new_diagnostic(
-            self.db,
+            self.db.config,
             Some(source_file),
             new_text_range(
                 start,
@@ -594,7 +594,7 @@ impl<'db> Checker<'db> {
                 && let Some(symbol) =
                     self.resolve_jsdoc_member_name(Some(name.as_qualified_name().left))
             {
-                let mut t: Option<P<'db, Type<'db>>> = None;
+                let mut t: Option<P<'cx, Type<'db, 'cx>>> = None;
                 if symbol.flags().intersects(SymbolFlags::Value) {
                     let symbol_type = self.get_type_of_symbol(symbol);
                     let proto = self.get_property_of_type(symbol_type, "prototype");
@@ -1179,7 +1179,7 @@ pub fn node_immediately_references_super_or_this<'db>(node: P<'db, Node<'db>>) -
     node.for_each_child(&mut |n| node_immediately_references_super_or_this(n))
 }
 
-impl<'db> Checker<'db> {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:2976
     fn check_accessor_declaration(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking accessors
@@ -1367,22 +1367,25 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_type_argument_constraints(
         &mut self,
         node: P<'db, Node<'db>>,
-        type_parameters: &[P<'db, Type<'db>>],
+        type_parameters: &[P<'cx, Type<'db, 'cx>>],
     ) -> bool {
-        let mut type_arguments: Option<&'db [P<'db, Type<'db>>]> = None;
-        let mut mapper: Option<P<'db, TypeMapper<'db>>> = None;
+        let mut type_arguments: Option<&'cx [P<'cx, Type<'db, 'cx>>]> = None;
+        let mut mapper: Option<P<'cx, TypeMapper<'db, 'cx>>> = None;
         let mut result = true;
         for (i, &type_parameter) in type_parameters.iter().enumerate() {
             let constraint = self.get_constraint_of_type_parameter(type_parameter);
             if let Some(constraint) = constraint {
                 if type_arguments.is_none() {
                     let args = alloc_vec(
-                        self.db,
+                        &self.db.data,
                         self.get_effective_type_arguments(node, type_parameters),
                     );
                     type_arguments = Some(args);
-                    mapper =
-                        Some(new_type_mapper(self.db, alloc_slice(self.db, type_parameters), args));
+                    mapper = Some(new_type_mapper(
+                        self.db,
+                        alloc_slice(&self.db.data, type_parameters),
+                        args,
+                    ));
                 }
                 result = result && {
                     let instantiated = self.instantiate_type(constraint, mapper);
@@ -1470,7 +1473,7 @@ impl<'db> Checker<'db> {
                         None, /*headMessage*/
                         &mut diags,
                     ) {
-                        self.add_diagnostic(ast::new_diagnostic_chain(self.db, diags[0], &diagnostics::A_TYPE_PREDICATE_S_TYPE_MUST_BE_ASSIGNABLE_TO_ITS_PARAMETER_S_TYPE, &[]));
+                        self.add_diagnostic(ast::new_diagnostic_chain(self.db.config, diags[0], &diagnostics::A_TYPE_PREDICATE_S_TYPE_MUST_BE_ASSIGNABLE_TO_ITS_PARAMETER_S_TYPE, &[]));
                     }
                 }
             } else {
@@ -1568,8 +1571,8 @@ impl<'db> Checker<'db> {
         node: P<'db, Node<'db>>,
         check_private_names: bool,
     ) {
-        fn check_property_or_accessor<'db>(
-            c: &mut Checker<'db>,
+        fn check_property_or_accessor<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             node: P<'db, Node<'db>>,
             instance_names: &mut FxHashMap<&'db str, u8>,
             static_names: &mut FxHashMap<&'db str, u8>,
@@ -2041,8 +2044,8 @@ impl<'db> Checker<'db> {
             }
             overloads[0]
         }
-        fn check_flag_agreement_between_overloads<'db>(
-            c: &mut Checker<'db>,
+        fn check_flag_agreement_between_overloads<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             overloads: &[P<'db, Node<'db>>],
             implementation: Option<P<'db, Node<'db>>>,
             flags_to_check: ModifierFlags,
@@ -2107,8 +2110,8 @@ impl<'db> Checker<'db> {
                 }
             }
         }
-        fn check_question_token_agreement_between_overloads<'db>(
-            c: &mut Checker<'db>,
+        fn check_question_token_agreement_between_overloads<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             overloads: &[P<'db, Node<'db>>],
             implementation: Option<P<'db, Node<'db>>>,
             some_have_question_token: bool,
@@ -2128,8 +2131,8 @@ impl<'db> Checker<'db> {
                 }
             }
         }
-        fn report_implementation_expected_error<'db>(
-            c: &mut Checker<'db>,
+        fn report_implementation_expected_error<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             node: P<'db, Node<'db>>,
             is_constructor: bool,
         ) {
@@ -2426,8 +2429,8 @@ impl<'db> Checker<'db> {
     // checker.go:3744
     fn is_implementation_compatible_with_overload(
         &mut self,
-        implementation: P<'db, Signature<'db>>,
-        overload: P<'db, Signature<'db>>,
+        implementation: P<'cx, Signature<'db, 'cx>>,
+        overload: P<'cx, Signature<'db, 'cx>>,
     ) -> bool {
         let erased_source = self.get_erased_signature(implementation);
         let erased_target = self.get_erased_signature(overload);
@@ -2451,10 +2454,10 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_all_code_paths_in_non_void_function_return_or_throw(
         &mut self,
         fn_: P<'db, Node<'db>>,
-        return_type: Option<P<'db, Type<'db>>>,
+        return_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         let function_flags = ast::get_function_flags(Some(fn_));
-        let mut t: Option<P<'db, Type<'db>>> = None;
+        let mut t: Option<P<'cx, Type<'db, 'cx>>> = None;
         if let Some(return_type) = return_type {
             t = self.unwrap_return_type(return_type, function_flags);
         }
@@ -2523,7 +2526,7 @@ impl<'db> Checker<'db> {
     fn is_unwrapped_return_type_undefined_void_or_any(
         &mut self,
         fn_: P<'db, Node<'db>>,
-        return_type: P<'db, Type<'db>>,
+        return_type: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let t = self.unwrap_return_type(return_type, ast::get_function_flags(Some(fn_)));
         match t {
@@ -2578,7 +2581,7 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_testing_known_truthy_callable_or_awaitable_or_enum_member_type(
         &mut self,
         cond_expr: P<'db, Node<'db>>,
-        cond_type: P<'db, Type<'db>>,
+        cond_type: P<'cx, Type<'db, 'cx>>,
         body: Option<P<'db, Node<'db>>>,
     ) {
         if !self.strict_null_checks {
@@ -2591,7 +2594,7 @@ impl<'db> Checker<'db> {
     fn check_testing_known_truthy_types(
         &mut self,
         cond_expr: P<'db, Node<'db>>,
-        cond_type: P<'db, Type<'db>>,
+        cond_type: P<'cx, Type<'db, 'cx>>,
         body: Option<P<'db, Node<'db>>>,
     ) {
         let mut cond_expr = ast::skip_parentheses(cond_expr);
@@ -2610,7 +2613,7 @@ impl<'db> Checker<'db> {
     fn check_testing_known_truthy_type(
         &mut self,
         cond_expr: P<'db, Node<'db>>,
-        cond_type: P<'db, Type<'db>>,
+        cond_type: P<'cx, Type<'db, 'cx>>,
         body: Option<P<'db, Node<'db>>>,
     ) {
         let mut location = cond_expr;
@@ -2706,8 +2709,8 @@ impl<'db> Checker<'db> {
         node: P<'db, Node<'db>>,
         tested_symbol: P<'db, Symbol<'db>>,
     ) -> bool {
-        fn visit<'db>(
-            c: &mut Checker<'db>,
+        fn visit<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             child: P<'db, Node<'db>>,
             tested_symbol: P<'db, Symbol<'db>>,
         ) -> bool {
@@ -2743,8 +2746,8 @@ impl<'db> Checker<'db> {
         tested_node: Option<P<'db, Node<'db>>>,
         tested_symbol: P<'db, Symbol<'db>>,
     ) -> bool {
-        fn visit<'db>(
-            c: &mut Checker<'db>,
+        fn visit<'db: 'cx, 'cx>(
+            c: &mut Checker<'db, 'cx>,
             child_node: P<'db, Node<'db>>,
             expr: P<'db, Node<'db>>,
             tested_node: Option<P<'db, Node<'db>>>,
@@ -2901,7 +2904,7 @@ impl<'db> Checker<'db> {
     }
 
     // checker.go:4055
-    fn get_index_type_or_string(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
+    fn get_index_type_or_string(&mut self, t: P<'cx, Type<'db, 'cx>>) -> P<'cx, Type<'db, 'cx>> {
         let index_type = self.get_index_type(t);
         let index_type = self.get_extract_string_type(index_type);
         if_else(index_type.flags().intersects(TypeFlags::Never), self.string_type, index_type)
@@ -3070,10 +3073,10 @@ impl<'db> Checker<'db> {
     pub(crate) fn check_return_expression(
         &mut self,
         container: P<'db, Node<'db>>,
-        unwrapped_return_type: P<'db, Type<'db>>,
+        unwrapped_return_type: P<'cx, Type<'db, 'cx>>,
         node: P<'db, Node<'db>>,
         expr: Option<P<'db, Node<'db>>>,
-        expr_type: P<'db, Type<'db>>,
+        expr_type: P<'cx, Type<'db, 'cx>>,
         in_conditional_expression: bool,
     ) {
         let mut unwrapped_expr_type = expr_type;

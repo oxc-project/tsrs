@@ -147,7 +147,7 @@ fn get_const_initializer<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node
 }
 
 fn get_static_value<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
 ) -> Option<StaticValue<'db>> {
@@ -223,7 +223,7 @@ fn get_static_value<'db>(
 }
 
 fn is_static_member_access_of_value<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
     value: &str,
 ) -> bool {
@@ -238,7 +238,7 @@ fn is_static_member_access_of_value<'db>(
     }
 }
 
-fn is_arrayish<'db>(checker: &Checker<'db>, t: P<'db, Type<'db>>) -> bool {
+fn is_arrayish<'db>(checker: &Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
     let mut is_at_least_one_arrayish_component = false;
     for &union_part in utils::union_type_parts(&t) {
         if union_part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined) {
@@ -261,7 +261,7 @@ fn is_arrayish<'db>(checker: &Checker<'db>, t: P<'db, Type<'db>>) -> bool {
 }
 
 fn parse_array_filter_expressions<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     expression: P<'db, Node<'db>>,
 ) -> Vec<FilterExpressionData<'db>> {
     let node = ast::skip_parentheses(expression);
@@ -310,7 +310,7 @@ fn parse_array_filter_expressions<'db>(
 }
 
 fn get_object_if_array_at_zero_expression<'db>(
-    checker: &mut Checker<'db>,
+    checker: &mut Checker<'db, 'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
@@ -327,7 +327,7 @@ fn get_object_if_array_at_zero_expression<'db>(
     if is_treated_as_zero_by_array_at(&value) { callee.expression() } else { None }
 }
 
-fn is_member_access_of_zero<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
+fn is_member_access_of_zero<'db>(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> bool {
     let access = node.as_element_access_expression();
     if access.question_dot_token().is_some() {
         return false;

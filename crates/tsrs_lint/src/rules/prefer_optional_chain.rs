@@ -422,7 +422,7 @@ impl ChainPart {
 }
 #[derive(Clone, Default)]
 struct TypeInfo<'db> {
-    parts: Vec<P<'db, Type<'db>>>,
+    parts: Vec<P<'db, Type<'db, 'db>>>,
     has_null: bool,
     has_undefined: bool,
     has_void: bool,

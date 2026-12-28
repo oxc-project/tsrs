@@ -3,17 +3,24 @@
 
 #![forbid(unsafe_code)]
 
-use crate::{ArenaPtr, arena::RecordArena};
+use crate::{
+    ArenaPtr,
+    arena::{RecordArena, RecordWriter},
+};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 
 pub struct LinkStore<'a, K, V> {
-    values: &'a RecordArena<V>,
+    values: RecordWriter<'a, V>,
     entries: RefCell<FxHashMap<ArenaPtr<'a, K>, ArenaPtr<'a, V>>>,
 }
 
 impl<'a, K, V> LinkStore<'a, K, V> {
     pub fn new(values: &'a RecordArena<V>) -> Self {
+        Self::with_writer(values.writer())
+    }
+
+    pub fn with_writer(values: RecordWriter<'a, V>) -> Self {
         Self { values, entries: RefCell::default() }
     }
 
@@ -52,13 +59,17 @@ type Page<'a, V> = Box<[Option<ArenaPtr<'a, V>>; LINK_PAGE_SIZE]>;
 /// A dense index for small IDs and a sparse index for the rest. Pages
 /// belong to the index. Only occupied slots allocate a value in the arena.
 pub struct PagedLinkStore<'a, V> {
-    values: &'a RecordArena<V>,
+    values: RecordWriter<'a, V>,
     page_map: RefCell<FxHashMap<u64, Page<'a, V>>>,
     page_list: RefCell<Vec<Option<Page<'a, V>>>>,
 }
 
 impl<'a, V> PagedLinkStore<'a, V> {
     pub fn new(values: &'a RecordArena<V>) -> Self {
+        Self::with_writer(values.writer())
+    }
+
+    pub fn with_writer(values: RecordWriter<'a, V>) -> Self {
         Self { values, page_map: RefCell::default(), page_list: RefCell::default() }
     }
 

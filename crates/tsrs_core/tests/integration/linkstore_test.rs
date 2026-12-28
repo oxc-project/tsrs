@@ -9,8 +9,9 @@ struct Links {
 
 #[test]
 fn link_store() {
-    let owner = RecordArena::<Links>::new(4096);
-    let store = LinkStore::new(&owner);
+    let owner = RecordArena::<(Links, Links)>::new(4096);
+    let (by_object, by_index) = owner.writer().split();
+    let store = LinkStore::with_writer(by_object);
     let k = owner.alloc_copy(1);
     assert!(!store.has(k));
     store.get(k).n.set(5);
@@ -25,7 +26,7 @@ fn link_store() {
     drop(store);
     assert_eq!(previous.n.get(), 5);
 
-    let paged = PagedLinkStore::new(&owner);
+    let paged = PagedLinkStore::with_writer(by_index);
     assert!(!paged.has(3));
     let first = paged.get(3);
     first.n.set(7);

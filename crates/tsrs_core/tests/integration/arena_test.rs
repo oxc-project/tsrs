@@ -49,6 +49,51 @@ fn borrowed_records_own_buffers_and_form_cycles() {
 }
 
 #[test]
+fn typed_writers_share_storage_for_a_cycle_of_different_records() {
+    use std::sync::Arc;
+    use tsrs_core::arena::RecordArena;
+    use tsrs_core::{ArenaPtr, SharedCell};
+
+    struct File<'a> {
+        declarations: SharedCell<Option<ArenaPtr<'a, Declaration<'a>>>>,
+        names: Vec<&'a str>,
+        owner: Arc<()>,
+    }
+    struct Declaration<'a> {
+        source: ArenaPtr<'a, File<'a>>,
+        owner: Arc<()>,
+    }
+
+    let witness = Arc::new(());
+    {
+        let records = RecordArena::<(File<'_>, (Declaration<'_>, String))>::new(4096);
+        let file = {
+            let (files, remaining) = records.writer().split();
+            let (declarations, names) = remaining.split();
+            let names = names.alloc_vec(vec![String::from("entry")]);
+            let file = files.alloc(File {
+                declarations: SharedCell::new(None),
+                names: vec![&names[0]],
+                owner: Arc::clone(&witness),
+            });
+            let declaration =
+                declarations.alloc(Declaration { source: file, owner: Arc::clone(&witness) });
+            file.declarations.set(Some(declaration));
+            file
+        };
+        let latest = records.alloc_dropless(SharedCell::new(Some(file)));
+        let _growth = records.alloc_slice(&[0u8; 8192]);
+        let source = latest.take().unwrap();
+        let declaration = source.declarations.get().unwrap();
+        assert_eq!(declaration.source, file);
+        assert_eq!(declaration.source.names, ["entry"]);
+        assert!(Arc::ptr_eq(&source.owner, &declaration.owner));
+        assert_eq!(Arc::strong_count(&witness), 3);
+    }
+    assert_eq!(Arc::strong_count(&witness), 1);
+}
+
+#[test]
 fn borrowed_records_drop_singles_and_batches_with_live_dependencies() {
     use std::sync::Mutex;
     use tsrs_core::arena::RecordArena;

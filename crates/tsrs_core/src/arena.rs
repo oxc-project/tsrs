@@ -547,10 +547,11 @@ impl Arena {
         self.write_value(value, |ptr| self.track_drop(ptr, 1))
     }
 
-    /// A copied record can contain shorter borrows. It has no destructor
+    /// A record without drop glue can contain shorter borrows. It has no destructor
     /// that could use them after the caller stops borrowing the region.
     #[inline]
-    fn allocate_copy<T: Copy>(&self, value: T) -> Allocation<'_, T> {
+    fn allocate_dropless<T>(&self, value: T) -> Allocation<'_, T> {
+        const { assert!(!std::mem::needs_drop::<T>(), "this record needs a typed owner") };
         self.write_value(value, |_| {})
     }
 
@@ -1060,13 +1061,19 @@ impl<T> RecordArena<T> {
         Self { storage: RegionInner::new(first_chunk, None, false), records: PhantomData }
     }
 
+    /// Borrow the allocator while keeping destruction tied to this owner.
+    #[inline]
+    pub fn writer(&self) -> RecordWriter<'_, T> {
+        RecordWriter { arena: &self.storage.arena, records: PhantomData }
+    }
+
     /// Store a record and run its destructor when this arena is dropped.
     #[inline]
     pub fn alloc(&self, value: T) -> crate::ArenaPtr<'_, T>
     where
         T: Send,
     {
-        crate::ArenaPtr::from_allocation(self.storage.arena.write_record(value))
+        self.writer().alloc(value)
     }
 
     /// Move a batch of records into contiguous storage.
@@ -1075,13 +1082,20 @@ impl<T> RecordArena<T> {
     where
         T: Send,
     {
-        if items.is_empty() { &[] } else { self.storage.arena.write_records(items) }
+        self.writer().alloc_vec(items)
+    }
+
+    /// The record can borrow other values, but cannot run code during teardown.
+    /// This includes records containing cells that do not implement Copy.
+    #[inline]
+    pub fn alloc_dropless<U>(&self, value: U) -> crate::ArenaPtr<'_, U> {
+        crate::ArenaPtr::from_allocation(self.storage.arena.allocate_dropless(value))
     }
 
     /// A copied value never runs a destructor, so it can have a different type.
     #[inline]
     pub fn alloc_copy<U: Copy>(&self, value: U) -> crate::ArenaPtr<'_, U> {
-        crate::ArenaPtr::from_allocation(self.storage.arena.allocate_copy(value))
+        self.alloc_dropless(value)
     }
 
     #[inline]
@@ -1092,6 +1106,39 @@ impl<T> RecordArena<T> {
     #[inline]
     pub fn alloc_str(&self, text: &str) -> &str {
         if text.is_empty() { "" } else { self.storage.arena.alloc_str(text) }
+    }
+}
+
+/// A non-owning allocator for a record type tracked by a `RecordArena`.
+///
+/// The writer stays on the allocating thread. Invariance prevents shortening
+/// a field lifetime and inserting a value whose destructor would outlive it.
+pub struct RecordWriter<'arena, T> {
+    arena: &'arena Arena,
+    records: PhantomData<&'arena Cell<T>>,
+}
+
+impl<'arena, T: Send> RecordWriter<'arena, T> {
+    #[inline]
+    pub fn alloc(&self, value: T) -> crate::ArenaPtr<'arena, T> {
+        crate::ArenaPtr::from_allocation(self.arena.write_record(value))
+    }
+
+    #[inline]
+    pub fn alloc_vec(&self, items: Vec<T>) -> &'arena [T] {
+        if items.is_empty() { &[] } else { self.arena.write_records(items) }
+    }
+}
+
+impl<'arena, A, B> RecordWriter<'arena, (A, B)> {
+    /// Both fields participate in the owner's drop check. The two writers
+    /// use one storage area and register only the concrete values they write.
+    /// Nested pairs allow several record types to share a graph.
+    pub fn split(&self) -> (RecordWriter<'arena, A>, RecordWriter<'arena, B>) {
+        (
+            RecordWriter { arena: self.arena, records: PhantomData },
+            RecordWriter { arena: self.arena, records: PhantomData },
+        )
     }
 }
 
@@ -1116,7 +1163,7 @@ impl<'owner> RegionAllocator<'owner> {
     /// Store a record whose fields may borrow other values for this lifetime.
     #[inline]
     pub fn alloc_copy<T: Copy + 'owner>(&self, value: T) -> crate::ArenaPtr<'owner, T> {
-        crate::ArenaPtr::from_allocation(self.arena.allocate_copy(value))
+        crate::ArenaPtr::from_allocation(self.arena.allocate_dropless(value))
     }
 
     /// Copy the elements. Only the region and references in the elements

@@ -18,8 +18,7 @@ use rustc_hash::FxHashMap;
 /// The system page size (`mprotect` granularity; every caller is unix-only).
 #[cfg(unix)]
 fn page_size() -> usize {
-    // SAFETY: sysconf has no preconditions.
-    unsafe { libc::sysconf(libc::_SC_PAGESIZE) as usize }
+    rustix::param::page_size()
 }
 
 /// Whether the shared graph is compiled in (`--features tsrs_core/shared-graph`). Without it every frozen-object test below is a

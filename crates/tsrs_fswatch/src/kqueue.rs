@@ -27,7 +27,12 @@
 // an fd to (map id, path). An entry is identified by its (map id, path), where Go compares `*dirEntry` pointers.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+use std::io::{PipeReader, PipeWriter, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::walkdir_unix::walk_dir;
@@ -40,18 +45,16 @@ use crate::watcher::{
 // openForEvents opens a path for kqueue event monitoring. On darwin, O_EVTONLY
 // opens the file for event notification without granting read access. On other
 // BSDs, falls back to O_RDONLY.
-fn open_for_events(path: &str) -> Result<i32, Error> {
+fn open_for_events(path: &str) -> Result<OwnedFd, Error> {
     #[cfg(target_os = "macos")]
-    let flags = libc::O_EVTONLY;
+    let flags = OFlags::from_bits_retain(libc::O_EVTONLY as _);
     #[cfg(not(target_os = "macos"))]
-    let flags = libc::O_RDONLY;
-    let cpath = std::ffi::CString::new(path).map_err(|_| Error::from_errno(libc::EINVAL))?;
-    // SAFETY: `cpath` is NUL-terminated and outlives the call.
-    let fd = unsafe { libc::open(cpath.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(Error::from_io(std::io::Error::last_os_error()));
-    }
-    Ok(fd)
+    let flags = OFlags::RDONLY;
+    rustix::fs::open(path, flags | OFlags::CLOEXEC, Mode::empty()).map_err(from_errno)
+}
+
+fn from_errno(err: Errno) -> Error {
+    Error::from_errno(err.raw_os_error())
 }
 
 // tsrs-only: kqueue needs a descriptor per watched file and directory, and macOS starts a process with a soft limit of
@@ -61,12 +64,9 @@ fn open_for_events(path: &str) -> Result<i32, Error> {
 fn raise_open_file_limit() {
     static RAISED: std::sync::Once = std::sync::Once::new();
     RAISED.call_once(|| {
-        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        // SAFETY: `lim` is a live, writable rlimit out-parameter.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
-            return;
-        }
-        let mut target = lim.rlim_max;
+        // None is no limit.
+        let Rlimit { current, maximum } = getrlimit(Resource::Nofile);
+        let mut target = maximum;
         #[cfg(target_os = "macos")]
         {
             let mut max_files: libc::c_int = 0;
@@ -84,13 +84,13 @@ fn raise_open_file_limit() {
             } == 0
                 && max_files > 0
             {
-                target = target.min(max_files as libc::rlim_t);
+                let max_files = max_files as u64;
+                target = Some(target.map_or(max_files, |target| target.min(max_files)));
             }
         }
-        if target > lim.rlim_cur {
-            lim.rlim_cur = target;
-            // SAFETY: `lim` is a valid rlimit; failure leaves the old limit.
-            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) };
+        if current.is_some_and(|current| target.is_none_or(|target| target > current)) {
+            // Failure leaves the old limit.
+            let _ = setrlimit(Resource::Nofile, Rlimit { current: target, maximum });
         }
     });
 }
@@ -109,11 +109,6 @@ fn err_out_of_descriptors(path: &str, err: &Error) -> Error {
     )
 }
 
-pub fn close_fd(fd: i32) {
-    // SAFETY: closing an fd this backend opened and still tracks.
-    unsafe { libc::close(fd) };
-}
-
 fn new_kevent(fd: i32, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
     // SAFETY: `kevent` is a plain C struct; all-zero is a valid value.
     let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
@@ -125,9 +120,10 @@ fn new_kevent(fd: i32, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
 }
 
 // Go `unix.Kevent(kq, changes, nil, nil)`.
-fn kevent_register(kq: i32, ev: &libc::kevent) -> Result<(), Error> {
+fn kevent_register(kq: &OwnedFd, ev: &libc::kevent) -> Result<(), Error> {
     // SAFETY: one valid change, no event list.
-    let r = unsafe { libc::kevent(kq, ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    let r =
+        unsafe { libc::kevent(kq.as_raw_fd(), ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
     if r < 0 {
         return Err(Error::from_io(std::io::Error::last_os_error()));
     }
@@ -140,7 +136,7 @@ pub struct DirEntry {
     pub path: String,
     pub watch_path: String,
     pub is_dir: bool,
-    pub state: Option<i32>, // owns the current open fd, or None after it is closed
+    pub state: Option<i32>, // the current open fd, owned by its `fd_to_entry` value, or None after it is closed
     pub identity: KqueueIdentity,
 }
 
@@ -173,10 +169,17 @@ pub struct KqueueSubscription {
     pub entries: EntriesID,
 }
 
+// An open descriptor and the entry it watches. Removing it from `fd_to_entry` closes the descriptor.
+pub struct WatchedFd {
+    pub fd: OwnedFd,
+    pub entries: EntriesID,
+    pub path: String,
+}
+
 #[derive(Default)]
 pub struct KqState {
     pub subs_by_path: FxHashMap<String, Vec<KqueueSubscription>>, // multimap<path, sub>
-    pub fd_to_entry: FxHashMap<i32, (EntriesID, String)>,
+    pub fd_to_entry: FxHashMap<i32, WatchedFd>,
     pub entries_by_watch: FxHashMap<DwKey, EntriesID>,
     pub entry_maps: FxHashMap<EntriesID, FxHashMap<String, DirEntry>>,
 }
@@ -185,12 +188,10 @@ pub struct KqueueBackend {
     base: WatcherBase,
 
     pub mu: Mutex<KqState>, // local lock for kqueue-specific maps
-    pub kq: AtomicI32,
-    // pipeFDs[0] is read in the start thread only. pipeFDs[1] is written
-    // by shutdown (any thread) to wake the loop, so it lives in
-    // pipeWriteFD with a sentinel of -1 once closed.
-    pipe_read_fd: AtomicI32,
-    pipe_write_fd: AtomicI32,
+    // Both are None before the loop starts and after it has ended. shutdown (any thread) writes to the pipe to wake
+    // the loop; the start thread holds the read end.
+    pub kq: Mutex<Option<Arc<OwnedFd>>>,
+    pipe_writer: Mutex<Option<PipeWriter>>,
     ended: Mutex<bool>,
     ended_cv: Condvar,
     next_id: AtomicU64,
@@ -207,9 +208,8 @@ pub fn new_kqueue_backend() -> KqueueBackend {
     KqueueBackend {
         base: WatcherBase::default(),
         mu: Mutex::new(KqState::default()),
-        kq: AtomicI32::new(-1),
-        pipe_read_fd: AtomicI32::new(-1),
-        pipe_write_fd: AtomicI32::new(-1),
+        kq: Mutex::new(None),
+        pipe_writer: Mutex::new(None),
         ended: Mutex::new(false),
         ended_cv: Condvar::new(),
         next_id: AtomicU64::new(1),
@@ -221,44 +221,29 @@ impl KqueueBackend {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn run_loop(&self) -> Result<(), Error> {
-        // SAFETY: plain syscall.
-        let kq = unsafe { libc::kqueue() };
-        if kq < 0 {
-            return Err(Error::new(format!(
-                "unable to open kqueue: {}",
-                std::io::Error::last_os_error()
-            )));
-        }
-        self.kq.store(kq, Ordering::SeqCst);
-
-        let mut pipe_fds = [-1i32; 2];
-        // SAFETY: `pipe_fds` has room for two fds.
-        if unsafe { libc::pipe(pipe_fds.as_mut_ptr()) } < 0 {
-            return Err(Error::new(format!(
-                "unable to open pipe: {}",
-                std::io::Error::last_os_error()
-            )));
-        }
-        self.pipe_read_fd.store(pipe_fds[0], Ordering::SeqCst);
-        self.pipe_write_fd.store(pipe_fds[1], Ordering::SeqCst);
+    fn run_loop(&self, pipe_reader: &PipeReader) -> Result<(), Error> {
+        let kq = rustix::event::kqueue::kqueue().map_err(|err| {
+            Error::new(format!("unable to open kqueue: {}", std::io::Error::from(err)))
+        })?;
+        let kq = Arc::new(kq);
+        *self.kq.lock().unwrap() = Some(Arc::clone(&kq));
+        let pipe_fd = pipe_reader.as_raw_fd();
 
         // Watch the read side of the pipe so we can break the loop on shutdown.
-        let pipe_ev = new_kevent(pipe_fds[0], libc::EVFILT_READ, libc::EV_ADD | libc::EV_CLEAR, 0);
-        if let Err(err) = kevent_register(kq, &pipe_ev) {
+        let pipe_ev = new_kevent(pipe_fd, libc::EVFILT_READ, libc::EV_ADD | libc::EV_CLEAR, 0);
+        if let Err(err) = kevent_register(&kq, &pipe_ev) {
             return Err(Error::new(format!("unable to watch pipe: {err}")));
         }
 
         self.base.notify_started();
 
-        // SAFETY: zeroed kevent structs are valid.
-        let mut events: Vec<libc::kevent> = vec![unsafe { std::mem::zeroed() }; 128];
+        let mut events: Vec<libc::kevent> = vec![new_kevent(0, 0, 0, 0); 128];
         let mut watchers_touched = Touched::default();
         loop {
             // SAFETY: `events` has room for `events.len()` results.
             let n = unsafe {
                 libc::kevent(
-                    kq,
+                    kq.as_raw_fd(),
                     std::ptr::null(),
                     0,
                     events.as_mut_ptr(),
@@ -279,7 +264,7 @@ impl KqueueBackend {
                 let mut fflags = ev.fflags;
                 let flags = ev.flags;
                 let fd = ev.ident as i32;
-                if fd == pipe_fds[0] {
+                if fd == pipe_fd {
                     stop = true;
                     break;
                 }
@@ -291,8 +276,9 @@ impl KqueueBackend {
                 }
 
                 let st = self.mu.lock().unwrap();
-                let entry = st.fd_to_entry.get(&fd).and_then(|(map, path)| {
-                    st.entry_maps.get(map).and_then(|m| m.get(path)).map(|e| (*map, e.clone()))
+                let entry = st.fd_to_entry.get(&fd).and_then(|watched| {
+                    let entry = st.entry_maps.get(&watched.entries)?.get(&watched.path)?;
+                    Some((watched.entries, entry.clone()))
                 });
                 drop(st);
                 let Some((map_id, entry)) = entry else {
@@ -325,18 +311,8 @@ impl KqueueBackend {
 
     // kqueue.go:255
     fn close_fds(&self) {
-        let r = self.pipe_read_fd.swap(-1, Ordering::SeqCst);
-        if r >= 0 {
-            close_fd(r);
-        }
-        let w = self.pipe_write_fd.swap(-1, Ordering::SeqCst);
-        if w >= 0 {
-            close_fd(w);
-        }
-        let kq = self.kq.swap(-1, Ordering::SeqCst);
-        if kq >= 0 {
-            close_fd(kq);
-        }
+        *self.pipe_writer.lock().unwrap() = None;
+        *self.kq.lock().unwrap() = None;
     }
 
     // kqueue.go:270
@@ -443,31 +419,25 @@ impl KqueueBackend {
     // kqueue.go:383
     fn open_entry_locked(
         &self,
-        fd_to_entry: &mut FxHashMap<i32, (EntriesID, String)>,
+        fd_to_entry: &mut FxHashMap<i32, WatchedFd>,
         map_id: EntriesID,
         entry: &mut DirEntry,
     ) -> Result<(), Error> {
         let fd = open_for_events(&entry.watch_path)?;
-        let identity = match fstat(fd) {
-            Ok(identity) => identity,
-            Err(err) => {
-                close_fd(fd);
-                return Err(err);
-            }
-        };
+        let identity = fstat(&fd)?;
+        let raw_fd = fd.as_raw_fd();
         let ev = new_kevent(
-            fd,
+            raw_fd,
             libc::EVFILT_VNODE,
             libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
             KQUEUE_VNODE_FFLAGS,
         );
-        if let Err(err) = kevent_register(self.kq.load(Ordering::SeqCst), &ev) {
-            close_fd(fd);
-            return Err(err);
-        }
-        entry.state = Some(fd);
+        // EBADF once the loop has ended, as from a call on Go's closed descriptor.
+        let kq = self.kq.lock().unwrap().clone().ok_or_else(|| from_errno(Errno::BADF))?;
+        kevent_register(&kq, &ev)?;
+        entry.state = Some(raw_fd);
         entry.identity = identity;
-        fd_to_entry.insert(fd, (map_id, entry.path.clone()));
+        fd_to_entry.insert(raw_fd, WatchedFd { fd, entries: map_id, path: entry.path.clone() });
         Ok(())
     }
 
@@ -579,7 +549,9 @@ impl KqueueBackend {
                         // own identity only when its target cannot be resolved.
                         let path_st = std::fs::metadata(&full_watch_path)
                             .or_else(|_| std::fs::symlink_metadata(&full_watch_path));
-                        if let (Ok(fd_st), Ok(path_st)) = (fstat(fd), path_st) {
+                        let fd_st =
+                            st.fd_to_entry.get(&fd).and_then(|watched| fstat(&watched.fd).ok());
+                        if let (Some(fd_st), Ok(path_st)) = (fd_st, path_st) {
                             use std::os::unix::fs::MetadataExt;
                             if fd_st != new_kqueue_identity(path_st.dev(), path_st.ino()) {
                                 // Inode changed: path was replaced.
@@ -716,13 +688,8 @@ impl Touched {
 }
 
 // Identity of an open fd (Go `unix.Fstat` + `newKqueueIdentity`).
-fn fstat(fd: i32) -> Result<KqueueIdentity, Error> {
-    // SAFETY: zeroed `stat` is a valid out-parameter; `fd` is an fd this backend owns.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: `st` is a live, writable `stat` out-parameter for the call; `fd` is an fd this backend owns.
-    if unsafe { libc::fstat(fd, &raw mut st) } != 0 {
-        return Err(Error::from_io(std::io::Error::last_os_error()));
-    }
+fn fstat(fd: &OwnedFd) -> Result<KqueueIdentity, Error> {
+    let st = rustix::fs::fstat(fd).map_err(from_errno)?;
     Ok(new_kqueue_identity(st.st_dev as u64, st.st_ino as u64))
 }
 
@@ -800,7 +767,6 @@ impl KqState {
             return;
         };
         if let Some(fd) = e.state.take() {
-            close_fd(fd);
             self.fd_to_entry.remove(&fd);
         }
     }
@@ -829,11 +795,10 @@ impl KqState {
     fn cleanup_entries_locked(&mut self, entries: &mut FxHashMap<String, DirEntry>) {
         #[expect(
             clippy::iter_over_hash_type,
-            reason = "closes every opened fd and drops its fd_to_entry key; Go ranges the map too"
+            reason = "drops the fd_to_entry value of every opened fd, which closes it; Go ranges the map too"
         )]
         for e in entries.values_mut() {
             if let Some(fd) = e.state.take() {
-                close_fd(fd);
                 self.fd_to_entry.remove(&fd);
             }
         }
@@ -862,9 +827,16 @@ impl WatcherImpl for KqueueBackend {
     // kqueue.go:163
     fn start(self: Arc<Self>) -> Result<(), Error> {
         raise_open_file_limit();
-        let result = self.run_loop();
-        self.close_subscriptions();
-        self.close_fds();
+        // The read end outlives the write end, so shutdown never writes to a pipe nobody can read.
+        let result = std::io::pipe()
+            .map_err(|err| Error::new(format!("unable to open pipe: {err}")))
+            .and_then(|(reader, writer)| {
+                *self.pipe_writer.lock().unwrap() = Some(writer);
+                let result = self.run_loop(&reader);
+                self.close_subscriptions();
+                self.close_fds();
+                result
+            });
         *self.ended.lock().unwrap() = true;
         self.ended_cv.notify_all();
         result
@@ -872,12 +844,13 @@ impl WatcherImpl for KqueueBackend {
 
     // kqueue.go:281
     fn shutdown(&self) {
-        let fd = self.pipe_write_fd.load(Ordering::SeqCst);
-        if fd < 0 {
-            return;
+        {
+            let writer = self.pipe_writer.lock().unwrap();
+            let Some(mut writer) = writer.as_ref() else {
+                return;
+            };
+            let _ = writer.write(b"X");
         }
-        // SAFETY: writing one byte from a live buffer to our own pipe.
-        unsafe { libc::write(fd, b"X".as_ptr().cast::<libc::c_void>(), 1) };
         let ended = self.ended.lock().unwrap();
         let _ended = self.ended_cv.wait_while(ended, |e| !*e).unwrap();
     }

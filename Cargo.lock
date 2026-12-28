@@ -1070,6 +1070,7 @@ version = "7.1.0"
 dependencies = [
  "rayon",
  "rustc-hash",
+ "rustix",
  "tsrs_ast",
  "tsrs_binder",
  "tsrs_checker",
@@ -1223,6 +1224,7 @@ version = "7.1.0"
 dependencies = [
  "libc",
  "rustc-hash",
+ "rustix",
  "tsrs_core",
 ]
 

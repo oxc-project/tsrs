@@ -129,7 +129,7 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
     );
     let ec = tx.base.emit_context();
     let mk = |f: fn(&EsDecoratorTransformer, P<Node>) -> Option<P<Node>>| {
-        ec.new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| f(&tx, n)))
+        ec.get().new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| f(&tx, n)))
     };
     let _ = tx.outer_this_visitor.set(mk(EsDecoratorTransformer::outer_this_visit));
     let _ = tx.discarded_visitor.set(mk(EsDecoratorTransformer::discarded_value_visit));
@@ -149,17 +149,17 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
     let _ = tx
         .object_assignment_visitor
         .set(mk(EsDecoratorTransformer::visit_object_assignment_element));
-    let _ = tx.static_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.static_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::StaticKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.async_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.async_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AsyncKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.accessor_stripping_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.accessor_stripping_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AccessorKeyword { None } else { Some(node) }
         },

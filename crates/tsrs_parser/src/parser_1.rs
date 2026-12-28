@@ -1786,7 +1786,7 @@ impl<'db> Parser<'db> {
         let kind = self.token;
         self.next_token();
         let token = self.factory.new_token(kind);
-        self.finish_leaf_node(token, pos)
+        self.finish_token_node(token, pos)
     }
 
     pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<'db, Node<'db>> {
@@ -1799,7 +1799,7 @@ impl<'db> Parser<'db> {
             );
             let token = self.factory.new_token(kind);
             let pos = self.node_pos();
-            self.finish_node(token, pos)
+            self.finish_token_node(token, pos)
         }
     }
 
@@ -1821,7 +1821,7 @@ impl<'db> Parser<'db> {
             );
             let token = self.factory.new_token(kind);
             let pos = self.node_pos();
-            self.finish_node(token, pos)
+            self.finish_token_node(token, pos)
         }
     }
 

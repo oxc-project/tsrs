@@ -2746,9 +2746,7 @@ impl<'db> Parser<'db> {
             let text = self.scanner.token_value();
             self.next_token_without_check();
             // The factory sets this leaf's range to recover its text from the source.
-            let id = self.new_source_identifier(text, TextRange::new(pos, self.node_pos()));
-            self.finish_node_flags(id);
-            return id;
+            return self.new_source_identifier(text, TextRange::new(pos, self.node_pos()));
         }
         self.create_missing_identifier_with_diagnostic(
             diagnostic_message,
@@ -2831,15 +2829,28 @@ impl<'db> Parser<'db> {
     }
 
     #[inline]
-    fn finish_node_flags(&mut self, node: P<'db, Node<'db>>) {
+    pub(crate) fn take_node_flags(&mut self) -> NodeFlags {
         let mut flags = self.context_flags;
         if self.has_parse_error {
             flags |= NodeFlags::ThisNodeHasError;
             self.has_parse_error = false;
         }
+        flags
+    }
+
+    // Token factory results have no child nodes whose parents need updating.
+    #[inline]
+    pub(crate) fn finish_token_node(
+        &mut self,
+        token: P<'db, Node<'db>>,
+        pos: u32,
+    ) -> P<'db, Node<'db>> {
+        token.set_loc(TextRange::new(pos, self.node_pos()));
+        let flags = self.take_node_flags();
         if !flags.is_empty() {
-            node.set_flags(node.flags() | flags);
+            token.set_flags(flags);
         }
+        token
     }
 
     pub(crate) fn finish_node_with_end(
@@ -2849,7 +2860,10 @@ impl<'db> Parser<'db> {
         end: u32,
     ) -> P<'db, Node<'db>> {
         node.set_loc(TextRange::new(pos, end));
-        self.finish_node_flags(node);
+        let flags = self.take_node_flags();
+        if !flags.is_empty() {
+            node.set_flags(node.flags() | flags);
+        }
         Self::override_parent_in_immediate_children(node);
         node
     }

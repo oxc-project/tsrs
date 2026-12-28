@@ -7,9 +7,9 @@
 
 use tsrs_core::{OwnedCell, P, PackedStr, TextRange, undefined_text_range};
 
-use crate::NodeDataTag;
 use crate::ast::{Node, NodeAlloc, NodeFactory, clone_node};
 use crate::flow::FlowNode;
+use crate::{NodeDataTag, NodeFlags};
 
 /// A shared descriptor allocated with the source file. The parser can also
 /// run without one, for example when parsing an isolated entity name.
@@ -189,17 +189,27 @@ impl<'db, 'a> IdentifierRef<'db, 'a> {
 impl<'db> NodeFactory<'db> {
     pub fn new_identifier(&self, text: &'db str) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
-        self.new_stored_identifier(text, undefined_text_range())
+        self.new_stored_identifier(text, undefined_text_range(), NodeFlags::None)
     }
 
     // NewToken(Identifier) makes a zero-valued Identifier without counting text.
     pub(crate) fn new_identifier_token(&self) -> P<'db, Node<'db>> {
-        self.new_stored_identifier("", undefined_text_range())
+        self.new_stored_identifier("", undefined_text_range(), NodeFlags::None)
     }
 
-    fn new_stored_identifier(&self, text: &'db str, loc: TextRange) -> P<'db, Node<'db>> {
+    fn new_stored_identifier(
+        &self,
+        text: &'db str,
+        loc: TextRange,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
         let text = Text::stored(self.db, text);
-        self.new_identifier_node(Identifier { text, flow: OwnedCell::new(None) }, STORED, loc)
+        self.new_identifier_node(
+            Identifier { text, flow: OwnedCell::new(None) },
+            STORED,
+            loc,
+            flags,
+        )
     }
 
     /// Keep the source range end fixed when the text is the original token slice.
@@ -208,6 +218,17 @@ impl<'db> NodeFactory<'db> {
         text: &'db str,
         source: IdentifierSource<'db>,
         loc: TextRange,
+    ) -> P<'db, Node<'db>> {
+        self.new_source_identifier_with_flags(text, source, loc, NodeFlags::None)
+    }
+
+    /// Initialize the parser's context and error flags before publishing the leaf.
+    pub fn new_source_identifier_with_flags(
+        &self,
+        text: &'db str,
+        source: IdentifierSource<'db>,
+        loc: TextRange,
+        flags: NodeFlags,
     ) -> P<'db, Node<'db>> {
         let end = loc.end().expect_source("source identifiers have source positions") as usize;
         self.text_count.set(self.text_count.get() + 1);
@@ -222,9 +243,10 @@ impl<'db> NodeFactory<'db> {
                 Identifier { text, flow: OwnedCell::new(None) },
                 tag,
                 loc,
+                flags,
             );
         }
-        self.new_stored_identifier(text, loc)
+        self.new_stored_identifier(text, loc, flags)
     }
 }
 

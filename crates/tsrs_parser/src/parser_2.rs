@@ -829,7 +829,9 @@ impl<'db> Parser<'db> {
         loc: TextRange,
     ) -> P<'db, Node<'db>> {
         self.identifier_count += 1;
-        let id = self.factory.new_source_identifier(text, self.identifier_source, loc);
+        let flags = self.take_node_flags();
+        let id =
+            self.factory.new_source_identifier_with_flags(text, self.identifier_source, loc, flags);
         if text == "await" {
             self.statement_has_await_identifier = true;
         }

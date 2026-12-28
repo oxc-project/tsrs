@@ -121,12 +121,8 @@ pub fn new_node_factory<'db>(db: crate::Db<'db>, hooks: NodeFactoryHooks<'db>) -
     }
 }
 
-fn node_fields(loc: TextRange) -> NodeFields {
-    NodeFields {
-        flags: OwnedCell::new(NodeFlags::None),
-        id: AtomicU32::new(0),
-        loc: LocationCell::new(loc),
-    }
+fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
+    NodeFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0), loc: LocationCell::new(loc) }
 }
 
 fn new_header<'db>(kind: Kind, marker: u8, tag: NodeDataTag) -> NodeHeader<'db> {
@@ -139,7 +135,12 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     kind: Kind,
     data: T,
 ) -> P<'db, Node<'db>> {
-    data.allocate(db, db.local(), new_header(kind, 0, T::TAG), node_fields(undefined_text_range()))
+    data.allocate(
+        db,
+        db.local(),
+        new_header(kind, 0, T::TAG),
+        node_fields(undefined_text_range(), NodeFlags::None),
+    )
 }
 
 impl<'db> NodeFactory<'db> {
@@ -164,7 +165,7 @@ impl<'db> NodeFactory<'db> {
             self.db,
             self.local,
             new_header(kind, 0, T::TAG),
-            node_fields(undefined_text_range()),
+            node_fields(undefined_text_range(), NodeFlags::None),
         ))
     }
 
@@ -176,12 +177,13 @@ impl<'db> NodeFactory<'db> {
         data: Identifier<'db>,
         tag: u8,
         loc: TextRange,
+        flags: NodeFlags,
     ) -> P<'db, Node<'db>> {
         self.created(data.allocate(
             self.db,
             self.local,
             new_header(Kind::Identifier, tag, NodeDataTag::Identifier),
-            node_fields(loc),
+            node_fields(loc, flags),
         ))
     }
 
@@ -2119,7 +2121,7 @@ impl<'db> NodeFactory<'db> {
             panic!("fileName should be normalized and absolute: {:?}", opts.file_name);
         }
         let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
-            node_fields(undefined_text_range()),
+            node_fields(undefined_text_range(), NodeFlags::None),
             new_header(Kind::SourceFile, 0, NodeDataTag::SourceFile),
             SourceFile {
                 db: self.db,

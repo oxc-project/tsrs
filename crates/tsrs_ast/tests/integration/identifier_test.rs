@@ -5,6 +5,40 @@ use tsrs_ast::{
 use tsrs_core::{OwnedCell, TextRange, alloc_str};
 
 #[test]
+fn creation_hook_sees_the_complete_source_identifier() {
+    use std::rc::Rc;
+    use tsrs_ast::{NodeFactoryHooks, NodeFlags};
+
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let flags = NodeFlags::AwaitContext | NodeFlags::ThisNodeHasError;
+    for source in ["name", r"n\u0061me"] {
+        let loc = TextRange::new(0, source.len() as u32);
+        let seen = Rc::new(std::cell::Cell::new(false));
+        let created = Rc::clone(&seen);
+        let factory = NodeFactory::new(
+            db,
+            NodeFactoryHooks {
+                on_create: Some(Rc::new(move |node| {
+                    assert_eq!(node.flags(), flags);
+                    assert_eq!(node.loc(), loc);
+                    assert_eq!(node.as_identifier().text(), "name");
+                    created.set(true);
+                })),
+                ..Default::default()
+            },
+        );
+        let text = if source.len() == 4 { source } else { "name" };
+        factory.new_source_identifier_with_flags(
+            text,
+            IdentifierSource::new(db, source),
+            loc,
+            flags,
+        );
+        assert!(seen.get());
+    }
+}
+
+#[test]
 fn changing_parents_preserves_both_tags_and_the_comma_marker() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

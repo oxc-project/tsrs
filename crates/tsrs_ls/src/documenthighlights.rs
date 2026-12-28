@@ -8,7 +8,7 @@ use tsrs_lsproto as lsproto;
 use tsrs_scanner as scanner;
 
 use crate::astnav;
-use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse};
+use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse, SearchCache};
 use crate::languageservice::LanguageService;
 use crate::lsconv;
 use crate::lsutil;
@@ -238,6 +238,7 @@ impl LanguageService {
             program,
             source_files,
             options,
+            &SearchCache::default(),
         );
         if reference_entries.is_empty() {
             return Vec::new();

@@ -2,8 +2,8 @@
 
 use std::sync::MutexGuard;
 
-use tsrs_ast::Diagnostic;
-use tsrs_core::P;
+use tsrs_core::json::Value;
+use tsrs_execute::tsc::System;
 
 use super::*;
 
@@ -58,14 +58,21 @@ const ERRORS: &str = "const s: string = 1;\n// é and 😀 move the UTF-16 offse
 #[test]
 fn json_reply_matches_the_api_encoder() {
     let _guard = setup(&[("/p/a.ts", ERRORS)]);
-    let list = Arc::new(Mutex::new(Vec::<P<Diagnostic>>::new()));
-    let sys = Arc::new(sys::WasmSys::new(
-        "/p",
-        true,
-        false,
-        Some(Arc::clone(&list)),
-        Box::new(std::io::sink()),
-    ));
+    let list = Arc::new(Mutex::new(Vec::new()));
+    let reply = Arc::new(json::Reply::new());
+    let sink: sys::Sink = {
+        let list = Arc::clone(&list);
+        let reply = Arc::clone(&reply);
+        Box::new(move |diagnostic| {
+            reply.push(&diagnostic);
+            let Value::Array(values) = tsrs_api::diagnostics::diagnostic_responses(&[diagnostic])
+            else {
+                panic!("the API encodes a diagnostic array");
+            };
+            list.lock().unwrap().extend(values);
+        })
+    };
+    let sys = Arc::new(sys::WasmSys::new("/p", true, false, Some(sink), Box::new(std::io::sink())));
     let result = tsrs_execute::execute::command_line_shared(
         &tsrs_compiler::Context::default(),
         Arc::<sys::WasmSys>::clone(&sys),
@@ -74,9 +81,8 @@ fn json_reply_matches_the_api_encoder() {
     sys.flush();
     let diagnostics = list.lock().unwrap().clone();
     assert!(!diagnostics.is_empty(), "the bad option is reported");
-    let ours = json::encode(&diagnostics);
-    let api = tsrs_core::json::marshal(&tsrs_api::diagnostics::diagnostic_responses(&diagnostics))
-        .unwrap();
+    let ours = reply.finish();
+    let api = tsrs_core::json::marshal(&Value::Array(diagnostics)).unwrap();
     assert_eq!(String::from_utf8(ours).unwrap(), api);
     assert_eq!(result.status as i32, 1);
 

@@ -12,7 +12,7 @@ use tsrs_vfs::{FS, bundled};
 
 use crate::host::HostFs;
 
-type Sink = Box<dyn Fn(P<Diagnostic>) + Send + Sync>;
+pub type Sink = Box<dyn Fn(P<Diagnostic>) + Send + Sync>;
 
 pub struct WasmSys {
     writer: Mutex<Box<dyn Write + Send>>,
@@ -25,13 +25,13 @@ pub struct WasmSys {
 }
 
 impl WasmSys {
-    /// `diagnostics`: collect diagnostics there (the JSON reply) instead of printing them.
+    /// The optional sink receives diagnostics during the request.
     /// `out`: where tsc's text goes (stdout, which is WASI fd 1 in the module).
     pub(crate) fn new(
         cwd: &str,
         case_sensitive: bool,
         tty: bool,
-        diagnostics: Option<Arc<Mutex<Vec<P<Diagnostic>>>>>,
+        sink: Option<Sink>,
         out: Box<dyn Write + Send>,
     ) -> WasmSys {
         WasmSys {
@@ -41,7 +41,7 @@ impl WasmSys {
             cwd: tspath::normalize_path(cwd),
             tty,
             start: Instant::now(),
-            sink: diagnostics.map(|list| Box::new(move |d| list.lock().unwrap().push(d)) as Sink),
+            sink,
         }
     }
 }

@@ -15,7 +15,7 @@ mod json;
 mod sys;
 
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tsrs_execute::tsc::System;
 
@@ -50,12 +50,17 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
     tsrs_compiler::worker_pool();
     let request = parse_request(request);
     let diagnostics =
-        (request.flags & REQUEST_JSON_DIAGNOSTICS != 0).then(|| Arc::new(Mutex::new(Vec::new())));
+        (request.flags & REQUEST_JSON_DIAGNOSTICS != 0).then(|| Arc::new(json::Reply::new()));
+    let sink = diagnostics.as_ref().map(|reply| {
+        let reply = Arc::clone(reply);
+        let sink: sys::Sink = Box::new(move |d| reply.push(&d));
+        sink
+    });
     let sys = Arc::new(sys::WasmSys::new(
         &request.cwd,
         request.flags & REQUEST_CASE_INSENSITIVE == 0,
         request.flags & REQUEST_TTY != 0,
-        diagnostics.clone(),
+        sink,
         out,
     ));
     // The WebAssembly build has no signals (Go's platform_wasip1 notifySignals is a no-op).
@@ -66,7 +71,7 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
     );
     sys.flush();
     let reply = match diagnostics {
-        Some(list) => json::encode(&list.lock().unwrap()),
+        Some(reply) => reply.finish(),
         None => Vec::new(),
     };
     (result.status as i32, reply)

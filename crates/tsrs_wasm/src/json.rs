@@ -2,8 +2,8 @@
 // character positions, up to four source lines). Kept apart from tsrs_api so that the module does not link the API
 // server; a test checks it against `tsrs_api::diagnostics::diagnostic_responses` byte for byte.
 
+use std::sync::Mutex;
 use tsrs_ast::{Diagnostic, SourceFile};
-use tsrs_core::P;
 use tsrs_core::json::{JsonMap, Value};
 use tsrs_diagnostics::Category;
 
@@ -129,8 +129,32 @@ fn diagnostic_response(d: &Diagnostic) -> Value {
     o.build()
 }
 
-/// The reply bytes: a JSON array of `DiagnosticResponse`s in report order.
-pub fn encode(diagnostics: &[P<Diagnostic>]) -> Vec<u8> {
-    let value = Value::Array(diagnostics.iter().map(|d| diagnostic_response(d)).collect());
-    tsrs_core::json::marshal(&value).unwrap_or_else(|_| "[]".to_string()).into_bytes()
+/// A JSON array in report order. Only the encoded bytes survive a callback.
+pub struct Reply(Mutex<Option<String>>);
+
+impl Reply {
+    pub fn new() -> Self {
+        Self(Mutex::new(Some(String::from("["))))
+    }
+
+    pub fn push(&self, diagnostic: &Diagnostic) {
+        let mut reply = self.0.lock().unwrap();
+        if let Some(out) = reply.as_mut() {
+            if out.len() > 1 {
+                out.push(',');
+            }
+            if tsrs_core::json::write_compact(out, &diagnostic_response(diagnostic)).is_err() {
+                // As for a failed marshal of the full array, discard the whole reply.
+                *reply = None;
+            }
+        }
+    }
+
+    pub fn finish(&self) -> Vec<u8> {
+        let Some(mut out) = self.0.lock().unwrap().take() else {
+            return b"[]".to_vec();
+        };
+        out.push(']');
+        out.into_bytes()
+    }
 }

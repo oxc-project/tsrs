@@ -49,6 +49,71 @@ fn borrowed_records_own_buffers_and_form_cycles() {
 }
 
 #[test]
+fn parallel_graph_retains_records_after_workers_exit() {
+    use std::sync::{Arc, Barrier};
+    use tsrs_core::arena::GraphArena;
+    use tsrs_core::{ArenaPtr, SharedCell};
+
+    struct File<'a> {
+        name: &'a str,
+        symbols: Vec<ArenaPtr<'a, Symbol<'a>>>,
+        owner: Arc<()>,
+    }
+    struct Symbol<'a> {
+        name: String,
+        file: SharedCell<Option<ArenaPtr<'a, File<'a>>>>,
+        owner: Arc<()>,
+    }
+
+    const COUNT: usize = 4;
+    let owner = Arc::new(());
+    {
+        let graph = GraphArena::<(File<'_>, Symbol<'_>)>::new(4096);
+        let gate = Barrier::new(COUNT);
+        let symbols = std::thread::scope(|scope| {
+            let jobs = (0..COUNT)
+                .map(|i| {
+                    let graph = &graph;
+                    let owner = Arc::clone(&owner);
+                    let gate = &gate;
+                    scope.spawn(move || {
+                        let (_, symbols) = graph.writer().split();
+                        gate.wait();
+                        symbols.alloc(Symbol {
+                            name: format!("member{i}"),
+                            file: SharedCell::new(None),
+                            owner,
+                        })
+                    })
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter().map(|job| job.join().unwrap()).collect()
+        });
+        let (files, _) = graph.writer().split();
+        let file = files.alloc(File {
+            name: graph.local().alloc_str("source"),
+            symbols,
+            owner: Arc::clone(&owner),
+        });
+        std::thread::scope(|scope| {
+            for (index, &symbol) in file.symbols.iter().enumerate() {
+                scope.spawn(move || {
+                    assert_eq!(symbol.name, format!("member{index}"));
+                    assert!(Arc::ptr_eq(&symbol.owner, &file.owner));
+                    symbol.file.set(Some(file));
+                });
+            }
+        });
+        for symbol in &file.symbols {
+            assert_eq!(symbol.file.get().unwrap().name, "source");
+            assert_eq!(symbol.file.get().unwrap(), file);
+        }
+        assert_eq!(Arc::strong_count(&owner), COUNT + 2);
+    }
+    assert_eq!(Arc::strong_count(&owner), 1);
+}
+
+#[test]
 fn typed_writers_share_storage_for_a_cycle_of_different_records() {
     use std::sync::Arc;
     use tsrs_core::arena::RecordArena;

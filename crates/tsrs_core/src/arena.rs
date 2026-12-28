@@ -12,6 +12,9 @@
 //! With `TSRS_ARENA_POISON=1` the allocator bypasses reuse bins, fills
 //! released region storage with `POISON`, and leaves it allocated.
 
+mod graph;
+pub use graph::GraphArena;
+
 use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;

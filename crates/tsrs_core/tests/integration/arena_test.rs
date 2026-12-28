@@ -2,6 +2,77 @@ use tsrs_core::P;
 use tsrs_core::ptr::{allocated_here, keep_for_reuse, take_for_reuse};
 
 #[test]
+fn borrowed_records_own_buffers_and_form_cycles() {
+    use std::sync::Arc;
+    use tsrs_core::arena::{RecordArena, Region};
+    use tsrs_core::{ArenaPtr, SharedCell};
+
+    struct Link<'a> {
+        name: &'a str,
+        next: SharedCell<Option<ArenaPtr<'a, Link<'a>>>>,
+        children: Vec<ArenaPtr<'a, Link<'a>>>,
+        witness: Arc<()>,
+    }
+
+    let witness = Arc::new(());
+    {
+        let records = RecordArena::new(4096);
+        let first = records.alloc(Link {
+            name: records.alloc_str("first"),
+            next: SharedCell::new(None),
+            children: Vec::new(),
+            witness: Arc::clone(&witness),
+        });
+        let second = records.alloc(Link {
+            name: records.alloc_str("second"),
+            next: SharedCell::new(Some(first)),
+            children: vec![first],
+            witness: Arc::clone(&witness),
+        });
+        first.next.set(Some(second));
+        assert!(Region::containing(first.addr()).is_none());
+        let edges = records.alloc_slice(&[first, second]);
+        let root = records.alloc_copy(edges);
+        let _growth = records.alloc_slice(&[0u8; 8192]);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let edge = root[0].next.get().unwrap();
+                assert_eq!(edge.name, "second");
+                assert_eq!(edge.children[0], first);
+                assert_eq!(edge.next.get().unwrap(), first);
+                assert!(Arc::ptr_eq(&edge.witness, &first.witness));
+            });
+        });
+        assert_eq!(Arc::strong_count(&witness), 3);
+    }
+    assert_eq!(Arc::strong_count(&witness), 1);
+}
+
+#[test]
+fn borrowed_records_drop_singles_and_batches_with_live_dependencies() {
+    use std::sync::Mutex;
+    use tsrs_core::arena::RecordArena;
+
+    struct Entry<'a>(&'a Mutex<Vec<String>>, &'a str);
+    impl Drop for Entry<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push(self.1.to_owned());
+        }
+    }
+    let log = Mutex::new(Vec::new());
+    let text = String::from("external");
+    {
+        let records = RecordArena::new(4096);
+        let _first = records.alloc(Entry(&log, &text));
+        assert!(records.alloc_vec(Vec::new()).is_empty());
+        let batch = records.alloc_vec(vec![Entry(&log, "left"), Entry(&log, "right")]);
+        assert_eq!(batch[1].1, "right");
+        assert!(log.lock().unwrap().is_empty());
+    }
+    assert_eq!(*log.lock().unwrap(), ["external", "left", "right"]);
+}
+
+#[test]
 fn borrowed_region_allocations_survive_the_guard_and_ignore_other_targets() {
     use std::sync::Arc;
     use tsrs_core::{ArenaPtr, SharedCell, arena::Region};

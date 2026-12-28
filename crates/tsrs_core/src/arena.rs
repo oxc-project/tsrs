@@ -15,6 +15,7 @@
 use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
@@ -311,7 +312,7 @@ impl Arena {
     /// Records `len` values of type `T` at `ptr` (just allocated in this arena) for dropping when the region is freed.
     /// Does nothing in a thread's own arena (values there are never dropped).
     #[inline]
-    fn track_drop<T: Send + 'static>(&self, ptr: *mut T, len: usize) {
+    fn track_drop<T: Send>(&self, ptr: *mut T, len: usize) {
         if std::mem::needs_drop::<T>() && self.is_region() && len != 0 {
             self.drops.borrow_mut().push(ptr, len);
         }
@@ -536,6 +537,13 @@ impl Arena {
     /// invalidate the drop entry when an interior field is written.
     #[inline]
     pub(crate) fn allocate<T: Send + 'static>(&self, value: T) -> Allocation<'_, T> {
+        self.write_record(value)
+    }
+
+    /// Only a typed owner can register a non-static destructor. Keep the
+    /// shared region and thread allocation interfaces restricted to static T.
+    #[inline]
+    fn write_record<T: Send>(&self, value: T) -> Allocation<'_, T> {
         self.write_value(value, |ptr| self.track_drop(ptr, 1))
     }
 
@@ -569,6 +577,11 @@ impl Arena {
 
     #[inline]
     pub(crate) fn alloc_vec<T: Send + 'static>(&self, items: Vec<T>) -> &[T] {
+        self.write_records(items)
+    }
+
+    #[inline]
+    fn write_records<T: Send>(&self, items: Vec<T>) -> &[T] {
         let len = items.len();
         let p = self.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
         let mut items = std::mem::ManuallyDrop::new(items);
@@ -1003,10 +1016,84 @@ pub(crate) struct RegionInner {
 
 #[expect(clippy::non_send_fields_in_send_ty, reason = "the arena's cells: see the SAFETY comment")]
 // SAFETY: the arena's cells are only touched by the thread holding `lock` (or, before the region is shared, by its
-// creator), and by `Drop`, when no handle exists any more. Only Send values can register destructors.
+// creator), and by `Drop`, when no handle exists any more. RecordArena never shares its inner storage.
+// Only Send values can register destructors.
 unsafe impl Send for RegionInner {}
-// SAFETY: as for `Send`: shared handles reach the arena's cells only while holding `lock`.
+// SAFETY: shared regions reach the arena's cells only while holding `lock`. RecordArena is !Sync.
 unsafe impl Sync for RegionInner {}
+
+impl RegionInner {
+    fn new(first_chunk: usize, region: Option<Weak<Self>>, large_slabs: bool) -> Self {
+        Self {
+            arena: Box::new(Arena::with_first_chunk(
+                first_chunk.max(PAGE),
+                region,
+                true,
+                large_slabs,
+            )),
+            lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
+            on_free: Mutex::new(Vec::new()),
+            retire: AtomicBool::new(false),
+            escaped: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Single-owner storage for a graph of records of type `T` and their copied
+/// data.
+///
+/// A record may own buffers and borrow other records, including cycles.
+/// A destructor that reads a borrow requires its source to outlive this owner.
+///
+/// The private, unregistered storage is dropped here and can never be cloned,
+/// looked up by address or entered as a thread allocation target. Its drop
+/// glue and the owning marker make Rust check the drop requirements of `T`.
+/// The cell makes the owner invariant in `T` and prevents concurrent allocation.
+/// Handles to Sync records can still be sent to scoped worker threads.
+pub struct RecordArena<T = ()> {
+    storage: RegionInner,
+    records: PhantomData<Cell<T>>,
+}
+
+impl<T> RecordArena<T> {
+    pub fn new(first_chunk: usize) -> Self {
+        Self { storage: RegionInner::new(first_chunk, None, false), records: PhantomData }
+    }
+
+    /// Store a record and run its destructor when this arena is dropped.
+    #[inline]
+    pub fn alloc(&self, value: T) -> crate::ArenaPtr<'_, T>
+    where
+        T: Send,
+    {
+        crate::ArenaPtr::from_allocation(self.storage.arena.write_record(value))
+    }
+
+    /// Move a batch of records into contiguous storage.
+    #[inline]
+    pub fn alloc_vec(&self, items: Vec<T>) -> &[T]
+    where
+        T: Send,
+    {
+        if items.is_empty() { &[] } else { self.storage.arena.write_records(items) }
+    }
+
+    /// A copied value never runs a destructor, so it can have a different type.
+    #[inline]
+    pub fn alloc_copy<U: Copy>(&self, value: U) -> crate::ArenaPtr<'_, U> {
+        crate::ArenaPtr::from_allocation(self.storage.arena.allocate_copy(value))
+    }
+
+    #[inline]
+    pub fn alloc_slice<U: Copy>(&self, items: &[U]) -> &[U] {
+        if items.is_empty() { &[] } else { self.storage.arena.alloc_slice_copy(items) }
+    }
+
+    #[inline]
+    pub fn alloc_str(&self, text: &str) -> &str {
+        if text.is_empty() { "" } else { self.storage.arena.alloc_str(text) }
+    }
+}
 
 /// A freeable arena (see the module docs). Cloning shares it; it is freed when the last handle is dropped.
 #[derive(Clone)]
@@ -1131,17 +1218,8 @@ impl Region {
     }
 
     fn new_in(first_chunk: usize, registered: bool, large_slabs: bool) -> Region {
-        Region(Arc::new_cyclic(|weak| RegionInner {
-            arena: Box::new(Arena::with_first_chunk(
-                first_chunk.max(PAGE),
-                registered.then(|| Weak::clone(weak)),
-                true,
-                large_slabs,
-            )),
-            lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
-            on_free: Mutex::new(Vec::new()),
-            retire: AtomicBool::new(false),
-            escaped: AtomicBool::new(false),
+        Region(Arc::new_cyclic(|weak| {
+            RegionInner::new(first_chunk, registered.then(|| Weak::clone(weak)), large_slabs)
         }))
     }
 

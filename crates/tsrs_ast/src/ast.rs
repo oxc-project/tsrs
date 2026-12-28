@@ -1994,8 +1994,46 @@ struct ApiFileIndexes<'db> {
 #[derive(Default)]
 pub struct ApiFileVersion {
     source_id: OnceLock<NodeId>,
-    pub symbol_ids: OnceLock<Box<[u64]>>,
+    symbol_ids: OnceLock<std::sync::Mutex<FxHashMap<ApiSymbolKey, u64>>>,
     evictions: std::sync::Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+// File-owned symbols can appear through locals, exports or a parent's member
+// table before the walk reaches their declaration. Table order is local to a
+// parse. Keep only source coordinates and the symbol's role across graphs.
+#[derive(Hash, PartialEq, Eq)]
+struct ApiSymbolKey {
+    location: TextRange,
+    kind: Kind,
+    role: ApiSymbolRole,
+    occurrence: u32,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum ApiSymbolRole {
+    Declaration,
+    Local,
+    Prototype,
+    Other(Box<str>),
+}
+
+impl ApiSymbolKey {
+    fn new<'db>(symbol: P<'db, Symbol<'db>>) -> Self {
+        let (decl, role) = if let Some(&decl) = symbol.declarations().first() {
+            let role = if decl.symbol() == Some(symbol) {
+                ApiSymbolRole::Declaration
+            } else if decl.local_symbol() == Some(symbol) {
+                ApiSymbolRole::Local
+            } else {
+                ApiSymbolRole::Other(symbol.name().into())
+            };
+            (decl, role)
+        } else {
+            // get_source_file_of_symbol has verified the implicit prototype.
+            (symbol.parent().unwrap().declarations()[0], ApiSymbolRole::Prototype)
+        };
+        Self { location: decl.loc(), kind: decl.kind(), role, occurrence: 0 }
+    }
 }
 
 impl ApiFileVersion {
@@ -2017,6 +2055,39 @@ impl Drop for ApiFileVersion {
 pub struct ApiSymbolIndex<'db> {
     pub by_id: FxHashMap<u64, P<'db, Symbol<'db>>>,
     pub aliases: FxHashMap<u64, u64>,
+}
+
+impl<'db> ApiSymbolIndex<'db> {
+    /// A local ID can be used directly until the file has an explicit
+    /// version shared with other compiler graphs.
+    pub fn for_file(
+        file: &SourceFile<'db>,
+        symbols: FxHashMap<u64, P<'db, Symbol<'db>>>,
+        order: Vec<u64>,
+    ) -> Self {
+        let Some(ids) = file.api_version().symbol_ids.get() else {
+            return Self { by_id: symbols, aliases: FxHashMap::default() };
+        };
+        let mut ids = ids.lock().unwrap();
+        let mut aliases = FxHashMap::default();
+        let mut by_id = FxHashMap::default();
+        by_id.reserve(symbols.len());
+        for local in order {
+            let symbol = symbols[&local];
+            let mut key = ApiSymbolKey::new(symbol);
+            // Error recovery can produce multiple declarations with the
+            // same range. Keep each distinct within this index.
+            while ids.get(&key).is_some_and(|wire| by_id.contains_key(wire)) {
+                key.occurrence += 1;
+            }
+            let wire = *ids.entry(key).or_insert(local);
+            if wire != local {
+                aliases.insert(local, wire);
+            }
+            by_id.insert(wire, symbol);
+        }
+        Self { by_id, aliases }
+    }
 }
 
 /// Wire order and its lazy reverse lookup for a live source file.
@@ -2852,7 +2923,11 @@ impl<'db> SourceFile<'db> {
         *self.api_version().source_id.get_or_init(|| crate::get_node_id(self.as_node()))
     }
     pub fn set_api_version(&self, version: Arc<ApiFileVersion>) {
+        version.symbol_ids.get_or_init(Default::default);
         assert!(self.api_indexes().version.set(version).is_ok());
+    }
+    pub fn has_shared_api_version(&self) -> bool {
+        self.api_version().symbol_ids.get().is_some()
     }
     pub fn api_version(&self) -> &Arc<ApiFileVersion> {
         self.api_indexes().version.get_or_init(Arc::default)

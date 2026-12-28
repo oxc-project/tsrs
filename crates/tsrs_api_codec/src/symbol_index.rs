@@ -13,7 +13,7 @@ use tsrs_core::P;
 struct Index<'db> {
     file: P<'db, SourceFile<'db>>,
     symbols: FxHashMap<u64, P<'db, Symbol<'db>>>,
-    order: Vec<u64>,
+    order: Option<Vec<u64>>,
 }
 
 impl<'db> Index<'db> {
@@ -30,7 +30,9 @@ impl<'db> Index<'db> {
         if self.symbols.insert(id, symbol).is_some() {
             return;
         }
-        self.order.push(id);
+        if let Some(order) = &mut self.order {
+            order.push(id);
+        }
         self.add(symbol.parent());
         self.add(symbol.export_symbol());
         for table in [symbol.members(), symbol.exports()].into_iter().flatten() {
@@ -69,6 +71,9 @@ pub fn source_file_symbol<'db>(
 
 pub fn file_symbol_id<'db>(file: P<'db, SourceFile<'db>>, symbol: P<'db, Symbol<'db>>) -> u64 {
     let local = tsrs_ast::get_symbol_id(symbol).0;
+    if !file.has_shared_api_version() {
+        return local;
+    }
     let index = file.get_or_compute_api_symbol_index(|| compute_index(file));
     index.aliases.get(&local).copied().unwrap_or(local)
 }
@@ -77,7 +82,7 @@ fn compute_index<'db>(file: P<'db, SourceFile<'db>>) -> tsrs_ast::ApiSymbolIndex
     let capacity = file.symbol_count.get();
     let mut index = Index {
         file,
-        order: Vec::with_capacity(capacity),
+        order: file.has_shared_api_version().then(|| Vec::with_capacity(capacity)),
         symbols: FxHashMap::with_capacity_and_hasher(capacity, FxBuildHasher),
     };
     index.visit(file.as_node());
@@ -89,22 +94,7 @@ fn compute_index<'db>(file: P<'db, SourceFile<'db>>) -> tsrs_ast::ApiSymbolIndex
     for module in file.pattern_ambient_modules() {
         index.add(Some(module.symbol));
     }
-    // Binder symbols are visited in syntax and table insertion order. Only
-    // IDs cross graphs. Transient and foreign symbols never enter this list.
-    let version = file.api_version();
-    let mut order = index.order;
-    let ids = version.symbol_ids.get_or_init(|| std::mem::take(&mut order).into_boxed_slice());
-    if order.is_empty() {
-        return tsrs_ast::ApiSymbolIndex { by_id: index.symbols, aliases: FxHashMap::default() };
-    }
-    assert_eq!(ids.len(), order.len(), "inconsistent binder symbols for a single file version");
-    let mut aliases = FxHashMap::with_capacity_and_hasher(ids.len(), FxBuildHasher);
-    let mut by_id = FxHashMap::with_capacity_and_hasher(ids.len(), FxBuildHasher);
-    for (local, &wire) in order.into_iter().zip(ids.iter()) {
-        by_id.insert(wire, index.symbols[&local]);
-        aliases.insert(local, wire);
-    }
-    tsrs_ast::ApiSymbolIndex { by_id, aliases }
+    tsrs_ast::ApiSymbolIndex::for_file(&file, index.symbols, index.order.unwrap_or_default())
 }
 
 #[expect(

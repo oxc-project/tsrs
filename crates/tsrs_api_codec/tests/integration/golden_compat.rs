@@ -79,6 +79,38 @@ fn file_index_and_symbols_expire_with_the_graph() {
 }
 
 #[test]
+fn live_file_references_follow_declarations_across_graphs() {
+    use std::sync::Arc;
+    use tsrs_ast::{ApiFileVersion, FileStorage};
+
+    let version = Arc::new(ApiFileVersion::default());
+    let source = "interface A { z: number; a: string }";
+    let ids = {
+        let graph = FileStorage::new(8192);
+        let file = parse_like_server(&graph, "members.ts", source);
+        file.set_api_version(Arc::clone(&version));
+        let members = file.statements().nodes()[0].symbol().unwrap().members().unwrap();
+        ["z", "a"].map(|name| file_symbol_id(file, members.lookup(name).unwrap()))
+    };
+
+    // This parse reaches the same declarations through a different table order.
+    // Only the version and wire IDs remain from the previous graph.
+    let graph = FileStorage::new(8192);
+    let file = parse_like_server(&graph, "members.ts", source);
+    file.set_api_version(version);
+    let members = file.statements().nodes()[0].symbol().unwrap().members().unwrap();
+    let z = members.lookup("z").unwrap();
+    members.delete("z");
+    members.set(&graph, "z", z);
+    assert_eq!(members.values()[0].name(), "a");
+    for (id, name) in ids.into_iter().zip(["z", "a"]) {
+        let symbol = members.lookup(name).unwrap();
+        assert_eq!(file_symbol_id(file, symbol), id);
+        assert_eq!(source_file_symbol(file, id), Some(symbol));
+    }
+}
+
+#[test]
 fn build_node_index_table_matches_encode() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

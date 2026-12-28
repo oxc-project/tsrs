@@ -6,6 +6,35 @@ use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::vfstest;
 
 #[test]
+fn shared_check_publishes_deferred_members_with_their_file() {
+    if !super::isolated::in_child(
+        "programregions_test::shared_check_publishes_deferred_members_with_their_file",
+        &[("TSRS_CHECK_SHARED", "1")],
+    ) || !tsrs_core::ptr::shared_check::enabled()
+    {
+        return;
+    }
+
+    tsrs_compiler::enable_lazy_dts();
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let file = tsrs_parser::parse_source_file(
+        db,
+        tsrs_ast::SourceFileParseOptions { file_name: "/api.d.ts".into(), ..Default::default() },
+        "interface Entry { value: string; read(): number }",
+        tsrs_core::ScriptKind::TS,
+    );
+    assert_eq!(file.lazy_lists().len(), 1);
+    tsrs_binder::bind_source_file(file);
+    assert_ne!(file.lazy_lists()[0].state(), tsrs_ast::lazylist::DEFERRED);
+    let entry = file.locals().unwrap().lookup("Entry").unwrap();
+    let members = entry.members().unwrap();
+    assert!(members.lookup("read").is_some());
+    let value = members.lookup("value").unwrap();
+    let write = std::panic::AssertUnwindSafe(|| value.set_flags(value.flags()));
+    assert!(std::panic::catch_unwind(write).is_err());
+}
+
+#[test]
 fn deferred_binding_uses_the_file_graph() {
     let config_storage = tsrs_compiler::ConfigStorage::new();
     let db = &tsrs_compiler::ProgramStorage::new(&config_storage);

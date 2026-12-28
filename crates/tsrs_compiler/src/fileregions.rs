@@ -130,7 +130,7 @@ const MAX_DEFAULT_CHECKERS: usize = 16;
 /// Keeps lazy declaration parsing within its supported CLI modes.
 ///
 /// Whether the CLI may parse declaration-file member lists lazily (notes/mem-lazy-dts-members.md):
-/// Enabled by `--fast` or `TSRS_LAZY_DTS=1`; the shared-object check freezes the whole program and disables it.
+/// Enabled by `--fast` or `TSRS_LAZY_DTS=1`. The shared-object check publishes each file at the end of binding.
 pub fn lazy_dts_allowed() -> bool {
     let enabled = std::env::var_os("TSRS_LAZY_DTS")
         .map_or_else(tsrs_core::fast::enabled, |v| v != "0" && v != "off");

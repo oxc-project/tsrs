@@ -550,7 +550,9 @@ reader of the list's nodes or of the owner symbol's members parses and binds it 
 reference directives and what they reference) and of interfaces merged into the global scope are forced in parallel,
 so that the checkers do not wait for one another on them (`force_shared_lists`; `TSRS_LAZY_DTS_SHARED=0` skips the
 global libraries). Output is the same; `--extendedDiagnostics` `Symbols` counts only the lists that were bound.
-Off in watch, the language server, the API and the test harnesses, and under `TSRS_CHECK_SHARED=1`.
+Off in watch, the language server, the API and the test harnesses by default. The CLI disables lazy lists
+under `TSRS_CHECK_SHARED=1`. When `tsrs-test` combines that audit with `TSRS_LAZY_DTS=force`, the binder
+finishes deferred member and export tables before the audit marks the file read-only.
 
 | variable | values | effect |
 | --- | --- | --- |

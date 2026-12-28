@@ -130,6 +130,15 @@ fn bind_source_file_worker<'db>(file: P<'db, SourceFile<'db>>) {
         for &lazy in file.lazy_lists() {
             lazy.mark_unbound();
         }
+        if tsrs_core::ptr::shared_check::enabled() {
+            // Deferred binding can initialize the owner symbol's member or export
+            // table. Finish it before the audit publishes this file's records.
+            for &lazy in file.lazy_lists() {
+                if lazy.state() == lazylist::DEFERRED {
+                    lazy.ensure();
+                }
+            }
+        }
     });
 }
 

@@ -7,6 +7,7 @@
 // signals are Mutex + Condvar stand-ins for Go's closed channels (buildtask.rs closeSignal). Each task's state is
 // Mutex/atomic; the shared host caches are Mutex-guarded.
 
+use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -256,50 +257,79 @@ impl Orchestrator {
         }
     }
 
-    // orchestrator.go:185
+    // orchestrator.go:185. Go queues every config on a work group; here each level of references is parsed in parallel
+    // (`resolves_configs_in_parallel`) before the tasks of the next one are created.
     fn create_build_tasks(
         &self,
         ctx: &Context,
         old_tasks: Option<&FxHashMap<Path, P<BuildTask>>>,
         configs: &[String],
     ) {
-        for config in configs {
+        let mut level = configs.to_vec();
+        while !level.is_empty() {
+            let mut created: Vec<(String, Path, P<BuildTask>)> = Vec::with_capacity(level.len());
+            for config in level {
+                if ctx.is_canceled() {
+                    return;
+                }
+                let path = self.to_path(&config);
+                let mut tasks = self.tasks.lock().unwrap();
+                let Entry::Vacant(entry) = tasks.entry(path.clone()) else {
+                    continue;
+                };
+                let mut task = None;
+                let mut build_info = None;
+                if let Some(existing) = old_tasks.and_then(|old| old.get(&path)) {
+                    if existing.dirty.load(Ordering::SeqCst) {
+                        existing.close_content_mapper_project();
+                        build_info = existing.take_build_info_entry();
+                    } else {
+                        // Reuse existing task if config is same
+                        task = Some(*existing);
+                    }
+                }
+                let task = task.unwrap_or_else(|| {
+                    let task = P::new(BuildTask::new(config.clone(), old_tasks.is_none()));
+                    task.pending.store(true, Ordering::SeqCst);
+                    task.set_build_info_entry(build_info);
+                    task
+                });
+                entry.insert(task);
+                created.push((config, path, task));
+            }
+            let resolve = |(config, path, task): &(String, Path, P<BuildTask>)| {
+                if ctx.is_canceled() {
+                    return;
+                }
+                *task.resolved.lock().unwrap() =
+                    self.host().get_resolved_project_reference(config, path.clone());
+                task.up_stream.lock().unwrap().clear();
+            };
+            if created.len() > 1 && self.resolves_configs_in_parallel() {
+                tsrs_compiler::worker_pool().scope(|scope| {
+                    for created in &created {
+                        scope.spawn(|_| resolve(created));
+                    }
+                });
+            } else {
+                created.iter().for_each(resolve);
+            }
             if ctx.is_canceled() {
                 return;
             }
-            let path = self.to_path(config);
-            let mut task = None;
-            let mut build_info = None;
-            if let Some(existing) = old_tasks.and_then(|old| old.get(&path)) {
-                if existing.dirty.load(Ordering::SeqCst) {
-                    existing.close_content_mapper_project();
-                    build_info = existing.take_build_info_entry();
-                } else {
-                    // Reuse existing task if config is same
-                    task = Some(*existing);
-                }
-            }
-            let task = task.unwrap_or_else(|| {
-                let task = P::new(BuildTask::new(config.clone(), old_tasks.is_none()));
-                task.pending.store(true, Ordering::SeqCst);
-                task.set_build_info_entry(build_info);
-                task
-            });
-            if self.tasks.lock().unwrap().contains_key(&path) {
-                continue;
-            }
-            self.tasks.lock().unwrap().insert(path.clone(), task);
-            *task.resolved.lock().unwrap() =
-                self.host().get_resolved_project_reference(config, path);
-            task.up_stream.lock().unwrap().clear();
-            if let Some(resolved) = task.resolved_opt() {
-                self.create_build_tasks(
-                    ctx,
-                    old_tasks,
-                    resolved.resolved_project_reference_paths(),
-                );
-            }
+            level = created
+                .iter()
+                .filter_map(|(_, _, task)| task.resolved_opt())
+                .flat_map(|resolved| resolved.resolved_project_reference_paths().to_vec())
+                .collect();
         }
+    }
+
+    /// API builds allocate the configs in the calling thread's region (`enter_api_region`), so they parse them there.
+    fn resolves_configs_in_parallel(&self) -> bool {
+        !tsrs_core::NO_THREADS
+            && !self.api_mode.load(Ordering::SeqCst)
+            && !self.opts.command.compiler_options.single_threaded.is_true()
     }
 
     // orchestrator.go:227

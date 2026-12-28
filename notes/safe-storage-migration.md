@@ -2,11 +2,17 @@
 
 The working tree uses typed checker payloads, borrowed AST and API views,
 initialized reuse storage and compiler-managed region owners. The checker and
-parser forbid unsafe code. The inventory counts **154 unsafe sites and lifetime
+parser forbid unsafe code. The inventory counts **149 unsafe sites and lifetime
 escapes** and **15 manual thread-safety implementations**, down from 466
 and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
+
+In the [version 81 comparison](#version-81-catalog-results), peak
+RSS fell 1.65% at the median against the original compiler. Retired
+instructions rose 1.05% and elapsed time rose 3.78%. The new borrowed
+allocation interfaces and temporary declaration graphs still leave the
+main compiler graph and the no-regression requirement open.
 
 In the [version 79 comparison](#version-79-catalog-results), the
 ownership changes had little effect on the compiler medians relative
@@ -121,6 +127,8 @@ resident memory and elapsed time use the default count.
 | Whole scratch slabs and early rejection (77) | +1.08% | −1.45% | +4.62% |
 | Owned file metadata and program-scoped handles (78) | +0.82% | −1.77% | +4.66% |
 | Owned command hosts and protocol extensions (79) | +0.69% | −1.59% | +4.40% |
+| Per-program results and loader-owned text (80) | +0.88% | −1.67% | +4.06% |
+| Borrowed scans and owned checker transfers (81) | +1.05% | −1.65% | +3.78% |
 
 ## Shared compiler storage
 
@@ -2889,6 +2897,212 @@ were measured with those jobs stopped.
 | opencode-core | 21.79 / 22.12 / 22.55 (+3.51% / +1.97%) | 1612.0 / 1588.6 / 1567.1 (-2.78% / -1.35%) | 912.4 / 985.1 / 998.0 (+9.38% / +1.31%) |
 | lobehub | 153.58 / 157.06 / 159.61 (+3.93% / +1.63%) | 5740.3 / 5706.7 / 5709.2 (-0.54% / +0.04%) | 4506.3 / 4695.9 / 4794.9 (+6.40% / +2.11%) |
 | sentry | 73.95 / 75.09 / 77.19 (+4.39% / +2.80%) | 1910.3 / 1883.5 / 1881.8 (-1.49% / -0.09%) | 1852.2 / 1908.8 / 1918.3 (+3.57% / +0.50%) |
+
+### Version 80 program and file ownership
+
+`664457644` moved the finished declaration store into each program. Checkers
+hold it strongly and the program keeps a weak reference. Dropping the last
+checker releases the store. The same declaration in two programs can have
+different results and no global key depends on the program's address.
+
+`8aee0ed48` changed the split-file registry to store identities and region
+owners. Classification considers just the files reachable from the program.
+A nested parser restores the previous root parse state on return and during
+unwinding. A file header and its source text now stay together when a separate
+region owns the tree. When the loader uses the permanent thread arena, this
+can retain source bytes longer than the tree.
+
+`d38c2c260` replaced the address used as the missing-list sentinel with
+an explicit indirect list. The compressed list header stays at 16 bytes.
+A missing list needs a separate record. The formatter retains just the
+ranges it needs from diagnostics.
+
+The dev builds used the pinned Go reference at
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. The final focused run passed
+254 integration cases with four ignored. The normal, fast and forced-lazy
+runs each covered all 15,854 variants and six baseline kinds. There were
+three, five and three known differences respectively. All 260 regression
+runs passed.
+
+### Version 80 catalog results
+
+This run compared `9cb24ea7c20d`, `a551b9057` (the version 79 compiler)
+and `d38c2c260`. Each project row gives the three medians in that order,
+then the changes from the first and second build. The summary gives
+medians of the per-project changes computed before rounding.
+
+The three builds used the locked release profile with fat LTO, full debug
+information and no stripping on the same 14-core Apple M3 Max with
+36 GB of memory and Rust 1.100.1. All 22 public project revisions and the
+compiler build settings matched. The benchmark used the catalog's clean
+fast environment and no-emit flags. After a warmup per build, project and
+mode, the order rotated across three runs with one checker and six runs
+with the default checker count. The last three default orders reversed
+the first three. macOS `/usr/bin/time -l` supplied single-checker retired
+instructions and default-checker peak RSS. Elapsed time includes process
+startup and uses the default checker count. The 726 invocations matched
+within each project and mode on exit status, ordered diagnostic codes
+and full output hashes. Some short development checks ran concurrently.
+No release builds ran during measurement. Small elapsed changes should
+be interpreted cautiously.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +0.88% | 3/22 | -1.67% | 19/22 | +4.06% | 1/22 |
+| Version 79 | +0.04% | 9/22 | +0.02% | 10/22 | -0.12% | 13/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.22 / 70.82 / 70.70 (+0.68% / -0.17%) | 1881.2 / 1840.8 / 1845.6 (-1.89% / +0.26%) | 843.5 / 882.0 / 891.2 (+5.66% / +1.05%) |
+| xstate-main | 5.38 / 5.43 / 5.42 (+0.68% / -0.11%) | 223.3 / 216.0 / 215.5 (-3.47% / -0.21%) | 115.0 / 120.4 / 118.9 (+3.41% / -1.27%) |
+| webpack | 9.16 / 9.27 / 9.26 (+1.07% / -0.06%) | 438.2 / 424.3 / 424.2 (-3.19% / -0.01%) | 139.0 / 147.1 / 151.1 (+8.69% / +2.74%) |
+| mui-docs | 33.27 / 34.50 / 34.20 (+2.81% / -0.86%) | 1420.5 / 1402.1 / 1395.2 (-1.78% / -0.49%) | 1038.8 / 1092.3 / 1090.4 (+4.97% / -0.17%) |
+| Compiler | 1.50 / 1.50 / 1.50 (+0.02% / +0.04%) | 73.8 / 74.9 / 75.0 (+1.73% / +0.21%) | 61.1 / 63.5 / 62.0 (+1.45% / -2.31%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.48 (-2.13% / +0.01%) | 78.5 / 79.5 / 79.8 (+1.63% / +0.32%) | 90.8 / 92.9 / 91.6 (+0.87% / -1.43%) |
+| cal-diy | 27.25 / 27.52 / 27.54 (+1.09% / +0.08%) | 1540.6 / 1518.6 / 1522.1 (-1.20% / +0.23%) | 656.7 / 677.2 / 675.6 (+2.88% / -0.23%) |
+| formbricks-web | 35.96 / 36.50 / 36.43 (+1.31% / -0.19%) | 1708.9 / 1688.6 / 1688.6 (-1.19% / +0.00%) | 716.5 / 756.7 / 760.4 (+6.12% / +0.49%) |
+| supabase-studio | 39.94 / 40.46 / 40.43 (+1.22% / -0.08%) | 1422.5 / 1400.2 / 1400.7 (-1.53% / +0.04%) | 765.3 / 830.9 / 838.0 (+9.51% / +0.86%) |
+| t3code-server | 30.21 / 30.91 / 30.93 (+2.37% / +0.06%) | 1418.9 / 1386.5 / 1396.4 (-1.59% / +0.71%) | 598.7 / 657.7 / 658.0 (+9.90% / +0.04%) |
+| mikro-orm | 36.82 / 37.34 / 37.36 (+1.45% / +0.05%) | 1437.5 / 1415.1 / 1431.9 (-0.39% / +1.19%) | 566.4 / 616.2 / 621.9 (+9.79% / +0.92%) |
+| next-packages-next | 15.19 / 15.24 / 15.25 (+0.40% / +0.05%) | 578.3 / 561.1 / 560.4 (-3.11% / -0.13%) | 227.8 / 245.5 / 244.2 (+7.18% / -0.54%) |
+| next-root | 16.78 / 16.84 / 16.84 (+0.34% / -0.00%) | 437.2 / 418.2 / 417.4 (-4.53% / -0.20%) | 385.3 / 394.6 / 393.8 (+2.21% / -0.21%) |
+| storybook | 8.62 / 8.85 / 8.85 (+2.59% / -0.01%) | 423.3 / 411.2 / 414.3 (-2.13% / +0.75%) | 169.5 / 172.4 / 175.8 (+3.74% / +2.00%) |
+| nuxt | 8.78 / 8.80 / 8.81 (+0.39% / +0.12%) | 420.0 / 407.8 / 408.8 (-2.67% / +0.24%) | 187.1 / 194.8 / 193.9 (+3.64% / -0.47%) |
+| playwright | 6.51 / 6.54 / 6.54 (+0.49% / +0.07%) | 410.6 / 396.1 / 395.9 (-3.57% / -0.05%) | 125.9 / 128.2 / 130.1 (+3.37% / +1.47%) |
+| drizzle-orm | 1.54 / 1.52 / 1.52 (-1.27% / +0.14%) | 93.0 / 91.6 / 91.7 (-1.39% / +0.10%) | 46.5 / 46.8 / 46.7 (+0.53% / -0.01%) |
+| typeorm | 6.86 / 6.88 / 6.87 (+0.14% / -0.12%) | 227.1 / 226.8 / 226.5 (-0.24% / -0.12%) | 174.0 / 178.4 / 178.2 (+2.42% / -0.08%) |
+| date-fns | 3.14 / 2.90 / 2.90 (-7.66% / +0.04%) | 132.7 / 133.9 / 134.0 (+1.01% / +0.06%) | 141.5 / 123.2 / 122.9 (-13.16% / -0.20%) |
+| opencode-core | 21.77 / 22.12 / 22.13 (+1.65% / +0.06%) | 1598.9 / 1588.1 / 1570.9 (-1.76% / -1.09%) | 807.8 / 936.8 / 875.0 (+8.33% / -6.60%) |
+| lobehub | 154.78 / 156.47 / 157.72 (+1.90% / +0.80%) | 5734.7 / 5715.5 / 5708.0 (-0.47% / -0.13%) | 4580.9 / 4885.1 / 4922.9 (+7.47% / +0.77%) |
+| sentry | 74.09 / 75.04 / 75.17 (+1.46% / +0.17%) | 1912.7 / 1885.6 / 1879.0 (-1.76% / -0.35%) | 1486.9 / 1606.4 / 1552.0 (+4.37% / -3.39%) |
+
+### Version 81 borrowed allocations, scanning and emit
+
+`aada74160` added `ArenaPtr<'owner, T>` and direct allocation through
+`Region::allocator`. The guard borrows the owner and serializes allocation.
+The resulting handle can outlive the guard while the owner stays borrowed.
+Copies, slices and text carry that borrow, including through atomic
+publication. A private proof of initialization supplies the allocation's
+layout and lifetime. The legacy `P<T>` alias still uses a static lifetime
+for compiler allocations selected through thread state. A handle copied
+out of that path can still outlive its region.
+
+`eacca9019` made scanner inputs and saved states borrow text. A
+`TokenStorage` owns decoded text for standalone scans, including the
+language service, linter and scanner oracle. The parser still provides
+a separate allocator because its graph stores static text. Regular
+expression scanning borrows the current scanner. The scanner crate
+forbids unsafe code.
+
+`52f9ede27` passes a mutable checker directly through generated child
+visits, including recursive copies and binding names. `5c1734191` gives
+the emit resolver temporary ownership of the pooled checker. A guard
+restores it even when the callback panics. The thread-local value
+identifies the active resolver and contains no checker reference.
+This removed the scoped TLS dependency.
+
+The core tests passed in both pointer modes. The borrow probes included
+owner escape, cross-thread use of a non-Sync field and publication in a
+static cell. Eleven allocation probes and seven scanner probes produced
+the expected compiler results in each mode. Miri passed two direct region
+cases and three scanner cases. Three AST traversal cases passed with a
+warning about the existing integer-to-pointer conversion in
+`arena_neighbor`. The scanner workspace run passed 2,093 cases with eight
+ignored. The pinned reference fourslash run passed 4,243 cases with 408
+skipped. The final seven-crate run passed 655 cases. All three compiler
+and conformance configurations and all regression cases gave the version
+80 results. Both strict Clippy configurations and the source checks passed.
+
+#### Other layouts measured separately
+
+The seven-project comparisons of checked projections increased median
+instructions over version 79. The relative payload, offset table, tag
+and symbol experiments added 2.95%, 2.12%, 1.65% and 0.59% respectively.
+Duplicating a name filter grew the compressed resolved members record from
+24 to 32 bytes for a median instruction change of −0.03% on eight projects.
+An extra indirection for immutable member tables raised median instructions 0.24%
+across nine projects relative to the scanner build. None of those layouts
+is part of version 81.
+
+### Version 81 catalog results
+
+The same methodology compared `9cb24ea7c20d`, the scanner build
+`eacca9019` and the resolver build `5c1734191`. The columns give medians
+in that order followed by changes from the original and scanner builds.
+The checked-out Rust sources, build scripts and manifests matched those
+commits. Short single-job development checks ran during parts of this
+comparison. The three release builds were already complete.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +1.05% | 4/22 | -1.65% | 18/22 | +3.78% | 3/22 |
+| Scanner | -0.01% | 13/22 | +0.08% | 6/22 | -0.77% | 14/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.28 / 71.75 / 70.75 (+0.66% / -1.40%) | 1881.3 / 1841.4 / 1844.4 (-1.96% / +0.16%) | 889.1 / 917.4 / 915.0 (+2.92% / -0.26%) |
+| xstate-main | 5.38 / 5.43 / 5.42 (+0.90% / -0.17%) | 223.4 / 216.3 / 216.0 (-3.29% / -0.12%) | 115.3 / 120.1 / 119.8 (+3.95% / -0.24%) |
+| webpack | 9.16 / 9.26 / 9.27 (+1.19% / +0.10%) | 440.0 / 427.4 / 423.9 (-3.66% / -0.81%) | 137.0 / 148.2 / 151.4 (+10.52% / +2.17%) |
+| mui-docs | 34.45 / 35.28 / 35.25 (+2.30% / -0.10%) | 1422.8 / 1397.2 / 1397.7 (-1.77% / +0.03%) | 1037.5 / 1099.6 / 1067.7 (+2.92% / -2.90%) |
+| Compiler | 1.50 / 1.50 / 1.49 (-0.07% / -0.18%) | 73.6 / 74.9 / 75.0 (+1.95% / +0.18%) | 60.3 / 63.4 / 61.8 (+2.53% / -2.49%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.48 (-2.20% / -0.01%) | 78.6 / 79.3 / 79.5 (+1.11% / +0.22%) | 90.8 / 93.3 / 92.7 (+2.10% / -0.62%) |
+| cal-diy | 27.32 / 27.50 / 27.52 (+0.74% / +0.05%) | 1541.5 / 1519.9 / 1522.2 (-1.25% / +0.15%) | 637.9 / 679.7 / 670.9 (+5.18% / -1.30%) |
+| formbricks-web | 36.03 / 37.45 / 36.48 (+1.25% / -2.60%) | 1719.8 / 1679.1 / 1684.1 (-2.08% / +0.29%) | 866.4 / 764.0 / 779.5 (-10.03% / +2.02%) |
+| supabase-studio | 40.94 / 41.50 / 41.52 (+1.40% / +0.05%) | 1421.4 / 1397.3 / 1397.8 (-1.66% / +0.04%) | 885.0 / 966.0 / 976.6 (+10.35% / +1.10%) |
+| t3code-server | 30.56 / 31.25 / 31.25 (+2.27% / +0.01%) | 1407.9 / 1384.6 / 1390.1 (-1.26% / +0.39%) | 612.5 / 685.0 / 676.9 (+10.51% / -1.18%) |
+| mikro-orm | 37.14 / 37.68 / 37.67 (+1.43% / -0.02%) | 1446.1 / 1423.4 / 1408.0 (-2.63% / -1.08%) | 577.3 / 636.0 / 611.0 (+5.83% / -3.94%) |
+| next-packages-next | 15.18 / 15.25 / 15.25 (+0.47% / +0.03%) | 577.5 / 558.2 / 558.9 (-3.22% / +0.12%) | 229.9 / 243.2 / 236.7 (+2.96% / -2.67%) |
+| next-root | 16.76 / 16.84 / 16.84 (+0.48% / +0.01%) | 435.6 / 418.9 / 416.8 (-4.33% / -0.52%) | 440.1 / 548.7 / 499.0 (+13.40% / -9.05%) |
+| storybook | 8.61 / 8.85 / 8.85 (+2.76% / -0.04%) | 424.4 / 411.9 / 410.5 (-3.27% / -0.35%) | 171.3 / 170.9 / 176.3 (+2.91% / +3.17%) |
+| nuxt | 8.79 / 8.82 / 9.23 (+5.03% / +4.69%) | 426.9 / 405.3 / 406.2 (-4.85% / +0.21%) | 188.1 / 193.5 / 190.0 (+0.99% / -1.82%) |
+| playwright | 6.52 / 6.55 / 6.55 (+0.54% / -0.00%) | 402.2 / 396.8 / 396.8 (-1.36% / +0.00%) | 123.8 / 129.8 / 130.8 (+5.59% / +0.76%) |
+| drizzle-orm | 1.53 / 1.52 / 1.51 (-1.03% / -0.26%) | 93.0 / 91.6 / 91.7 (-1.39% / +0.07%) | 45.7 / 45.5 / 45.1 (-1.31% / -0.92%) |
+| typeorm | 6.85 / 6.87 / 6.86 (+0.16% / -0.12%) | 226.6 / 227.0 / 226.7 (+0.06% / -0.12%) | 170.4 / 174.2 / 178.1 (+4.55% / +2.24%) |
+| date-fns | 3.14 / 2.90 / 2.91 (-7.41% / +0.25%) | 133.6 / 133.8 / 134.5 (+0.71% / +0.51%) | 140.7 / 121.0 / 117.6 (-16.38% / -2.76%) |
+| opencode-core | 21.77 / 22.12 / 22.11 (+1.57% / -0.06%) | 1595.7 / 1570.2 / 1580.6 (-0.95% / +0.66%) | 816.3 / 871.0 / 904.7 (+10.83% / +3.87%) |
+| lobehub | 153.59 / 156.43 / 156.48 (+1.88% / +0.03%) | 5738.8 / 5712.0 / 5717.0 (-0.38% / +0.09%) | 3879.5 / 4221.5 / 4340.0 (+11.87% / +2.81%) |
+| sentry | 72.86 / 75.05 / 73.91 (+1.43% / -1.53%) | 1912.2 / 1879.4 / 1880.6 (-1.65% / +0.07%) | 1137.6 / 1208.1 / 1178.8 (+3.62% / -2.43%) |
+
+All 726 invocations matched on status, ordered diagnostic codes and
+output hash within each project and mode. The largest increase in
+instructions against the original was Nuxt at 5.03%. A further warmup
+and 18 interleaved single-checker measurements per build on Nuxt gave
+8.78–9.53 billion instructions for the original, 8.79–9.46 billion
+for the scanner build and 8.83–9.40 billion for the resolver build.
+The resolver median fell 1.69% from the original and rose 2.34% from
+the scanner build. The additional instruction-only run overlapped with
+development tests. The first difference did not reproduce reliably.
+
+### Version 82 typed records and temporary declaration types
+
+In `a01f0a959` an unregistered `RecordArena<T>` owns its storage and
+carries the drop requirements of `T`. The [Rustonomicon's discussion of drop checking](https://doc.rust-lang.org/nomicon/phantom-data.html)
+describes the case of a type with a field that has drop glue and an
+owning marker. The storage runs the destructors and the marker makes the
+record type invariant, so a caller cannot shorten its lifetime to insert
+a short-lived dependency. Cycles that only read their neighbors while
+live can own buffers. If a destructor reads a reference, its referent
+must still be alive when the arena drops. Scoped threads can read Sync
+records. The arena itself has a single allocator.
+
+`501f017b` introduced borrowed packed slices and strings. An overflow
+descriptor can now borrow the same owner as the record. Static inputs
+still use permanent storage for overflow descriptors. `b4a56b7f`
+made the declaration builder own its temporary pseudo-types, parameters,
+properties and lists. Nested lists borrow their shortest-lived input.
+The keyword constants have a separate process-wide owner. The AST
+references inside these records still depend on the original graph.
+
+The core suites passed 209 cases with compressed handles and 203 with
+plain handles. All 34 compile probes per mode behaved as expected,
+including rejecting a self-reading destructor, an outliving slice and
+publication in a static cell. Miri passed the four new arena and
+descriptor cases and two pseudochecker cases, with the existing AST
+projection warning. The two pseudochecker cases passed with poisoned
+regions in both modes. The normal, fast and forced-lazy compiler
+results matched version 80, as did all 260 regression runs. The
+32-bit WASI core check, formatting, source lint and strict Clippy in
+both configurations passed.
 
 ## Checker and symbol storage
 

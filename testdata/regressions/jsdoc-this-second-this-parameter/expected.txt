@@ -1,0 +1,5 @@
+a.js(2,1): error TS8017: Signature declarations can only be used in TypeScript files.
+a.js(2,13): error TS1005: ',' expected.
+a.js(3,9): error TS1005: ',' expected.
+a.js(4,1): error TS1005: ',' expected.
+a.js(5,1): error TS1005: ')' expected.

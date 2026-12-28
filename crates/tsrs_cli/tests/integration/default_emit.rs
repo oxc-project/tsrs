@@ -239,3 +239,42 @@ fn help_and_version_do_not_depend_on_env() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// With nothing to emit, single-threaded emit creates no checker, as in Go: this invalid declaration file makes one
+// fail an assertion. Expected output taken from tsgo.
+#[test]
+fn single_threaded_emit_without_files_does_not_check() {
+    let dir = scratch("nothing-to-emit");
+    std::fs::write(
+        dir.join("bar.d.ts"),
+        "import * as foo from './foo'\nexport as namespace foo\nexport = foo;\n\ndeclare global {\n    const foo: typeof foo;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("foo.d.ts"),
+        "interface Root {\n    default: Root;\n}\n\ndeclare const function: Root;\nexport = root;\n",
+    )
+    .unwrap();
+    let out = tsrs(
+        &[
+            "bar.d.ts",
+            "foo.d.ts",
+            "--ignoreConfig",
+            "--singleThreaded",
+            "--pretty",
+            "false",
+            "--types",
+            "",
+            "--outDir",
+            "out",
+        ],
+        &dir,
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "foo.d.ts(5,15): error TS1389: 'function' is not allowed as a variable declaration name.\nfoo.d.ts(5,23): error TS1003: Identifier expected.\n"
+    );
+    assert_eq!(out.status.code(), Some(2));
+}

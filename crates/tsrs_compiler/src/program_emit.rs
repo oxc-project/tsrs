@@ -410,7 +410,9 @@ impl Program {
                 });
             }
             // Go's single-threaded work group runs the queued files last first (`singleThreadedWorkGroup.pop`), which
-            // decides what the emit resolver resolves first.
+            // decides what the emit resolver resolves first. It gets a checker per file, so without files it neither
+            // binds the program nor creates one.
+            Some(_) if source_files.is_empty() => {}
             Some(pool) => {
                 pool.for_each_checker_group_do(ctx, &last_first, true, |c, index, file| {
                     if let Some(e) = transform(c, file) {

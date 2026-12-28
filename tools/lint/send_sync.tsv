@@ -1,9 +1,7 @@
 # Every unsafe impl Send / Sync (tools/lint/source.mjs --update). Review each change.
 crates/tsrs_core/src/arena.rs	Send	RegionInner
 crates/tsrs_core/src/arena.rs	Sync	RegionInner
-crates/tsrs_core/src/ptr.rs	Send	<T: ?Sized + Sync> ArenaPtr<'_, T>
 crates/tsrs_core/src/ptr.rs	Send	<T: Sync> PackedSlice<'_, T>
-crates/tsrs_core/src/ptr.rs	Sync	<T: ?Sized + Sync> ArenaPtr<'_, T>
 crates/tsrs_core/src/ptr.rs	Sync	<T: Sync> PackedSlice<'_, T>
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	Send	FsEventStream
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	Send	StreamCallback

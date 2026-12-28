@@ -126,7 +126,7 @@ impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
 /// The representation retains pointer provenance on plain-pointer targets.
 #[cfg(not(compressed_ptrs))]
 #[repr(transparent)]
-pub struct ArenaPtr<'owner, T: ?Sized>(std::ptr::NonNull<T>, std::marker::PhantomData<&'owner T>);
+pub struct ArenaPtr<'owner, T: ?Sized>(&'owner T);
 
 /// Handle of an arena value: its offset from `reserve::base()` in 8-byte units (notes/mem-pointer-compression.md).
 /// Never 0; `Option<P<T>>` is 4 bytes too.
@@ -187,7 +187,7 @@ impl<'owner, T> ArenaPtr<'owner, T> {
             )
         }
         #[cfg(not(compressed_ptrs))]
-        ArenaPtr(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
+        ArenaPtr(r)
     }
 }
 
@@ -234,7 +234,7 @@ fn from_ref_failed(ty: &str, addr: usize) -> ! {
 impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     #[inline]
     pub const fn from_ref(r: &'owner T) -> Self {
-        ArenaPtr(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
+        ArenaPtr(r)
     }
 
     /// Plain pointers can represent any shared reference.
@@ -250,13 +250,12 @@ impl<T: ?Sized> ArenaPtr<'_, T> {
     /// Borrow the value through this handle.
     #[inline]
     pub fn get(&self) -> &T {
-        // SAFETY: the arena must keep its value alive throughout the borrow.
-        unsafe { &*self.0.as_ptr() }
+        self.0
     }
 
     #[inline]
     pub fn addr(self) -> usize {
-        self.0.as_ptr().cast::<()>() as usize
+        std::ptr::from_ref(self.0).addr()
     }
 
     /// Position-independent bits for packed words: the address here, the offset from the arena base in compressed
@@ -265,7 +264,7 @@ impl<T: ?Sized> ArenaPtr<'_, T> {
     /// bits of 8-aligned types and in the high 16 bits.
     #[inline]
     pub fn to_bits(self) -> usize {
-        self.0.as_ptr().cast::<()>().expose_provenance()
+        std::ptr::from_ref(self.0).expose_provenance()
     }
 }
 
@@ -329,7 +328,7 @@ impl<T: ?Sized> ArenaPtr<'_, T> {
         #[cfg(compressed_ptrs)]
         return self.0.get();
         #[cfg(not(compressed_ptrs))]
-        return self.0.as_ptr().cast::<()>().addr();
+        return self.addr();
     }
 
     /// `key` of an optional pointer, 0 for `None`.
@@ -423,14 +422,6 @@ impl<T: ?Sized> fmt::Debug for ArenaPtr<'_, T> {
         return write!(f, "P(#{:#x})", self.0.get());
     }
 }
-
-// SAFETY: a plain handle permits shared access to T, just like &T.
-// Compressed handles derive these bounds from PhantomData<&T>.
-#[cfg(not(compressed_ptrs))]
-unsafe impl<T: ?Sized + Sync> Send for ArenaPtr<'_, T> {}
-// SAFETY: the same shared access bound as for Send.
-#[cfg(not(compressed_ptrs))]
-unsafe impl<T: ?Sized + Sync> Sync for ArenaPtr<'_, T> {}
 
 /// A pointer to a `static` with `P`'s identity semantics (eq / hash / order by address): for Go package-level
 /// `*T` variables such as the emit helpers, which a compressed `P` cannot point to.
@@ -701,7 +692,7 @@ pub struct PointerStorage<T, A>(A, std::marker::PhantomData<T>, std::marker::Pha
 // Only compressed handles are integers. Release publishes the referent's
 // initialization, Acquire observes it, and a swap performs both roles.
 macro_rules! shared_pointer {
-    ([$($generics:tt)*] $ty:ty, $atomic:ty, |$value:ident| $pack:expr, |$bits:ident| $unpack:expr) => {
+    ([$($generics:tt)*] $ty:ty, $atomic:ty, |$value:ident| $pack:expr, |$bits:ident $(, $origin:ident)?| $unpack:expr) => {
         impl $($generics)* crate::frozen::SharedValue for $ty {
             type Storage = PointerStorage<Self, $atomic>;
 
@@ -715,6 +706,7 @@ macro_rules! shared_pointer {
             fn load_from(cell: &Self::Storage) -> Self {
                 // Acquire observes initialization of the published referent.
                 let $bits = cell.0.load(std::sync::atomic::Ordering::Acquire);
+                $(let $origin = cell;)?
                 $unpack
             }
 
@@ -723,6 +715,7 @@ macro_rules! shared_pointer {
                 let $value = self;
                 // Publish the new referent and acquire the one returned.
                 let $bits = cell.0.swap($pack, std::sync::atomic::Ordering::AcqRel);
+                $(let $origin = cell;)?
                 $unpack
             }
 
@@ -758,15 +751,7 @@ shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::At
 );
 
 #[cfg(not(compressed_ptrs))]
-shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, std::sync::atomic::AtomicPtr<T>,
-    |p| p.0.as_ptr(),
-    |ptr| ArenaPtr(std::ptr::NonNull::new(ptr).expect("nonnull handle"), std::marker::PhantomData)
-);
-#[cfg(not(compressed_ptrs))]
-shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::AtomicPtr<T>,
-    |p| p.map_or(std::ptr::null_mut(), |p| p.0.as_ptr()),
-    |ptr| std::ptr::NonNull::new(ptr).map(|p| ArenaPtr(p, std::marker::PhantomData))
-);
+mod plain;
 
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a>] PackedText<'a>, std::sync::atomic::AtomicPtr<()>,

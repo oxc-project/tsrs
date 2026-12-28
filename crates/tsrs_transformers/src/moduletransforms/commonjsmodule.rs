@@ -56,16 +56,16 @@ pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<P<Tra
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
     });
     let _ =
-        tx.top_level_visitor.set(emit_context.new_node_visitor(Rc::new(
+        tx.top_level_visitor.set(emit_context.get().new_node_visitor(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| tx.visit_top_level(n),
         )));
-    let _ = tx.top_level_nested_visitor.set(emit_context.new_node_visitor(Rc::new(
+    let _ = tx.top_level_nested_visitor.set(emit_context.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_top_level_nested(n),
     )));
-    let _ = tx.discarded_value_visitor.set(emit_context.new_node_visitor(Rc::new(
+    let _ = tx.discarded_value_visitor.set(emit_context.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_discarded_value(n),
     )));
-    let _ = tx.assignment_pattern_visitor.set(emit_context.new_node_visitor(Rc::new(
+    let _ = tx.assignment_pattern_visitor.set(emit_context.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_assignment_pattern(n),
     )));
     Some(tx.get().base.new_transformer(

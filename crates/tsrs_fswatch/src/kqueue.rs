@@ -251,8 +251,7 @@ impl KqueueBackend {
 
         self.base.notify_started();
 
-        // SAFETY: zeroed kevent structs are valid.
-        let mut events: Vec<libc::kevent> = vec![unsafe { std::mem::zeroed() }; 128];
+        let mut events: Vec<libc::kevent> = vec![new_kevent(0, 0, 0, 0); 128];
         let mut watchers_touched = Touched::default();
         loop {
             // SAFETY: `events` has room for `events.len()` results.

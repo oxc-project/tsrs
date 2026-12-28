@@ -110,22 +110,22 @@ pub fn new_declaration_transformer(
     tx.get()
         .base
         .new_transformer(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)), context);
-    let _ = tx.binding_name_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.binding_name_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit_binding_name(n)),
     )));
-    let _ = tx.expression_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.expression_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_nested_expression(Some(n)),
     )));
-    let _ = tx.export_stripping_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.export_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_export_modifiers(n)),
     )));
-    let _ = tx.this_property_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.this_property_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_this_property_assignments(n),
     )));
-    let _ = tx.cjs_export_assignment_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_cjs_export_assignments(Some(n)),
-    )));
-    let _ = tx.declare_stripping_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.cjs_export_assignment_visitor.set(tx.emit_context().get().new_node_visitor(
+        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit_cjs_export_assignments(Some(n))),
+    ));
+    let _ = tx.declare_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_declare_modifiers(n)),
     )));
     tx

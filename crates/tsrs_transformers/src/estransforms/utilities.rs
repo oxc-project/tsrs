@@ -99,7 +99,7 @@ impl SuperAccessState {
     ) {
         let _ = self.factory.set(factory);
         let s = P::from_static(self);
-        let _ = self.super_access_visitor.set(emit_context.new_node_visitor(Rc::new(
+        let _ = self.super_access_visitor.set(emit_context.get().new_node_visitor(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| Some(s.visit_super_access_node(n)),
         )));
     }

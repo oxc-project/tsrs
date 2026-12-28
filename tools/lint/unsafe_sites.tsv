@@ -3,8 +3,6 @@
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
 crates/tsrs_api/src/build.rs	ApiOrchestratorOwner::drop	block	ownership	`fresh` creates and enables this orchestrator exclusively for one serialized API handle.	keep	private RAII owner reclaims its API-mode orchestrator once, after its last serialized operation or unwind
 crates/tsrs_api/src/build.rs	ExecuteBuildBackend::create	leak	ownership		keep	process-lifetime build system; one allocation per API orchestrator
-crates/tsrs_api/src/sourcefiles.rs	Session::encode_source_file	block	logic	as in `node_index_table`: the file outlives the request, and the cached table is evicted when its arena	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type
-crates/tsrs_api/src/sourcefiles.rs	Session::node_index_table	block	logic	`file` is reachable from a live snapshot or lease for the whole request, and the cached table built	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type
 crates/tsrs_api/src/transpile.rs	transpile_in_current_region	block	ownership	nothing derived from the program (diagnostics are serialized above) is used after this.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_api/src/transpile.rs	transpile_in_current_region	block	ownership	nothing derived from the program is used after this.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_api_transport/src/transport_windows.rs	LocalAllocation::drop	block	boundary	the conversion functions allocate these pointers with LocalAlloc; this is their matching free.	keep	Win32 boundary with owned handles, aligned live buffers and paired LocalFree
@@ -56,8 +54,8 @@ crates/tsrs_ast/src/symbol.rs	Symbol::alloc	block	logic	SymbolWithData is repr(C
 crates/tsrs_ast/src/symbol.rs	Symbol::data_owner	block	logic	`new_shared_data` stores the key of the live data owner, flattening	keep	private shared-data marker stores a live arena owner key and all data access resolves it
 crates/tsrs_ast/src/symbol.rs	Symbol::new_shared_data	block	logic	a shared symbol stores its live data owner's key here.	keep	private shared-data marker stores a live arena owner key and all data access resolves it
 crates/tsrs_ast/src/symbol.rs	Symbol::own_data	block	logic	only alloc (behind new and new_name_proxy) and new_shared_data construct Symbol. An ordinary	keep	ordinary owner only; private immutable tag and constructors guarantee the appended payload
-crates/tsrs_ast/src/symbol.rs	Symbol::parent	block	logic	without the tag, the field is 0 or the key of the parent (a live symbol).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_ast/src/symbol.rs	Symbol::own_tables	block	logic	with the tag, the field holds the key of the tail made by `tables_for_write` (never freed).	keep	tagged word decode; the tag is written only by this type's constructors
+crates/tsrs_ast/src/symbol.rs	Symbol::parent	block	logic	without the tag, the field is 0 or the key of the parent (a live symbol).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_ast/src/symbol.rs	Symbol::value_declaration	block	logic	the bit is set only while the declarations are non-empty (`set_value_declaration`,	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_ast/src/symbol.rs	SymbolMapEntry::proxy_target	block	logic	`new_name_proxy` stores the key of the symbol it stands for (a live symbol) here, and a proxy never	keep	tagged word decode; the proxy bit is set only by set_symbol, together with a name proxy whose parent is the target
 crates/tsrs_ast/src/symbol.rs	SymbolMapEntry::stored	block	logic	the low bits were stored from a live `P<Symbol>` (arena symbols are never freed or moved).	keep	tagged word decode; the tag is written only by this type's constructors
@@ -117,19 +115,16 @@ crates/tsrs_checker/src/mapper.rs	untagged	fn	logic	`w` must hold a `P<T>`'s bit
 crates/tsrs_checker/src/nodebuilder_types.rs	CheckerSlot::with	block	logic	`ptr` comes from the `&mut Checker` passed to the innermost active `lend`, which is borrowed for	keep	re-borrow of the lent &mut Checker; scoped by lend
 crates/tsrs_checker/src/relater_1.rs	Checker::is_deeply_nested_on_stack_walk_kept	block	logic	the low bits are `pack` of the entry's recursion identity target, a live type.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/relater_types.rs	Relater::as_p	block	logic	relaters are only created with `P::new` (`Checker::get_relater`) and never freed or moved.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	ContainingSymbolLinks::copy_link_from	block	logic	the frozen record is read-only; no borrow of it is live (frozen objects are never borrowed mutably).	keep	bitwise Cell copy from the frozen seed record
 crates/tsrs_checker/src/types.rs	CountOrIndexInfos::tail	block	logic	an even word is the tail allocated by `set_index_infos` (never freed).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	IntersectionType::intersection_rare	block	logic	an intersection's tail is an `IntersectionRare` (`rare_for_write` with the kind bit set).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	IntersectionType::intersection_rare_for_write	block	logic	as in `intersection_rare`.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	ObjectFlagsCell::owner	block	logic	an `ObjectFlagsCell` exists only as the `object_flags` field of a `Type`, which is an arena value.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	SignatureRareWord::tail	block	logic	a non-null address is a `P<SignatureRare>` stored by `set_tail`.	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	SourceFileLinks::copy_link_from	block	logic	as for ContainingSymbolLinks.	keep	bitwise Cell copy from the frozen seed record
 crates/tsrs_checker/src/types.rs	Type::alloc	block	logic	`TypeAlloc` is `repr(C)` with the header first; arena values are never moved or freed.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	Type::payload	block	logic	a type tagged `T::TAG` was allocated by `Type::alloc::<T>` as a `TypeAlloc<T>` whose header is	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	TypeSymbolWord::record	block	logic	a tagged word was stored from a live `P<TypeSymbolAlias>` (arena objects are never moved or freed).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	TypeSymbolWord::symbol	block	logic	an untagged word is 0 or was stored from a live `P<Symbol>`.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	UnionOrIntersectionType::rare	block	logic	a non-null address is the tail allocated by `rare_for_write` (never freed).	keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_checker/src/types.rs	UnionOrIntersectionType::rare_for_write	block	logic	just allocated; `repr(C)` with the shared part first.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	UnionType::union_rare	block	logic	a union's tail is a `UnionRare` (`rare_for_write` with the kind bit clear).	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	UnionType::union_rare_for_write	block	logic	as in `union_rare`.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	ValueSymbolLinks::containing_type	block	logic	in synthetic mode `first` is an erased `P<Type>` or nil.	keep	tagged word decode; the tag is written only by this type's constructors
@@ -424,7 +419,6 @@ crates/tsrs_fswatch/src/inotify_linux.rs	close_fd	block	boundary	closing an fd t
 crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::run_loop	block	boundary	`events` has room for `events.len()` results.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::run_loop	block	boundary	`pipe_fds` has room for two fds.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::run_loop	block	boundary	plain syscall.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::run_loop	block	boundary	zeroed kevent structs are valid.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::shutdown	block	boundary	writing one byte from a live buffer to our own pipe.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	close_fd	block	boundary	closing an fd this backend opened and still tracks.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	fstat	block	boundary	`st` is a live, writable `stat` out-parameter for the call; `fd` is an fd this backend owns.	keep	OS, FFI or allocator call
@@ -454,7 +448,6 @@ crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled	leak	ownership		safe-
 crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled_or_undefined	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_ls/src/format/rulecontext.rs	option_equals	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_lsproto/src/lsp.rs	intern	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_printer/src/emitcontext.rs	EmitContext::new_node_visitor	block	logic	an EmitContext is only created by `new_emit_context_in` (`new_emit_context` /	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::r	block	logic	see `w`.	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::w	block	logic	`Printer::write` stores this adapter in `Printer::writer` only while it holds the `&mut` borrow the	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_printer/src/printer_3.rs	Printer::source_map_generator	block	logic	`source_map_generator` is only set by `write`, from a `&mut SourceMapGenerator` that outlives the	keep	self-referential writer borrow inside one call; scoped

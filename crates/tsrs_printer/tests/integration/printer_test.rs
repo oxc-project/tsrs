@@ -1057,7 +1057,7 @@ fn test_node_visitor_environment_hooks() {
         }
         v.visit_each_child(Some(n))
     });
-    let mut visitor = ec.new_node_visitor(visit);
+    let mut visitor = ec.get().new_node_visitor(visit);
     let visited = visitor.visit_source_file(file.as_node());
     let mut printer = new_printer(
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },

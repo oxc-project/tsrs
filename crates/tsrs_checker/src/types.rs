@@ -2845,8 +2845,7 @@ impl UnionOrIntersectionType {
             std::ptr::from_ref::<UnionRare>(P::new(UnionRare::default()).get()).cast()
         };
         self.rare.0.set(RawWord::from_ptr(p.map_addr(|a| a | kind)));
-        // SAFETY: just allocated; `repr(C)` with the shared part first.
-        unsafe { &*p }
+        self.rare().expect("just set")
     }
     #[inline]
     pub(crate) fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
@@ -3694,15 +3693,12 @@ impl crate::links::LinkCopy for ValueSymbolLinks {
 impl crate::links::LinkCopy for ContainingSymbolLinks {
     #[inline]
     fn copy_link_from(&self, frozen: &Self) {
-        // SAFETY: the frozen record is read-only; no borrow of it is live (frozen objects are never borrowed mutably).
-        unsafe {
-            self.extended_containers_by_file
-                .borrow_mut()
-                .clone_from(frozen.extended_containers_by_file.try_borrow_unguarded().unwrap());
-            self.accessible_chain_cache
-                .borrow_mut()
-                .clone_from(frozen.accessible_chain_cache.try_borrow_unguarded().unwrap());
-        }
+        tsrs_core::sharedgraph::with_ref(&frozen.extended_containers_by_file, |v| {
+            self.extended_containers_by_file.borrow_mut().clone_from(v);
+        });
+        tsrs_core::sharedgraph::with_ref(&frozen.accessible_chain_cache, |v| {
+            self.accessible_chain_cache.borrow_mut().clone_from(v);
+        });
         self.extended_containers.set(frozen.extended_containers.get());
     }
 }
@@ -3713,15 +3709,12 @@ impl crate::links::LinkCopy for SourceFileLinks {
         self.unused_checked.set(frozen.unused_checked.get());
         self.external_helpers_module.set(frozen.external_helpers_module.get());
         self.requested_external_emit_helpers.set(frozen.requested_external_emit_helpers.get());
-        // SAFETY: as for ContainingSymbolLinks.
-        unsafe {
-            self.deferred_nodes
-                .borrow_mut()
-                .clone_from(frozen.deferred_nodes.try_borrow_unguarded().unwrap());
-            self.identifier_check_nodes
-                .borrow_mut()
-                .clone_from(frozen.identifier_check_nodes.try_borrow_unguarded().unwrap());
-        }
+        tsrs_core::sharedgraph::with_ref(&frozen.deferred_nodes, |v| {
+            self.deferred_nodes.borrow_mut().clone_from(v);
+        });
+        tsrs_core::sharedgraph::with_ref(&frozen.identifier_check_nodes, |v| {
+            self.identifier_check_nodes.borrow_mut().clone_from(v);
+        });
         self.local_jsx_namespace.set(frozen.local_jsx_namespace.get());
         self.local_jsx_fragment_namespace.set(frozen.local_jsx_fragment_namespace.get());
         self.local_jsx_factory.set(frozen.local_jsx_factory.get());

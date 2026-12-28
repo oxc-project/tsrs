@@ -24,7 +24,7 @@ fn identity_and_mutation() {
 
 #[test]
 fn pointer_pair_keeps_both_referents_through_publication() {
-    type Pair = PointerPair<u16, u64>;
+    type Pair<'a> = PointerPair<'a, u16, u64>;
     let direct = P::new(71u16);
     let indirect = P::new(89u64);
     let cell = Cell::<Pair>::default();
@@ -145,7 +145,7 @@ fn overflow_descriptors_outlive_the_allocating_region() {
 
 #[test]
 fn tagged_link_replaces_flags_and_target_together() {
-    type Link = TaggedLink<u16, u64, { 1 << 29 }>;
+    type Link<'a> = TaggedLink<'a, u16, u64, { 1 << 29 }>;
     let parent = P::new(71u16);
     let record = P::new(89u64);
     let empty = Link::new(0, PointerPair::Direct(None));
@@ -170,11 +170,53 @@ fn tagged_link_replaces_flags_and_target_together() {
 
 #[test]
 fn link_flags_cannot_forge_a_different_pointer_type() {
-    type Link = TaggedLink<u16, u64, 1>;
+    type Link<'a> = TaggedLink<'a, u16, u64, 1>;
     let direct = P::new(17u16);
     let target = PointerPair::Direct(Some(direct));
     assert!(std::panic::catch_unwind(|| Link::new(1, target)).is_err());
     let mut link = Link::new(0, target);
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| link.set_flags(1))).is_err());
     assert!(matches!(link.target(), PointerPair::Direct(Some(p)) if p == direct));
+}
+
+#[test]
+fn published_links_borrow_their_record_owner() {
+    use tsrs_core::arena::RecordArena;
+
+    #[repr(align(8))]
+    struct Entry<'a> {
+        name: &'a str,
+        parent: Cell<HeaderLink<'a, Entry<'a>>>,
+    }
+
+    let owner = RecordArena::new(4096);
+    let first = owner.alloc(Entry {
+        name: owner.alloc_str("first"),
+        parent: Cell::new(HeaderLink::new(None, 0)),
+    });
+    let second = owner.alloc(Entry {
+        name: owner.alloc_str("second"),
+        parent: Cell::new(HeaderLink::new(Some(first), 3)),
+    });
+    first.parent.set(HeaderLink::new(Some(second), 0x7ffff));
+    assert_eq!(ArenaPtr::from_ref(&*first), first);
+    let table = owner.alloc_copy(17u64);
+    let link = Cell::new(TaggedLink::<_, _, 1>::new(2, PointerPair::Direct(Some(first))));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let before = link.replace(TaggedLink::new(4, PointerPair::Indirect(table)));
+            let PointerPair::Direct(Some(entry)) = before.target() else {
+                panic!("lost direct pointer")
+            };
+            assert_eq!(entry.name, "first");
+            assert_eq!(before.flags(), 2);
+            let parent = entry.parent.get();
+            assert_eq!(parent.metadata(), 0x7ffff);
+            let other = parent.parent().unwrap();
+            assert_eq!(other.name, "second");
+            assert_eq!(other.parent.get().parent(), Some(entry));
+        });
+    });
+    assert_eq!(link.get().flags(), 4);
+    assert_eq!(link.get().indirect(), Some(table));
 }

@@ -1,32 +1,32 @@
 //! One optional direct handle or a handle to an auxiliary record.
 
-use super::P;
+use super::ArenaPtr;
 #[cfg(not(compressed_ptrs))]
 use super::PointerStorage;
 
 /// With plain pointers, shared storage tags the record pointer in its low
 /// bit. Both referents must be aligned to at least two bytes.
-pub enum PointerPair<A: 'static, B: 'static> {
-    Direct(Option<P<A>>),
-    Indirect(P<B>),
+pub enum PointerPair<'owner, A, B> {
+    Direct(Option<ArenaPtr<'owner, A>>),
+    Indirect(ArenaPtr<'owner, B>),
 }
 
-impl<A, B> Copy for PointerPair<A, B> {}
+impl<A, B> Copy for PointerPair<'_, A, B> {}
 
-impl<A, B> Clone for PointerPair<A, B> {
+impl<A, B> Clone for PointerPair<'_, A, B> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<A, B> Default for PointerPair<A, B> {
+impl<A, B> Default for PointerPair<'_, A, B> {
     fn default() -> Self {
         Self::Direct(None)
     }
 }
 
 #[cfg(not(compressed_ptrs))]
-impl<A, B> PointerPair<A, B> {
+impl<A, B> PointerPair<'_, A, B> {
     #[inline]
     fn pack(self) -> *mut () {
         const { assert!(std::mem::align_of::<A>() >= 2 && std::mem::align_of::<B>() >= 2) };
@@ -53,12 +53,12 @@ impl<A, B> PointerPair<A, B> {
 }
 
 #[cfg(not(compressed_ptrs))]
-shared_pointer!([<A, B>] PointerPair<A, B>, std::sync::atomic::AtomicPtr<()>,
+shared_pointer!([<'owner, A, B>] PointerPair<'owner, A, B>, std::sync::atomic::AtomicPtr<()>,
     |pair| pair.pack(),
     |ptr| Self::unpack(ptr)
 );
 
 #[cfg(compressed_ptrs)]
-impl<A, B> crate::frozen::SharedValue for PointerPair<A, B> {
+impl<A, B> crate::frozen::SharedValue for PointerPair<'_, A, B> {
     crate::shared_fallback!(@body);
 }

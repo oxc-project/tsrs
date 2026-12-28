@@ -804,7 +804,7 @@ pub fn new_array_type_mapper(
     crate::sitecount::hit("mapper", "array");
     if let Ok(sources) = <&[P<Type>; 2]>::try_from(sources)
         && let Ok(targets) = <&[P<Type>; 2]>::try_from(targets)
-        && let Some(targets) = P::try_from_static(targets)
+        && let Some(targets) = P::try_from_ref(targets)
     {
         return TypeMapper::alloc(MapperValue::Pair {
             escaped: tsrs_core::SharedCell::new(false),

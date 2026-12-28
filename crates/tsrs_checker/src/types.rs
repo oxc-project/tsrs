@@ -1277,9 +1277,9 @@ mod payload {
         }
         let block = tsrs_core::alloc(Block { header: std::cell::OnceCell::new(), data });
         // Every block is fresh. Keep initialization on the direct path.
-        let value = header(P::from_static(&block.data));
+        let value = header(P::from_ref(&block.data));
         assert!(block.header.set(value).is_ok());
-        P::from_static(block.header.get().unwrap())
+        P::from_ref(block.header.get().unwrap())
     }
 
     pub trait Sealed {

@@ -13,7 +13,7 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     let other = mapper_type(1);
     let sources = alloc_slice(&[a, b]);
     let targets = tsrs_core::alloc([b, a]);
-    assert_eq!(P::try_from_static(targets), Some(P::from_static(targets)));
+    assert_eq!(P::try_from_ref(targets), Some(P::from_ref(targets)));
     let mapper = new_array_type_mapper(sources, targets);
     let another = new_array_type_mapper(sources, targets);
     assert_ne!(mapper, another);
@@ -47,7 +47,7 @@ fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
     let all = tsrs_core::alloc([c, b, a]);
     // Skipping one four-byte handle places this pair between compressed handle positions.
     let pair: &[P<Type>; 2] = all[1..].try_into().unwrap();
-    assert_eq!(P::try_from_static(pair).is_none(), tsrs_core::COMPRESSED_PTRS);
+    assert_eq!(P::try_from_ref(pair).is_none(), tsrs_core::COMPRESSED_PTRS);
     for targets in [pair.as_slice(), all.as_slice()] {
         let mapper = new_array_type_mapper(sources, targets);
         assert_eq!(mapper.map_known(a), Some(targets[0]));

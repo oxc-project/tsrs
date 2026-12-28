@@ -53,7 +53,7 @@
 //!   `is_recognized_triple_slash_comment`, `is_pinned_comment`, `format_generated_name`, `NameGenerator`.
 //!
 //! - Emit (docs/EMIT.md): `factory_2.rs` holds the rest of `factory.go` (transform helpers, `New*Helper` constructors,
-//!   declaration names); `helpers_defs.rs` the helper definitions of `helpers.go` (statics, `P::from_static`);
+//!   declaration names); `helpers_defs.rs` the helper definitions of `helpers.go` (statics, `SP::from_static`);
 //!   Go `printer.EmitHost` is `tsrs_transformers::EmitHost` (its `GetEmitResolver` returns the `Resolver` that lives there).
 //!
 //! Not ported: source-map name indices (Go's `emitPosName`/`emitSourcePosName` are commented out), `emitresolver.go`

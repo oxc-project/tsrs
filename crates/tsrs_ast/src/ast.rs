@@ -571,7 +571,7 @@ impl HeaderFields for DirectHeader {
 // Plain 64-bit parents leave 19 bits for kind, payload tag and two markers.
 // Keep their publication together when changing a parent or a comma marker.
 #[cfg(target_pointer_width = "64")]
-struct NodeHeaderWord(OwnedCell<tsrs_core::ptr::HeaderLink<Node>>);
+struct NodeHeaderWord(OwnedCell<tsrs_core::ptr::HeaderLink<'static, Node>>);
 
 #[cfg(target_pointer_width = "64")]
 impl NodeHeaderWord {

@@ -322,26 +322,23 @@ impl<'owner, T> ArenaPtr<'owner, T> {
     }
 }
 
-impl<T> P<T> {
-    /// A pointer to an arena object (`P::get` of a live `P`, an object made with `alloc`, or a view of one that
-    /// starts 8-aligned inside it). In compressed mode this is checked: anything outside the arena range (a static,
-    /// a heap object) or not 8-aligned panics.
+#[cfg(compressed_ptrs)]
+impl<'owner, T> ArenaPtr<'owner, T> {
+    /// Borrow a live arena object or a field within it. Compression needs an
+    /// eight-byte aligned address in the reservation. Neither check extends
+    /// the borrow of the referent.
     #[inline]
-    #[cfg(compressed_ptrs)]
     #[track_caller]
-    pub fn from_static(r: &'static T) -> P<T> {
-        match Self::try_from_static(r) {
+    pub fn from_ref(r: &'owner T) -> Self {
+        match Self::try_from_ref(r) {
             Some(p) => p,
-            None => {
-                from_static_failed(std::any::type_name::<T>(), std::ptr::from_ref::<T>(r).addr())
-            }
+            None => from_ref_failed(std::any::type_name::<T>(), std::ptr::from_ref::<T>(r).addr()),
         }
     }
 
-    /// Like `from_static`, returning `None` when a compressed handle cannot represent the address.
+    /// Like `from_ref`, returning `None` when a compressed handle cannot represent the address.
     #[inline]
-    #[cfg(compressed_ptrs)]
-    pub fn try_from_static(r: &'static T) -> Option<P<T>> {
+    pub fn try_from_ref(r: &'owner T) -> Option<Self> {
         let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
         if !(crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off) || off & 7 != 0
         {
@@ -358,24 +355,24 @@ impl<T> P<T> {
 #[cold]
 #[inline(never)]
 #[track_caller]
-fn from_static_failed(ty: &str, addr: usize) -> ! {
+fn from_ref_failed(ty: &str, addr: usize) -> ! {
     panic!(
-        "P::<{ty}>::from_static({addr:#x}): not an 8-aligned object in the arena range (compressed pointers)"
+        "P::<{ty}>::from_ref({addr:#x}): not an 8-aligned object in the arena range (compressed pointers)"
     )
 }
 
 #[cfg(not(compressed_ptrs))]
-impl<T: ?Sized> P<T> {
+impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     #[inline]
-    pub const fn from_static(r: &'static T) -> P<T> {
+    pub const fn from_ref(r: &'owner T) -> Self {
         ArenaPtr(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
     }
 
-    /// Plain pointers can represent any static reference.
+    /// Plain pointers can represent any shared reference.
     #[inline]
     #[expect(clippy::unnecessary_wraps, reason = "matches the fallible compressed handle API")]
-    pub const fn try_from_static(r: &'static T) -> Option<P<T>> {
-        Some(Self::from_static(r))
+    pub const fn try_from_ref(r: &'owner T) -> Option<Self> {
+        Some(Self::from_ref(r))
     }
 }
 

@@ -83,7 +83,7 @@ const _: () = {
 };
 
 // A parent and its replacement table always share one atomic slot.
-type SymbolLink = tsrs_core::ptr::TaggedLink<Symbol, SymbolTables, TAG_TABLES>;
+type SymbolLink = tsrs_core::ptr::TaggedLink<'static, Symbol, SymbolTables, TAG_TABLES>;
 
 type LinkFields = <tsrs_core::PKey as SymbolLayout>::Fields;
 
@@ -138,7 +138,7 @@ impl SymbolFields for OwnedCell<SymbolLink> {
 // Wide pointers leave enough space in the former checked link for a typed
 // payload pointer. Only the target selects its pointee type. It travels with
 // that discriminant in one atomic pointer, independently of the symbol flags.
-type Target = tsrs_core::ptr::PointerPair<Symbol, SymbolTables>;
+type Target = tsrs_core::ptr::PointerPair<'static, Symbol, SymbolTables>;
 
 struct PointerFields {
     #[cfg(target_pointer_width = "64")]

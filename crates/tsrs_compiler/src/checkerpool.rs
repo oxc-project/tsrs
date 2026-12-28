@@ -960,7 +960,8 @@ impl<'db> CheckerPoolImpl<'db> {
         let program = &*self.program.upgrade().expect("checker pool outlived program");
         self.state.get_or_init(|| {
             if tsrs_core::ptr::shared_check::enabled() {
-                // Debug aid: bind up front so every parser/binder allocation is recorded as shared.
+                // Each file publishes its records as binding completes.
+                // Snapshot any permanent allocations separately.
                 tsrs_core::ptr::shared_check::thaw();
                 program.bind_source_files();
                 tsrs_core::ptr::shared_check::freeze_shared_objects();

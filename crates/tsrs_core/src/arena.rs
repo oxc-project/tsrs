@@ -12,11 +12,17 @@
 //! With `TSRS_ARENA_POISON=1` the allocator bypasses reuse bins, fills
 //! released region storage with `POISON`, and leaves it allocated.
 
+mod audit;
 mod graph;
+pub use audit::FileRecords;
+#[cfg(any(debug_assertions, feature = "checked-cells", feature = "shared-graph"))]
+pub(crate) mod ranges;
+#[cfg(any(debug_assertions, feature = "checked-cells"))]
+pub(crate) use audit::contains as in_bound_file;
 #[cfg(not(compressed_ptrs))]
 pub(crate) mod origins;
 pub type Db<'db> = &'db GraphArena;
-pub static PROCESS: GraphArena = GraphArena::new(65536);
+
 pub use graph::{GraphArena, GraphBuffer};
 
 /// Select a storage strategy consistently across crates under feature unification.
@@ -104,6 +110,8 @@ impl<'a, T> Allocation<'a, T> {
 }
 
 pub struct Arena {
+    #[cfg(any(debug_assertions, feature = "checked-cells"))]
+    audit: OnceCell<Arc<ranges::Owner>>,
     #[cfg(feature = "shared-graph")]
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
     /// First unused byte in the current chunk. Every arena grows towards `end`.
@@ -189,7 +197,7 @@ impl<T: Copy + Send + 'static> ReuseCache<T> {
         }
         // Derive the long-lived reference only from the thread's own
         // permanent allocation. Its OnceCell never replaces a filled bin.
-        let thread = crate::ptr::own_arena();
+        let thread = crate::ptr::own_arena().inner();
         assert!(std::ptr::eq(arena, thread));
         let bin = thread.tokens::<T, CREATE>()?;
         self.bin.set(Some(bin));
@@ -325,6 +333,8 @@ impl Arena {
         large_slabs: bool,
     ) -> Arena {
         let a = Arena {
+            #[cfg(any(debug_assertions, feature = "checked-cells"))]
+            audit: OnceCell::new(),
             #[cfg(feature = "shared-graph")]
             seed: OnceCell::new(),
             ptr: Cell::new(std::ptr::null_mut()),
@@ -363,10 +373,14 @@ impl Arena {
     #[inline]
     fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
         let ptr = self.bump(layout);
+        #[cfg(any(debug_assertions, feature = "checked-cells"))]
+        if self.is_region && crate::ptr::shared_check::enabled() {
+            audit::observe(&self.audit, ptr.addr().get(), layout.size());
+        }
         #[cfg(feature = "shared-graph")]
         if self.is_region && crate::sharedgraph::on_seed_thread() {
             crate::sharedgraph::ranges::observe(
-                self.seed.get_or_init(Default::default),
+                self.seed.get_or_init(crate::sharedgraph::ranges::owner),
                 ptr.addr().get(),
                 ptr.addr().get() + layout.size(),
             );
@@ -881,7 +895,7 @@ static ANY_REGION: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The arena allocations go to: null until the thread first allocates (then its own arena), or a region.
-    pub(crate) static CURRENT: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
+    static CURRENT: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
     /// The stacks own the allocation targets. Only the lookup caches are raw
     /// pointers, so the allocation path needs no borrow, lock or reference count.
     static SCOPES: RefCell<ScopeStack> = const { RefCell::new(ScopeStack {
@@ -919,14 +933,14 @@ impl Drop for EnteredRegion {
 
 #[derive(Clone)]
 enum Target {
-    Thread(&'static Arena),
+    Thread(&'static ThreadArena),
     Region(EnteredRegion),
 }
 
 impl Target {
     fn arena(&self) -> &Arena {
         match self {
-            Self::Thread(arena) => arena,
+            Self::Thread(arena) => arena.inner(),
             Self::Region(entered) => &entered.region.0.arena,
         }
     }
@@ -1059,13 +1073,12 @@ unsafe impl Sync for RegionInner {}
 
 impl RegionInner {
     fn new(first_chunk: usize, region: Option<Weak<Self>>, large_slabs: bool) -> Self {
+        Self::from_arena(Arena::with_first_chunk(first_chunk.max(PAGE), region, true, large_slabs))
+    }
+
+    fn from_arena(arena: Arena) -> Self {
         Self {
-            arena: Box::new(Arena::with_first_chunk(
-                first_chunk.max(PAGE),
-                region,
-                true,
-                large_slabs,
-            )),
+            arena: Box::new(arena),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
@@ -1524,18 +1537,36 @@ impl Drop for RegionScope {
     }
 }
 
-/// Thread arenas given back by threads that are done allocating (`ptr::release_own_arena`), taken by the next thread
-/// that needs one (`ptr::own_arena`).
-struct SpareArena(&'static Arena);
-// SAFETY: a spare arena has no owner: the thread that gave it back reaches it no more (its own-arena slot is cleared
-// and no scope names it). ReuseCache cannot access a bin unless the current allocation target is its permanent
-// owner. The pool's mutex orders that thread's last use before the next owner's first.
-unsafe impl Send for SpareArena {}
+/// Process-lifetime records still have an owner. A worker leases the
+/// allocation cursor until its last scope closes. Reports take the same
+/// region lock as writers, including while a lease changes hands.
+pub(crate) struct ThreadArena(Region);
 
-static SPARE_ARENAS: Mutex<Vec<SpareArena>> = Mutex::new(Vec::new());
+impl ThreadArena {
+    pub(crate) fn new() -> &'static Self {
+        static ROOTS: GraphArena<ThreadArena> = GraphArena::new(PAGE);
+        let region = Region(Arc::new(RegionInner::from_arena(Arena::new())));
+        ROOTS.writer().alloc_ref(Self(region))
+    }
 
-pub(crate) fn take_spare_arena() -> Option<&'static Arena> {
-    SPARE_ARENAS.lock().unwrap().pop().map(|s| s.0)
+    fn inner(&self) -> &Arena {
+        &self.0.0.arena
+    }
+
+    pub(crate) fn inspect<R>(&self, read: impl FnOnce(&Arena) -> R) -> R {
+        let guard = self.0.allocator();
+        read(guard.arena)
+    }
+
+    pub(crate) fn alloc<T: Send + 'static>(&'static self, value: T) -> crate::ArenaPtr<'static, T> {
+        self.0.allocator().alloc(value)
+    }
+}
+
+static SPARE_ARENAS: Mutex<Vec<&'static ThreadArena>> = Mutex::new(Vec::new());
+
+pub(crate) fn take_spare_arena() -> Option<&'static ThreadArena> {
+    SPARE_ARENAS.lock().unwrap().pop()
 }
 
 /// An open scope or diagnostic route keeps the thread arena from being handed to another worker.
@@ -1548,9 +1579,9 @@ pub(crate) fn no_scope_open() -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn give_spare_arena(arena: &'static Arena) {
+pub(crate) fn give_spare_arena(arena: &'static ThreadArena) {
     CURRENT.with(|c| c.set(std::ptr::null()));
-    SPARE_ARENAS.lock().unwrap().push(SpareArena(arena));
+    SPARE_ARENAS.lock().unwrap().push(arena);
 }
 
 /// Reclaims unused resident pages at a thread arena's allocation tail.
@@ -1565,17 +1596,30 @@ pub(crate) fn give_spare_arena(arena: &'static Arena) {
 pub fn trim_own_arena_tail() {
     #[cfg(all(compressed_ptrs, target_os = "linux"))]
     {
-        let a = crate::ptr::own_arena();
-        let (start, end, ptr) = (a.start.get().addr(), a.end.get().addr(), a.ptr.get().addr());
-        let Some(huge) = HUGE_THREAD_CHUNK.filter(|&h| end - start >= h) else {
-            return;
-        };
-        let hi = ptr.next_multiple_of(huge).min(end);
-        if ptr.next_multiple_of(PAGE) < hi {
-            // SAFETY: the unused suffix from `ptr` to `hi` is entirely within this chunk.
-            unsafe { crate::reserve::discard(a.ptr.get(), hi - ptr) };
-        }
+        crate::ptr::own_arena().inspect(|a| {
+            let (start, end, ptr) = (a.start.get().addr(), a.end.get().addr(), a.ptr.get().addr());
+            let Some(huge) = HUGE_THREAD_CHUNK.filter(|&h| end - start >= h) else {
+                return;
+            };
+            let hi = ptr.next_multiple_of(huge).min(end);
+            if ptr.next_multiple_of(PAGE) < hi {
+                // SAFETY: the unused suffix from `ptr` to `hi` is entirely within this chunk.
+                unsafe { crate::reserve::discard(a.ptr.get(), hi - ptr) };
+            }
+        });
     }
+}
+
+/// Resolve the active scope through its owner. The cached pointer is
+/// only an identity and is never dereferenced.
+pub(crate) fn with_current<R>(f: impl FnOnce(&Arena) -> R) -> R {
+    if CURRENT.get().is_null() {
+        return crate::ptr::own_arena().inspect(f);
+    }
+    SCOPES.with_borrow(|stack| match &stack.targets.last().expect("active arena scope").1 {
+        Target::Thread(thread) => thread.inspect(f),
+        Target::Region(entered) => f(&entered.region.0.arena),
+    })
 }
 
 fn with_current_region<T>(f: impl FnOnce(&EnteredRegion) -> T) -> Option<T> {
@@ -1870,7 +1914,7 @@ struct DiagnosticFrame {
 impl DiagnosticFrame {
     fn source(&self) -> *const Arena {
         self.from.as_ref().map_or_else(
-            || std::ptr::from_ref(crate::ptr::own_arena()),
+            || std::ptr::from_ref(crate::ptr::own_arena().inner()),
             |region| &raw const *region.0.arena,
         )
     }
@@ -1923,7 +1967,7 @@ pub fn escape_for_diagnostic() -> Option<RegionScope> {
 /// The allocation target: the current region's arena, or the thread's own.
 fn current_target() -> *const Arena {
     let cur = CURRENT.with(std::cell::Cell::get);
-    if cur.is_null() { std::ptr::from_ref::<Arena>(crate::ptr::own_arena()) } else { cur }
+    if cur.is_null() { std::ptr::from_ref(crate::ptr::own_arena().inner()) } else { cur }
 }
 
 /// `escape_scratch` unless the object at `addr` lives in the scratch region (`enter_owner` without registered regions).
@@ -1964,9 +2008,12 @@ pub fn scratch_contains(addr: usize) -> bool {
     if s.is_null() {
         return false;
     }
-    // SAFETY: the scratch region is kept alive by its entered scope on this thread, which alone uses its arena.
-    let a = unsafe { &*s };
-    a.owns(addr)
+    SCOPES.with_borrow(|stack| {
+        let token = stack.scratch.last().expect("active scratch region").token;
+        let (_, target) =
+            stack.targets.iter().rev().find(|(id, _)| *id == token).expect("scratch target");
+        target.arena().owns(addr)
+    })
 }
 
 /// The thread's scratch region's arena, if one is entered.
@@ -1977,6 +2024,9 @@ pub(crate) fn scratch_arena() -> *const Arena {
 
 impl Drop for RegionInner {
     fn drop(&mut self) {
+        // Forget the published ranges before another arena can use these addresses.
+        #[cfg(any(debug_assertions, feature = "checked-cells"))]
+        drop(self.arena.audit.take());
         #[cfg(feature = "shared-graph")]
         drop(self.arena.seed.take());
         // Keep the backing storage if a cleanup callback unwinds before it

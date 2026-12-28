@@ -182,8 +182,11 @@ Cell types for shared objects (`tsrs_core::frozen`):
   concurrent reads, even if only its creating checker writes it.
 
 Checking the contract: build with `--features tsrs_core/checked-cells` (or a debug build) and run with
-`TSRS_CHECK_SHARED=1`. The pool then binds all files, records every arena allocation made so far as shared, and
-any `OwnedCell::set` / `FrozenCell::borrow_mut` on such an object panics with a backtrace pointing at the write.
+`TSRS_CHECK_SHARED=1`. The pool binds files up front. Each file records its own parse and bind
+allocations, even when those passes run on different workers. Completing binding publishes both
+sets of records. Allocations of another file or a checker on the same worker stay private.
+The permanent thread arenas have a separate snapshot. Writing a published `OwnedCell` or borrowing
+a published `FrozenCell` mutably panics at the write. Releasing an arena removes its ranges.
 CI also runs the [ThreadSanitizer gate](DEBUGGING.md#data-races-threadsanitizer-tasksthread_sanitizer) on Linux.
 Use that gate to check cross-thread accesses; macOS sanitizer availability depends on the installed toolchain.
 

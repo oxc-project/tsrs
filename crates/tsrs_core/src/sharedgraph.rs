@@ -439,81 +439,34 @@ impl<T: crate::frozen::SharedValue> OvExact<T> {
 // other records in the same chunk, and may reuse its tail after publication.
 #[cfg(feature = "shared-graph")]
 pub(crate) mod ranges {
+    pub use crate::arena::ranges::Owner;
+    use crate::arena::ranges::{Pending, Registry};
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, RwLock, Weak};
+    use std::sync::Arc;
 
-    struct Span {
-        start: usize,
-        end: usize,
-        owner: Weak<Owner>,
-    }
-
-    #[derive(Default)]
-    pub struct Owner;
-    static FROZEN: RwLock<BTreeMap<usize, Span>> = RwLock::new(BTreeMap::new());
-    static PRESENT: AtomicBool = AtomicBool::new(false);
+    static FROZEN: Registry = Registry::new();
     thread_local! {
-        static PENDING:RefCell<Vec<Span>>=const {RefCell::new(Vec::new())};
+        static PENDING:RefCell<Pending>=const {RefCell::new(Pending::new())};
+    }
+    pub fn owner() -> Arc<Owner> {
+        FROZEN.owner()
     }
     pub fn reset() {
-        PENDING.with_borrow_mut(Vec::clear);
+        PENDING.set(Pending::new());
     }
     pub fn observe(owner: &Arc<Owner>, start: usize, end: usize) {
-        if start == end {
-            return;
-        }
-        PENDING.with_borrow_mut(|pending| {
-            if let Some(previous) = pending.last_mut()
-                && previous.end == start
-                && previous.owner.as_ptr() == Arc::as_ptr(owner)
-            {
-                previous.end = end;
-            } else {
-                pending.push(Span { start, end, owner: Arc::downgrade(owner) });
-            }
-        });
+        PENDING.with_borrow_mut(|pending| pending.observe(owner, start, end));
     }
     pub fn publish() {
-        let mut ranges = PENDING.take();
-        ranges.sort_unstable_by_key(|span| span.start);
-        let mut frozen = FROZEN.write().unwrap();
-        for span in ranges {
-            if span.owner.strong_count() == 0 {
-                continue;
-            }
-            if let Some((_, prior)) = frozen.range_mut(..span.start).next_back()
-                && prior.end == span.start
-                && prior.owner.ptr_eq(&span.owner)
-            {
-                prior.end = span.end;
-            } else {
-                frozen.insert(span.start, span);
-            }
-        }
-        // Release: publish the updated range map before the fast check in active().
-        PRESENT.store(!frozen.is_empty(), Ordering::Release);
-    }
-    impl Drop for Owner {
-        fn drop(&mut self) {
-            let mut ranges = FROZEN.write().unwrap();
-            ranges.retain(|_, span| !std::ptr::eq(span.owner.as_ptr(), self));
-            // Release: publish the updated range map before the fast check in active().
-            PRESENT.store(!ranges.is_empty(), Ordering::Release);
-        }
+        FROZEN.publish(PENDING.take());
     }
     #[inline]
     pub fn active() -> bool {
-        // Acquire: observe publication of the first frozen range before reading the map.
-        PRESENT.load(Ordering::Acquire)
+        FROZEN.active()
     }
     #[inline]
     pub fn contains(addr: usize) -> bool {
-        if !active() {
-            return false;
-        }
-        FROZEN.read().unwrap().range(..=addr).next_back().is_some_and(|(_, span)| addr < span.end)
+        FROZEN.contains(addr)
     }
 }
 #[cfg(not(feature = "shared-graph"))]

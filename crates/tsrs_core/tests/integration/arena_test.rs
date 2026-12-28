@@ -339,6 +339,62 @@ fn binding_audit_keeps_idle_objects_out_of_reuse() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot launch a child process")]
+fn binding_audit_only_freezes_the_bound_files_records() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use tsrs_core::arena::{FileRecords, GraphArena};
+    use tsrs_core::{FrozenCell, OwnedCell};
+    if !cfg!(any(debug_assertions, feature = "checked-cells"))
+        || !crate::isolated::in_child_with_env(
+            "arena_test::binding_audit_only_freezes_the_bound_files_records",
+            &[("TSRS_CHECK_SHARED", "1")],
+        )
+    {
+        return;
+    }
+    let graph = GraphArena::<FrozenCell<Vec<u32>>>::new(4096);
+    let cell = || P::new_owned(&graph, OwnedCell::new(1u32));
+    let other = FileRecords::parse(|| (FileRecords::default(), cell()), |file| &file.0);
+    let private = cell();
+    let (records, first, last) = FileRecords::parse(
+        || {
+            let first = cell();
+            let failed = catch_unwind(AssertUnwindSafe(|| {
+                FileRecords::parse(|| -> FileRecords { panic!("interrupted parse") }, |r| r)
+            }));
+            assert!(failed.is_err());
+            graph.local().alloc_slice(&[0u8; 8192]);
+            (FileRecords::default(), first, cell())
+        },
+        |file| &file.0,
+    );
+    let worker = std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut worker = None;
+            records.bind(|| {
+                first.set(2);
+                worker = Some(graph.writer().alloc(FrozenCell::new(vec![1u32])));
+            });
+            worker.unwrap()
+        })
+        .join()
+        .unwrap()
+    });
+    other.1.set(3);
+    private.set(4);
+    cell().set(5);
+    for record in [first, last] {
+        assert!(catch_unwind(AssertUnwindSafe(|| record.set(0))).is_err());
+    }
+    assert!(catch_unwind(AssertUnwindSafe(|| worker.borrow_mut().clear())).is_err());
+    other.0.bind(|| other.1.set(6));
+    assert!(catch_unwind(AssertUnwindSafe(|| other.1.set(0))).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| first.set(0))).is_err());
+    private.set(7);
+    assert_eq!(private.get().get(), 7);
+}
+
+#[test]
 fn cached_reuse_tracks_arena_switches() {
     use tsrs_core::arena::{Region, ReuseCache, escape_scratch};
 

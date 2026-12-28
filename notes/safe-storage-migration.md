@@ -1,5 +1,55 @@
 # Safe storage migration
 
+## Thread arenas and the binding audit
+
+Version 125 gives the permanent thread arenas graph-owned roots. The
+spare pool and statistics code hold shared references to those roots.
+They use the same region lock as writers. The thread-local pointer is
+only an identity. The current and scratch allocators are reached through
+the entered scopes that own them. The safety inventory now lists 137
+sites, down six, and 12 manual Send or Sync implementations, down three.
+
+Version 126 extends `TSRS_CHECK_SHARED=1` to the borrowed graph. Each
+file collects its parse allocations and publishes them with the
+binder's allocations when binding finishes. A worker can parse one
+file and then bind another. Temporary checker records and files still
+being built in the same graph stay writable. The registry shares the
+range-tracking implementation with the experimental shared checker.
+Entries have weak owners and expire before the arena releases its
+chunks. The ordinary release build omits the per-file audit state.
+
+A prototype froze every live graph. In the baseline runner this froze
+a type cache used by a separate program and nodes another binder still
+had to initialize. On the pinned suite the file-scoped audit ran all
+15,854 variants with zero failures, crashes and timeouts in all six
+categories. Only the three known differences remained. All 260
+regressions passed with auditing enabled. An integration case exercises
+an interrupted parse, a second file, a chunk boundary and a binder on
+another thread. The default, plain-pointer and shared-graph core suites
+passed 227, 221 and 231 cases. Strict-provenance Miri passed ten focused
+scope and handoff tests and skipped one subprocess case.
+
+The table compares versions 123 and 125 under the [same eight-project
+protocol](#command-lifetime-and-destructor-lists). All 168 outputs and
+statuses matched. Median instructions changed by +0.01%, RSS by +0.10%
+and elapsed time by −0.13%. The change addresses ownership. The third
+binary, version 124, tested object payload tags in place of some mutable
+flag tests. Its medians against version 123 were +0.07%, +0.11% and
+−0.97%. It increased instructions on five projects and required extra
+assumptions about how payloads correspond to mutable flags. It was left
+out.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.12 → 72.11 (−0.00%) | 2141.1 → 2146.9 (+0.27%) | 889.1 → 900.3 (+1.26%) |
+| xstate-main | 5.50 → 5.49 (−0.21%) | 224.4 → 224.1 (−0.13%) | 120.4 → 120.7 (+0.27%) |
+| webpack | 9.45 → 9.45 (+0.03%) | 428.7 → 423.7 (−1.17%) | 147.9 → 148.1 (+0.13%) |
+| Compiler | 1.52 → 1.52 (+0.04%) | 75.2 → 75.2 (+0.00%) | 63.8 → 63.5 (−0.38%) |
+| Compiler-Unions | 2.51 → 2.51 (+0.05%) | 79.9 → 80.0 (+0.14%) | 95.2 → 93.8 (−1.40%) |
+| mikro-orm | 37.86 → 38.02 (+0.43%) | 1451.5 → 1461.6 (+0.70%) | 618.9 → 639.7 (+3.36%) |
+| drizzle-orm | 1.51 → 1.51 (−0.06%) | 92.1 → 92.2 (+0.08%) | 45.9 → 45.4 (−0.97%) |
+| date-fns | 2.87 → 2.87 (−0.01%) | 134.1 → 134.2 (+0.12%) | 115.5 → 114.6 (−0.79%) |
+
 ## Checker-local mapper reuse
 
 Version 123 gives each checker its own temporary mapper and inference

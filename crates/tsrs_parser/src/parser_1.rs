@@ -288,18 +288,23 @@ fn parse_source_file_static<'db>(
     source_text: &'db str,
     script_kind: ScriptKind,
 ) -> P<'db, SourceFile<'db>> {
-    crate::jsdoc::init();
-    let mut p = new_parser(db);
-    p.initialize_state_static(opts, source_text, script_kind);
-    p.identifier_source = {
-        let _outer = tsrs_core::arena::escape_scratch();
-        ast::IdentifierSource::new(db, source_text)
-    };
-    p.next_token();
-    if p.script_kind == ScriptKind::JSON {
-        return p.parse_json_text();
-    }
-    p.parse_source_file_worker()
+    tsrs_core::arena::FileRecords::parse(
+        || {
+            crate::jsdoc::init();
+            let mut p = new_parser(db);
+            p.initialize_state_static(opts, source_text, script_kind);
+            p.identifier_source = {
+                let _outer = tsrs_core::arena::escape_scratch();
+                ast::IdentifierSource::new(db, source_text)
+            };
+            p.next_token();
+            if p.script_kind == ScriptKind::JSON {
+                return p.parse_json_text();
+            }
+            p.parse_source_file_worker()
+        },
+        |file| &file.publication,
+    )
 }
 
 impl<'db> Parser<'db> {

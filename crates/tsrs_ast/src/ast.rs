@@ -1944,6 +1944,7 @@ pub struct SourceFile<'db> {
     // Fields set by binder
     is_bound: AtomicBool,
     bind_once: Once,
+    pub publication: tsrs_core::arena::FileRecords,
     bind_diagnostics: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
     pub symbol_count: OwnedCell<usize>,
     pattern_ambient_modules: OwnedCell<&'db [P<'db, PatternAmbientModule<'db>>]>,
@@ -2163,6 +2164,7 @@ impl<'db> NodeFactory<'db> {
                 external_module_indicator: OwnedCell::new(None),
                 is_bound: AtomicBool::new(false),
                 bind_once: Once::new(),
+                publication: tsrs_core::arena::FileRecords::default(),
                 bind_diagnostics: OwnedCell::new(&[]),
                 symbol_count: OwnedCell::new(0),
                 pattern_ambient_modules: OwnedCell::new(&[]),
@@ -2680,7 +2682,7 @@ impl<'db> SourceFile<'db> {
 
     pub fn bind_once(&self, bind: impl FnOnce()) {
         self.bind_once.call_once(|| {
-            bind();
+            self.publication.bind(bind);
             self.is_bound.store(true, Ordering::Release);
         });
     }

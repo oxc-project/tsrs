@@ -11,14 +11,14 @@
 //! Sharing a handle between threads requires the referent to implement Sync.
 //! Fields of shared arena objects use checked cells for interior mutation.
 
-use crate::arena::{self, Arena};
+use crate::arena::{self, ThreadArena, with_current as with_arena};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
 thread_local! {
     /// The thread's own arena, set on first use (`own_arena`) and cleared by `release_own_arena`.
-    static ARENA: std::cell::Cell<Option<&'static Arena>> = const { std::cell::Cell::new(None) };
+    static ARENA: std::cell::Cell<Option<&'static ThreadArena>> = const { std::cell::Cell::new(None) };
 }
 
 /// The thread's scope stack has been cleared. Even forgotten guards no
@@ -29,8 +29,8 @@ pub(crate) fn release_at_exit() {
     }
 }
 
-fn new_thread_arena() -> &'static Arena {
-    let arena: &'static Arena = Box::leak(Box::new(Arena::new()));
+fn new_thread_arena() -> &'static ThreadArena {
+    let arena = ThreadArena::new();
     #[cfg(any(debug_assertions, feature = "checked-cells"))]
     shared_check::register(arena);
     crate::memsplit::register_arena(arena);
@@ -39,7 +39,7 @@ fn new_thread_arena() -> &'static Arena {
 
 /// The current thread's own arena (never freed): on first use, an arena that a thread done allocating gave back
 /// (`release_own_arena`), else a new one.
-pub(crate) fn own_arena() -> &'static Arena {
+pub(crate) fn own_arena() -> &'static ThreadArena {
     ARENA.with(|c| {
         if let Some(a) = c.get() {
             a
@@ -70,28 +70,6 @@ pub fn release_own_arena() {
     }
     ARENA.with(|c| c.set(None));
     arena::give_spare_arena(a);
-}
-
-#[cold]
-#[inline(never)]
-fn init_current() -> &'static Arena {
-    let a = own_arena();
-    arena::CURRENT.with(|c| c.set(a));
-    a
-}
-
-/// Inspect the active allocator for accounting and typed reuse tokens.
-/// A borrow of the target cannot leave the callback.
-#[inline]
-fn with_arena<R>(f: impl FnOnce(&Arena) -> R) -> R {
-    let p = arena::CURRENT.with(std::cell::Cell::get);
-    let a = if p.is_null() {
-        init_current()
-    } else {
-        // SAFETY: non-null `CURRENT` is the thread arena or a region kept alive by the entered scope.
-        unsafe { &*p }
-    };
-    f(a)
 }
 
 /// Test where a live value was allocated before caching it locally.
@@ -161,7 +139,7 @@ pub type P<'db, T> = ArenaPtr<'db, T>;
 
 impl<T: Send> P<'static, T> {
     pub fn new_permanent(value: T) -> Self {
-        ArenaPtr::from_allocation(own_arena().allocate(value))
+        own_arena().alloc(value)
     }
 }
 impl<'db, T: Send> P<'db, T> {
@@ -975,24 +953,20 @@ pub fn reserve_stats() -> Option<(usize, usize)> {
 /// Checks that only the owner mutates shared arena objects.
 ///
 /// Debug aid for the threading contract (checked builds only, opt-in with `TSRS_CHECK_SHARED=1`):
-/// `freeze_shared_objects` records every arena allocation made so far (the parsed and bound program) as
-/// shared, and `assert_not_shared` panics when a checker writes to such an object.
+/// Each file publishes its own parse and bind allocations. The permanent
+/// thread arenas use a separate snapshot between binding and checking.
 ///
 /// Release builds without `checked-cells` compile both to nothing.
 pub mod shared_check {
-    use crate::arena::Arena;
+    use crate::arena::ThreadArena;
     use std::sync::{Mutex, OnceLock, RwLock};
 
-    struct ArenaRef(&'static Arena);
-    // SAFETY: only used to read chunk bounds while the owning threads are idle.
-    unsafe impl Send for ArenaRef {}
-
-    static ARENAS: Mutex<Vec<ArenaRef>> = Mutex::new(Vec::new());
+    static ARENAS: Mutex<Vec<&'static ThreadArena>> = Mutex::new(Vec::new());
     static FROZEN: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
 
     #[cfg(any(debug_assertions, feature = "checked-cells"))]
-    pub(super) fn register(arena: &'static Arena) {
-        ARENAS.lock().unwrap().push(ArenaRef(arena));
+    pub(super) fn register(arena: &'static ThreadArena) {
+        ARENAS.lock().unwrap().push(arena);
     }
 
     #[inline]
@@ -1005,24 +979,23 @@ pub mod shared_check {
         *ENABLED.get_or_init(|| std::env::var("TSRS_CHECK_SHARED").is_ok_and(|v| v == "1"))
     }
 
-    /// Forgets the recorded shared objects (a new program is about to be bound).
+    /// Reset the permanent arenas' snapshot. Bound files remain published.
     pub fn thaw() {
         FROZEN.write().unwrap().clear();
     }
 
-    /// Call while no other thread allocates (between binding and checking).
+    /// Snapshot the permanent thread arenas between binding and checking.
     pub fn freeze_shared_objects() {
         if !enabled() {
             return;
         }
         let mut ranges = Vec::new();
-        // The owning threads are idle; the chunk list is only read.
         ranges.extend(
             ARENAS
                 .lock()
                 .unwrap()
                 .iter()
-                .flat_map(|arena| arena.0.used_ranges())
+                .flat_map(|arena| arena.inspect(crate::arena::Arena::used_ranges))
                 .map(|(ptr, len)| (ptr, ptr + len)),
         );
         ranges.sort_unstable();
@@ -1035,6 +1008,11 @@ pub mod shared_check {
             return;
         }
         let addr = std::ptr::from_ref::<T>(object).cast::<()>() as usize;
+        #[cfg(any(debug_assertions, feature = "checked-cells"))]
+        assert!(
+            !crate::arena::in_bound_file(addr),
+            "write to shared {what} at {addr:#x} after binding (threading contract, docs/PORTING.md)"
+        );
         let frozen = FROZEN.read().unwrap();
         let i = frozen.partition_point(|&(start, _)| start <= addr);
         assert!(

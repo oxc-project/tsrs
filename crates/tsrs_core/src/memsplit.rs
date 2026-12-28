@@ -13,7 +13,7 @@ use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::arena::Arena;
+use crate::arena::ThreadArena;
 
 fn mode() -> u8 {
     static MODE: OnceLock<u8> = OnceLock::new();
@@ -79,12 +79,7 @@ pub fn purge_after_check() -> bool {
     mode() == 2
 }
 
-struct ArenaRef(&'static Arena);
-// SAFETY: `report` reads an arena only while the threads that allocate are parked (the barrier at `check end`, a
-// joined work group, an idle pool), which orders the reads after the owner's writes.
-unsafe impl Send for ArenaRef {}
-
-static ARENAS: Mutex<Vec<ArenaRef>> = Mutex::new(Vec::new());
+static ARENAS: Mutex<Vec<&'static ThreadArena>> = Mutex::new(Vec::new());
 
 /// Checker regions (`register_region`), reported while they live.
 static REGIONS: Mutex<Vec<(&'static str, std::sync::Weak<crate::arena::RegionInner>)>> =
@@ -98,9 +93,9 @@ pub fn register_region(what: &'static str, region: &crate::arena::Region) {
 }
 
 /// Records a new thread arena when the stat is on.
-pub(crate) fn register_arena(arena: &'static Arena) {
+pub(crate) fn register_arena(arena: &'static ThreadArena) {
     if enabled() {
-        ARENAS.lock().unwrap().push(ArenaRef(arena));
+        ARENAS.lock().unwrap().push(arena);
     }
 }
 
@@ -220,7 +215,7 @@ pub fn report(what: &str) {
     let mut out = format!("tsrs mem split: {what}\n");
     let mut arenas = ArenaTotals::default();
     for a in ARENAS.lock().unwrap().iter() {
-        let r = a.0.residency();
+        let r = a.inspect(crate::arena::Arena::residency);
         arenas.count += 1;
         arenas.capacity += r.capacity;
         arenas.used += r.used;

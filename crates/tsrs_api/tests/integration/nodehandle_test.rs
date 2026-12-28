@@ -2,6 +2,7 @@
 
 use crate::common::*;
 use tsrs_api::Session;
+use tsrs_api::sourcefiles::ResolvedNode;
 use tsrs_ast::{SourceFile, get_node_id};
 use tsrs_compiler::Program;
 use tsrs_core::P;
@@ -39,11 +40,10 @@ fn node_handles_identify_exact_source_files() {
     std::thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
-                assert_eq!(
-                    program.get_source_file_by_node_id(get_node_id(file.as_node())),
-                    Some(file),
-                    "source-file identity lookup"
-                );
+                let source = program.source_file_by_node_id(get_node_id(file.as_node())).unwrap();
+                assert_eq!(source.index_in(&program), Some(0));
+                assert_eq!(source.file_name(), file.file_name());
+                assert_eq!(source.text(), TEXT);
             });
         }
     });
@@ -58,6 +58,17 @@ fn node_handles_identify_exact_source_files() {
     let (_, other_program) = create_program(&other, &index);
     let separate = other_program.get_source_files()[0];
     assert_ne!(source_file_node_id(separate), source_file_node_id(file));
+    let file_id = get_node_id(file.as_node());
+    let source = program.source_file_by_node_id(file_id).unwrap();
+    assert!(source.index_in(&other_program).is_none());
+    assert!(other_program.source_file_by_node_id(file_id).is_none());
+    assert!(resolved.belongs_to(&program));
+    assert!(!resolved.belongs_to(&other_program));
+    let custom = ResolvedNode::from_ids(&program, file_id, get_node_id(node)).unwrap();
+    assert_eq!(custom.view(), resolved.view());
+    assert!(ResolvedNode::from_ids(&other_program, file_id, get_node_id(node)).is_none());
+    let foreign_id = get_node_id(separate.statements().nodes()[0]);
+    assert!(ResolvedNode::from_ids(&program, file_id, foreign_id).is_none());
     assert!(s.resolve_node_handle(&other_program, &handle).is_err());
     let err = s
         .resolve_node_handle(&program, &format!("1.#{}", source_file_node_id(separate)))

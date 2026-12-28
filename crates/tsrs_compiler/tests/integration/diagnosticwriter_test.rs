@@ -35,9 +35,9 @@ fn summary_outlives_project_files_and_resolves_mapped_lines() {
             vec![new_diagnostic(Some(file), loc, &diagnostics::CANNOT_FIND_NAME_0, &[&"b"])];
         if mapped {
             file.set_content_mapper_info(ContentMapperSourceFileInfo {
-                content_mapper: "mapper",
+                content_mapper: "mapper".into(),
                 parse_options: opts,
-                original_text: alloc_str("\n\n\nb"),
+                original_text: "\n\n\nb".into(),
                 span_map: Some(tsrs_spanmap::new(&[tsrs_spanmap::Segment {
                     virtual_start: 2,
                     virtual_end: 3,

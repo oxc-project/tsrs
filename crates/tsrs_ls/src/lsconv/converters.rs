@@ -78,7 +78,7 @@ impl Script for SourceFile {
         SourceFile::text(self)
     }
     fn span_map(&self) -> Option<&SpanMap> {
-        self.span_map_ref()
+        SourceFile::span_map(self)
     }
     fn original_text(&self) -> &str {
         SourceFile::original_text(self)

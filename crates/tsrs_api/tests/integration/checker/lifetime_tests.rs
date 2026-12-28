@@ -357,6 +357,7 @@ fn released_snapshot_reclaims_checker_region() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tsrs_api::handler::{Handler, Response};
     use tsrs_core::arena::Region;
+    use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
     let files: [(&str, &str); 0] = [];
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
         files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
@@ -392,11 +393,17 @@ fn released_snapshot_reclaims_checker_region() {
     let released = Arc::new(AtomicBool::new(false));
     {
         let sd = session.snapshot_data(snap as u64).unwrap();
-        let ty = sd
-            .checker_state
-            .registry
-            .resolve_type(tsrs_project::Handle(project as u64), id as u32, None)
-            .unwrap();
+        // Obtain the type from its live checker. The registry exposes only
+        // validation and cannot hand a type to a caller holding just its ID.
+        let project = tsrs_project::Handle(project as u64);
+        let program = sd.get_program(project).unwrap();
+        let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let mut checker = program.get_type_checker(&ctx);
+        sd.checker_state.registry.validate_type(project, id as u32, checker.owner_id()).unwrap();
+        let file = program.get_source_file("/p/b.ts").unwrap();
+        let node = tsrs_astnav::get_touching_property_name(file, pos as u32);
+        let ty = checker.get_type_at_location(node);
+        assert_eq!(ty.id().0, id as u32);
         let region = Region::containing(ty.addr()).expect("type belongs to a live checker region");
         let signal = Arc::clone(&released);
         region.on_free(Box::new(move || signal.store(true, Ordering::Release)));

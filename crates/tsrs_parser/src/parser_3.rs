@@ -3524,7 +3524,7 @@ impl Parser {
     }
 
     pub(crate) fn process_pragmas_into_fields(&mut self, context: P<ast::SourceFile>) {
-        let mut check_js_directive: Option<P<ast::CheckJsDirective>> = None;
+        let mut check_js_directive: Option<ast::CheckJsDirective> = None;
         let mut referenced_files: Vec<P<ast::FileReference>> = Vec::new();
         let mut type_reference_directives: Vec<P<ast::FileReference>> = Vec::new();
         let mut lib_reference_directives: Vec<P<ast::FileReference>> = Vec::new();
@@ -3588,10 +3588,10 @@ impl Parser {
                     if check_js_directive.is_none_or(|directive| {
                         pragma.comment_range.text_range.pos() > directive.range.text_range.pos()
                     }) {
-                        check_js_directive = Some(P::new(ast::CheckJsDirective {
+                        check_js_directive = Some(ast::CheckJsDirective {
                             enabled: &*pragma.name == "ts-check",
                             range: pragma.comment_range,
-                        }));
+                        });
                     }
                 }
                 "jsx" | "jsxfrag" | "jsximportsource" | "jsxruntime" => {
@@ -3600,7 +3600,9 @@ impl Parser {
                 _ => panic!("Unhandled pragma kind: {}", pragma.name),
             }
         }
-        context.check_js_directive.set(check_js_directive);
+        if let Some(directive) = check_js_directive {
+            context.set_check_js_directive(directive);
+        }
         context.set_referenced_files(referenced_files);
         context.set_type_reference_directives(type_reference_directives);
         context.set_lib_reference_directives(lib_reference_directives);

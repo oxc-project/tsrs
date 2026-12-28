@@ -891,7 +891,7 @@ fn test_runner_transform_diagnostic_directives() {
     })
     .unwrap();
     assert_eq!(result.diagnostic_directives.len(), 1);
-    let directive = result.diagnostic_directives[0];
+    let directive = &result.diagnostic_directives[0];
     assert_eq!(directive.original_range.pos().source_offset(), Some(0));
     assert_eq!(directive.original_range.end().source_offset(), Some(9));
     assert_eq!(directive.virtual_range.pos().source_offset(), Some(8));
@@ -899,7 +899,7 @@ fn test_runner_transform_diagnostic_directives() {
     assert_eq!(directive.policy, MappedDiagnosticDirectivePolicy::Expect);
     assert_eq!(directive.unused_code, 2578);
     assert_eq!(directive.unused_message_text, "Unused framework directive.");
-    assert_eq!(directive.source, "mapper");
+    assert_eq!(directive.source.as_ref(), "mapper");
     let result = transform(MappedOutput {
         text: "virtual source".to_string(),
         extension: ".ts".to_string(),

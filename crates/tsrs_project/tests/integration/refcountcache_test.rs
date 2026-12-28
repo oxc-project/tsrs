@@ -168,7 +168,7 @@ fn content_mapped_parse_cache_key_reconstruction() {
     let file = tsrs_parser::parse_source_file(mapped_options.clone(), "export {};", ScriptKind::TS);
     file.hash.set(hash);
     file.set_content_mapper_info(ContentMapperSourceFileInfo {
-        content_mapper: "mapper",
+        content_mapper: "mapper".into(),
         parse_options: acquire_options.clone(),
         ..Default::default()
     });

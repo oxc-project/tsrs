@@ -932,14 +932,14 @@ impl SourceFileParser<'_> {
         transform_identity: &str,
     ) -> P<SourceFile> {
         let content = self.host.fs().read_file(&opts.file_name).unwrap_or_default();
-        let virtual_file_name = alloc_str(&format!("{}{}", opts.file_name, tspath::EXTENSION_TS));
+        let virtual_file_name = format!("{}{}", opts.file_name, tspath::EXTENSION_TS);
         let source_file = tsrs_parser::parse_source_file(opts.clone(), "", ScriptKind::TS);
         source_file.set_content_mapper_info(ContentMapperSourceFileInfo {
-            content_mapper: alloc_str(mapper_identity),
-            transform_identity: alloc_str(transform_identity),
+            content_mapper: mapper_identity.into(),
+            transform_identity: transform_identity.into(),
             parse_options: opts,
             virtual_file_name,
-            original_text: alloc_str(&content),
+            original_text: content.into(),
             ..Default::default()
         });
         source_file

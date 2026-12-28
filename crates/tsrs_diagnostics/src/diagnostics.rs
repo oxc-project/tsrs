@@ -38,49 +38,67 @@ impl fmt::Display for Category {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct Key(pub &'static str);
+pub struct Key<'a>(pub &'a str);
 
-impl Key {
-    pub fn as_str(self) -> &'static str {
+impl<'a> Key<'a> {
+    pub fn as_str(self) -> &'a str {
         self.0
     }
 }
 
-impl std::ops::Deref for Key {
+impl std::ops::Deref for Key<'_> {
     type Target = str;
     fn deref(&self) -> &str {
         self.0
     }
 }
 
-impl fmt::Display for Key {
+impl fmt::Display for Key<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.0)
     }
 }
 
-#[derive(Debug)]
-pub struct Message {
+/// The generated catalog contains only static strings.
+pub type Message = MessageView<'static>;
+
+/// An ad hoc message borrows its text from the diagnostic that owns it.
+#[derive(Clone, Copy, Debug)]
+pub struct MessageView<'a> {
     pub(crate) code: i32,
     pub(crate) category: Category,
-    pub(crate) key: Key,
-    pub(crate) text: &'static str,
+    pub(crate) key: Key<'static>,
+    pub(crate) text: &'a str,
     pub(crate) reports_unnecessary: bool,
     pub(crate) elided_in_compatibility_pyramid: bool,
     pub(crate) reports_deprecated: bool,
 }
 
-impl Message {
+impl<'a> MessageView<'a> {
+    /// Only the generated catalog owns permanent message records. A caller
+    /// may have copied one into shorter-lived storage.
+    pub fn catalog_entry(&self) -> Option<&'static Message> {
+        const _: () = {
+            let mut i = 1;
+            while i < ALL_MESSAGES.len() {
+                assert!(ALL_MESSAGES[i - 1].code < ALL_MESSAGES[i].code);
+                i += 1;
+            }
+        };
+        let index = ALL_MESSAGES.binary_search_by_key(&self.code, |entry| entry.code).ok()?;
+        Some(ALL_MESSAGES[index])
+    }
+
     pub fn code(&self) -> i32 {
         self.code
     }
     pub fn category(&self) -> Category {
         self.category
     }
-    pub fn key(&self) -> Key {
+    pub fn key(&self) -> Key<'static> {
         self.key
     }
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'a str {
         self.text
     }
     pub fn reports_unnecessary(&self) -> bool {
@@ -103,7 +121,7 @@ impl Message {
 }
 
 // For debugging only.
-impl fmt::Display for Message {
+impl fmt::Display for MessageView<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.text)
     }
@@ -125,7 +143,7 @@ pub fn key_to_message(key: &str) -> Option<&'static Message> {
     messages_by_key().get(key).copied()
 }
 
-pub fn localize(message: Option<&Message>, key: Key, args: &[String]) -> String {
+pub fn localize(message: Option<&MessageView<'_>>, key: Key<'_>, args: &[String]) -> String {
     let message = match message {
         Some(message) => message,
         None => match key_to_message(key.0) {
@@ -178,12 +196,10 @@ pub fn stringify_args(args: &[&dyn fmt::Display]) -> Vec<String> {
     args.iter().map(std::string::ToString::to_string).collect()
 }
 
-impl Message {
-    /// A message outside the catalog: code -1, an error, the given text. The text is `'static` like the
-    /// catalog's; a caller with run-time text allocates it where the diagnostic that uses it lives
-    /// (`tsrs_ast::new_ad_hoc_message`).
-    pub const fn ad_hoc(text: &'static str) -> Message {
-        Message {
+impl<'a> MessageView<'a> {
+    /// An error outside the catalog with code -1 and the supplied text.
+    pub const fn ad_hoc(text: &'a str) -> Self {
+        Self {
             code: -1,
             category: Category::Error,
             key: Key("-1"),

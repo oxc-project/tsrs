@@ -3040,11 +3040,11 @@ impl Checker {
     /// `symbol`, inherited from base type `base_index`. The layout records the slot the member had in that base's
     /// layout when it was made. While that slot of the base's layout still holds `symbol` (layout keys are unique, so
     /// the slot is where a search for the name ends), and the base is resolved and has no member table, the lookup is
-    /// `get_property_at(base, slot)` and the value test after it: read the slot directly instead of hashing the name
+    /// `get_lazy_property_at(lazy, base_slot, symbol)` and the value test after it: read the slot directly instead of hashing the name
     /// and searching the base's members. Every class of a chain of N classes instantiates the whole chain below it
     /// with its own `this`, and each level looks its inherited members up in the level below, so the searches grow
     /// with the square of N (a project with a chain of about 100 classes spent a fifth of its check in them). Anything
-    /// else takes the full lookup. Out of line, so that `get_property_at`, which is inlined into hot member lookups,
+    /// else takes the full lookup. Out of line, so that `get_lazy_property_at`, which is inlined into hot member lookups,
     /// stays small.
     #[inline(never)]
     pub(crate) fn get_inherited_layout_member(
@@ -3066,7 +3066,7 @@ impl Checker {
             && base.as_structured_type().members().is_none()
             && !base.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
         {
-            match self.get_lazy_property_at(lazy, base_slot, Some(symbol)) {
+            match self.get_lazy_property_at(lazy, base_slot, symbol) {
                 Some(symbol) if self.symbol_is_value(symbol) => return Some(symbol),
                 // The slot is filled now, so the full lookup below reads it without instantiating anything again.
                 Some(_) => {}
@@ -3226,7 +3226,7 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         if target.epoch == self.members_reset_epoch {
             let member = if let Some(lazy) = get_lazy_state(target.t) {
-                self.get_lazy_property_at(lazy, index, None)
+                self.get_lazy_property_at(lazy, index, layout_prop)
             } else {
                 Some(layout_prop)
             };
@@ -3762,13 +3762,7 @@ impl Checker {
             &construct_signatures,
             &index_infos,
         );
-        let lazy_state = P::new(LazyState {
-            layout,
-            mapper: MapperCell::new(mapper),
-            base_types: ThinSlice::new(instantiated_base_types),
-            properties_resolved: tsrs_core::sharedgraph::OvCell::default(),
-            slots: tsrs_core::sharedgraph::OvCell::default(),
-        });
+        let lazy_state = P::new(LazyState::new(layout, mapper, instantiated_base_types));
         t.as_type_reference().lazy.set(Some(lazy_state));
         self.propagate_resolved_declared_members();
         self.resolving_object_type_stack.pop();
@@ -3843,7 +3837,7 @@ impl Checker {
     // properties, which builds every member of the mapped type. When the mapped type's keys come from the same
     // object type as those of a base listed before, the two bases have the same property names, flags,
     // declarations and order, and the earlier base stands in for this one in the layout (whose members are only
-    // read for those; a member of this type is still looked up in its own base, `get_property_at`).
+    // read for those; a member of this type is still looked up in its own base, `get_lazy_property_at`).
     //
     // Checking is order-dependent, so the reuse path computes nothing of its own. The exemplar is found from facts
     // already known (`find_layout_base_exemplar`, which only reads); a base without one is listed exactly as Go lists

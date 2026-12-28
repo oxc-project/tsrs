@@ -150,9 +150,12 @@ impl CheckerHost for SessionHost<'_> {
         self.session.node_handle_from(node).map_err(from_api_error)
     }
 
-    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
-        let resolved = self.session.resolve_node_handle(program, handle).map_err(from_api_error)?;
-        Ok(resolved.for_checker())
+    fn resolve_node_handle<'program>(
+        &self,
+        program: &'program Program,
+        handle: &str,
+    ) -> CheckerResult<crate::sourcefiles::ResolvedNode<'program>> {
+        self.session.resolve_node_handle(program, handle).map_err(from_api_error)
     }
 
     fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>> {

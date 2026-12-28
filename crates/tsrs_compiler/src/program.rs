@@ -264,6 +264,29 @@ pub struct Program {
     data: Arc<ProgramData>,
 }
 
+/// One version of a source file in the program's immutable file list.
+/// The ordinal is meaningful only in that list. Replacing a file when
+/// reusing a program preserves its ordinal but changes its node ID.
+#[derive(Clone, Copy)]
+pub struct ProgramSource<'program> {
+    program: &'program Program,
+    index: usize,
+}
+
+impl<'program> ProgramSource<'program> {
+    pub fn index_in(self, program: &Program) -> Option<usize> {
+        Arc::ptr_eq(&self.program.data, &program.data).then_some(self.index)
+    }
+
+    pub fn file_name(self) -> &'program str {
+        self.program.files[self.index].file_name()
+    }
+
+    pub fn text(self) -> &'program str {
+        self.program.files[self.index].text()
+    }
+}
+
 /// Compiler state shared with checkers. It has no owning link to the checker pool.
 pub struct ProgramData {
     pub(crate) opts: ProgramConfig,
@@ -283,7 +306,7 @@ pub struct ProgramData {
     processing_diagnostics: Mutex<Vec<ProcessingDiagnostic>>,
 
     // Go: sourceFilesByNodeIDOnce + sourceFilesByNodeID.
-    source_files_by_node_id: OnceLock<FxHashMap<ast::NodeId, P<SourceFile>>>,
+    source_files_by_node_id: OnceLock<FxHashMap<ast::NodeId, u32>>,
 
     uses_uri_style_node_core_modules: Tristate,
 
@@ -1082,10 +1105,7 @@ impl Program {
                 file2.lib_reference_directives(),
                 equal_file_references,
             )
-            && equal_check_js_directives(
-                file1.check_js_directive.get(),
-                file2.check_js_directive.get(),
-            )
+            && equal_check_js_directives(file1.check_js_directive(), file2.check_js_directive())
     }
 
     // program.go hasSameSyntheticImports
@@ -1921,7 +1941,7 @@ impl Program {
     }
 
     fn can_include_bind_and_check_diagnostics(&self, source_file: P<SourceFile>) -> bool {
-        if let Some(directive) = source_file.check_js_directive.get()
+        if let Some(directive) = source_file.check_js_directive()
             && !directive.enabled
         {
             return false;
@@ -3619,29 +3639,21 @@ impl Program {
         self.files_by_path.get(path).copied()
     }
 
-    // program.go:2137
-    pub fn get_source_file_by_node_id(&self, id: ast::NodeId) -> Option<P<SourceFile>> {
-        self.source_file_handle_by_node_id(id).copied()
-    }
-
-    /// Anchor a node index in the program that owns its source version.
-    pub fn source_file_by_node_id(&self, id: ast::NodeId) -> Option<&SourceFile> {
-        self.source_file_handle_by_node_id(id).map(P::get)
-    }
-
-    fn source_file_handle_by_node_id(&self, id: ast::NodeId) -> Option<&P<SourceFile>> {
-        self.source_files_by_node_id
-            .get_or_init(|| {
-                let mut source_files_by_node_id = FxHashMap::with_capacity_and_hasher(
-                    self.get_source_files().len(),
-                    rustc_hash::FxBuildHasher,
-                );
-                for &file in self.get_source_files() {
-                    source_files_by_node_id.insert(ast::get_node_id(file.as_node()), file);
-                }
-                source_files_by_node_id
-            })
-            .get(&id)
+    /// Resolve a root ID against the source versions owned by this program.
+    /// One-shot trees that can be freed during checking have no lasting slot.
+    pub fn source_file_by_node_id(&self, id: ast::NodeId) -> Option<ProgramSource<'_>> {
+        // program.go:2137. Preserve file order when assigning the lazy IDs.
+        let indices = self.source_files_by_node_id.get_or_init(|| {
+            let mut map =
+                FxHashMap::with_capacity_and_hasher(self.files.len(), rustc_hash::FxBuildHasher);
+            for (i, file) in self.files.iter().enumerate() {
+                let index = u32::try_from(i).expect("file index exceeds uint32");
+                map.insert(ast::get_node_id(file.as_node()), index);
+            }
+            map
+        });
+        let index = *indices.get(&id)? as usize;
+        (!self.files[index].tree_reclaimable()).then_some(ProgramSource { program: self, index })
     }
 
     // program.go:2103
@@ -4139,8 +4151,8 @@ fn equal_file_references(f1: P<FileReference>, f2: P<FileReference>) -> bool {
 
 // program.go:515
 fn equal_check_js_directives(
-    d1: Option<P<ast::CheckJsDirective>>,
-    d2: Option<P<ast::CheckJsDirective>>,
+    d1: Option<&ast::CheckJsDirective>,
+    d2: Option<&ast::CheckJsDirective>,
 ) -> bool {
     match (d1, d2) {
         (None, None) => true,
@@ -4156,7 +4168,7 @@ fn filter_and_sort_diagnostics(diags: &[P<Diagnostic>]) -> Vec<P<Diagnostic>> {
         .copied()
         .filter(|diag| {
             let file = diag.file();
-            let Some(span_map) = file.and_then(|file| file.span_map()) else {
+            let Some(span_map) = file.as_deref().and_then(SourceFile::span_map) else {
                 return true;
             };
             if !diag.reports_unnecessary() || !diag.source().is_empty() {
@@ -4207,10 +4219,10 @@ fn apply_content_mapper_diagnostic_directives(
             Some(ast::new_external_diagnostic(
                 Some(source_file),
                 directive.original_range,
-                directive.source,
+                &directive.source,
                 diagnostics::Category::Error,
                 directive.unused_code,
-                directive.unused_message_text,
+                &directive.unused_message_text,
             ))
         } else {
             None

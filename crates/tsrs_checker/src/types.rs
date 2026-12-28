@@ -2074,7 +2074,9 @@ struct StructuredMembers {
     members: OvCell<Option<P<SymbolTable>>>,
     // On 64-bit targets these packed slices are one word each. On 32-bit
     // targets each fat slice needs a checked borrow counter.
-    properties: OvCell<ThinSlice<P<Symbol>>>,
+    // For a lazy layout the list is absent until all slots were visited.
+    // Some(&[]) means resolution finished without a single value member.
+    properties: OvOptionThinSliceCell<P<Symbol>>,
     signatures: ThinSliceCell<P<Signature>>, // Signatures (call + construct)
     // Without an extra record all signatures are calls and there are no index infos.
     extra: tsrs_core::SharedCell<Option<P<StructuredMembersExtra>>>,
@@ -2134,11 +2136,15 @@ impl StructuredType {
     /// only once `Checker::get_properties` has instantiated them all; read them through that.
     #[inline]
     pub(crate) fn properties(&self) -> &'static [P<Symbol>] {
-        self.resolved.get().map_or(&[], |r| r.properties.get().get())
+        self.resolved_properties().unwrap_or_default()
     }
     #[inline]
-    pub(crate) fn set_properties(&self, properties: &'static [P<Symbol>]) {
-        self.resolved_for_write().properties.set(ThinSlice::new(properties));
+    fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
+        self.resolved.get()?.properties.get()
+    }
+    #[inline]
+    pub(crate) fn set_properties(&self, properties: Option<&'static [P<Symbol>]>) {
+        self.resolved_for_write().properties.set(properties);
     }
     /// Call signatures followed by construct signatures.
     #[inline]
@@ -2207,7 +2213,7 @@ impl Checker {
     }
 
     /// `get_member_hashed`, always inlined, for `get_property_of_object_type_hashed`, its hottest caller. It is part of
-    /// the recursive member lookups (`get_property_at` calls back into it through base types), and whether LLVM inlined
+    /// the recursive member lookups (`get_lazy_property_at` calls back into it through base types), and whether LLVM inlined
     /// it there changed with unrelated edits to them (`#[inline]` did not bring it back).
     #[expect(
         clippy::inline_always,
@@ -2235,7 +2241,7 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         let lazy = get_lazy_state(t)?;
         let (index, symbol) = lazy.layout.members.find_hashed(key)?;
-        self.get_lazy_property_at(lazy, index, Some(symbol))
+        self.get_lazy_property_at(lazy, index, symbol)
     }
 
     // types.go:1161
@@ -2254,54 +2260,67 @@ impl Checker {
     }
 
     // types.go:1173
-    pub(crate) fn get_property_at(&mut self, t: P<Type>, index: usize) -> Option<P<Symbol>> {
-        let Some(lazy) = get_lazy_state(t) else {
-            return Some(t.as_structured_type().properties()[index]);
-        };
-        self.get_lazy_property_at(lazy, index, None)
-    }
-
     /// Keep a layout already checked by the caller. Recursive resolution can
     /// replace it, so the next independent lookup still loads the current layout.
     pub(crate) fn get_lazy_property_at(
         &mut self,
         lazy: P<LazyState>,
         index: usize,
-        known: Option<P<Symbol>>,
+        symbol: P<Symbol>,
     ) -> Option<P<Symbol>> {
-        let slots = lazy.get_slots();
-        let mut member = slots[index].get();
-        if member.is_none() {
-            let symbol = known.unwrap_or_else(|| lazy.layout.members.symbol_at(index));
-            let base_index = lazy.layout.base_indices.get()[index];
-            if base_index < 0 {
-                let symbol_count = self.symbol_count;
-                member = Some(self.instantiate_symbol(symbol, lazy.mapper.get()));
-                self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
-            } else {
-                member = self.get_inherited_layout_member(lazy, index, base_index as usize, symbol);
-            }
-            slots[index].set(member);
-        }
+        let slot = &lazy.get_slots()[index];
+        slot.get().or_else(|| self.fill_lazy_slot(lazy, index, symbol, slot))
+    }
+
+    fn fill_lazy_slot(
+        &mut self,
+        lazy: P<LazyState>,
+        index: usize,
+        symbol: P<Symbol>,
+        slot: &MemberSlot,
+    ) -> Option<P<Symbol>> {
+        let base_index = lazy.layout.base_indices.get()[index];
+        let member = if base_index < 0 {
+            let symbol_count = self.symbol_count;
+            let member = self.instantiate_symbol(symbol, lazy.mapper);
+            self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
+            Some(member)
+        } else {
+            self.get_inherited_layout_member(lazy, index, base_index as usize, symbol)
+        };
+        slot.set(member);
         member
     }
 
     // types.go:1194
     pub(crate) fn get_properties(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
-        if let Some(lazy) = get_lazy_state(t)
-            && !lazy.properties_resolved.get()
-        {
-            let count = lazy.layout.members.len();
-            for i in 0..count {
-                self.get_property_at(t, i);
+        let data = t.as_structured_type();
+        'resolve: loop {
+            if let Some(properties) = data.resolved_properties() {
+                return properties;
             }
-            lazy.properties_resolved.set(true);
-            if let Some(slots) = lazy.slots() {
-                t.as_structured_type()
-                    .set_properties(alloc_vec(slots.iter().filter_map(OvCell::get).collect()));
+            let Some(reference) = t.try_as_type_reference() else { return &[] };
+            let Some(lazy) = reference.lazy.get() else { return &[] };
+            // Empty layouts need neither slots nor a structured member record.
+            if lazy.layout.members.is_empty() {
+                return &[];
             }
+            let slots = lazy.get_slots();
+            for (index, slot) in slots.iter().enumerate() {
+                if slot.get().is_some() {
+                    continue;
+                }
+                self.fill_lazy_slot(lazy, index, lazy.layout.members.symbol_at(index), slot);
+                // Resolving a base can replace this layout. Its successor
+                // can have different indices and must supply the entire list.
+                if reference.lazy.get() != Some(lazy) {
+                    continue 'resolve;
+                }
+            }
+            let properties = alloc_vec(slots.iter().filter_map(OvCell::get).collect());
+            data.set_properties(Some(properties));
+            return properties;
         }
-        t.as_structured_type().properties()
     }
 }
 
@@ -2435,20 +2454,44 @@ type MemberSlot = OvCell<Option<P<Symbol>>>;
 /// Go `LazyState`.
 pub struct LazyState {
     pub(crate) layout: P<MemberLayout>,
-    pub(crate) mapper: MapperCell,
+    mapper: Option<P<TypeMapper>>,
     pub(crate) base_types: ThinSlice<P<Type>>,
-    pub(crate) properties_resolved: OvCell<bool>,
     // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     // The overlay identifies frozen cells by their addresses. Keep the slots
     // themselves in the arena, including any left empty when a seed is frozen.
-    pub(crate) slots: OvCell<Option<P<ThinSlice<MemberSlot>>>>,
+    slots: OvOptionThinSliceCell<MemberSlot>,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () =
+    assert!(std::mem::size_of::<LazyState>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 });
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<LazyState>() == 28);
 
 impl LazyState {
     #[inline]
+    pub(crate) fn new(
+        layout: P<MemberLayout>,
+        mapper: Option<P<TypeMapper>>,
+        base_types: &'static [P<Type>],
+    ) -> Self {
+        // The layout can outlive the operation that created its mapper.
+        // A new layout replaces this whole state, so the mapper is immutable.
+        if let Some(mapper) = mapper {
+            escape_mapper(mapper);
+        }
+        Self {
+            layout,
+            mapper,
+            base_types: ThinSlice::new(base_types),
+            slots: OvOptionThinSliceCell::default(),
+        }
+    }
+
+    #[inline]
     fn slots(&self) -> Option<&[MemberSlot]> {
-        self.slots.get().map(|slots| slots.get().get())
+        self.slots.get()
     }
 
     /// Go allocates `t.properties` with a nil slot per member on first use; the slots are kept in the lazy state
@@ -2460,7 +2503,7 @@ impl LazyState {
                     .take(self.layout.members.len())
                     .collect::<Vec<_>>(),
             );
-            self.slots.set(Some(P::new(ThinSlice::new(slots))));
+            self.slots.set(Some(slots));
             slots
         })
     }

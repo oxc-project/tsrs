@@ -7,9 +7,7 @@ use tsrs_ast::{
     self as ast, CommentRange, Diagnostic, DiagnosticExt, Kind, ModifierFlags, ModifierList, Node,
     NodeFactory, NodeFlags, NodeList, SourceFile, SourceFileParseOptions, TokenFlags,
 };
-use tsrs_core::{
-    LanguageVariant, P, ScriptKind, TextRange, alloc_str, alloc_vec, new_text_range, tspath,
-};
+use tsrs_core::{LanguageVariant, P, ScriptKind, TextRange, alloc_str, new_text_range, tspath};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_scanner::{self as scanner, Scanner, ScannerState};
 
@@ -301,7 +299,13 @@ pub fn parse_source_file_keep_text(
     source_text: String,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    parse_source_file_static(opts, source_text.leak(), script_kind)
+    let file = parse_source_file_static(opts, source_text.leak(), script_kind);
+    // The original owner may retire the tree even if another program
+    // later adopts the header with a different region registry or leaf policy.
+    if tsrs_core::arena::scratch_active() {
+        file.mark_tree_reclaimable();
+    }
+    file
 }
 
 /// Embedded text outlives the file and can be borrowed directly in every region.
@@ -402,8 +406,11 @@ impl Parser {
             statements = self.new_node_list(new_text_range(pos, end), &[statement]);
             eof = self.parse_expected_token(Kind::EndOfFile);
         }
-        let node =
-            self.factory.new_source_file(self.opts.clone(), self.source_text, statements, eof);
+        let node = {
+            // Keep the header with the text, as in parse_source_file_worker.
+            let _outer = tsrs_core::arena::escape_scratch();
+            self.factory.new_source_file(self.opts.clone(), self.source_text, statements, eof)
+        };
         node.as_source_file().identifier_source.set(self.identifier_source);
         let node = self.finish_node(node, pos);
         let result = node.as_source_file_p();
@@ -820,8 +827,10 @@ impl Parser {
     }
 
     fn finish_source_file(&mut self, result: P<SourceFile>, is_declaration_file: bool) {
-        result.set_comment_directives(self.scanner.comment_directives());
-        result.pragmas.set(alloc_vec(get_comment_pragmas(&mut self.factory, self.source_text)));
+        result.set_source_comments(
+            get_comment_pragmas(&mut self.factory, self.source_text),
+            self.scanner.comment_directives(),
+        );
         self.process_pragmas_into_fields(result);
         result.set_diagnostics(&attach_file_to_diagnostics(&self.diagnostics, result));
         result.set_jsdoc_diagnostics(&attach_file_to_diagnostics(&self.jsdoc_diagnostics, result));

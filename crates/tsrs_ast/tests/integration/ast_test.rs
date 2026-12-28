@@ -17,6 +17,83 @@ fn children(node: P<Node>) -> Vec<P<Node>> {
 }
 
 #[test]
+fn source_metadata_survives_the_region_that_populated_it() {
+    use std::sync::Arc;
+    use tsrs_core::arena::Region;
+
+    let mapping = {
+        let owner = Region::new(4096);
+        let _scope = owner.enter();
+        let factory = NodeFactory::default();
+        let root = factory.new_source_file(
+            SourceFileParseOptions { file_name: "/input.ts".into(), ..Default::default() },
+            "𝑥\na",
+            factory.new_node_list(vec![]),
+            factory.new_token(Kind::EndOfFile),
+        );
+        let file = root.as_source_file();
+        let (previous, mapping) = {
+            let temporary = Region::new(4096);
+            let _temporary = temporary.enter();
+            let map = tsrs_spanmap::new(&[tsrs_spanmap::Segment {
+                virtual_start: 5,
+                virtual_end: 6,
+                original_start: 1,
+                original_end: 2,
+                kind: tsrs_spanmap::Kind::VERBATIM,
+                features: tsrs_spanmap::Feature::All,
+            }]);
+            let mapping = Arc::downgrade(&map);
+            file.set_content_mapper_info(ContentMapperSourceFileInfo {
+                content_mapper: "mapper".into(),
+                original_text: "<a>".into(),
+                virtual_file_name: "/input.tsx".into(),
+                span_map: Some(map),
+                diagnostic_directives: vec![MappedDiagnosticDirective {
+                    source: "mapper".into(),
+                    unused_message_text: "unused".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let range = CommentRange {
+                text_range: TextRange::new(0, 4),
+                kind: Kind::SingleLineCommentTrivia,
+                has_trailing_new_line: true,
+            };
+            file.set_source_comments(
+                vec![Pragma {
+                    name: "ts-check".into(),
+                    comment_range: range,
+                    args: rustc_hash::FxHashMap::default(),
+                }],
+                &[CommentDirective { loc: range.text_range, kind: CommentDirectiveKind::Ignore }],
+            );
+            file.set_check_js_directive(CheckJsDirective { enabled: true, range });
+            assert_eq!(file.get_position_map().utf8_to_utf16(5), 3);
+            assert_eq!(file.ecma_line_map(), &[0, 5]);
+            (temporary.weak(), mapping)
+        };
+        assert!(previous.upgrade().is_none());
+        let copy = root.clone_node(&factory);
+        assert!(file.check_js_directive().unwrap().enabled);
+        for source in [file, copy.as_source_file()] {
+            assert_eq!(source.original_text(), "<a>");
+            assert_eq!(source.virtual_file_name(), "/input.tsx");
+            assert_eq!(source.diagnostic_directives()[0].unused_message_text, "unused");
+            assert_eq!(source.comment_directives()[0].kind, CommentDirectiveKind::Ignore);
+            assert!(get_pragma_from_source_file(Some(source), "ts-check").is_some());
+            assert_eq!(source.ecma_line_map(), &[0, 5]);
+            assert_eq!(source.get_position_map().utf16_to_utf8(3), 5);
+            assert_eq!(source.span_map().unwrap().virtual_to_original_position_exact(5), (1, true));
+        }
+        assert!(mapping.upgrade().is_some());
+        mapping
+    };
+    assert!(mapping.upgrade().is_none());
+}
+
+#[test]
 fn optional_fields_stay_with_their_scratch_nodes() {
     let scratch = tsrs_core::arena::Region::new_scratch(4096);
     let _scope = scratch.enter_scratch();

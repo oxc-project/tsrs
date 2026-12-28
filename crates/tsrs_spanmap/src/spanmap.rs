@@ -10,11 +10,11 @@
 // `Option<&SpanMap>` (Rust cannot give an inherent method and an associated function one name).
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use tsrs_core::goslices;
 use tsrs_core::json::{self, Value};
-use tsrs_core::{P, TextRange, new_text_range};
+use tsrs_core::{TextRange, new_text_range};
 
 use crate::{Feature, Fidelity, Kind, MappedPosition, MappedSpan, Segment, SegmentTuple};
 
@@ -203,17 +203,28 @@ pub fn validate(m: Option<&SpanMap>, virtual_: &str, original: &str) -> Option<M
 // New builds a SpanMap from segments, sorted by virtual start. Segments describe only the parts of the
 // virtual text that correspond to the original; anything not covered maps as synthesized.
 // spanmap.go:135 (Go's pdqsort, so segments with equal virtual starts keep Go's order.)
-pub fn new(segments: &[Segment]) -> P<SpanMap> {
-    let mut sorted = segments.to_vec();
-    goslices::sort_func(&mut sorted, |a, b| a.virtual_start.cmp(&b.virtual_start));
-    P::new(SpanMap { segments: sorted, original_index: OnceLock::new() })
+pub fn new(segments: &[Segment]) -> Arc<SpanMap> {
+    SpanMap::from_segments(segments.to_vec())
 }
 
 impl SpanMap {
-    // Segments returns the map's segments ordered by virtual start.
+    /// Adopt the output of a decoder without copying its segment buffer.
+    pub fn from_segments(mut segments: Vec<Segment>) -> Arc<Self> {
+        goslices::sort_func(&mut segments, |a, b| a.virtual_start.cmp(&b.virtual_start));
+        Arc::new(Self { segments, original_index: OnceLock::new() })
+    }
+
     // spanmap.go:144
-    pub fn segments(&self) -> Vec<Segment> {
-        self.segments.clone()
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// Normalization consumes a freshly decoded map. Shared maps retain their index.
+    pub fn into_segments(self: Arc<Self>) -> Vec<Segment> {
+        match Arc::try_unwrap(self) {
+            Ok(map) => map.segments,
+            Err(shared) => shared.segments.clone(),
+        }
     }
 }
 
@@ -970,7 +981,7 @@ fn source_range(range: TextRange) -> (u32, u32) {
 // Five-element tuples omit features and are normalized to FeatureAll; six-element tuples preserve the
 // explicit feature mask, including FeatureNone.
 // spanmap.go:689
-pub fn unmarshal(data: &[u8]) -> Result<P<SpanMap>, String> {
+pub fn unmarshal(data: &[u8]) -> Result<Arc<SpanMap>, String> {
     let tuples = unmarshal_int32_tuples(data)?;
     from_tuples(&tuples)
 }
@@ -978,7 +989,7 @@ pub fn unmarshal(data: &[u8]) -> Result<P<SpanMap>, String> {
 // FromTuples decodes span map tuples, defaulting omitted features to FeatureAll.
 // spanmap.go:698 (Positions are source offsets here: a negative start or length is an error, where Go makes a
 // negative core.TextPos.)
-pub fn from_tuples(tuples: &[SegmentTuple]) -> Result<P<SpanMap>, String> {
+pub fn from_tuples(tuples: &[SegmentTuple]) -> Result<Arc<SpanMap>, String> {
     let mut segments = Vec::with_capacity(tuples.len());
     segments = tuples.iter().enumerate().try_fold(segments, |mut segments, (i, t)| {
         if t.len() != 5 && t.len() != 6 {
@@ -1006,7 +1017,7 @@ pub fn from_tuples(tuples: &[SegmentTuple]) -> Result<P<SpanMap>, String> {
         segments.push(segment);
         Ok::<_, String>(segments)
     })?;
-    Ok(new(&segments))
+    Ok(SpanMap::from_segments(segments))
 }
 
 // Go `json.Unmarshal(data, &tuples)` with `tuples []SegmentTuple` (`[][]int32`, encoding/json/v2): null decodes to an

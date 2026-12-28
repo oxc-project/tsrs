@@ -50,7 +50,7 @@ fn language_service(
 pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
-    let decl = host.resolve_node_handle(&program, p.string("signatureDecl")?)?;
+    let decl = super::host::resolve_program_node(host, &program, p.string("signatureDecl")?)?;
     let ls = language_service(&sd.scope.snapshot, &program, sd.project, "")?;
     let usages = ls.get_signature_usages(&host.context(), decl);
     if usages.is_empty() {
@@ -73,7 +73,7 @@ pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult
 pub fn get_referenced_symbols_for_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
-    let node = host.resolve_node_handle(&program, p.string("node")?)?;
+    let node = super::host::resolve_program_node(host, &program, p.string("node")?)?;
     let position = p.u32("position")?;
     let ls = language_service(&sd.scope.snapshot, &program, sd.project, "")?;
     let entries = ls.get_referenced_symbols_for_node_exported(

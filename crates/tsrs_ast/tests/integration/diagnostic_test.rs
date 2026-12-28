@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use tsrs_core::TextRange;
+use tsrs_core::arena::Region;
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Category;
 
@@ -46,6 +47,115 @@ fn diagnostics_collection_preserves_distinct_ad_hoc_messages() {
 }
 
 #[test]
+fn ad_hoc_message_keeps_text_after_its_creating_region_drops() {
+    let (message, previous) = {
+        let region = Region::new(4096);
+        let _scope = region.enter();
+        let text = tsrs_core::alloc_str("expected {0} here");
+        (new_ad_hoc_message(text), region.weak())
+    };
+    assert!(previous.upgrade().is_none());
+    let current = Region::new(4096);
+    let _scope = current.enter();
+    let diagnostic = new_compiler_diagnostic(message.clone(), &[&"x"]);
+    drop(message);
+    assert_eq!(diagnostic.message().unwrap().text(), "expected {0} here");
+    assert_eq!(diagnostic.code(), -1);
+    assert_eq!(diagnostic.message_key().as_str(), "-1");
+    assert_eq!(diagnostic.localize(), "expected x here");
+}
+
+#[test]
+fn copied_messages_do_not_retain_arena_backed_message_records() {
+    let current = Region::new(4096);
+    let _scope = current.enter();
+    let (runtime, catalog, previous) = {
+        let region = Region::new(4096);
+        let (runtime, catalog) = {
+            let _previous_scope = region.enter();
+            let text = tsrs_core::alloc_str("missing {0}");
+            let message = tsrs_core::alloc(diagnostics::Message::ad_hoc(text));
+            let entry = tsrs_core::alloc(diagnostics::X_0_EXPECTED);
+            (new_diagnostic(None, None, message, &[&"x"]), new_compiler_diagnostic(entry, &[&")"]))
+        };
+        (runtime.copy_deep(), catalog.clone_diagnostic(), region.weak())
+    };
+    assert!(previous.upgrade().is_none());
+    assert_eq!(runtime.localize(), "missing x");
+    assert_eq!(catalog.localize(), "')' expected.");
+}
+
+#[test]
+fn copied_diagnostics_keep_build_info_keys_after_snapshot_release() {
+    let current = Region::new(4096);
+    let _scope = current.enter();
+    let (shallow, deep, previous) = {
+        let region = Region::new(4096);
+        let diagnostic = {
+            let _previous_scope = region.enter();
+            let key = String::from("_0_expected_1005");
+            new_diagnostic_from_serialized(
+                None,
+                TextRange::synthetic(),
+                1005,
+                Category::Error,
+                diagnostics::Key(&key),
+                vec![String::from(")")],
+                &[],
+                &[],
+                false,
+                false,
+                false,
+            )
+        };
+        (diagnostic.clone_diagnostic(), diagnostic.copy_deep(), region.weak())
+    };
+    assert!(previous.upgrade().is_none());
+    for diagnostic in [shallow, deep] {
+        assert!(diagnostic.message().is_none());
+        assert_eq!(diagnostic.message_key(), diagnostics::X_0_EXPECTED.key());
+        assert_eq!(diagnostic.localize(), "')' expected.");
+    }
+}
+
+#[test]
+fn copied_external_diagnostics_keep_localized_text_after_snapshot_release() {
+    let current = Region::new(4096);
+    let _scope = current.enter();
+    let (shallow, deep, previous) = {
+        let region = Region::new(4096);
+        let diagnostic = {
+            let _previous_scope = region.enter();
+            new_diagnostic_from_serialized(
+                None,
+                TextRange::synthetic(),
+                123,
+                Category::Warning,
+                SerializedMessage {
+                    key: diagnostics::Key(tsrs_core::alloc_str("external_123")),
+                    source: tsrs_core::alloc_str("mapper"),
+                    message_text: tsrs_core::alloc_str("literal {0}"),
+                },
+                vec![String::from("unsubstituted")],
+                &[],
+                &[],
+                false,
+                false,
+                false,
+            )
+        };
+        (diagnostic.clone_diagnostic(), diagnostic.copy_deep(), region.weak())
+    };
+    assert!(previous.upgrade().is_none());
+    for diagnostic in [shallow, deep] {
+        assert_eq!(diagnostic.source(), "mapper");
+        assert_eq!(diagnostic.message_key().as_str(), "external_123");
+        assert_eq!(diagnostic.message_text(), "literal {0}");
+        assert_eq!(diagnostic.localize(), "literal {0}");
+    }
+}
+
+#[test]
 fn external_diagnostic_identity() {
     let loc = TextRange::new(1, 2);
     let first = new_external_diagnostic(None, loc, "mapper-a", Category::Error, 0, "first");
@@ -84,9 +194,9 @@ fn display_message_args_substitutes_complete_alias() {
         features: tsrs_spanmap::Feature::All,
     }]);
     file.set_content_mapper_info(tsrs_ast::ContentMapperSourceFileInfo {
-        content_mapper: "mapper@1.0.0",
+        content_mapper: "mapper@1.0.0".into(),
         parse_options: opts,
-        original_text: "<a b=x>",
+        original_text: "<a b=x>".into(),
         span_map: Some(span_map),
         ..Default::default()
     });
@@ -106,12 +216,19 @@ fn display_message_args_substitutes_complete_alias() {
         &[&"__alias"],
     );
     assert_eq!(partial.localize(), "Cannot find name '__alias'.");
-    let external = new_diagnostic(
+    let message = &diagnostics::CANNOT_FIND_NAME_0;
+    let external = new_diagnostic_from_serialized(
         Some(file),
         TextRange::new(4, 11),
-        &diagnostics::CANNOT_FIND_NAME_0,
-        &[&"__alias"],
-    )
-    .set_external_data("mapper", "");
+        message.code(),
+        message.category(),
+        SerializedMessage { key: message.key(), source: "mapper", message_text: "" },
+        vec![String::from("__alias")],
+        &[],
+        &[],
+        false,
+        false,
+        false,
+    );
     assert_eq!(external.localize(), "Cannot find name '__alias'.");
 }

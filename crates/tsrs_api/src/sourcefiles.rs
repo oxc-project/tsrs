@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use rustc_hash::FxHashMap;
 use tsrs_api_codec::encoder::{self, SourceVisitor};
 use tsrs_api_codec::{self as codec, NodeIndexError, NodeIndexTable};
-use tsrs_ast::{Node, SourceFile, SourceFileParseOptions};
-use tsrs_compiler::Program;
+use tsrs_ast::{Node, NodeId, SourceFile, SourceFileParseOptions};
+use tsrs_compiler::{Program, ProgramSource};
 use tsrs_core::arena::{Region, WeakRegion};
 use tsrs_core::json::Value;
 use tsrs_core::{P, ScriptKind, binary_search_unique_func, tspath};
@@ -113,11 +113,40 @@ impl<'file> ActiveIndex<'file> {
 /// A request node scoped to the program that verified its file ID. Keeping
 /// the table active also pins the corresponding parse region.
 pub struct ResolvedNode<'program> {
+    source: ProgramSource<'program>,
     active: ActiveIndex<'program>,
     index: u32,
 }
 
-impl ResolvedNode<'_> {
+fn program_file(program: &Program, id: NodeId) -> Option<(ProgramSource<'_>, &SourceFile)> {
+    let source = program.source_file_by_node_id(id)?;
+    let file = program.get_source_files().get(source.index_in(program)?)?.get();
+    (tsrs_ast::get_assigned_node_id(file.as_node()) == Some(id)).then_some((source, file))
+}
+
+impl<'program> ResolvedNode<'program> {
+    /// Custom checker hosts can use their own handle format. Reopen the
+    /// selected node by identity in this program's exact source version.
+    pub fn from_ids(program: &'program Program, file_id: NodeId, node_id: NodeId) -> Option<Self> {
+        let (source, file) = program_file(program, file_id)?;
+        let data = encoder::visit_source(file, SessionIndex::new(file));
+        // Leave unrelated lazy IDs unassigned. A shared node may occur more
+        // than once, but all occurrences point to the same original node.
+        let index = data
+            .nodes
+            .iter()
+            .position(|node| node.and_then(tsrs_ast::get_assigned_node_id) == Some(node_id))?;
+        Some(Self {
+            source,
+            active: ActiveIndex::new(file, data),
+            index: u32::try_from(index).ok()?,
+        })
+    }
+
+    pub fn belongs_to(&self, program: &Program) -> bool {
+        self.source.index_in(program).is_some()
+    }
+
     pub fn view(&self) -> codec::NodeView<'_> {
         // Checker and printer calls never materialize a public snapshot.
         // The cached index must never keep its own region alive. Removing
@@ -389,14 +418,17 @@ impl Session {
                 ApiError::client(format!("invalid node handle {}: {err}", go_quote(handle)))
             }
         })?;
-        let file = program
-            .source_file_by_node_id(tsrs_ast::NodeId(parsed.source_file_id))
-            .ok_or_else(|| ApiError::client(format!("node handle {} could not be resolved (file may not be loaded or handle may be stale)", go_quote(handle))))?;
+        let stale = || {
+            ApiError::client(format!(
+                "node handle {} could not be resolved (file may not be loaded or handle may be stale)",
+                go_quote(handle)
+            ))
+        };
+        let (source, file) =
+            program_file(program, NodeId(parsed.source_file_id)).ok_or_else(stale)?;
         let active = self.node_index_table(file);
-        active.node(parsed.index).ok()
-            .filter(|_| source_file_node_id(file) == parsed.source_file_id)
-            .ok_or_else(|| ApiError::client(format!("node handle {} could not be resolved (file may not be loaded or handle may be stale)", go_quote(handle))))?;
-        Ok(ResolvedNode { active, index: parsed.index })
+        active.node(parsed.index).map_err(|_| stale())?;
+        Ok(ResolvedNode { source, active, index: parsed.index })
     }
 
     /// Go `encoder.EncodeNode(node, nil)`.

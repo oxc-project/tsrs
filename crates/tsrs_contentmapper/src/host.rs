@@ -245,7 +245,7 @@ pub struct TransformResultFiles {
     // Mappings maps positions in Text back to the original content, so that diagnostics the compiler
     // produces against the virtual text can be reported at their original locations. A successful
     // transform must return a non-nil map; an empty map describes fully synthesized output.
-    pub mappings: Option<P<SpanMap>>,
+    pub mappings: Option<Arc<SpanMap>>,
     // DiagnosticDirectives control TypeScript diagnostics produced in virtual ranges.
     pub diagnostic_directives: Vec<ast::MappedDiagnosticDirective>,
     // Supplemental contains additional unnamed outputs associated with the canonical result.
@@ -258,7 +258,7 @@ pub struct TransformResultFiles {
 pub struct MappedResult {
     pub text: String,
     pub virtual_extension: String,
-    pub mappings: Option<P<SpanMap>>,
+    pub mappings: Option<Arc<SpanMap>>,
     pub diagnostic_directives: Vec<ast::MappedDiagnosticDirective>,
 }
 

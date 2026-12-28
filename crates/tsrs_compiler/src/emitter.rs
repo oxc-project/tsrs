@@ -480,11 +480,10 @@ mod emit {
             let map_source_position = content_mapped_source
                 .span_map()
                 .filter(|_| emit_declaration_map)
-                .map(|span_map| -> Box<dyn printer::MapSourcePosition> {
+                .map(|_| -> Box<dyn printer::MapSourcePosition> {
                     Box::new(DeclarationMapSource {
                         _host: Rc::clone(&self.host),
                         source_file: content_mapped_source,
-                        span_map,
                         line_map: tsrs_core::compute_ecma_line_starts(
                             content_mapped_source.original_text(),
                         ),
@@ -749,7 +748,6 @@ mod emit {
         // of the mapper. The line table drops with the printer.
         _host: Rc<EmitHost>,
         source_file: P<SourceFile>,
-        span_map: P<tsrs_spanmap::SpanMap>,
         line_map: Vec<u32>,
     }
 
@@ -762,7 +760,7 @@ mod emit {
             if source.file_name() != self.source_file.file_name() {
                 return Some((source, pos));
             }
-            let (mapped, ok) = self.span_map.virtual_to_original_position_exact(pos);
+            let (mapped, ok) = self.source_file.span_map()?.virtual_to_original_position_exact(pos);
             ok.then_some((self, mapped))
         }
     }

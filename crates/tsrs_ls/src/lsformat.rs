@@ -91,7 +91,7 @@ impl LanguageService {
             let Some(span_map) = crate::lsconv::Script::span_map(&projection) else {
                 continue;
             };
-            candidates.extend(span_map.segments().into_iter().filter_map(|segment| {
+            candidates.extend(span_map.segments().iter().filter_map(|&segment| {
                 if segment.kind != spanmap::Kind::VERBATIM
                     || !segment.features.intersects(Feature::Formatting)
                 {

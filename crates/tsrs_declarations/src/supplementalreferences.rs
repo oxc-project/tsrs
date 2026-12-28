@@ -12,7 +12,7 @@ pub fn new_supplemental_references_transformer(
 ) -> SupplementalReferencesTransformer {
     SupplementalReferencesTransformer {
         host,
-        supplemental_files: source_file.supplemental_source_files(),
+        supplemental_files: source_file.supplemental_source_files().to_vec(),
         declaration_file_path: declaration_file_path.to_string(),
         force_declaration_paths,
     }
@@ -21,7 +21,7 @@ pub fn new_supplemental_references_transformer(
 impl SupplementalReferencesTransformer {
     // supplementalreferences.go:28
     pub fn transform_source_file(&self, source_file: P<SourceFile>) -> P<SourceFile> {
-        for &supplemental in self.supplemental_files {
+        for &supplemental in &self.supplemental_files {
             if !self.host.source_file_may_be_emitted(supplemental, self.force_declaration_paths) {
                 continue;
             }

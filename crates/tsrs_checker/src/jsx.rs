@@ -74,9 +74,9 @@ impl Checker {
         let compiler_options = self.compiler_options;
         if compiler_options.get_jsx_transform_enabled()
             && (!compiler_options.jsx_factory.is_empty()
-                || ast::get_pragma_from_source_file(node_source_file, "jsx").is_some())
+                || ast::get_pragma_from_source_file(node_source_file.as_deref(), "jsx").is_some())
             && compiler_options.jsx_fragment_factory.is_empty()
-            && ast::get_pragma_from_source_file(node_source_file, "jsxfrag").is_none()
+            && ast::get_pragma_from_source_file(node_source_file.as_deref(), "jsxfrag").is_none()
         {
             let message = if compiler_options.jsx_factory.is_empty() {
                 &diagnostics::AN_JSX_FRAG_PRAGMA_IS_REQUIRED_WHEN_USING_AN_JSX_PRAGMA_WITH_JSX_FRAGMENTS
@@ -2089,7 +2089,7 @@ impl Checker {
                             .to_string();
                     }
                     let jsx_fragment_pragma =
-                        ast::get_pragma_from_source_file(Some(file), "jsxfrag");
+                        ast::get_pragma_from_source_file(Some(&file), "jsxfrag");
                     if let Some(jsx_fragment_pragma) = jsx_fragment_pragma {
                         let factory = checker::Checker::parse_isolated_entity_name(
                             pragma_factory_argument(jsx_fragment_pragma),
@@ -2157,7 +2157,7 @@ impl Checker {
         if !links.local_jsx_namespace.get().is_empty() {
             return links.local_jsx_namespace.get().to_string();
         }
-        let jsx_pragma = ast::get_pragma_from_source_file(Some(file), "jsx");
+        let jsx_pragma = ast::get_pragma_from_source_file(Some(&file), "jsx");
         if let Some(jsx_pragma) = jsx_pragma {
             let factory =
                 checker::Checker::parse_isolated_entity_name(pragma_factory_argument(jsx_pragma));
@@ -2198,7 +2198,7 @@ impl Checker {
                 if let Some(local_jsx_fragment_factory) = links.local_jsx_fragment_factory.get() {
                     return Some(local_jsx_fragment_factory);
                 }
-                let jsx_frag_pragma = ast::get_pragma_from_source_file(Some(file), "jsxfrag");
+                let jsx_frag_pragma = ast::get_pragma_from_source_file(Some(&file), "jsxfrag");
                 if let Some(jsx_frag_pragma) = jsx_frag_pragma {
                     let factory = checker::Checker::parse_isolated_entity_name(
                         pragma_factory_argument(jsx_frag_pragma),
@@ -2227,7 +2227,7 @@ impl Checker {
 }
 
 /// Go `pragma.Args["factory"].Value` (the zero value "" when the argument is absent).
-fn pragma_factory_argument(pragma: &'static Pragma) -> &'static str {
+fn pragma_factory_argument(pragma: &Pragma) -> &str {
     pragma.args.get("factory").map_or("", |arg| arg.value.as_str())
 }
 

@@ -379,7 +379,7 @@ impl Checker {
                 let members = self.get_members(t);
                 result.as_object_type().set_members(members);
                 let properties = self.get_properties(t);
-                result.as_object_type().set_properties(properties);
+                result.as_object_type().set_properties(Some(properties));
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::Intersection) {

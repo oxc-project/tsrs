@@ -91,32 +91,39 @@ fn lazy_member_slots_are_local_to_each_fork() {
     }
     let files = [(
         "/pair.ts",
-        "interface Pair<T> { ready: T; pending: T } declare const pair: Pair<string>;",
+        "interface Pair<T> { (arg: T): void; ready: T; pending: T }
+         declare const pair: Pair<string>;
+         interface Empty<T> {}
+         declare const empty: Empty<string>;",
     )];
     let program = bind_program(&Context::default(), files);
     let file = program.get_source_file("/pair.ts").unwrap();
-    let annotation = file.statements().nodes()[1]
-        .as_variable_statement()
-        .declaration_list
-        .as_variable_declaration_list()
-        .declarations
-        .nodes()[0]
-        .type_node()
-        .unwrap();
+    let annotation = |i: usize| {
+        file.statements().nodes()[i]
+            .as_variable_statement()
+            .declaration_list
+            .as_variable_declaration_list()
+            .declarations
+            .nodes()[0]
+            .type_node()
+            .unwrap()
+    };
 
     // Resolve just one member so the seed owns a partially filled slot array.
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-    let (seed, pair, ready) = {
+    let (seed, pair, ready, empty) = {
         let _scope = region.enter();
         set_seed_thread(true);
         let mut seed = tsrs_checker::new_checker(program.checker_host());
         seed.seed_mode = true;
         let _overlay = enter_overlay(&seed.overlay);
-        let pair = seed.get_type_from_type_node(annotation);
+        let pair = seed.get_type_from_type_node(annotation(1));
         let ready = seed.get_property_of_type(pair, "ready").unwrap();
+        let empty = seed.get_type_from_type_node(annotation(3));
+        assert_eq!(seed.get_properties_of_type(empty), []);
         seed.seed_mode = false;
         set_seed_thread(false);
-        (seed, pair, ready)
+        (seed, pair, ready, empty)
     };
     drop(region);
     let mut seed = seed.freeze_seed();
@@ -128,6 +135,14 @@ fn lazy_member_slots_are_local_to_each_fork() {
         assert_eq!(fork.get_property_of_type(pair, "ready"), Some(ready));
         let pending = fork.get_property_of_type(pair, "pending").unwrap();
         assert!(!frozen(pending.get()));
+        // The call signature already needed a record in the seed, but the
+        // completed property list belongs to this fork.
+        let properties = fork.get_properties_of_type(pair);
+        assert_eq!(properties.len(), 2);
+        assert!(properties.contains(&ready));
+        assert!(properties.contains(&pending));
+        assert!(std::ptr::eq(properties, fork.get_properties_of_type(pair)));
+        assert_eq!(fork.get_properties_of_type(empty), []);
         pending
     };
     let mut first = Checker::fork(&mut seed);

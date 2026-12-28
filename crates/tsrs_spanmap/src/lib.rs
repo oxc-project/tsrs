@@ -2,6 +2,8 @@
 // from (notes/contentmappers.md). types_generated.rs (Go types_generated.go) has the span map's value types,
 // generated from the content mapper schema by tools/gen-contentmapper/gen.mjs.
 
+#![forbid(unsafe_code)]
+
 mod spanmap;
 mod types_generated;
 

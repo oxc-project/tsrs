@@ -13,6 +13,8 @@ use tsrs_core::context::Context;
 use tsrs_core::json::Value;
 use tsrs_project::{Snapshot, SourceFileLease};
 
+use crate::sourcefiles::ResolvedNode;
+
 use super::registry::CheckerRegistry;
 
 /// Go `ErrInvalidRequest` (params could not be decoded) vs `ErrClientError` (well-formed request that
@@ -150,7 +152,11 @@ pub trait CheckerHost {
     fn node_handle(&self, node: P<Node>) -> CheckerResult<String>;
 
     /// Go `snapshotData.resolveNodeHandle(program, handle)`: a request handle, `"<index>.#<sourceFileID>"`.
-    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>>;
+    fn resolve_node_handle<'program>(
+        &self,
+        program: &'program Program,
+        handle: &str,
+    ) -> CheckerResult<ResolvedNode<'program>>;
 
     /// Go `encoder.EncodeNode(node, nil)` for a synthesized node.
     fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>>;
@@ -166,4 +172,18 @@ pub trait CheckerHost {
     /// Go `if s.projectSession != nil { s.projectSession.TryAdoptSnapshotInBackground(base, prepared) }`: an
     /// LSP-attached session offers the snapshot it prepared for auto-imports to the language server.
     fn try_adopt_snapshot_in_background(&self, base: &Arc<Snapshot>, prepared: &Arc<Snapshot>);
+}
+
+/// A host might also hold another program with the same lifetime. Check
+/// identity before passing a node to the native checker or language service.
+pub(super) fn resolve_program_node(
+    host: &dyn CheckerHost,
+    program: &Program,
+    handle: &str,
+) -> CheckerResult<P<Node>> {
+    let resolved = host.resolve_node_handle(program, handle)?;
+    if !resolved.belongs_to(program) {
+        return Err(CheckerError::client("node handle belongs to another program"));
+    }
+    Ok(resolved.for_checker())
 }

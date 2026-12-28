@@ -168,7 +168,7 @@ fn new_content_mapper_program_with_output_extensions(
 fn result(
     text: &str,
     virtual_extension: &str,
-    mappings: P<tsrs_spanmap::SpanMap>,
+    mappings: Arc<tsrs_spanmap::SpanMap>,
 ) -> TransformResultFiles {
     TransformResultFiles {
         text: text.to_string(),
@@ -679,9 +679,9 @@ fn test_content_mapper_directives_preserve_incremental_globals() {
                         virtual_range: TextRange::new(0, len),
                         original_range: TextRange::new(0, len),
                         policy,
-                        source: "vue",
+                        source: "vue".into(),
                         unused_code: 2578,
-                        unused_message_text: "Unused mapped expect directive.",
+                        unused_message_text: "Unused mapped expect directive.".into(),
                     }],
                     ..Default::default()
                 })

@@ -304,7 +304,7 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
         let r = d.node_ref(Some(rc));
         let _ = writeln!(d.sb, "RC {r}");
     }
-    for p in file.pragmas.get() {
+    for p in file.pragmas() {
         let _ = write!(
             d.sb,
             "PRAGMA {} {} {} {} {}",
@@ -329,7 +329,7 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
     d.file_refs("REF", file.referenced_files());
     d.file_refs("TREF", file.type_reference_directives());
     d.file_refs("LREF", file.lib_reference_directives());
-    if let Some(c) = file.check_js_directive.get() {
+    if let Some(c) = file.check_js_directive() {
         let _ = writeln!(d.sb, "CHECKJS {} {} {}", c.enabled, c.range.pos(), c.range.end());
     }
     let r = d.node_ref(file.common_js_module_indicator.get());

@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Once, OnceLock, RwLock};
+use std::sync::{Arc, Once, OnceLock, RwLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_core::collections::Set;
@@ -1938,6 +1938,12 @@ pub trait HasFileName {
 const CHECK_LEAF: u8 = 1;
 const CHECK_LEAF_EXPORTS: u8 = 2;
 
+// Immutable after parsing. Most source files have neither kind of comment.
+struct SourceComments {
+    pragmas: Box<[Pragma]>,
+    directives: Box<[CommentDirective]>,
+}
+
 pub struct SourceFile {
     handles: OnceLock<(P<Node>, P<SourceFile>)>,
     pub(crate) declaration_base: DeclarationBase,
@@ -1950,7 +1956,7 @@ pub struct SourceFile {
     /// Ordinary source text always retains its original UTF-8 bytes.
     pub text_has_lone_surrogates: OwnedCell<bool>,
     // Written once by the file loader (SetContentMapperInfo) before the file is published.
-    content_mapper_info: OnceLock<P<ContentMapperSourceFileInfo>>,
+    content_mapper_info: OnceLock<Arc<ContentMapperSourceFileInfo>>,
     pub statements: P<NodeList>,    // NodeList[*Statement]
     pub end_of_file_token: P<Node>, // TokenNode[*EndOfFileToken]
 
@@ -1967,7 +1973,7 @@ pub struct SourceFile {
     imports: OwnedCell<&'static [P<Node>]>, // []LiteralLikeNode
     pub module_augmentations: OwnedCell<&'static [P<Node>]>, // []ModuleName
     pub ambient_module_names: OwnedCell<&'static [&'static str]>,
-    comment_directives: OwnedCell<&'static [CommentDirective]>,
+    comments: OnceLock<Arc<SourceComments>>,
     // Go `jsdocCache`, in one of two forms per file. Without lazy JSDoc (JS files): the JSDoc the parser attached,
     // set once by `set_jsdoc_cache` and read without a lock. With lazy JSDoc: the parser's entries plus the ones
     // `resolve_jsdoc` parses on demand from any checker thread, under the lock (Go `jsdocMu`).
@@ -1977,11 +1983,10 @@ pub struct SourceFile {
     reparsed_clones: OwnedCell<&'static [P<Node>]>,
     // tsrs-only: the member lists of this declaration file that are parsed and bound on first use (`lazylist`).
     lazy_lists: OwnedCell<&'static [P<crate::lazylist::LazyNodeList>]>,
-    pub pragmas: OwnedCell<&'static [Pragma]>,
     referenced_files: OwnedCell<&'static [P<FileReference>]>,
     type_reference_directives: OwnedCell<&'static [P<FileReference>]>,
     lib_reference_directives: OwnedCell<&'static [P<FileReference>]>,
-    pub check_js_directive: OwnedCell<Option<P<CheckJsDirective>>>,
+    check_js_directive: OnceLock<CheckJsDirective>,
     pub node_count: OwnedCell<usize>,
     pub text_count: OwnedCell<usize>,
     // Go `Hash xxh3.Uint128`: the content hash the project system's parse cache keys files by (0 = unset).
@@ -2006,12 +2011,12 @@ pub struct SourceFile {
     // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
     // entry, else 0. See `is_check_leaf`.
     check_leaf: AtomicU8,
+    // A separately allocated syntax tree can be retired by its original
+    // program even when another program still owns the source header.
+    tree_reclaimable: AtomicBool,
 
     // Fields set by ECMALineMap
-    ecma_line_map: OnceLock<&'static [u32]>,
-
-    // Fields for UTF-8 to UTF-16 position mapping
-    position_map: OnceLock<P<PositionMap>>,
+    ecma_line_map: OnceLock<Box<[u32]>>,
 
     // Most files in a type check never need the printer, language service or API indexes.
     indexes: OnceLock<Box<SourceFileIndexes>>,
@@ -2019,6 +2024,7 @@ pub struct SourceFile {
 
 #[derive(Default)]
 struct SourceFileIndexes {
+    position_map: OnceLock<PositionMap>,
     identifiers: OnceLock<Set<&'static str>>,
     // ast.go:2517 nameTableOnce/nameTable (Go map, random order; insertion order here)
     name_table: OnceLock<tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>>,
@@ -2094,17 +2100,16 @@ impl NodeFactory {
                 imports: OwnedCell::new(&[]),
                 module_augmentations: OwnedCell::new(&[]),
                 ambient_module_names: OwnedCell::new(&[]),
-                comment_directives: OwnedCell::new(&[]),
+                comments: OnceLock::new(),
                 jsdoc_cache: OnceLock::new(),
                 lazy_jsdoc_cache: RwLock::new(FxHashMap::default()),
                 has_lazy_jsdoc: OwnedCell::new(false),
                 reparsed_clones: OwnedCell::new(&[]),
                 lazy_lists: OwnedCell::new(&[]),
-                pragmas: OwnedCell::new(&[]),
                 referenced_files: OwnedCell::new(&[]),
                 type_reference_directives: OwnedCell::new(&[]),
                 lib_reference_directives: OwnedCell::new(&[]),
-                check_js_directive: OwnedCell::new(None),
+                check_js_directive: OnceLock::new(),
                 node_count: OwnedCell::new(0),
                 text_count: OwnedCell::new(0),
                 hash: OwnedCell::new(0),
@@ -2118,8 +2123,8 @@ impl NodeFactory {
                 global_exports: OwnedCell::new(None),
                 has_expando_assignments: OwnedCell::new(false),
                 check_leaf: AtomicU8::new(0),
+                tree_reclaimable: AtomicBool::new(false),
                 ecma_line_map: OnceLock::new(),
-                position_map: OnceLock::new(),
                 indexes: OnceLock::new(),
             },
         );
@@ -2151,9 +2156,9 @@ impl SourceFile {
 
     // OriginalText returns the untransformed source text for content-mapped files, or Text() otherwise.
     // ast.go:2548
-    pub fn original_text(&self) -> &'static str {
+    pub fn original_text(&self) -> &str {
         if !self.content_mapper().is_empty() {
-            return self.content_mapper_info.get().unwrap().original_text;
+            return &self.content_mapper_info.get().unwrap().original_text;
         }
         self.text
     }
@@ -2173,12 +2178,7 @@ impl SourceFile {
     // original, untransformed content, or nil if the file is not content-mapped (or is a failure stub).
     // The returned map is nil-safe: a nil map maps positions identically.
     // ast.go:2566 (the nil-safe calls are the `tsrs_spanmap` free functions taking `Option<&SpanMap>`.)
-    pub fn span_map(&self) -> Option<P<SpanMap>> {
-        let info = self.content_mapper_info.get()?;
-        info.span_map
-    }
-
-    pub fn span_map_ref(&self) -> Option<&SpanMap> {
+    pub fn span_map(&self) -> Option<&SpanMap> {
         self.content_mapper_info.get()?.span_map.as_deref()
     }
 
@@ -2191,10 +2191,10 @@ impl SourceFile {
     // ContentMapper returns the identity of the content mapper that produced this file, or "" if the file
     // was not produced by a content mapper (or the mapper did not identify itself).
     // ast.go:2580
-    pub fn content_mapper(&self) -> &'static str {
+    pub fn content_mapper(&self) -> &str {
         match self.content_mapper_info.get() {
             None => "",
-            Some(info) => info.content_mapper,
+            Some(info) => &info.content_mapper,
         }
     }
 
@@ -2206,18 +2206,18 @@ impl SourceFile {
     }
 
     // ast.go:2593
-    pub fn content_mapper_transform_identity(&self) -> &'static str {
+    pub fn content_mapper_transform_identity(&self) -> &str {
         match self.content_mapper_info.get() {
             None => "",
-            Some(info) => info.transform_identity,
+            Some(info) => &info.transform_identity,
         }
     }
 
     // ast.go:2600
-    pub fn virtual_file_name(&self) -> &'static str {
+    pub fn virtual_file_name(&self) -> &str {
         match self.content_mapper_info.get() {
             None => "",
-            Some(info) => info.virtual_file_name,
+            Some(info) => &info.virtual_file_name,
         }
     }
 }
@@ -2232,27 +2232,28 @@ pub enum MappedDiagnosticDirectivePolicy {
 }
 
 // ast.go:2614
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct MappedDiagnosticDirective {
     pub original_range: TextRange,
     pub virtual_range: TextRange,
     pub policy: MappedDiagnosticDirectivePolicy,
     pub unused_code: i32,
-    pub unused_message_text: &'static str,
-    pub source: &'static str,
+    pub unused_message_text: String,
+    pub source: Arc<str>,
 }
 
-// ast.go:2623 (strings and slices are arena data, like the other fields of a published SourceFile.)
+// ast.go:2623. Outputs share the original text and mapper identities. Only the
+// links between source files still require the owning graph.
 #[derive(Clone, Debug, Default)]
 pub struct ContentMapperSourceFileInfo {
-    pub content_mapper: &'static str,
-    pub transform_identity: &'static str,
+    pub content_mapper: Arc<str>,
+    pub transform_identity: Arc<str>,
     pub parse_options: SourceFileParseOptions,
-    pub virtual_file_name: &'static str,
-    pub original_text: &'static str,
-    pub span_map: Option<P<SpanMap>>,
-    pub diagnostic_directives: &'static [MappedDiagnosticDirective],
-    pub supplemental_source_files: &'static [P<SourceFile>],
+    pub virtual_file_name: String,
+    pub original_text: Arc<str>,
+    pub span_map: Option<Arc<SpanMap>>,
+    pub diagnostic_directives: Vec<MappedDiagnosticDirective>,
+    pub supplemental_source_files: Vec<P<SourceFile>>,
     pub canonical_source_file: Option<P<SourceFile>>,
 }
 
@@ -2270,25 +2271,25 @@ impl SourceFile {
     // ast.go:2644
     pub fn set_content_mapper_info(&self, info: ContentMapperSourceFileInfo) {
         assert!(
-            self.content_mapper_info.set(P::new(info)).is_ok(),
+            self.content_mapper_info.set(Arc::new(info)).is_ok(),
             "content mapper source file info already set"
         );
     }
 
     // ast.go:2651
-    pub fn diagnostic_directives(&self) -> &'static [MappedDiagnosticDirective] {
+    pub fn diagnostic_directives(&self) -> &[MappedDiagnosticDirective] {
         match self.content_mapper_info.get() {
             None => &[],
-            Some(info) => info.diagnostic_directives,
+            Some(info) => &info.diagnostic_directives,
         }
     }
 
     // SupplementalSourceFiles returns the additional outputs produced from this canonical source file.
     // ast.go:2659
-    pub fn supplemental_source_files(&self) -> &'static [P<SourceFile>] {
+    pub fn supplemental_source_files(&self) -> &[P<SourceFile>] {
         match self.content_mapper_info.get() {
             None => &[],
-            Some(info) => info.supplemental_source_files,
+            Some(info) => &info.supplemental_source_files,
         }
     }
 
@@ -2397,12 +2398,16 @@ impl SourceFile {
 
     #[inline]
     pub fn comment_directives(&self) -> &[CommentDirective] {
-        self.comment_directives.get()
+        self.comments.get().map_or(&[], |comments| &comments.directives)
     }
 
-    #[inline]
-    pub fn set_comment_directives(&self, comment_directives: &[CommentDirective]) {
-        self.comment_directives.set(alloc_slice(comment_directives));
+    pub fn set_source_comments(&self, pragmas: Vec<Pragma>, directives: &[CommentDirective]) {
+        if pragmas.is_empty() && directives.is_empty() {
+            return;
+        }
+        let comments =
+            SourceComments { pragmas: pragmas.into_boxed_slice(), directives: directives.into() };
+        assert!(self.comments.set(Arc::new(comments)).is_ok(), "source comments already set");
     }
 
     #[inline]
@@ -2513,7 +2518,10 @@ impl SourceFile {
     fn copy_from(&self, other: &SourceFile) {
         // Do not copy fields set by NewSourceFile (Text, FileName, Path, or Statements)
         if let Some(info) = other.content_mapper_info.get() {
-            self.set_content_mapper_info(ContentMapperSourceFileInfo::clone(info));
+            assert!(self.content_mapper_info.set(Arc::clone(info)).is_ok());
+        }
+        if other.tree_reclaimable() {
+            self.mark_tree_reclaimable();
         }
         self.text_has_lone_surrogates.set(other.text_has_lone_surrogates.get());
         self.language_variant.set(other.language_variant.get());
@@ -2523,8 +2531,9 @@ impl SourceFile {
         self.imports.set(other.imports.get());
         self.module_augmentations.set(other.module_augmentations.get());
         self.ambient_module_names.set(other.ambient_module_names.get());
-        self.comment_directives.set(other.comment_directives.get());
-        self.pragmas.set(other.pragmas.get());
+        if let Some(comments) = other.comments.get() {
+            assert!(self.comments.set(Arc::clone(comments)).is_ok());
+        }
         self.referenced_files.set(other.referenced_files.get());
         self.type_reference_directives.set(other.type_reference_directives.get());
         self.lib_reference_directives.set(other.lib_reference_directives.get());
@@ -2556,11 +2565,7 @@ impl SourceFile {
     }
 
     pub fn ecma_line_map(&self) -> &[u32] {
-        if let Some(&m) = self.ecma_line_map.get() {
-            return m;
-        }
-        let _region = self.owner_region();
-        self.ecma_line_map.get_or_init(|| alloc_vec(compute_ecma_line_starts(self.text)))
+        self.ecma_line_map.get_or_init(|| compute_ecma_line_starts(self.text).into_boxed_slice())
     }
 
     pub fn is_bound(&self) -> bool {
@@ -2582,6 +2587,18 @@ impl SourceFile {
         self.check_leaf.load(Ordering::Relaxed) == CHECK_LEAF | CHECK_LEAF_EXPORTS
     }
 
+    /// Mark a file whose tree has an independent lifetime before publishing it.
+    /// Reclassifying a file as a non-leaf cannot revoke this property.
+    pub fn mark_tree_reclaimable(&self) {
+        // Relaxed: file publication orders this write before readers.
+        self.tree_reclaimable.store(true, Ordering::Relaxed);
+    }
+
+    pub fn tree_reclaimable(&self) -> bool {
+        // Relaxed: the flag is set before publication and never cleared.
+        self.tree_reclaimable.load(Ordering::Relaxed)
+    }
+
     pub fn set_check_leaf(&self, leaf: bool, has_exports: bool) {
         let state = match (leaf, has_exports) {
             (false, _) => 0,
@@ -2593,17 +2610,13 @@ impl SourceFile {
     }
 
     // GetPositionMap returns the PositionMap for this source file, computing it lazily.
-    pub fn get_position_map(&self) -> P<PositionMap> {
-        if let Some(&m) = self.position_map.get() {
-            return m;
-        }
-        let _region = self.owner_region();
-        *self.position_map.get_or_init(|| {
-            P::new(if self.text_has_lone_surrogates.get() {
+    pub fn get_position_map(&self) -> &PositionMap {
+        self.indexes().position_map.get_or_init(|| {
+            if self.text_has_lone_surrogates.get() {
                 compute_js_string_position_map(self.text)
             } else {
                 compute_position_map(self.text)
-            })
+            }
         })
     }
 
@@ -2645,8 +2658,8 @@ impl SourceFile {
     pub fn set_reparsed_clones(&self, reparsed_clones: &[P<Node>]) {
         self.reparsed_clones.set(alloc_slice(reparsed_clones));
     }
-    pub fn pragmas(&self) -> &'static [Pragma] {
-        self.pragmas.get()
+    pub fn pragmas(&self) -> &[Pragma] {
+        self.comments.get().map_or(&[], |comments| &comments.pragmas)
     }
     #[inline]
     pub fn referenced_files(&self) -> &[P<FileReference>] {
@@ -2675,8 +2688,11 @@ impl SourceFile {
     pub fn set_lib_reference_directives(&self, lib_reference_directives: Vec<P<FileReference>>) {
         self.lib_reference_directives.set(alloc_vec(lib_reference_directives));
     }
-    pub fn check_js_directive(&self) -> Option<P<CheckJsDirective>> {
+    pub fn check_js_directive(&self) -> Option<&CheckJsDirective> {
         self.check_js_directive.get()
+    }
+    pub fn set_check_js_directive(&self, directive: CheckJsDirective) {
+        assert!(self.check_js_directive.set(directive).is_ok(), "check JS directive already set");
     }
 
     pub fn common_js_module_indicator(&self) -> Option<P<Node>> {

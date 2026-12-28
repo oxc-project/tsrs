@@ -24,6 +24,22 @@ fn source_end(range: tsrs_core::TextRange) -> u32 {
     range.end().expect_source("test ranges have source positions")
 }
 
+#[test]
+fn normalizing_a_shared_map_keeps_the_original_index() {
+    let original = segment(2, 5, 10, 13, Kind::VERBATIM, Feature::All);
+    let m = new(&[original]);
+    let positions = m.original_to_virtual_positions(11, Feature::All);
+    assert_eq!(positions.len(), 1);
+    let mut segments = std::sync::Arc::clone(&m).into_segments();
+    segments[0].original_start += 20;
+    segments[0].original_end += 20;
+    let moved = SpanMap::from_segments(segments);
+    assert_eq!(m.segments(), &[original]);
+    assert_eq!(m.original_to_virtual_positions(11, Feature::All), positions);
+    assert_eq!(moved.original_to_virtual_positions(11, Feature::All), []);
+    assert_eq!(moved.original_to_virtual_positions(31, Feature::All).len(), 1);
+}
+
 // spanmap_test.go:11
 #[test]
 fn test_virtual_to_original_span_verbatim() {

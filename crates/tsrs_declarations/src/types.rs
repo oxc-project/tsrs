@@ -220,7 +220,7 @@ pub(crate) struct SymbolAccessibilityDiagnosticContext {
 // This ensures that consumers loading the canonical declaration also include the supplemental types.
 pub struct SupplementalReferencesTransformer {
     pub(crate) host: Rc<dyn DeclarationEmitHost>,
-    pub(crate) supplemental_files: &'static [P<SourceFile>],
+    pub(crate) supplemental_files: Vec<P<SourceFile>>,
     pub(crate) declaration_file_path: String,
     pub(crate) force_declaration_paths: bool,
 }

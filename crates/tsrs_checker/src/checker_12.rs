@@ -2800,8 +2800,9 @@ impl Checker {
             return;
         }
         data.set_members(members);
-        let properties = self.get_named_members(members);
-        data.set_properties(alloc_vec(properties));
+        // A new lazy layout starts without a member table. Clear any
+        // previously materialized properties on a base-type cycle reset.
+        data.set_properties(members.map(|table| alloc_vec(self.get_named_members(Some(table)))));
         let signatures = if call_signatures.is_empty() {
             alloc_slice(construct_signatures)
         } else if construct_signatures.is_empty() {

@@ -8,10 +8,16 @@ and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
 
+In the [version 78 comparison](#version-78-catalog-results) with
+the previous commit, `52ebee34f`, median retired instructions fell
+0.23%, peak RSS fell 0.16% and elapsed time fell 0.45%. Against
+`9cb24ea7c20d`, peak RSS fell 1.77% while instructions rose 0.82%
+and elapsed time rose 4.66%. The no-regression requirement remains open.
+
 In the [version 77 comparison](#version-77-catalog-results) with
 `9cb24ea7c20d`, median peak RSS fell 1.45% and was lower on 16
 of 22 projects. Retired instructions rose 1.08% and elapsed time
-rose 4.62%. Against the last commit, `71c1e79ac`, instructions
+rose 4.62%. Against version 75, `71c1e79ac`, instructions
 fell 0.35%, peak RSS rose 0.29% and elapsed time rose 0.54%.
 The no-regression requirement remains unmet.
 
@@ -103,6 +109,7 @@ resident memory and elapsed time use the default count.
 | Checked field projections and typed reuse (75) | +1.45% | −1.67% | +4.57% |
 | Isolated parser probes and borrowed file leases (76) | +2.75% | −0.53% | +4.55% |
 | Whole scratch slabs and early rejection (77) | +1.08% | −1.45% | +4.62% |
+| Owned file metadata and program-scoped handles (78) | +0.82% | −1.77% | +4.66% |
 
 ## Shared compiler storage
 
@@ -2419,6 +2426,240 @@ baseline and lowers instructions on most against version 75. The
 repeat results still show memory and time regressions. Neither full
 graph safety nor the no-regression goal has been achieved.
 
+### Version 78 ownership changes
+
+#### Program and API lookups
+
+The program's lazy root ID map stores a 32-bit ordinal into its own
+ordered file list. A `ProgramSource` borrows that program and exposes
+the name and text. Turning its ordinal back into a file requires the
+same program data. An unchanged file can appear in several programs,
+so matching the root ID alone is insufficient for a checker request.
+
+A split parse records that the tree can be retired separately from
+its header. This flag follows the file even if a later program changes
+the leaf policy or uses a different region registry. The ID lookup
+rejects these trees before walking the children. The JSON path also
+allocates its header outside scratch. Ordinary parses keep the tree
+and header together.
+
+Rust hosts implementing `CheckerHost::resolve_node_handle` now return
+a `ResolvedNode` borrowing the requested program. The built-in host
+leases the existing table. A custom host can call `from_ids`, which
+builds an index and scans the assigned IDs for the exact file version.
+That path costs a traversal per call and leaves unrelated IDs
+unassigned. The checker verifies the program identity, including when
+two programs have the same Rust lifetime. Public consumers get a
+borrowed node view. Use `CheckerRegistry::validate_type` to verify
+a type handle. Only the checker module can extract the underlying
+type. The wire format is unchanged.
+
+#### File metadata and messages
+
+Line starts, position maps, check-JS directives, comments and mapped
+file metadata now belong to the file. Empty comment lists allocate
+nothing. Copies share immutable comment and mapper records.
+`tsrs_spanmap` forbids unsafe code. It owns its segments and index.
+Normalizing an unshared map reuses its vector. A shared map keeps its
+original segments and index, so normalizing it needs a copy.
+
+Catalog numbers are unique and sorted, checked at compile time. A
+direct message resolves the number back to the static catalog entry.
+Even a reference to a copy of a catalog record can point into a
+short-lived region. Runtime text and serialized keys have shared
+owners. An external message also owns the source and localized text.
+These fields are provided at construction through `SerializedMessage`.
+The public message and key views borrow their owner.
+
+| Record in the compressed 64-bit release build | Original, bytes | Version 77, bytes | Version 78, bytes |
+| --- | ---: | ---: | ---: |
+| `SourceFile` | 784 | 736 | 704 |
+| `Diagnostic` | 152 | 200 | 144 |
+| `LazyState` | 32 | 24 | 24 |
+
+These are inline sizes from `size_of` against the three release
+libraries. They exclude separate allocations.
+
+#### Lazy member resolution
+
+A lazy layout has a fixed mapper and an optional thin slice of slots.
+The slots retain their stable addresses for checker overlays. Removing
+the separate slice descriptor saves eight bytes per populated layout
+with compressed pointers. On plain 64-bit pointers the state also
+shrinks from 40 to 32 bytes. On 32-bit WASI the inline state grows
+from 24 to 28 bytes and loses an eight-byte descriptor when populated.
+
+A present property list records completion, including a completed list
+with no value members. Replacing the layout clears the list. A lookup
+can use the symbol and slot from the current layout directly. When
+filling the entire list, a recursive base lookup can replace that
+layout. The checker rechecks identity after filling a missing slot
+and restarts from the replacement if needed. The fork test freezes
+a partially populated list and checks independent completion.
+
+#### Verification of version 78
+
+The reference checkout used for verification was a separate copy at
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7` with the pinned 7.1.2
+client. The main checkout's reference and installed packages were left
+alone. The dev and test profiles used optimization level two with
+debug assertions and overflow checks. A first unoptimized run with
+other suites active timed out on 13 variants at 20 seconds. The final
+runs used six workers or fewer and a 180-second timeout.
+
+| Check | Result |
+| --- | --- |
+| Workspace integration suites | 2,082 passed, eight ignored |
+| Standard and forced lazy declaration parsing | 15,854 variants each, all six baseline kinds, only the three known UTF-8 differences |
+| Fast mode with parallel programs | 15,854 variants, the same three and two known ordering differences |
+| Pinned Go fourslash | 4,243 passed, 408 skipped |
+| Regression fixtures | 260 passed |
+| Poisoned recursion shadow checks | 172 variants with no unexpected differences |
+| Poisoned integration binaries | 246 passed including the pinned JavaScript codec client |
+| Shared graph | Both fork tests passed in compressed and plain pointer builds with arena poisoning |
+| Miri | Seven focused cases passed with plain pointers and leak checking disabled. The existing integer-to-pointer warning remains |
+| External Rust compilation | 18 valid uses compiled, 24 invalid uses rejected |
+| Other checks | WASI build check, default and all-feature Clippy with warnings denied, formatting, source lint and diff checks |
+
+A separate 446-variant fast single-threaded run with poisoned storage
+differed in four orders of `circularBaseTypesCheckOrder`. Version 77
+produced byte-identical differences for errors, types and symbols.
+The same four differences occurred without poisoning and with lazy
+members disabled. All 446 passed with `TSRS_CHECKER_ASSIGNMENT=go`.
+The [earlier investigation](typescript-7.1-nightly-ports.md) describes
+the effect of checker history on this fixture.
+
+The source inventory still has 161 unsafe sites and lifetime escapes
+and 15 manual thread-safety implementations. Other compiler entry
+points still expose copied `P<T>` values. Source text, cross-file
+links, diagnostic chains and the underlying checker graph still need
+their region owners. These changes restrict the public paths above.
+They do not establish lifetime safety for the whole graph.
+
+### Version 78 catalog results
+
+I compared the original (`9cb24ea7c20d`), version 77 (`52ebee34f`)
+and version 78 on the same 14-core Apple M3 Max with 36 GB of memory.
+All three builds used Rust 1.100.1, the locked release profile, full
+debug information, fat LTO and no stripping. Each project used its
+pinned revision from the catalog, the benchmark's clean environment
+with fast mode enabled, and the same no-emit flags.
+
+Each mode started with one warmup per binary. Three rotations with
+one checker measured retired instructions. Six runs per binary with
+the default checker count covered all six orders for peak RSS and
+elapsed time. macOS `/usr/bin/time -l` supplied instructions and
+peak RSS. A monotonic clock around each subprocess measured elapsed
+time. No compiler builds or test suites ran alongside this comparison.
+
+All 726 invocations matched on exit code, ordered diagnostic codes
+and full output hashes within each project and mode. The summary uses
+the median of the 22 project changes. Each cell in the project table
+lists the three per-binary medians in the order above, then percentage
+changes from the original and version 77. Percentages use unrounded
+medians.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +0.82% | 5/22 | -1.77% | 18/22 | +4.66% | 1/22 |
+| Version 77 | -0.23% | 22/22 | -0.16% | 14/22 | -0.45% | 14/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.30 / 71.90 / 71.71 (+0.58% / -0.26%) | 1873.2 / 1842.3 / 1838.0 (-1.88% / -0.23%) | 1019.6 / 1077.1 / 1061.7 (+4.14% / -1.42%) |
+| xstate-main | 5.37 / 5.43 / 5.42 (+0.89% / -0.23%) | 222.9 / 216.3 / 216.5 (-2.88% / +0.08%) | 116.1 / 122.2 / 121.4 (+4.55% / -0.65%) |
+| webpack | 9.17 / 9.28 / 9.26 (+0.97% / -0.24%) | 442.1 / 424.4 / 423.3 (-4.25% / -0.25%) | 147.7 / 158.2 / 153.5 (+3.95% / -2.95%) |
+| mui-docs | 34.44 / 35.31 / 35.25 (+2.36% / -0.16%) | 1420.1 / 1403.5 / 1400.8 (-1.36% / -0.20%) | 1043.2 / 1117.0 / 1111.3 (+6.52% / -0.51%) |
+| Compiler | 1.50 / 1.50 / 1.49 (-0.13% / -0.22%) | 73.7 / 75.4 / 75.0 (+1.70% / -0.57%) | 61.0 / 62.9 / 63.7 (+4.31% / +1.20%) |
+| Compiler-Unions | 2.53 / 2.50 / 2.48 (-2.18% / -0.72%) | 78.8 / 79.9 / 79.8 (+1.26% / -0.21%) | 88.2 / 91.7 / 93.8 (+6.31% / +2.31%) |
+| cal-diy | 28.14 / 27.55 / 27.49 (-2.31% / -0.22%) | 1546.5 / 1524.5 / 1529.1 (-1.12% / +0.30%) | 654.5 / 693.1 / 687.4 (+5.04% / -0.82%) |
+| formbricks-web | 36.00 / 36.53 / 36.45 (+1.24% / -0.22%) | 1717.5 / 1686.2 / 1684.3 (-1.94% / -0.11%) | 732.4 / 799.4 / 797.1 (+8.83% / -0.29%) |
+| supabase-studio | 39.89 / 40.48 / 40.40 (+1.28% / -0.20%) | 1424.6 / 1402.6 / 1398.9 (-1.80% / -0.27%) | 767.7 / 876.4 / 847.5 (+10.40% / -3.29%) |
+| t3code-server | 30.22 / 30.98 / 30.92 (+2.34% / -0.20%) | 1416.6 / 1397.2 / 1395.9 (-1.46% / -0.09%) | 646.4 / 695.4 / 697.3 (+7.87% / +0.27%) |
+| mikro-orm | 36.82 / 37.45 / 37.33 (+1.38% / -0.31%) | 1433.6 / 1408.8 / 1424.1 (-0.66% / +1.08%) | 585.7 / 632.4 / 647.0 (+10.47% / +2.32%) |
+| next-packages-next | 15.20 / 15.29 / 15.25 (+0.36% / -0.27%) | 577.6 / 559.6 / 557.7 (-3.44% / -0.34%) | 232.8 / 245.7 / 245.1 (+5.28% / -0.22%) |
+| next-root | 16.83 / 16.93 / 16.92 (+0.52% / -0.07%) | 437.5 / 416.9 / 417.3 (-4.62% / +0.10%) | 390.3 / 392.0 / 395.3 (+1.29% / +0.86%) |
+| storybook | 8.62 / 8.88 / 8.85 (+2.62% / -0.33%) | 426.9 / 413.0 / 414.9 (-2.81% / +0.45%) | 169.0 / 174.9 / 177.8 (+5.22% / +1.66%) |
+| nuxt | 8.79 / 8.82 / 8.82 (+0.33% / -0.05%) | 426.3 / 413.6 / 407.4 (-4.44% / -1.51%) | 187.5 / 200.7 / 196.5 (+4.77% / -2.12%) |
+| playwright | 6.51 / 6.57 / 6.56 (+0.74% / -0.27%) | 404.2 / 394.4 / 396.8 (-1.84% / +0.60%) | 125.1 / 131.2 / 130.2 (+4.10% / -0.74%) |
+| drizzle-orm | 1.53 / 1.52 / 1.52 (-0.90% / -0.15%) | 92.9 / 92.0 / 91.6 (-1.39% / -0.44%) | 44.3 / 43.7 / 44.6 (+0.76% / +2.15%) |
+| typeorm | 6.85 / 6.87 / 6.86 (+0.12% / -0.12%) | 226.7 / 227.3 / 227.8 (+0.50% / +0.25%) | 171.6 / 175.2 / 174.5 (+1.73% / -0.38%) |
+| date-fns | 3.13 / 2.91 / 2.89 (-7.61% / -0.54%) | 132.8 / 133.8 / 134.0 (+0.90% / +0.13%) | 135.4 / 119.1 / 119.4 (-11.76% / +0.25%) |
+| opencode-core | 21.78 / 22.18 / 22.11 (+1.51% / -0.32%) | 1610.0 / 1589.2 / 1574.3 (-2.22% / -0.94%) | 871.1 / 911.1 / 882.9 (+1.36% / -3.09%) |
+| lobehub | 153.54 / 157.18 / 156.46 (+1.91% / -0.46%) | 5737.5 / 5730.4 / 5708.7 (-0.50% / -0.38%) | 4278.6 / 4637.4 / 4544.1 (+6.21% / -2.01%) |
+| sentry | 72.80 / 73.97 / 73.81 (+1.39% / -0.21%) | 1916.0 / 1883.8 / 1882.8 (-1.73% / -0.05%) | 1220.5 / 1279.1 / 1271.0 (+4.14% / -0.63%) |
+
+Instructions fell against version 77 on all 22 projects. Of 66
+same-round comparisons, 58 were lower. On 12 projects every measured
+version 78 sample was below every version 77 sample. Against the
+original, date-fns was the only project with lower median elapsed
+time. The largest increases were on MikroORM (+10.47%) and Supabase
+Studio (+10.40%). Inline size reductions and a lower median RSS
+do not imply that every workload uses less peak memory.
+
+#### Rechecking the increases in version 78
+
+The repeat set includes every project with higher elapsed time or
+peak RSS than version 77, every project with higher peak RSS than the
+original and the three largest slowdowns against the original. The
+overlap leaves 14 projects. Each had a new warmup and 12 measured
+default-checker runs per binary, covering each of the six orders
+twice. All 546 invocations agreed on exit status, ordered diagnostic
+codes and output hashes. These runs are separate from the catalog.
+
+| Baseline | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: |
+| Original | -1.46% | 9/14 | +4.68% | 2/14 |
+| Version 77 | -0.17% | 10/14 | +0.05% | 7/14 |
+
+| Project | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: |
+| xstate-main | 223.6 / 216.1 / 215.3 (-3.73% / -0.37%) | 118.7 / 122.3 / 123.6 (+4.16% / +1.06%) |
+| Compiler | 73.6 / 75.4 / 75.1 (+1.96% / -0.45%) | 61.5 / 62.1 / 61.1 (-0.70% / -1.64%) |
+| Compiler-Unions | 78.6 / 80.1 / 79.9 (+1.69% / -0.19%) | 91.5 / 93.5 / 93.4 (+2.05% / -0.06%) |
+| cal-diy | 1545.1 / 1520.8 / 1522.8 (-1.44% / +0.13%) | 715.0 / 751.5 / 756.5 (+5.80% / +0.67%) |
+| formbricks-web | 1709.8 / 1684.0 / 1684.7 (-1.47% / +0.04%) | 828.5 / 877.7 / 888.6 (+7.25% / +1.24%) |
+| supabase-studio | 1426.2 / 1407.1 / 1406.8 (-1.36% / -0.03%) | 922.6 / 995.3 / 970.4 (+5.19% / -2.49%) |
+| t3code-server | 1414.6 / 1393.3 / 1391.3 (-1.65% / -0.15%) | 843.7 / 902.7 / 892.9 (+5.83% / -1.09%) |
+| mikro-orm | 1426.4 / 1419.9 / 1429.1 (+0.19% / +0.65%) | 871.2 / 906.3 / 921.0 (+5.71% / +1.62%) |
+| next-root | 438.8 / 417.9 / 417.3 (-4.90% / -0.15%) | 485.5 / 502.1 / 494.9 (+1.93% / -1.45%) |
+| storybook | 425.3 / 414.6 / 414.8 (-2.47% / +0.06%) | 249.2 / 261.0 / 264.2 (+6.04% / +1.26%) |
+| playwright | 408.7 / 398.3 / 397.5 (-2.73% / -0.20%) | 198.8 / 211.0 / 210.1 (+5.64% / -0.45%) |
+| drizzle-orm | 93.2 / 92.1 / 91.7 (-1.66% / -0.46%) | 56.9 / 57.5 / 57.6 (+1.18% / +0.17%) |
+| typeorm | 225.8 / 227.4 / 226.9 (+0.48% / -0.24%) | 220.4 / 224.6 / 226.9 (+2.92% / +1.00%) |
+| date-fns | 133.2 / 134.3 / 133.9 (+0.53% / -0.28%) | 161.6 / 144.0 / 142.3 (-11.93% / -1.20%) |
+
+Against version 77, the initial slowdowns on Compiler and
+Compiler-Unions did not persist. MikroORM had the largest increases
+in both elapsed time (+1.62%) and peak RSS (+0.65%) on repeat.
+Storybook retained higher medians for both metrics as well.
+Elapsed time varied substantially between the two sessions. For
+example, the original MikroORM binary took 585.7 ms in the first
+session and 871.2 ms in the second. Compare binaries within a session.
+
+To check for ordering effects, each block pairs a rotation with its
+reverse. The table shows the median of the six geometric mean time
+ratios and how often version 78 took longer. The repeat subset has
+no consistent overall speedup against version 77. Most projects
+remained slower than the original.
+
+| Project | Elapsed vs original | Slower blocks | Elapsed vs 77 | Slower blocks |
+| --- | ---: | ---: | ---: | ---: |
+| xstate-main | +4.38% | 6/6 | +1.31% | 4/6 |
+| Compiler | +1.32% | 5/6 | -0.51% | 2/6 |
+| Compiler-Unions | +2.46% | 6/6 | +0.02% | 3/6 |
+| cal-diy | +4.95% | 5/6 | -1.23% | 1/6 |
+| formbricks-web | +6.22% | 6/6 | +1.12% | 5/6 |
+| supabase-studio | +4.20% | 5/6 | -2.89% | 1/6 |
+| t3code-server | +6.73% | 6/6 | -0.97% | 2/6 |
+| mikro-orm | +6.35% | 6/6 | +0.36% | 4/6 |
+| next-root | +2.65% | 5/6 | -0.90% | 1/6 |
+| storybook | +5.44% | 6/6 | +0.78% | 4/6 |
+| playwright | +4.32% | 6/6 | -1.24% | 3/6 |
+| drizzle-orm | +0.64% | 4/6 | +0.56% | 3/6 |
+| typeorm | +3.15% | 5/6 | +1.05% | 5/6 |
+| date-fns | -11.97% | 0/6 | +0.75% | 4/6 |
+
 ## Checker and symbol storage
 
 The earlier broader experiment changed several hot paths together. The new
@@ -3093,7 +3334,8 @@ The [codec](../crates/tsrs_api_codec/src/index.rs) checks wire indices and
 owner identity before returning a view. This prevents a view outliving its
 table. The ordinary and mapped file caches now return lease-bound views.
 Printing and file-owned symbol queries keep their leases while resolving
-indices internally. Program lookups and custom hosts still use graph handles.
+indices internally. Root ID lookups and custom host resolution now borrow
+the program. Other source lookups and host inputs still use graph handles.
 The compiler still needs source-owned node and child indices throughout
 the parser and generated traversals. During speculation the parser must keep
 new IDs private until publication. Version replacement must invalidate old

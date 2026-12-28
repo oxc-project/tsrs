@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use tsrs_ast::{ContentMapperSourceFileInfo, SourceFile, SourceFileParseOptions};
-use tsrs_core::{P, alloc_slice, alloc_str, get_script_kind_from_file_name, tspath};
+use tsrs_core::{P, get_script_kind_from_file_name, tspath};
 use tsrs_parser::parse_source_file_owned;
 use tsrs_tsoptions::{Mapper, is_supported_virtual_extension};
 
@@ -40,7 +42,7 @@ pub fn transform_and_parse(
 }
 
 // ParseResult validates and parses one mapper result and all its supplemental outputs.
-// transform.go:47 (The source files' content-mapper strings and slices are arena data, like the files.)
+// transform.go:47
 pub fn parse_result(
     parse_options: SourceFileParseOptions,
     content: &str,
@@ -110,35 +112,35 @@ pub fn parse_result(
         files.supplemental.push(file);
         supplemental_mappings.push((mappings, supplemental.diagnostic_directives));
     }
-    let mapper_identity = alloc_str(&mapper.identity());
-    let transform_identity = alloc_str(transform_identity);
-    let original_text = alloc_str(content);
-    source_file.set_content_mapper_info(ContentMapperSourceFileInfo {
-        content_mapper: mapper_identity,
-        transform_identity,
-        parse_options: base_parse_options.clone(),
-        virtual_file_name: alloc_str(&virtual_file_name),
-        original_text,
-        span_map: Some(mappings),
-        diagnostic_directives: alloc_slice(&result.diagnostic_directives),
-        supplemental_source_files: alloc_slice(&files.supplemental),
-        canonical_source_file: None,
-    });
+    let mapper_identity: Arc<str> = mapper.identity().into();
+    let transform_identity: Arc<str> = transform_identity.into();
+    let original_text: Arc<str> = content.into();
     for (&file, (span_map, diagnostic_directives)) in
         files.supplemental.iter().zip(supplemental_mappings)
     {
         file.set_content_mapper_info(ContentMapperSourceFileInfo {
-            content_mapper: mapper_identity,
-            transform_identity,
+            content_mapper: Arc::clone(&mapper_identity),
+            transform_identity: Arc::clone(&transform_identity),
             parse_options: base_parse_options.clone(),
-            virtual_file_name: alloc_str(file.file_name()),
-            original_text,
+            virtual_file_name: file.file_name().to_owned(),
+            original_text: Arc::clone(&original_text),
             span_map: Some(span_map),
-            diagnostic_directives: alloc_slice(&diagnostic_directives),
-            supplemental_source_files: &[],
+            diagnostic_directives,
+            supplemental_source_files: Vec::new(),
             canonical_source_file: Some(source_file),
         });
     }
+    source_file.set_content_mapper_info(ContentMapperSourceFileInfo {
+        content_mapper: mapper_identity,
+        transform_identity,
+        parse_options: base_parse_options,
+        virtual_file_name,
+        original_text,
+        span_map: Some(mappings),
+        diagnostic_directives: result.diagnostic_directives,
+        supplemental_source_files: files.supplemental.clone(),
+        canonical_source_file: None,
+    });
     Ok(files)
 }
 

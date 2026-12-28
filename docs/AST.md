@@ -239,8 +239,15 @@ Access imports, diagnostics, references and comment directives through the file'
 `ecma_line_map() -> &[u32]`, `get_position_map()`, `has_identifier(&str)`, `is_js()`,
 `bind_once(impl FnOnce())`, `is_bound()`, `set_jsdoc_cache(map)`, `set_has_lazy_jsdoc(bool)`,
 `symbol()`, `locals()`. Lazy JSDoc: the parser registers `set_parse_jsdoc_for_node(fn(&SourceFile, P<Node>) -> &'static [P<Node>])`.
-A content-mapped file carries its mapper state in `content_mapper_info`, set once by the file loader
-(`set_content_mapper_info`); `original_text()`, `span_map()` and `is_content_mapped()` read it (notes/contentmappers.md).
+The file owns its line and position maps. The parser publishes pragmas and comment directives
+together through `set_source_comments`. Empty lists need no allocation. Read the optional
+`CheckJsDirective` through `check_js_directive()`.
+
+The loader publishes content-mapper metadata once through `set_content_mapper_info`.
+`original_text()` and `span_map()` borrow from the file. The source text and mapper identity
+can be shared between outputs. A span map owns its segments and indexes. Use `segments()`
+to borrow them or `into_segments()` to reuse the buffer when the map has one owner.
+Canonical and supplemental file links still depend on the source graph's lifetime.
 
 `SourceFileParseOptions { file_name: String, path: Path, external_module_indicator_options }` (Clone).
 
@@ -382,5 +389,9 @@ Not ported: `SourceFileDataKey`. `Hash` is the `SourceFile.hash` field (the proj
 
 `tsrs_ast::Diagnostic` mirrors Go `ast.Diagnostic` (file, loc, code, category, message text, message chain, related
 information), handled as `P<Diagnostic>`; constructors as in `diagnostic.go`:
-`new_diagnostic(file: Option<P<SourceFile>>, loc: TextRange, message: &'static Message, args: &[&dyn Display]) -> P<Diagnostic>`,
+`new_diagnostic(file: Option<P<SourceFile>>, loc: TextRange, message: &MessageView<'_>, args: &[&dyn Display]) -> P<Diagnostic>`,
 `new_diagnostic_chain(...)`, `add_related_info`, … with Go's names in snake_case.
+Use a generated `&Message` for a catalog entry. Runtime text belongs to the diagnostic.
+`new_diagnostic_from_serialized` accepts a borrowed key or a `SerializedMessage` with
+the source and localized text. The diagnostic retains its own copy. Read the result
+through `message()`, `message_key()`, `message_text()` and `source()`.

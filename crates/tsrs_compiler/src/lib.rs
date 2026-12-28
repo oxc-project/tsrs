@@ -46,7 +46,7 @@ pub use host::{
 };
 pub use program::{
     AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig,
-    ProgramOptions, cli_worker_pool, filter_no_emit_semantic_diagnostics,
+    ProgramOptions, ProgramSource, cli_worker_pool, filter_no_emit_semantic_diagnostics,
     get_diagnostics_of_any_program, new_program, sort_and_deduplicate_diagnostics, worker_pool,
 };
 pub use program_emit::{

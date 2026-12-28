@@ -1586,8 +1586,8 @@ pub fn get_jsx_implicit_import_base(
     compiler_options: &CompilerOptions,
     file: Option<P<SourceFile>>,
 ) -> String {
-    let jsx_import_source_pragma = get_pragma_from_source_file(file, "jsximportsource");
-    let jsx_runtime_pragma = get_pragma_from_source_file(file, "jsxruntime");
+    let jsx_import_source_pragma = get_pragma_from_source_file(file.as_deref(), "jsximportsource");
+    let jsx_runtime_pragma = get_pragma_from_source_file(file.as_deref(), "jsxruntime");
     if get_pragma_argument(jsx_runtime_pragma, "factory") == "classic" {
         return String::new();
     }
@@ -1620,20 +1620,15 @@ pub fn get_jsx_runtime_import(base: &str, options: &CompilerOptions) -> String {
     )
 }
 
-pub fn get_pragma_from_source_file(
-    file: Option<P<SourceFile>>,
+pub fn get_pragma_from_source_file<'a>(
+    file: Option<&'a SourceFile>,
     name: &str,
-) -> Option<&'static Pragma> {
-    let mut result = None;
-    if let Some(file) = file
-        && let Some(pragma) = file.pragmas().iter().rev().find(|pragma| pragma.name == name)
-    {
-        result = Some(pragma); // Last one wins
-    }
-    result
+) -> Option<&'a Pragma> {
+    // Last one wins.
+    file?.pragmas().iter().rev().find(|pragma| pragma.name == name)
 }
 
-fn get_pragma_argument(pragma: Option<&'static Pragma>, name: &str) -> &'static str {
+fn get_pragma_argument<'a>(pragma: Option<&'a Pragma>, name: &str) -> &'a str {
     if let Some(pragma) = pragma
         && let Some(arg) = pragma.args.get(name)
     {

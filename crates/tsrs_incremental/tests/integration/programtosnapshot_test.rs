@@ -531,6 +531,63 @@ fn global_file_order_changed() {
     }
 }
 
+#[test]
+fn restored_external_diagnostics_retain_source_text_and_keys() {
+    use tsrs_incremental::{
+        BuildInfoDiagnostic, BuildInfoDiagnosticsOfFile, BuildInfoReader,
+        BuildInfoSemanticDiagnostic,
+    };
+
+    struct Reader;
+    impl BuildInfoReader for Reader {
+        fn read_build_info(&self, _: &tsoptions::ParsedCommandLine) -> Option<BuildInfo> {
+            let external = BuildInfoDiagnostic {
+                code: 123,
+                source: "mapper".into(),
+                message_text: "already localized {0}".into(),
+                message_key: "external_123".into(),
+                message_args: vec!["unchanged".into()],
+                ..Default::default()
+            };
+            Some(BuildInfo {
+                version: tsrs_core::version().into(),
+                tsrs_version: tsrs_incremental::TSRS_VERSION.into(),
+                file_names: vec!["/src/a.ts".into()],
+                semantic_diagnostics_per_file: vec![BuildInfoSemanticDiagnostic {
+                    file_id: 0,
+                    diagnostics: Some(BuildInfoDiagnosticsOfFile {
+                        file_id: 1,
+                        diagnostics: vec![external],
+                    }),
+                }],
+                ..Default::default()
+            })
+        }
+    }
+
+    let program = incremental(compiler_program(&FILES), None);
+    let compiler = program.get_program();
+    let file = compiler.get_source_file("/src/a.ts").unwrap();
+    let Some(previous) = tsrs_incremental::read_build_info_program(
+        compiler.command_line(),
+        &Reader,
+        compiler.host().as_ref(),
+    ) else {
+        assert!(!tsrs_incremental::reuses_own_build_info());
+        return;
+    };
+    let cache = previous.snapshot.semantic_diagnostics_per_file.load(file.path()).unwrap();
+    program.snapshot.semantic_diagnostics_per_file.store(file.path().clone(), cache);
+    drop(previous);
+    let diagnostics = program.get_semantic_diagnostics(&Context::default(), Some(file));
+    assert_eq!(diagnostics.len(), 1);
+    let diagnostic = diagnostics[0];
+    assert_eq!(diagnostic.source(), "mapper");
+    assert_eq!(diagnostic.message_key().as_str(), "external_123");
+    assert_eq!(diagnostic.message_args(), ["unchanged"]);
+    assert_eq!(diagnostic.localize(), "already localized {0}");
+}
+
 // Go TestBuildInfoCompilerOptionsCachedRoundTrip: the options of the build info a build keeps in memory for the next
 // one (as `-b --watch` does) read back like the ones decoded from its JSON, for list and `paths` options with values
 // and empty ones.

@@ -644,7 +644,7 @@ pub(crate) fn record_extended_data_source_file(
     let mut span_map_offset = NO_STRUCTURED_DATA;
     if let Some(span_map) = sf.span_map() {
         span_map_offset = encode_span_map(
-            &span_map,
+            span_map,
             pm,
             &PositionMap::compute(sf.original_text()),
             &mut cx.structured_data,

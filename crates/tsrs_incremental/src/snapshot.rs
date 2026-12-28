@@ -11,7 +11,7 @@ use tsrs_ast::{
 use tsrs_compiler::Program as CompilerProgram;
 use tsrs_core::collections::{SyncMap, SyncSet};
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
-use tsrs_core::{CompilerOptions, P, ResolutionMode, Tristate, alloc_str, new_text_range};
+use tsrs_core::{CompilerOptions, P, ResolutionMode, Tristate, new_text_range};
 use tsrs_diagnostics::{Category, Key};
 
 use crate::emit::WriteFileData;
@@ -237,10 +237,6 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     }
 }
 
-fn key_of(key: &str) -> Key {
-    Key(alloc_str(key))
-}
-
 impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:150
     fn to_diagnostic(&self, p: &CompilerProgram, file: Option<P<SourceFile>>) -> P<Diagnostic> {
@@ -266,23 +262,23 @@ impl BuildInfoDiagnosticWithFileName {
             .iter()
             .map(|info| info.to_diagnostic(p, file_for_diagnostic))
             .collect();
-        let diagnostic = ast::new_diagnostic_from_serialized(
+        ast::new_diagnostic_from_serialized(
             file_for_diagnostic,
             new_text_range(self.pos, self.end),
             self.code,
             self.category,
-            key_of(&self.message_key),
+            ast::SerializedMessage {
+                key: Key(&self.message_key),
+                source: &self.source,
+                message_text: &self.message_text,
+            },
             self.message_args.clone(),
             &message_chain,
             &related_information,
             self.reports_unnecessary,
             self.reports_deprecated,
             self.skipped_on_no_emit,
-        );
-        if !self.source.is_empty() || !self.message_text.is_empty() {
-            return diagnostic.set_external_data(&self.source, &self.message_text);
-        }
-        diagnostic
+        )
     }
 
     // snapshot.go:203
@@ -300,7 +296,7 @@ impl BuildInfoDiagnosticWithFileName {
             new_text_range(self.pos, self.end),
             self.code,
             self.category,
-            key_of(&self.message_key),
+            Key(&self.message_key),
             self.message_args.clone(),
             &message_chain,
             &related_information,

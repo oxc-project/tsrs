@@ -280,7 +280,7 @@ impl<'h> Setup<'h> {
     }
 
     pub(crate) fn resolve_node(&self, handle: &str) -> CheckerResult<P<Node>> {
-        self.sd.host.resolve_node_handle(self.program(), handle)
+        super::host::resolve_program_node(self.sd.host, self.program(), handle)
     }
 
     /// Go `checkerSetup.resolveLocation`: a node handle, or file + UTF-16 position, or nothing.

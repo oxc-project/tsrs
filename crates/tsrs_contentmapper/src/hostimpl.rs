@@ -14,7 +14,7 @@ use tsrs_core::collections::OrderedMap;
 use tsrs_core::context::{AfterFuncStop, CancelFunc, Context};
 use tsrs_core::json::{self, Decoded, JsonMap, Value};
 use tsrs_core::stringutil::equal_fold;
-use tsrs_core::{CompilerOptions, Locale, P, TextRange, alloc_str, goslices, tspath};
+use tsrs_core::{CompilerOptions, Locale, P, TextRange, goslices, tspath};
 use tsrs_diagnostics::Category;
 use tsrs_ipc::jsonrpc::{self, ID, ResponseError};
 use tsrs_ipc::{self as ipc, Closer, Conn, Handler, Message, Protocol, ReadWriteCloser};
@@ -1603,7 +1603,7 @@ fn decode_mapped_output<'a>(
         tsrs_spanmap::new(&[])
     } else {
         let mappings = tsrs_spanmap::from_tuples(&output.mappings).map_err(Error::Other)?;
-        normalize_mappings(&mappings, &virtual_positions, &original_positions)?
+        normalize_mappings(mappings, &virtual_positions, &original_positions)?
     };
     let diagnostic_directives = normalize_diagnostic_directives(
         output.diagnostic_directives.as_ref(),
@@ -1620,7 +1620,7 @@ fn decode_mapped_output<'a>(
     Ok((result, original_positions))
 }
 
-// hostimpl.go:1026 (The directives' strings are arena text, like the rest of the source file that will hold them.)
+// hostimpl.go:1026
 fn normalize_diagnostic_directives(
     diagnostic_directives: Option<&DiagnosticDirectives>,
     virtual_positions: &PositionNormalizer<'_>,
@@ -1632,8 +1632,11 @@ fn normalize_diagnostic_directives(
     };
     let directives = &diagnostic_directives.directives;
     let unused_diagnostics = &diagnostic_directives.unused_expect_directive_diagnostics;
-    let source = if directives.is_empty() { "" } else { alloc_str(diagnostic_source) };
-    let mut result = vec![ast::MappedDiagnosticDirective::default(); directives.len()];
+    if directives.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source: Arc<str> = diagnostic_source.into();
+    let mut result = Vec::with_capacity(directives.len());
     for (i, directive) in directives.iter().enumerate() {
         let directive_error = |kind: DiagnosticDirectiveErrorKind| -> Error {
             DiagnosticDirectiveError {
@@ -1644,7 +1647,8 @@ fn normalize_diagnostic_directives(
             }
             .into()
         };
-        let mut normalized = ast::MappedDiagnosticDirective { source, ..Default::default() };
+        let mut normalized =
+            ast::MappedDiagnosticDirective { source: Arc::clone(&source), ..Default::default() };
         match directive.policy {
             DiagnosticDirectivePolicy::IGNORE => {
                 normalized.policy = ast::MappedDiagnosticDirectivePolicy::Ignore;
@@ -1668,7 +1672,7 @@ fn normalize_diagnostic_directives(
                 let unused_diagnostic = &unused_diagnostics[unused_diagnostic_index as usize];
                 normalized.policy = ast::MappedDiagnosticDirectivePolicy::Expect;
                 normalized.unused_code = unused_diagnostic.code;
-                normalized.unused_message_text = alloc_str(&unused_diagnostic.message_text);
+                normalized.unused_message_text.clone_from(&unused_diagnostic.message_text);
             }
             policy => {
                 return Err(DiagnosticDirectiveError {
@@ -1709,11 +1713,10 @@ fn normalize_diagnostic_directives(
         {
             return Err(directive_error(DiagnosticDirectiveErrorKind::InvalidRange));
         }
-        result[i] = normalized;
+        result.push(normalized);
     }
     // Go's indexedDirective, sorted with Go's (unstable) slices.SortFunc so that equal starts keep Go's order.
-    let mut sorted: Vec<(ast::MappedDiagnosticDirective, usize)> =
-        result.iter().copied().zip(0..).collect();
+    let mut sorted: Vec<_> = result.iter().zip(0..).collect();
     goslices::sort_func(&mut sorted, |a, b| a.0.virtual_range.pos().cmp(&b.0.virtual_range.pos()));
     if let Some(pair) =
         sorted.windows(2).find(|pair| pair[1].0.virtual_range.pos() < pair[0].0.virtual_range.end())
@@ -1731,11 +1734,11 @@ fn normalize_diagnostic_directives(
 
 // hostimpl.go:1109
 fn normalize_mappings(
-    mappings: &SpanMap,
+    mappings: Arc<SpanMap>,
     virtual_positions: &PositionNormalizer<'_>,
     original_positions: &PositionNormalizer<'_>,
-) -> Result<P<SpanMap>, Error> {
-    let mut segments = mappings.segments();
+) -> Result<Arc<SpanMap>, Error> {
+    let mut segments = mappings.into_segments();
     for (i, segment) in segments.iter_mut().enumerate() {
         segment.virtual_start =
             virtual_positions.normalize_text_pos(segment.virtual_start).map_err(|err| {
@@ -1754,7 +1757,7 @@ fn normalize_mappings(
                 Error::Other(format!("invalid content mapper mapping {i} original end: {err}"))
             })?;
     }
-    Ok(tsrs_spanmap::new(&segments))
+    Ok(SpanMap::from_segments(segments))
 }
 
 // hostimpl.go:1134

@@ -331,10 +331,20 @@ fn reused_program_retains_only_current_file_versions() {
         let (third, b) = edit(&second, 2, "export const b = 2;");
         drop(second);
         assert!(a.upgrade().is_some());
-        assert_eq!(third.get_source_file("/src/a.ts").unwrap().text(), "export const a = 2;");
+        let old_id = tsrs_ast::get_node_id(third.get_source_file("/src/a.ts").unwrap().as_node());
+        let old = third.source_file_by_node_id(old_id).unwrap();
+        assert_eq!(old.text(), "export const a = 2;");
         let (last, c) = edit(&third, 1, "export const a = 3;");
+        let new_id = tsrs_ast::get_node_id(last.get_source_file("/src/a.ts").unwrap().as_node());
+        let new = last.source_file_by_node_id(new_id).unwrap();
+        assert_eq!(old.index_in(&third), new.index_in(&last));
+        assert!(old.index_in(&last).is_none());
+        assert!(new.index_in(&third).is_none());
+        assert!(third.source_file_by_node_id(new_id).is_none());
         drop(third);
         assert!(a.upgrade().is_none());
+        assert!(last.source_file_by_node_id(old_id).is_none());
+        assert_eq!(new.text(), "export const a = 3;");
         assert!(b.upgrade().is_some());
         let checker_host = last.checker_host();
         drop(last);
@@ -681,15 +691,29 @@ fn no_emit_option_errors_preserve_globals_and_later_file_checks() {
 // tsrs-only (fileregions.rs): after a type-check pass that freed a leaf, asking for that one file's diagnostics would
 // read its freed tree and bind diagnostics; it panics instead (`fileregions::assert_not_freed`). The CLI never asks.
 #[test]
-#[should_panic(expected = "was freed after the type-check pass")]
 fn single_file_diagnostics_of_a_freed_leaf_panic() {
+    // Leaf prediction changes the allocation policy for the whole process.
+    const TEST: &str = "program_test::single_file_diagnostics_of_a_freed_leaf_panic";
+    const CHILD: &str = "TSRS_ISOLATED_TEST";
+    if std::env::var_os(CHILD).is_none_or(|name| name != TEST) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, TEST)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed;"), "{stdout}");
+        return;
+    }
     // The file is predicted (`.test.`) and loaded as a root file, so it gets a region; nothing imports it.
     let files = [
         (
             "/src/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true,"noEmit":true},"files":["a.test.ts"]}"#,
+            r#"{"compilerOptions":{"noLib":true,"noEmit":true},"files":["a.test.ts","b.ts"]}"#,
         ),
         ("/src/a.test.ts", "export const a: number = 1;"),
+        ("/src/b.ts", "export const b = 1;"),
     ];
     tsrs_compiler::fileregions::enable(
         tsrs_compiler::LeafSettings {
@@ -699,14 +723,41 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
         },
         "/",
     );
-    let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
-    opts.leaf_files = tsrs_compiler::LeafMode::Free;
-    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     let ctx = Context::default();
-    let _ = program.get_semantic_diagnostics(&ctx, None);
-    let file = program.get_source_file("/src/a.test.ts").unwrap();
-    assert!(file.is_check_leaf());
-    let _ = program.get_semantic_diagnostics(&ctx, Some(file));
+    for own_registry in [false, true] {
+        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        opts.leaf_files = tsrs_compiler::LeafMode::Free;
+        opts.regions = own_registry.then(Arc::default);
+        let program = new_program(&ctx, opts).unwrap();
+        let file = program.get_source_file("/src/a.test.ts").unwrap();
+        let id = tsrs_ast::get_node_id(file.as_node());
+        assert!(!file.is_check_leaf());
+        assert!(program.source_file_by_node_id(id).is_none());
+
+        // The second program disables leaf freeing, but the first can
+        // still retire the unchanged tree they share.
+        let edited = [files[0], files[1], ("/src/b.ts", "export const b = 2;")];
+        let (next, changed, reused) =
+            program.reuse_program(&Path::from("/src/b.ts"), host_for(&edited), None, None);
+        assert!(reused);
+        let next = next.unwrap();
+        assert_eq!(next.get_source_file("/src/a.test.ts"), Some(file));
+        assert!(next.source_file_by_node_id(id).is_none());
+        let changed_id = tsrs_ast::get_node_id(changed.unwrap().as_node());
+        assert_eq!(next.source_file_by_node_id(changed_id).unwrap().text(), edited[2].1);
+
+        let _ = program.get_semantic_diagnostics(&ctx, None);
+        assert!(file.is_check_leaf());
+        assert!(program.source_file_by_node_id(id).is_none());
+        assert!(next.source_file_by_node_id(id).is_none());
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            program.get_semantic_diagnostics(&ctx, Some(file))
+        }))
+        .unwrap_err();
+        assert!(
+            panic.downcast_ref::<String>().unwrap().contains("was freed after the type-check pass")
+        );
+    }
 }
 
 // tsrs-only: a program made by `reuse_program` takes over the file assignment of the pool of the program it reuses

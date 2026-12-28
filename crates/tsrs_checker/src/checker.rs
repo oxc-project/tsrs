@@ -1532,7 +1532,7 @@ pub struct Checker {
     /// empty when it lists none, and whether one was resolved while other work on members was in progress.
     pub(crate) layout_listing_parts: Vec<P<Type>>,
     pub(crate) layout_listing_tainted: bool,
-    /// Symbols created by instantiating declared members of member layouts (`get_property_at`; the infer memo's
+    /// Symbols created by instantiating declared members of member layouts (`get_lazy_property_at`; the infer memo's
     /// shadow check allows them).
     pub(crate) layout_member_symbols_created: u64,
     // Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`: set only by the node builder, for few types,

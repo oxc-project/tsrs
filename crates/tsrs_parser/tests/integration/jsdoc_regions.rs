@@ -5,6 +5,34 @@ use tsrs_core::{ScriptKind, arena::Region};
 use super::isolated::in_child;
 
 #[test]
+fn split_parses_keep_only_the_header_and_text_after_scratch_release() {
+    if !in_child("jsdoc_regions::split_parses_keep_only_the_header_and_text_after_scratch_release")
+    {
+        return;
+    }
+    let owner = Region::new(4096);
+    let _scope = owner.enter();
+    for (name, kind, text) in
+        [("/a.ts", ScriptKind::TS, "const x = 1;"), ("/a.json", ScriptKind::JSON, r#"{"x":1}"#)]
+    {
+        let options = || SourceFileParseOptions { file_name: name.into(), ..Default::default() };
+        let file = {
+            let scratch = Region::new_scratch(4096);
+            let _tree = scratch.enter_scratch();
+            let ordinary = tsrs_parser::parse_source_file(options(), text, kind);
+            assert!(!ordinary.tree_reclaimable());
+            let split = tsrs_parser::parse_source_file_keep_text(options(), text.to_owned(), kind);
+            assert!(Region::containing(split.addr()).unwrap().ptr_eq(&owner));
+            assert!(tsrs_core::arena::scratch_contains(split.statements.addr()));
+            split
+        };
+        assert!(file.tree_reclaimable());
+        assert_eq!(file.text(), text);
+        assert_eq!(file.file_name(), name);
+    }
+}
+
+#[test]
 fn source_descriptor_follows_the_file_outside_the_scratch_tree() {
     if !in_child("jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree") {
         return;

@@ -689,7 +689,7 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
         || !file.ambient_module_names.get().is_empty()
         || !file.pattern_ambient_modules().is_empty()
         || file.global_exports.get().is_some_and(|g| !g.is_empty())
-        || file.check_js_directive.get().is_some()
+        || file.check_js_directive().is_some()
     {
         return false;
     }

@@ -339,7 +339,15 @@ closing token in the original scanner and parse rejected lists normally.
 
 Keep ordinary source trees, text and diagnostics on the same allocation target.
 The CLI's separate per-file region path retains the source descriptor for
-reporting and tracks tree ownership in the loader.
+reporting and tracks tree ownership in the loader. A split parse marks the
+tree as reclaimable before publication. This property follows the file
+across program reuse even when the new program changes its leaf policy.
+
+Resolve file IDs through `Program::source_file_by_node_id`. The returned
+`ProgramSource` borrows that program and rejects independently reclaimable
+trees. A custom checker host can reopen a node through `ResolvedNode::from_ids`
+using the active program, the file root ID and an already assigned node ID.
+Keep the result alive while using its borrowed view.
 
 ## `P::get` shadows `T::get`
 

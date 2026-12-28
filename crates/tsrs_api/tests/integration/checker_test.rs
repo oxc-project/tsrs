@@ -16,6 +16,7 @@ use tsrs_api::checker::host::CheckerHost;
 use tsrs_api::checker::host::CheckerResponse;
 use tsrs_api::checker::host::CheckerResult;
 use tsrs_api::checker::host::SnapshotScope;
+use tsrs_api::sourcefiles::ResolvedNode;
 use tsrs_ast::NodeHandle as _;
 
 use tsrs_ast::{Node, SourceFile};
@@ -301,7 +302,11 @@ impl CheckerHost for TestHost {
         Ok(format!("{}.{}.{}", idx + 1, node.kind() as i16, file.path().as_str()))
     }
 
-    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
+    fn resolve_node_handle<'program>(
+        &self,
+        program: &'program Program,
+        handle: &str,
+    ) -> CheckerResult<ResolvedNode<'program>> {
         let mut parts = handle.splitn(3, '.');
         let (Some(idx), Some(_kind), Some(path)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -313,10 +318,16 @@ impl CheckerHost for TestHost {
         let file = program
             .get_source_file_by_path(&Path::new(path))
             .ok_or_else(|| CheckerError::client("stale node handle"))?;
-        node_table(file)
+        let node = node_table(file)
             .get(idx.wrapping_sub(1))
             .copied()
-            .ok_or_else(|| CheckerError::client("stale node handle"))
+            .ok_or_else(|| CheckerError::client("stale node handle"))?;
+        ResolvedNode::from_ids(
+            program,
+            tsrs_ast::get_node_id(file.as_node()),
+            tsrs_ast::get_node_id(node),
+        )
+        .ok_or_else(|| CheckerError::client("stale node handle"))
     }
 
     fn clone_snapshot_with_auto_imports(
@@ -922,9 +933,12 @@ fn replaced_api_checker_makes_old_handles_stale() {
     let id = num(&t, "id") as u32;
     let checker_id = h.registry.project_checker_id(h.project);
     assert_ne!(checker_id, 0);
-    h.registry.resolve_type(h.project, id, Some(checker_id)).unwrap();
-    let err = h.registry.resolve_type(h.project, id, Some(checker_id + 1)).unwrap_err();
+    h.registry.validate_type(h.project, id, checker_id).unwrap();
+    let err = h.registry.validate_type(h.project, id, checker_id + 1).unwrap_err();
     assert!(err.message.contains("stale"), "{err}");
+    h.registry.release();
+    let err = h.registry.validate_type(h.project, id, checker_id).unwrap_err();
+    assert!(err.message.contains("released"), "{err}");
 }
 
 #[test]

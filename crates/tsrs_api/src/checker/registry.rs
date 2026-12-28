@@ -159,8 +159,13 @@ impl CheckerRegistry {
         Ok(id)
     }
 
+    /// Check a handle without exporting a type that could outlive its checker.
+    pub fn validate_type(&self, project: Handle, id: u32, checker_id: u32) -> CheckerResult<()> {
+        self.resolve_type(project, id, Some(checker_id)).map(|_| ())
+    }
+
     /// Go `resolveTypeHandle`. With `checker_id = Some(id)` the handle must come from that checker.
-    pub fn resolve_type(
+    pub(super) fn resolve_type(
         &self,
         project: Handle,
         id: u32,

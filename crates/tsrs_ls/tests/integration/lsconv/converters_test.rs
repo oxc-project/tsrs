@@ -9,7 +9,7 @@ use tsrs_ls::lsconv::linemap::*;
 use tsrs_ast::{ContentMapperSourceFileInfo, SourceFileParseOptions};
 use tsrs_core::json::Value;
 use tsrs_core::tspath::Path;
-use tsrs_core::{ScriptKind, alloc_slice, new_text_range};
+use tsrs_core::{ScriptKind, new_text_range};
 use tsrs_lsproto as lsproto;
 
 use tsrs_ls::spanmap::{self, Feature, Kind, Segment, SpanMap};
@@ -191,8 +191,8 @@ fn test_converters_source_file_projection_expansion() {
         ScriptKind::TS,
     );
     canonical.set_content_mapper_info(ContentMapperSourceFileInfo {
-        original_text: original,
-        content_mapper: "mapper",
+        original_text: original.into(),
+        content_mapper: "mapper".into(),
         span_map: Some(spanmap::new(&[Segment {
             virtual_start: 1,
             virtual_end: 2,
@@ -201,12 +201,12 @@ fn test_converters_source_file_projection_expansion() {
             features: Feature::All,
             ..Default::default()
         }])),
-        supplemental_source_files: alloc_slice(&[supplemental]),
+        supplemental_source_files: vec![supplemental],
         ..Default::default()
     });
     supplemental.set_content_mapper_info(ContentMapperSourceFileInfo {
-        original_text: original,
-        content_mapper: "mapper",
+        original_text: original.into(),
+        content_mapper: "mapper".into(),
         span_map: Some(spanmap::new(&[Segment {
             virtual_start: 2,
             virtual_end: 3,
@@ -248,8 +248,8 @@ fn test_converters_failed_content_mapper_position() {
         ScriptKind::TS,
     );
     file.set_content_mapper_info(ContentMapperSourceFileInfo {
-        original_text: original,
-        content_mapper: "mapper",
+        original_text: original.into(),
+        content_mapper: "mapper".into(),
         ..Default::default()
     });
     assert!(file.is_content_mapper_failure_stub());

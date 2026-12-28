@@ -43,12 +43,23 @@ jobs:
         run: |
           cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
             jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree
+          export TSRS_ISOLATED_TEST=jsdoc_regions::split_parses_keep_only_the_header_and_text_after_scratch_release
+          cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
+            "$TSRS_ISOLATED_TEST"
 
       - name: Parser speculation
         env:
           TSRS_ISOLATED_TEST: speculation::lazy_probes_preserve_metadata_and_reparse_after_scratch_release
           MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ISOLATED_TEST
         run: cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- speculation::
+
+      - name: File metadata and owned diagnostics
+        env:
+          MIRIFLAGS: -Zmiri-ignore-leaks
+        run: |
+          cargo miri test --locked -p tsrs_ast -p tsrs_spanmap --features tsrs_core/plain-ptrs --test integration -- \
+            ast_test::source_metadata_survives spanmap_test::normalizing_a_shared_map \
+            diagnostic_test::ad_hoc_message diagnostic_test::copied_
 
       - name: Cached file indexes and symbols
         env:

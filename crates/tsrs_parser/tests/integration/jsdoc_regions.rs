@@ -23,6 +23,7 @@ fn split_parses_keep_only_the_header_and_text_after_scratch_release() {
             assert!(!ordinary.tree_reclaimable());
             let split = tsrs_parser::parse_source_file_keep_text(options(), text.to_owned(), kind);
             assert!(Region::containing(split.addr()).unwrap().ptr_eq(&owner));
+            assert!(Region::containing(split.text().as_ptr().addr()).unwrap().ptr_eq(&owner));
             assert!(tsrs_core::arena::scratch_contains(split.statements.addr()));
             split
         };

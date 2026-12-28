@@ -30,7 +30,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, SourceFile, SourceFileParseOptions, SymbolFlags};
 use tsrs_core::arena::Region;
-use tsrs_core::{P, ScriptKind};
+use tsrs_core::{P, PKey, ScriptKind};
 
 use crate::program::Program;
 use crate::programregions::ProgramRegions;
@@ -76,14 +76,20 @@ thread_local! {
 }
 
 /// File regions by file. Filled by the parse workers, read by the binding ones, emptied of leaves by the checkers.
-pub(crate) type Registry = Mutex<FxHashMap<P<SourceFile>, Region>>;
+pub(crate) type Registry = Mutex<FxHashMap<PKey, FileRegion>>;
+
+/// The registry includes speculative parses. Store classification results here
+/// so the loader only needs to visit files in the current program.
+pub(crate) struct FileRegion {
+    tree: Region,
+    leaf: bool,
+}
 
 /// The file regions of the programs without regions of their own (the CLI's one program, which is never freed).
 static REGIONS: LazyLock<Registry> = LazyLock::new(Default::default);
 
-/// Where the file regions of a program with these loader regions are kept: with them, else in `REGIONS`. A file
-/// lives in its program's loader regions, so an entry left in `REGIONS` after its program was freed would be keyed
-/// by a dangling pointer, which `classify` reads and which a later file at the same address would match.
+/// File keys are valid only within the lifetime of their loader regions.
+/// Only the process-lifetime loader uses the global registry.
 fn registry(own: Option<&ProgramRegions>) -> &Registry {
     own.map_or(&REGIONS, |regions| &regions.1)
 }
@@ -390,13 +396,17 @@ pub fn parse_task<T>(
     regions: Option<&Arc<ProgramRegions>>,
     parse: impl FnOnce() -> T,
 ) -> T {
+    struct Restore(Option<RootParse>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ROOT_PARSE.set(self.0.take());
+        }
+    }
     if !regions_on() {
         return parse();
     }
-    let saved = ROOT_PARSE.replace(root.then(|| RootParse(regions.cloned())));
-    let file = parse();
-    ROOT_PARSE.set(saved);
-    file
+    let _restore = Restore(ROOT_PARSE.replace(root.then(|| RootParse(regions.cloned()))));
+    parse()
 }
 
 /// Whether a file of this name and kind is parsed into a region of its own: a `region_candidate` parsed for a root file
@@ -428,7 +438,10 @@ pub(crate) fn parse(
     };
     region.trim();
     let own = ROOT_PARSE.with_borrow(|task| task.as_ref()?.0.clone());
-    registry(own.as_deref()).lock().unwrap().insert(file, region);
+    registry(own.as_deref())
+        .lock()
+        .unwrap()
+        .insert(file.key(), FileRegion { tree: region, leaf: false });
     file
 }
 
@@ -451,7 +464,9 @@ pub(crate) fn bind(file: P<SourceFile>, regions: Option<&ProgramRegions>) {
         tsrs_binder::bind_source_file(file);
         return;
     }
-    let Some(region) = registry(regions).lock().unwrap().get(&file).cloned() else {
+    let Some(region) =
+        registry(regions).lock().unwrap().get(&file.key()).map(|entry| entry.tree.clone())
+    else {
         tsrs_binder::bind_source_file(file);
         return;
     };
@@ -481,8 +496,8 @@ pub fn classify(program: &Program) -> bool {
     program.bind_source_files();
     let files = &program.files;
     let own = program.opts.regions.as_deref();
-    let regions = registry(own).lock().unwrap();
-    let referred = leaf_referred(program, |file| regions.contains_key(&file));
+    let mut regions = registry(own).lock().unwrap();
+    let referred = leaf_referred(program, |file| regions.contains_key(&file.key()));
     let (mut leaves, mut leaf_bytes, mut checked) = (0, 0, 0);
     // `stats`: leaves the prediction missed (parsed into the thread arena, so not freed), and the nodes of both kinds.
     let (mut missed, mut missed_nodes, mut leaf_nodes) = (0, 0, 0);
@@ -490,7 +505,7 @@ pub fn classify(program: &Program) -> bool {
         if !program.skip_type_checking(file, false) {
             checked += 1;
         }
-        let Some(region) = regions.get(&file) else {
+        let Some(entry) = regions.get_mut(&file.key()) else {
             if stats()
                 && matches!(file.script_kind.get(), ScriptKind::TS | ScriptKind::TSX)
                 && !referred.contains(&file)
@@ -511,9 +526,10 @@ pub fn classify(program: &Program) -> bool {
             .and_then(|symbol| symbol.exports())
             .is_some_and(|exports| !exports.is_empty());
         file.set_check_leaf(true, has_exports);
+        entry.leaf = true;
         leaves += 1;
         if stats() {
-            leaf_bytes += region.used_bytes();
+            leaf_bytes += entry.tree.used_bytes();
             leaf_nodes += file.node_count.get();
         }
     }
@@ -523,18 +539,18 @@ pub fn classify(program: &Program) -> bool {
             clippy::iter_over_hash_type,
             reason = "independent per region; no output depends on the order"
         )]
-        for (file, region) in regions.iter() {
+        for entry in regions.values() {
             // Never freed (also the regions of files parsed ahead and not used): their values live for the process,
             // as in a thread arena, so the list of the ones to drop (24 bytes per symbol table, the one heap-owning
             // value parse and bind make) goes now, before the check pass.
-            if !file.is_check_leaf() {
-                region.forget_drops();
+            if !entry.leaf {
+                entry.tree.forget_drops();
             }
         }
     }
     if stats() {
-        let region_bytes = regions.values().map(Region::allocated_bytes).sum();
-        let region_used = regions.values().map(Region::used_bytes).sum();
+        let region_bytes = regions.values().map(|entry| entry.tree.allocated_bytes()).sum();
+        let region_used = regions.values().map(|entry| entry.tree.used_bytes()).sum();
         for (counter, value) in [
             (&LEAVES, leaves),
             (&LEAF_BYTES, leaf_bytes),
@@ -561,9 +577,9 @@ pub fn classify(program: &Program) -> bool {
 pub(crate) fn prepare(program: &Program) {
     if program.leaf_files != LeafMode::Off {
         // Not under the lock: binding (`bind`) takes it, and creating a checker may bind.
-        let with_region: FxHashSet<P<SourceFile>> =
+        let with_region: FxHashSet<PKey> =
             registry(program.opts.regions.as_deref()).lock().unwrap().keys().copied().collect();
-        leaf_referred(program, |file| with_region.contains(&file));
+        leaf_referred(program, |file| with_region.contains(&file.key()));
     }
 }
 
@@ -715,13 +731,13 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
 /// check it, sharedgraph.rs).
 pub(crate) fn has_region(program: &Program, file: P<SourceFile>) -> bool {
     region_candidate(file.file_name(), file.script_kind.get())
-        && registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file)
+        && registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file.key())
 }
 
 pub(crate) fn assert_not_freed(program: &Program, file: P<SourceFile>) {
     assert!(
         !file.is_check_leaf()
-            || registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file),
+            || registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file.key()),
         "fileregions: {} was freed after the type-check pass; its tree can no longer be read",
         file.file_name()
     );
@@ -735,7 +751,8 @@ pub fn pass_done() {
 /// Frees `file`'s region (a leaf of `program` whose diagnostics the pass has collected). Called on the checker
 /// thread that checked it; nothing reads the file's tree or binder output afterwards (`classify`).
 pub fn free(program: &Program, file: P<SourceFile>) {
-    let Some(region) = registry(program.opts.regions.as_deref()).lock().unwrap().remove(&file)
+    let Some(FileRegion { tree: region, .. }) =
+        registry(program.opts.regions.as_deref()).lock().unwrap().remove(&file.key())
     else {
         return;
     };

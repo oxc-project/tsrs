@@ -282,24 +282,33 @@ pub fn parse_source_file_owned(
 ) -> P<SourceFile> {
     // Select the file owner before deciding whether it can own the bytes.
     let _outer = tsrs_core::arena::escape_scratch();
+    parse_source_file_static(opts, retain_source_text(source_text), script_kind)
+}
+
+// The caller selects the header's allocation target. Permanent thread
+// storage can adopt the input buffer without copying it.
+fn retain_source_text(source_text: String) -> &'static str {
     if tsrs_core::arena::current_region().is_some() {
-        parse_source_file_static(opts, alloc_str(&source_text), script_kind)
+        alloc_str(&source_text)
     } else {
-        parse_source_file_static(opts, source_text.leak(), script_kind)
+        source_text.leak()
     }
 }
 
 /// Keeps source text alive after a per-file arena region is released.
 ///
-/// `parse_source_file_owned` that keeps the text (leaked, as outside a region) even inside a region: for the
-/// CLI's per-file regions (`tsrs_compiler` fileregions.rs), which may free a checked file's tree but keep its
-/// text, its `SourceFile` and its diagnostics for the report.
+/// Keep the text with the source header. A checker can release the tree
+/// while the program still needs both for its diagnostic report.
 pub fn parse_source_file_keep_text(
     opts: SourceFileParseOptions,
     source_text: String,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    let file = parse_source_file_static(opts, source_text.leak(), script_kind);
+    let text = {
+        let _outer = tsrs_core::arena::escape_scratch();
+        retain_source_text(source_text)
+    };
+    let file = parse_source_file_static(opts, text, script_kind);
     // The original owner may retire the tree even if another program
     // later adopts the header with a different region registry or leaf policy.
     if tsrs_core::arena::scratch_active() {

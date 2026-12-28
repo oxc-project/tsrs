@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,26 +9,12 @@ use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::vfstest;
 
 fn in_child(test: &str) -> bool {
-    const CHILD: &str = "TSRS_SHARED_GRAPH_TEST";
-    if !tsrs_core::sharedgraph::COMPILED_IN || tsrs_core::NO_THREADS {
-        return false;
-    }
-    // The seed lives for the whole process.
-    if std::env::var_os(CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture"])
-            .env(CHILD, "1")
-            .env("TSRS_SHARED_GRAPH", "1")
-            .env("TSRS_SHARED_GRAPH_SEED_PERCENT", "100")
-            .env("RAYON_NUM_THREADS", "2")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-        assert!(stdout.contains("1 passed;"), "{stdout}");
-        return false;
-    }
-    true
+    tsrs_core::sharedgraph::COMPILED_IN
+        && !tsrs_core::NO_THREADS
+        && super::isolated::in_child(
+            test,
+            &[("TSRS_SHARED_GRAPH", "1"), ("TSRS_SHARED_GRAPH_SEED_PERCENT", "100")],
+        )
 }
 
 fn bind_program<const N: usize>(ctx: &Context, files: [(&str, &str); N]) -> Arc<Program> {

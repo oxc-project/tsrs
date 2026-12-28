@@ -25,12 +25,11 @@ byte-identical output. At 32 checkers it costs 2.5-5% wall time, so it is off th
   is not a leaf keeps its region for the life of the process (correct, slightly less dense), and a leaf that was not
   predicted is simply not freed. A root file that nothing imports cannot be recognized at parse time (its importers
   may not be parsed yet). `TSRS_FREE_LEAVES=all` restores the every-file placement for measurement.
-- **What stays outside a region.** The text (leaked and registered, as before: `parse_source_file_keep_text`), the
-  `SourceFile` node itself (the parser escapes the scratch region for it), and every diagnostic (diagnostic.rs already
-  escapes scratch regions). Lazily filled per-file data (line map, JSDoc caches) is routed by `enter_owner` of the
-  `SourceFile`, which is outside every region, so it lands in the thread arena. A freed file keeps its name, path,
-  text, line map, counters and collected diagnostics. Each region is trimmed after parse and after bind; every bind
-  site binds in the file's region.
+- **What stays outside a tree region.** The source header and text share the loader's lifetime. A process-lifetime
+  loader keeps the original buffer. A loader with its own regions copies the text into the header's region.
+  Diagnostics also escape the tree region. A checked file keeps its name, path, text, line map, counters and collected
+  diagnostics. Each tree region is trimmed after parsing and binding. The registry holds file keys, regions and
+  leaf marks. Classification visits only the current program's files.
 - **Leaf marks.** `classify` runs at the start of the type-check pass (`get_semantic_diagnostics(None)`), after load
   and bind and before any checking, and sets `SourceFile::is_check_leaf` on the leaves that have a region. Regions that
   will never be freed forget their drop lists (all `SymbolTable`s).

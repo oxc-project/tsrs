@@ -39,20 +39,10 @@ fn checker_program(source: &str) -> Arc<tsrs_compiler::Program> {
 fn shared_results_follow_the_last_checker_of_each_program_version() {
     use tsrs_checker::{Checker, new_checker};
 
-    const CHILD: &str = "TSRS_SHARED_RESULTS_LIFETIME_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "checker_test::shared_results_follow_the_last_checker_of_each_program_version",
-            ])
-            .env(CHILD, "1")
-            .env("TSRS_SHARED_RESULTS", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-        assert!(stdout.contains("1 passed;"), "{stdout}");
+    if !super::isolated::in_child(
+        "checker_test::shared_results_follow_the_last_checker_of_each_program_version",
+        &[("TSRS_SHARED_RESULTS", "1")],
+    ) {
         return;
     }
     tsrs_core::compat::set_go_compatible_history(false);

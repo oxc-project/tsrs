@@ -5,6 +5,7 @@ mod checkerpool_default_checker_tests;
 mod checkerpool_stealing_tests;
 mod contentmapper_test;
 mod diagnosticwriter_test;
+mod isolated;
 mod modulespecifiers_oracle_test;
 mod program_test;
 mod programregions_test;

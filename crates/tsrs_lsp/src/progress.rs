@@ -60,7 +60,7 @@ impl ProgressReporter for ServerProgressReporter {
     fn create_work_done_progress(&self, token: &str) {
         if let Some(server) = self.server.upgrade() {
             let _ = server.send_client_request_fire_and_forget(
-                lsproto::WINDOW_WORK_DONE_PROGRESS_CREATE_INFO,
+                &lsproto::WINDOW_WORK_DONE_PROGRESS_CREATE_INFO,
                 lsproto::WorkDoneProgressCreateParams {
                     token: lsproto::IntegerOrString {
                         string: Some(token.to_string()),
@@ -75,7 +75,7 @@ impl ProgressReporter for ServerProgressReporter {
     fn send_progress(&self, token: &str, value: lsproto::WorkDoneProgressBeginOrReportOrEnd) {
         if let Some(server) = self.server.upgrade() {
             let _ = server.send_notification(
-                lsproto::PROGRESS_INFO,
+                &lsproto::PROGRESS_INFO,
                 lsproto::ProgressParams {
                     token: lsproto::IntegerOrString {
                         string: Some(token.to_string()),

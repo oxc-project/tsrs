@@ -107,7 +107,7 @@ impl PreparedProject {
         Self { cwd, lib_path, args, fs, expected }
     }
 
-    pub fn invocation(&self) -> (&'static BenchmarkSystem, Vec<String>) {
+    pub fn invocation(&self) -> (Arc<BenchmarkSystem>, Vec<String>) {
         (BenchmarkSystem::new(&self.cwd, &self.lib_path, Arc::clone(&self.fs)), self.args.clone())
     }
 
@@ -128,19 +128,22 @@ pub struct BenchmarkSystem {
 }
 
 impl BenchmarkSystem {
-    // The command-line driver keeps its System and program objects for the process lifetime.
-    fn new(cwd: &str, lib_path: &str, fs: Arc<dyn FS>) -> &'static Self {
-        Box::leak(Box::new(Self {
+    fn new(cwd: &str, lib_path: &str, fs: Arc<dyn FS>) -> Arc<Self> {
+        Arc::new(Self {
             fs,
             cwd: cwd.to_string(),
             lib_path: lib_path.to_string(),
             output: Mutex::default(),
             start: Instant::now(),
-        }))
+        })
     }
 
-    pub fn compile(&'static self, args: Vec<String>) -> Compilation {
-        let result = execute::command_line(&tsrs_core::context::Context::background(), self, args);
+    pub fn compile(self: &Arc<Self>, args: Vec<String>) -> Compilation {
+        let result = execute::command_line_shared(
+            &tsrs_core::context::Context::background(),
+            Arc::<Self>::clone(self),
+            args,
+        );
         assert!(result.watcher.is_none(), "watch mode is not a benchmark compilation");
         Compilation {
             status: result.status,

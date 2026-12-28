@@ -36,15 +36,15 @@ fn test_set_content_mapper_contributions_before_did_open() {
     let on_server_request = {
         let registrations = Arc::clone(&registrations);
         let unregistrations = Arc::clone(&unregistrations);
-        move |req: &lsproto::RequestMessage| match req.method {
-            method if method == lsproto::WORKSPACE_CONFIGURATION_INFO.method => {
+        move |req: &lsproto::RequestMessage| match &req.method {
+            method if *method == lsproto::WORKSPACE_CONFIGURATION_INFO.method => {
                 Some(ResponseMessage {
                     id: req.id.clone(),
                     result: Some(Value::Array(vec![Value::Null; 4])),
                     ..Default::default()
                 })
             }
-            Method::CLIENT_REGISTER_CAPABILITY => {
+            method if *method == Method::CLIENT_REGISTER_CAPABILITY => {
                 let params = req.unmarshal_params::<lsproto::RegistrationParams>().unwrap();
                 registrations.lock().unwrap().extend(params.registrations);
                 Some(ResponseMessage {
@@ -53,7 +53,7 @@ fn test_set_content_mapper_contributions_before_did_open() {
                     ..Default::default()
                 })
             }
-            Method::CLIENT_UNREGISTER_CAPABILITY => {
+            method if *method == Method::CLIENT_UNREGISTER_CAPABILITY => {
                 let params = req.unmarshal_params::<lsproto::UnregistrationParams>().unwrap();
                 unregistrations.lock().unwrap().extend(params.unregisterations);
                 unregistered_signal.send(()).unwrap();
@@ -226,7 +226,7 @@ fn test_set_content_mapper_contributions_before_did_open() {
         lsproto::DidOpenTextDocumentParams {
             text_document: lsproto::TextDocumentItem {
                 uri: uri.clone(),
-                language_id: lsproto::LanguageKind("vue"),
+                language_id: lsproto::LanguageKind("vue".into()),
                 version: 1,
                 text: component.to_string(),
             },
@@ -378,7 +378,7 @@ fn test_set_content_mapper_contributions_before_did_open() {
     ] {
         let params = lsproto::unmarshal::<Value>(params.as_bytes()).unwrap();
         let (response, result) =
-            client.send_request(lsproto::RequestInfo::<Value, Value>::new(method), params);
+            client.send_request(lsproto::RequestInfo::<Value, Value>::new(method.clone()), params);
         assert!(
             response.error.is_none(),
             "{method}: expected null fallback, got {:?}",

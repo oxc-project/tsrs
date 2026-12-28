@@ -10,10 +10,10 @@ use crate::lsptestutil::{
 pub fn expected_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
     vec![
         lsproto::CodeActionKind::QUICK_FIX,
-        lsproto::CodeActionKind("source.organizeImports.ts"),
-        lsproto::CodeActionKind("source.removeUnusedImports.ts"),
-        lsproto::CodeActionKind("source.sortImports.ts"),
-        lsproto::CodeActionKind("source.fixAll.ts"),
+        lsproto::CodeActionKind("source.organizeImports.ts".into()),
+        lsproto::CodeActionKind("source.removeUnusedImports.ts".into()),
+        lsproto::CodeActionKind("source.sortImports.ts".into()),
+        lsproto::CodeActionKind("source.fixAll.ts".into()),
     ]
 }
 

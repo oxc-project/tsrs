@@ -486,7 +486,7 @@ impl LanguageService {
                 enclosing_declaration,
                 source_file,
                 c,
-                doc_format,
+                &doc_format,
                 vs_capability,
             )
         }));
@@ -529,7 +529,7 @@ impl LanguageService {
             if let Some(doc) = &item.documentation {
                 documentation = Some(lsproto::StringOrMarkupContent {
                     markup_content: Some(lsproto::MarkupContent {
-                        kind: doc_format,
+                        kind: doc_format.clone(),
                         value: doc.clone(),
                     }),
                     ..Default::default()
@@ -630,7 +630,7 @@ impl LanguageService {
         enclosing_declaration: P<Node>,
         source_file: P<SourceFile>,
         c: &mut Checker,
-        doc_format: lsproto::MarkupKind,
+        doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
     ) -> Vec<SignatureInformationBuilder> {
         let emit_context = printer::new_emit_context();
@@ -753,7 +753,7 @@ impl LanguageService {
         c: &mut Checker,
         enclosing_declaration: P<Node>,
         source_file: P<SourceFile>,
-        _doc_format: lsproto::MarkupKind,
+        _doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
         emit_context: std::rc::Rc<printer::EmitContext>,
     ) -> Vec<SignatureHelpItemInfo> {
@@ -848,7 +848,7 @@ impl LanguageService {
         c: &mut Checker,
         enclosing_declaratipn: P<Node>,
         source_file: P<SourceFile>,
-        doc_format: lsproto::MarkupKind,
+        doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
         emit_context: std::rc::Rc<printer::EmitContext>,
     ) -> Vec<SignatureHelpItemInfo> {
@@ -976,7 +976,7 @@ impl LanguageService {
         parameter: P<Symbol>,
         label: &str,
         c: &mut Checker,
-        doc_format: lsproto::MarkupKind,
+        doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
         let is_rest = parameter.check_flags().intersects(CheckFlags::RestParameter);
         let mut documentation: Option<lsproto::StringOrMarkupContent> = None;
@@ -993,7 +993,10 @@ impl LanguageService {
             );
             if !doc.is_empty() {
                 documentation = Some(lsproto::StringOrMarkupContent {
-                    markup_content: Some(lsproto::MarkupContent { kind: doc_format, value: doc }),
+                    markup_content: Some(lsproto::MarkupContent {
+                        kind: doc_format.clone(),
+                        value: doc,
+                    }),
                     ..Default::default()
                 });
             }

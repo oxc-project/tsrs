@@ -116,7 +116,7 @@ impl LanguageService {
 }
 
 // codelens.go:66
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash)]
 struct CodeLensKey {
     kind: lsproto::CodeLensKind,
     start_line: u32,
@@ -128,7 +128,7 @@ struct CodeLensKey {
 // codelens.go:71
 fn key_for_code_lens(code_lens: &lsproto::CodeLens) -> CodeLensKey {
     CodeLensKey {
-        kind: code_lens.data.as_ref().unwrap().kind,
+        kind: code_lens.data.as_ref().unwrap().kind.clone(),
         start_line: code_lens.range.start.line,
         start_character: code_lens.range.start.character,
         end_line: code_lens.range.end.line,
@@ -163,71 +163,63 @@ impl LanguageService {
         // (Go reads `locale.FromContext(ctx)`; only English is ported.)
         let mut locs: Vec<lsproto::Location> = Vec::new();
         let mut lens_title = String::new();
-        match data.kind {
-            lsproto::CodeLensKind::REFERENCES => {
-                let symbols_data = self
-                    .provide_symbols_and_entries_at_position(
-                        ctx, program, file, position, false, false,
-                    )
-                    .unwrap_or_default();
-                let references_resp = self.provide_references_from_data(
-                    ctx,
-                    &lsproto::ReferenceParams {
-                        text_document: text_doc,
-                        position: code_lens.range.start,
-                        context: lsproto::ReferenceContext {
-                            // Don't include the declaration in the references count.
-                            include_declaration: false,
-                        },
-                        ..Default::default()
+        if data.kind == lsproto::CodeLensKind::REFERENCES {
+            let symbols_data = self
+                .provide_symbols_and_entries_at_position(ctx, program, file, position, false, false)
+                .unwrap_or_default();
+            let references_resp = self.provide_references_from_data(
+                ctx,
+                &lsproto::ReferenceParams {
+                    text_document: text_doc,
+                    position: code_lens.range.start,
+                    context: lsproto::ReferenceContext {
+                        // Don't include the declaration in the references count.
+                        include_declaration: false,
                     },
-                    orchestrator,
-                    &symbols_data,
-                )?;
-                if let Some(locations) = references_resp.locations {
-                    locs = locations;
-                }
-
-                if locs.len() == 1 {
-                    lens_title = diagnostics::X_1_REFERENCE.localize(&[]);
-                } else {
-                    lens_title = diagnostics::X_0_REFERENCES.localize(&[&locs.len()]);
-                }
+                    ..Default::default()
+                },
+                orchestrator,
+                &symbols_data,
+            )?;
+            if let Some(locations) = references_resp.locations {
+                locs = locations;
             }
-            lsproto::CodeLensKind::IMPLEMENTATIONS => {
-                let symbols_data = self
-                    .provide_symbols_and_entries_at_position(
-                        ctx, program, file, position, false, true,
-                    )
-                    .unwrap_or_default();
-                let implementations = self.provide_implementations_from_data(
-                    ctx,
-                    &lsproto::ImplementationParams {
-                        text_document: text_doc,
-                        position: code_lens.range.start,
-                        ..Default::default()
-                    },
-                    // "Force" link support to be false so that we only get `Locations` back,
-                    // and don't include the "current" node in the results.
-                    SymbolEntryTransformOptions {
-                        require_locations_result: true,
-                        drop_origin_nodes: true,
-                    },
-                    orchestrator,
-                    &symbols_data,
-                )?;
 
-                if let Some(locations) = implementations.locations {
-                    locs = locations;
-                }
-
-                if locs.len() == 1 {
-                    lens_title = diagnostics::X_1_IMPLEMENTATION.localize(&[]);
-                } else {
-                    lens_title = diagnostics::X_0_IMPLEMENTATIONS.localize(&[&locs.len()]);
-                }
+            if locs.len() == 1 {
+                lens_title = diagnostics::X_1_REFERENCE.localize(&[]);
+            } else {
+                lens_title = diagnostics::X_0_REFERENCES.localize(&[&locs.len()]);
             }
-            _ => {}
+        } else if data.kind == lsproto::CodeLensKind::IMPLEMENTATIONS {
+            let symbols_data = self
+                .provide_symbols_and_entries_at_position(ctx, program, file, position, false, true)
+                .unwrap_or_default();
+            let implementations = self.provide_implementations_from_data(
+                ctx,
+                &lsproto::ImplementationParams {
+                    text_document: text_doc,
+                    position: code_lens.range.start,
+                    ..Default::default()
+                },
+                // "Force" link support to be false so that we only get `Locations` back,
+                // and don't include the "current" node in the results.
+                SymbolEntryTransformOptions {
+                    require_locations_result: true,
+                    drop_origin_nodes: true,
+                },
+                orchestrator,
+                &symbols_data,
+            )?;
+
+            if let Some(locations) = implementations.locations {
+                locs = locations;
+            }
+
+            if locs.len() == 1 {
+                lens_title = diagnostics::X_1_IMPLEMENTATION.localize(&[]);
+            } else {
+                lens_title = diagnostics::X_0_IMPLEMENTATIONS.localize(&[&locs.len()]);
+            }
         }
 
         let mut cmd = lsproto::Command { title: lens_title, ..Default::default() };

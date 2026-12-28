@@ -16,18 +16,18 @@ use tsrs_vfs::{FS, bundled::embed as bundled, osvfs};
 
 use crate::type_symbol_baseline::{TypeWriterWalker, project_file_baseline};
 
-struct OsParseConfigHost {
-    fs: Arc<dyn FS>,
-    cwd: String,
+struct OsParseConfigHost<'a> {
+    fs: &'a dyn FS,
+    cwd: &'a str,
 }
 
-impl ParseConfigHost for OsParseConfigHost {
+impl ParseConfigHost for OsParseConfigHost<'_> {
     fn fs(&self) -> &dyn FS {
-        &*self.fs
+        self.fs
     }
 
     fn get_current_directory(&self) -> &str {
-        &self.cwd
+        self.cwd
     }
 }
 
@@ -42,8 +42,6 @@ pub struct DumpArgs {
 pub fn run(args: &DumpArgs) {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
     let cwd = tspath::normalize_path(&std::env::current_dir().unwrap().to_string_lossy());
-    let host: &'static OsParseConfigHost =
-        Box::leak(Box::new(OsParseConfigHost { fs: Arc::clone(&fs), cwd: cwd.clone() }));
     let mut config_path = tspath::get_normalized_absolute_path(&args.project, &cwd);
     if fs.directory_exists(&config_path) {
         config_path = tspath::combine_paths(&config_path, &["tsconfig.json"]);
@@ -52,7 +50,7 @@ pub fn run(args: &DumpArgs) {
         &config_path,
         Some(&tsrs_core::CompilerOptions::default()),
         None,
-        host,
+        &OsParseConfigHost { fs: fs.as_ref(), cwd: &cwd },
         None,
     );
     if !errs.is_empty() || config.is_none() {

@@ -1,7 +1,21 @@
 // tsrs-only: recursive-watch consolidation (`find_consolidation_dir_locked`) joins the watches of a directory's
 // children, and does not climb past them because one subtree below holds many watches.
 
+use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::PlatformWatcher;
+
+#[test]
+fn dropping_a_local_watcher_releases_debounce_callbacks() {
+    let watcher = PlatformWatcher::new("local");
+    let watch = watcher
+        .get_or_create_dir_watch("/local", "/local", false, BytePathComparer::default())
+        .unwrap();
+    let weak = std::sync::Arc::downgrade(&watch);
+    drop(watch);
+    assert!(weak.upgrade().is_some());
+    drop(watcher);
+    assert!(weak.upgrade().is_none());
+}
 
 fn dir_watch_root(w: &PlatformWatcher, dir: &str) -> String {
     let comparer = w.path_comparer(dir).unwrap();

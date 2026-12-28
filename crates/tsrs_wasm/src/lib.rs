@@ -51,16 +51,19 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
     let request = parse_request(request);
     let diagnostics =
         (request.flags & REQUEST_JSON_DIAGNOSTICS != 0).then(|| Arc::new(Mutex::new(Vec::new())));
-    let sys: &'static sys::WasmSys = Box::leak(Box::new(sys::WasmSys::new(
+    let sys = Arc::new(sys::WasmSys::new(
         &request.cwd,
         request.flags & REQUEST_CASE_INSENSITIVE == 0,
         request.flags & REQUEST_TTY != 0,
         diagnostics.clone(),
         out,
-    )));
+    ));
     // The WebAssembly build has no signals (Go's platform_wasip1 notifySignals is a no-op).
-    let result =
-        tsrs_execute::execute::command_line(&tsrs_compiler::Context::default(), sys, request.args);
+    let result = tsrs_execute::execute::command_line_shared(
+        &tsrs_compiler::Context::default(),
+        Arc::<sys::WasmSys>::clone(&sys),
+        request.args,
+    );
     sys.flush();
     let reply = match diagnostics {
         Some(list) => json::encode(&list.lock().unwrap()),

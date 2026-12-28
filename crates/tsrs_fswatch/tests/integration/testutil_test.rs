@@ -164,11 +164,7 @@ fn pre_subscribe_sleep(w: &dyn Watcher) -> Duration {
 pub type Subscription = (Arc<RecordingWatcher>, Arc<dyn Watch>);
 
 // watcher_test.go:159
-pub fn subscribe_for(
-    t: &mut TestT,
-    dir: &str,
-    w: &'static dyn Watcher,
-) -> Result<Subscription, String> {
+pub fn subscribe_for(t: &mut TestT, dir: &str, w: &dyn Watcher) -> Result<Subscription, String> {
     subscribe_for_opts(t, dir, w, vec![WatchOption::Recursive])
 }
 
@@ -176,7 +172,7 @@ pub fn subscribe_for(
 pub fn subscribe_file_for(
     t: &mut TestT,
     path: &str,
-    w: &'static dyn Watcher,
+    w: &dyn Watcher,
 ) -> Result<Subscription, String> {
     std::thread::sleep(pre_subscribe_sleep(w));
     let r = new_recorder(t, Some(w));
@@ -194,7 +190,7 @@ pub fn subscribe_file_for(
 pub fn subscribe_for_opts(
     t: &mut TestT,
     dir: &str,
-    w: &'static dyn Watcher,
+    w: &dyn Watcher,
     opts: Vec<WatchOption>,
 ) -> Result<Subscription, String> {
     std::thread::sleep(pre_subscribe_sleep(w));
@@ -225,7 +221,7 @@ pub struct RecordingState {
 }
 
 // watcher_test.go:229
-pub fn new_recorder(t: &TestT, w: Option<&'static dyn Watcher>) -> Arc<RecordingWatcher> {
+pub fn new_recorder(t: &TestT, w: Option<&dyn Watcher>) -> Arc<RecordingWatcher> {
     let deadline = match w {
         Some(w) => watcher_event_timeout(t, w),
         None => Duration::from_secs(1) * retry_timeout_scale(t.attempt),

@@ -450,7 +450,7 @@ impl Server {
     }
 
     fn position_encoding(&self) -> lsproto::PositionEncodingKind {
-        self.position_encoding.get().copied().unwrap_or_default()
+        self.position_encoding.get().cloned().unwrap_or_default()
     }
 
     fn flake_logging(&self) -> lsproto::DiagnosticFlakeLogLevel {
@@ -495,7 +495,7 @@ impl Server {
         }
         let result = self.send_client_request(
             ctx,
-            lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
+            &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
                 registrations: vec![lsproto::Registration {
                     id: id.to_string(),
@@ -533,7 +533,7 @@ impl Server {
         if has {
             let result = self.send_client_request(
                 ctx,
-                lsproto::CLIENT_UNREGISTER_CAPABILITY_INFO,
+                &lsproto::CLIENT_UNREGISTER_CAPABILITY_INFO,
                 lsproto::UnregistrationParams {
                     unregisterations: vec![lsproto::Unregistration {
                         id: id.to_string(),
@@ -648,7 +648,7 @@ impl Server {
         if *content_mapper_extensions_registered {
             let unregistration = |id: &str, method: Method| lsproto::Unregistration {
                 id: id.to_string(),
-                method: method.0.to_string(),
+                method: method.0.into_owned(),
             };
             let mut unregistrations = vec![
                 unregistration(
@@ -754,7 +754,7 @@ impl Server {
                 .retain(|registration| self.supports_content_mapper_registration(&registration.id));
             if let Err(err) = self.send_client_request(
                 ctx,
-                lsproto::CLIENT_UNREGISTER_CAPABILITY_INFO,
+                &lsproto::CLIENT_UNREGISTER_CAPABILITY_INFO,
                 lsproto::UnregistrationParams { unregisterations: unregistrations },
             ) {
                 return Err(Error::wrap(
@@ -1121,7 +1121,7 @@ impl Server {
             .retain(|registration| self.supports_content_mapper_registration(&registration.id));
         if let Err(err) = self.send_client_request(
             ctx,
-            lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
+            &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams { registrations },
         ) {
             return Err(Error::wrap("failed to register content mapper text document sync: ", err));
@@ -1146,7 +1146,7 @@ impl Server {
         // can cause the server to hang if the client is slow or unresponsive.
         // Any response from the client will be silently ignored by the read loop.
         if let Err(err) = self.send_client_request_fire_and_forget(
-            lsproto::WORKSPACE_DIAGNOSTIC_REFRESH_INFO,
+            &lsproto::WORKSPACE_DIAGNOSTIC_REFRESH_INFO,
             lsproto::NoParams,
         ) {
             return Err(Error::wrap("failed to refresh diagnostics: ", err));
@@ -1162,7 +1162,7 @@ impl Server {
         _ctx: &Context,
         params: lsproto::PublishDiagnosticsParams,
     ) -> Result<(), Error> {
-        self.send_notification(lsproto::TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS_INFO, params)
+        self.send_notification(&lsproto::TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS_INFO, params)
     }
 
     // server.go:730
@@ -1176,7 +1176,7 @@ impl Server {
             self.telemetry_enabled.load(Ordering::SeqCst),
             "SendTelemetry called with telemetry disabled"
         );
-        self.send_notification(lsproto::TELEMETRY_EVENT_INFO, telemetry)
+        self.send_notification(&lsproto::TELEMETRY_EVENT_INFO, telemetry)
     }
 
     // server.go:738
@@ -1193,7 +1193,7 @@ impl Server {
         }
 
         if let Err(err) = self.send_client_request_fire_and_forget(
-            lsproto::WORKSPACE_INLAY_HINT_REFRESH_INFO,
+            &lsproto::WORKSPACE_INLAY_HINT_REFRESH_INFO,
             lsproto::NoParams,
         ) {
             return Err(Error::wrap("failed to refresh inlay hints: ", err));
@@ -1208,7 +1208,7 @@ impl Server {
         }
 
         if let Err(err) = self.send_client_request_fire_and_forget(
-            lsproto::WORKSPACE_CODE_LENS_REFRESH_INFO,
+            &lsproto::WORKSPACE_CODE_LENS_REFRESH_INFO,
             lsproto::NoParams,
         ) {
             return Err(Error::wrap("failed to refresh code lens: ", err));
@@ -1280,7 +1280,7 @@ impl Server {
         }
         let configs = match self.send_client_request(
             ctx,
-            lsproto::WORKSPACE_CONFIGURATION_INFO,
+            &lsproto::WORKSPACE_CONFIGURATION_INFO,
             lsproto::ConfigurationParams {
                 items: vec![
                     lsproto::ConfigurationItem {
@@ -1545,7 +1545,7 @@ impl Server {
     fn send_client_request<Req: Json, Resp: Json>(
         &self,
         ctx: &Context,
-        info: lsproto::RequestInfo<Req, Resp>,
+        info: &lsproto::RequestInfo<Req, Resp>,
         params: Req,
     ) -> Result<Resp, Error> {
         let id = jsonrpc::new_id_string(&format!(
@@ -1588,7 +1588,7 @@ impl Server {
     // response value is not needed (e.g., the client always returns null).
     pub(crate) fn send_client_request_fire_and_forget<Req: Json, Resp: Json>(
         &self,
-        info: lsproto::RequestInfo<Req, Resp>,
+        info: &lsproto::RequestInfo<Req, Resp>,
         params: Req,
     ) -> Result<(), Error> {
         let id = jsonrpc::new_id_string(&format!(
@@ -1628,7 +1628,7 @@ impl Server {
     // server.go:1129
     pub(crate) fn send_notification<Params: Json>(
         &self,
-        info: lsproto::NotificationInfo<Params>,
+        info: &lsproto::NotificationInfo<Params>,
         params: Params,
     ) -> Result<(), Error> {
         self.send(info.new_notification_message(params).message())
@@ -1665,7 +1665,7 @@ impl Server {
             let do_async_work = match result {
                 Err(err) => {
                     if let Some(resp) =
-                        content_mapper_fallback_response(req.method, req.params.as_ref(), &err)
+                        content_mapper_fallback_response(&req.method, req.params.as_ref(), &err)
                     {
                         if !self.logger.is_tracing() {
                             self.logger.info(&format!(
@@ -1708,7 +1708,7 @@ impl Server {
             };
             if let Some(do_async_work) = do_async_work {
                 let s = Arc::clone(self);
-                let method = req.method;
+                let method = req.method.clone();
                 return Ok(Some(Box::new(move || {
                     // note: ctx.Err() has to be checked in the async work to allow async handlers to cleanup resources correctly
                     let async_work_err = do_async_work();
@@ -1803,7 +1803,7 @@ impl Server {
 
         if self.telemetry_enabled.load(Ordering::SeqCst) {
             let _ = self.send_notification(
-                lsproto::TELEMETRY_EVENT_INFO,
+                &lsproto::TELEMETRY_EVENT_INFO,
                 lsproto::TelemetryEvent {
                     request_failure_telemetry_event: Some(lsproto::RequestFailureTelemetryEvent {
                         properties: lsproto::RequestFailureTelemetryProperties {
@@ -2146,7 +2146,7 @@ impl Server {
 
         let result = self.send_client_request(
             ctx,
-            lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
+            &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
                 registrations: vec![lsproto::Registration {
                     id: "typescript-config-watch-id".to_string(),
@@ -2396,7 +2396,7 @@ impl Server {
                 lsproto::Diagnostic::code_as_string,
             );
             let _ = self.send_notification(
-                lsproto::TELEMETRY_EVENT_INFO,
+                &lsproto::TELEMETRY_EVENT_INFO,
                 lsproto::TelemetryEvent {
                     request_failure_telemetry_event: Some(lsproto::RequestFailureTelemetryEvent {
                         properties: lsproto::RequestFailureTelemetryProperties {
@@ -3312,7 +3312,7 @@ impl Server {
         _params: lsproto::NoParams,
         _req: &RequestMessage,
     ) -> Result<lsproto::RunGCResponse, Error> {
-        Err(not_yet_ported(Method::CUSTOM_RUN_GC))
+        Err(not_yet_ported(&Method::CUSTOM_RUN_GC))
     }
 
     // server.go:2400
@@ -3326,7 +3326,7 @@ impl Server {
         _params: &lsproto::ProfileParams,
         _req: &RequestMessage,
     ) -> Result<lsproto::SaveHeapProfileResponse, Error> {
-        Err(not_yet_ported(Method::CUSTOM_SAVE_HEAP_PROFILE))
+        Err(not_yet_ported(&Method::CUSTOM_SAVE_HEAP_PROFILE))
     }
 
     // server.go:2409
@@ -3340,7 +3340,7 @@ impl Server {
         _params: &lsproto::ProfileParams,
         _req: &RequestMessage,
     ) -> Result<lsproto::SaveAllocProfileResponse, Error> {
-        Err(not_yet_ported(Method::CUSTOM_SAVE_ALLOC_PROFILE))
+        Err(not_yet_ported(&Method::CUSTOM_SAVE_ALLOC_PROFILE))
     }
 
     // server.go:2418
@@ -3354,7 +3354,7 @@ impl Server {
         _params: &lsproto::ProfileParams,
         _req: &RequestMessage,
     ) -> Result<lsproto::StartCPUProfileResponse, Error> {
-        Err(not_yet_ported(Method::CUSTOM_START_CPU_PROFILE))
+        Err(not_yet_ported(&Method::CUSTOM_START_CPU_PROFILE))
     }
 
     // server.go:2427
@@ -3368,7 +3368,7 @@ impl Server {
         _params: lsproto::NoParams,
         _req: &RequestMessage,
     ) -> Result<lsproto::StopCPUProfileResponse, Error> {
-        Err(not_yet_ported(Method::CUSTOM_STOP_CPU_PROFILE))
+        Err(not_yet_ported(&Method::CUSTOM_STOP_CPU_PROFILE))
     }
 
     // server.go:2436
@@ -3678,15 +3678,42 @@ fn user_facing_request_failed_error(message: impl Into<String>) -> Error {
     reason = "Go returns (any, bool): a handled request can have a nil result, which the response omits."
 )]
 fn content_mapper_fallback_response(
-    method: Method,
+    method: &Method,
     params: Option<&lsproto::Value>,
     err: &Error,
 ) -> Option<Option<lsproto::Value>> {
+    static NULL_RESPONSES: &[Method] = &[
+        Method::TEXT_DOCUMENT_HOVER,
+        Method::TEXT_DOCUMENT_SIGNATURE_HELP,
+        Method::TEXT_DOCUMENT_DEFINITION,
+        Method::TEXT_DOCUMENT_TYPE_DEFINITION,
+        Method::TEXT_DOCUMENT_IMPLEMENTATION,
+        Method::TEXT_DOCUMENT_REFERENCES,
+        Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
+        Method::TEXT_DOCUMENT_COMPLETION,
+        Method::TEXT_DOCUMENT_RENAME,
+        Method::TEXT_DOCUMENT_CODE_ACTION,
+        Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL,
+        Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE,
+        Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+        Method::TEXT_DOCUMENT_FOLDING_RANGE,
+        Method::TEXT_DOCUMENT_SELECTION_RANGE,
+        Method::TEXT_DOCUMENT_INLAY_HINT,
+        Method::TEXT_DOCUMENT_CODE_LENS,
+        Method::TEXT_DOCUMENT_FORMATTING,
+        Method::TEXT_DOCUMENT_RANGE_FORMATTING,
+        Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+        Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
+        Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
+        Method::TEXT_DOCUMENT_PREPARE_RENAME,
+        Method::CALL_HIERARCHY_INCOMING_CALLS,
+        Method::CALL_HIERARCHY_OUTGOING_CALLS,
+    ];
     if !project::is_err_no_project_for_unknown_script_kind(err) {
         return None;
     }
-    match method {
-        Method::TEXT_DOCUMENT_DIAGNOSTIC => Some(Some(
+    if *method == Method::TEXT_DOCUMENT_DIAGNOSTIC {
+        return Some(Some(
             lsproto::DocumentDiagnosticResponse {
                 full_document_diagnostic_report: Some(
                     lsproto::RelatedFullDocumentDiagnosticReport {
@@ -3697,35 +3724,12 @@ fn content_mapper_fallback_response(
                 ..Default::default()
             }
             .to_json(),
-        )),
-        Method::COMPLETION_ITEM_RESOLVE => Some(params.cloned()),
-        Method::TEXT_DOCUMENT_HOVER
-        | Method::TEXT_DOCUMENT_SIGNATURE_HELP
-        | Method::TEXT_DOCUMENT_DEFINITION
-        | Method::TEXT_DOCUMENT_TYPE_DEFINITION
-        | Method::TEXT_DOCUMENT_IMPLEMENTATION
-        | Method::TEXT_DOCUMENT_REFERENCES
-        | Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT
-        | Method::TEXT_DOCUMENT_COMPLETION
-        | Method::TEXT_DOCUMENT_RENAME
-        | Method::TEXT_DOCUMENT_CODE_ACTION
-        | Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
-        | Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE
-        | Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL
-        | Method::TEXT_DOCUMENT_FOLDING_RANGE
-        | Method::TEXT_DOCUMENT_SELECTION_RANGE
-        | Method::TEXT_DOCUMENT_INLAY_HINT
-        | Method::TEXT_DOCUMENT_CODE_LENS
-        | Method::TEXT_DOCUMENT_FORMATTING
-        | Method::TEXT_DOCUMENT_RANGE_FORMATTING
-        | Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING
-        | Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE
-        | Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY
-        | Method::TEXT_DOCUMENT_PREPARE_RENAME
-        | Method::CALL_HIERARCHY_INCOMING_CALLS
-        | Method::CALL_HIERARCHY_OUTGOING_CALLS => Some(Some(lsproto::Null.to_json())),
-        _ => None,
+        ));
     }
+    if *method == Method::COMPLETION_ITEM_RESOLVE {
+        return Some(params.cloned());
+    }
+    NULL_RESPONSES.contains(method).then(|| Some(lsproto::Null.to_json()))
 }
 
 // server.go:1227
@@ -4085,7 +4089,7 @@ impl HandlerMap {
                                 }
                                 resp = f(&s, &ctx, &language_service, &params);
                                 if matches!(&resp, Err(err) if tsrs_ls::is_err_needs_auto_imports(err)) {
-                                    panic!("{} returned ErrNeedsAutoImports even after enabling auto imports", info.method);
+                                    panic!("{} returned ErrNeedsAutoImports even after enabling auto imports", req.method);
                                 }
                             }
                             let resp = resp?;
@@ -4253,7 +4257,7 @@ impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
 
 // The handlers of out-of-scope features (content mappers, API sessions attached to the server, runGC and the profiling
 // commands) answer with this error.
-fn not_yet_ported(method: Method) -> Error {
+fn not_yet_ported(method: &Method) -> Error {
     Error::wrap_code(ErrorCode::METHOD_NOT_FOUND, Error::new(format!("{method} is not ported yet")))
 }
 

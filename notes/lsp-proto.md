@@ -31,7 +31,7 @@ text (except json/v2's "after offset N"). Three extra seeds × 4 samples (40494 
 - `jsonKeyCheck` (lsp.go:124) has no counterpart (keys are compared decoded).
 - `Resolved*` capability views have no JSON codec (Go gives them json tags but never marshals them).
 - Generated doc comments are `//` like Go's (not `///`, so rustdoc does not compile LSP spec snippets as doctests).
-- String enums and `Method` are `&'static str` newtypes, interned on decode (bounded by the distinct values clients
-  send); to build one from a dynamic string, `CodeActionKind(intern(&s))`.
+- String enums and `Method` use `Cow<'static, str>`. Decoding borrows known constants and owns unknown client
+  strings for the message lifetime. Construct a dynamic value with `CodeActionKind(s.into())` for `s: String`.
 - Response type aliases for Go pointer results (`InitializeResponse = *InitializeResult`) are the plain struct (Go
   never returns nil there).

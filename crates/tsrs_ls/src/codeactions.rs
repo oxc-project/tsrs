@@ -115,7 +115,7 @@ impl LanguageService {
         let mut actions: Vec<lsproto::CommandOrCodeAction> = Vec::new();
 
         if let Some(only) = &params.context.only {
-            for &kind in only {
+            for kind in only {
                 let matching_kinds = get_organize_imports_actions_for_kind(kind);
                 actions.extend(matching_kinds.into_iter().map(|matching_kind| {
                     self.create_organize_imports_action(ctx, program, file, matching_kind)
@@ -321,8 +321,8 @@ impl LanguageService {
         file: P<SourceFile>,
         kind: lsproto::CodeActionKind,
     ) -> lsproto::CommandOrCodeAction {
-        let title = get_organize_imports_action_title(kind);
-        let changes = self.organize_imports(ctx, file, program, kind);
+        let title = get_organize_imports_action_title(&kind);
+        let changes = self.organize_imports(ctx, file, program, &kind);
         if changes.is_empty() {
             return lsproto::CommandOrCodeAction {
                 code_action: Some(lsproto::CodeAction {
@@ -398,8 +398,8 @@ pub fn is_fixable_diagnostic(diagnostic: P<Diagnostic>, error_codes: &[i32]) -> 
 
 // codeactions.go:225
 // isFixAllKind returns true if the requested kind matches source.fixAll
-fn is_fix_all_kind(kind: lsproto::CodeActionKind) -> bool {
-    kind.contains(lsproto::CodeActionKind::SOURCE_FIX_ALL_TS)
+fn is_fix_all_kind(kind: &lsproto::CodeActionKind) -> bool {
+    kind.contains(&lsproto::CodeActionKind::SOURCE_FIX_ALL_TS)
 }
 
 // codeactions.go:231
@@ -412,18 +412,18 @@ fn wants_quick_fixes(only: Option<&[lsproto::CodeActionKind]>) -> bool {
     if only.is_empty() {
         return true;
     }
-    only.iter().any(|&kind| kind.contains(lsproto::CodeActionKind::QUICK_FIX))
+    only.iter().any(|kind| kind.contains(&lsproto::CodeActionKind::QUICK_FIX))
 }
 
 // codeactions.go:299
 // getOrganizeImportsActionTitle returns the appropriate title for the given organize imports kind
-fn get_organize_imports_action_title(kind: lsproto::CodeActionKind) -> String {
-    match kind {
-        lsproto::CodeActionKind::SOURCE_REMOVE_UNUSED_IMPORTS_TS => {
-            diagnostics::REMOVE_UNUSED_IMPORTS.localize(&[])
-        }
-        lsproto::CodeActionKind::SOURCE_SORT_IMPORTS_TS => diagnostics::SORT_IMPORTS.localize(&[]),
-        _ => diagnostics::ORGANIZE_IMPORTS.localize(&[]),
+fn get_organize_imports_action_title(kind: &lsproto::CodeActionKind) -> String {
+    if *kind == lsproto::CodeActionKind::SOURCE_REMOVE_UNUSED_IMPORTS_TS {
+        diagnostics::REMOVE_UNUSED_IMPORTS.localize(&[])
+    } else if *kind == lsproto::CodeActionKind::SOURCE_SORT_IMPORTS_TS {
+        diagnostics::SORT_IMPORTS.localize(&[])
+    } else {
+        diagnostics::ORGANIZE_IMPORTS.localize(&[])
     }
 }
 
@@ -431,7 +431,7 @@ fn get_organize_imports_action_title(kind: lsproto::CodeActionKind) -> String {
 // getOrganizeImportsActionsForKind returns the organize imports code action kinds that should be
 // returned for the given requested kind.
 fn get_organize_imports_actions_for_kind(
-    requested_kind: lsproto::CodeActionKind,
+    requested_kind: &lsproto::CodeActionKind,
 ) -> Vec<lsproto::CodeActionKind> {
     let organize_imports_kinds = [
         lsproto::CodeActionKind::SOURCE_ORGANIZE_IMPORTS_TS,
@@ -443,11 +443,11 @@ fn get_organize_imports_actions_for_kind(
     result.extend(
         organize_imports_kinds
             .into_iter()
-            .filter(|&organize_kind| requested_kind.contains(organize_kind)),
+            .filter(|organize_kind| requested_kind.contains(organize_kind)),
     );
 
-    if result.contains(&requested_kind) {
-        return vec![requested_kind];
+    if result.contains(requested_kind) {
+        return vec![requested_kind.clone()];
     }
 
     result

@@ -12,7 +12,7 @@ use tsrs_contentmapper as contentmapper;
 use tsrs_core::{CompilerOptions, Locale, P};
 use tsrs_vfs::FS;
 
-/// A command may borrow the CLI system or share ownership of an embedding host.
+/// A command and its callbacks may borrow a system or share ownership of it.
 #[derive(Clone)]
 pub enum SystemRef<'a> {
     Borrowed(&'a dyn System),

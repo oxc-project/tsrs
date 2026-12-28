@@ -26,15 +26,18 @@ pub type DiagnosticReporter<'a> = Box<dyn Fn(P<Diagnostic>) + Send + Sync + 'a>;
 // Go `io.Writer` for the reporters: `sys.Writer()` or a build task's output buffer.
 pub(crate) type Writer<'a> = std::sync::Arc<dyn Fn(&str) + Send + Sync + 'a>;
 
+impl<'a> SystemRef<'a> {
+    pub(crate) fn writer(&self) -> Writer<'a> {
+        let sys = self.clone();
+        std::sync::Arc::new(move |text| sys.write(text))
+    }
+}
+
 pub(crate) fn create_diagnostic_reporter<'a>(
-    sys: &'a dyn System,
+    sys: &SystemRef<'a>,
     options: Option<&CompilerOptions>,
 ) -> DiagnosticReporter<'a> {
-    create_diagnostic_reporter_with_writer(
-        SystemRef::Borrowed(sys),
-        std::sync::Arc::new(move |t: &str| sys.write(t)),
-        options,
-    )
+    create_diagnostic_reporter_with_writer(sys.clone(), sys.writer(), options)
 }
 
 // diagnostics.go:27 CreateDiagnosticReporter(sys, w, locale, options)
@@ -218,10 +221,10 @@ pub(crate) fn error_summary_options(
 }
 
 pub(crate) fn create_report_error_summary<'a>(
-    sys: &'a dyn System,
+    sys: SystemRef<'a>,
     options: &CompilerOptions,
 ) -> DiagnosticsReporter<'a> {
-    if let Some(format_opts) = error_summary_options(sys, options) {
+    if let Some(format_opts) = error_summary_options(&*sys, options) {
         return Box::new(move |diagnostics| {
             let mut out = Vec::new();
             diagnosticwriter::write_error_summary_text(&mut out, diagnostics, &format_opts);

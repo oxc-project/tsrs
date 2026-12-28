@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use tsrs_core::collections::OrderedMap;
 use tsrs_lsproto::RequestMessage;
 use tsrs_lsproto::json::marshal;
@@ -15,6 +17,30 @@ use tsrs_lsproto::json::{Json, JsonError, ObjectWriter, Value};
 
 fn unmarshal_str<T: Json>(input: &str) -> Result<T, JsonError> {
     unmarshal::<T>(input.as_bytes())
+}
+
+#[test]
+fn protocol_names_borrow_known_values_and_own_extensions() {
+    let known = unmarshal_str::<Method>(r#""textDocument/hover""#).unwrap();
+    assert_eq!(known, Method::TEXT_DOCUMENT_HOVER);
+    assert!(matches!(known.0, Cow::Borrowed(_)));
+    let quick_fix = unmarshal_str::<CodeActionKind>(r#""quickfix""#).unwrap();
+    assert_eq!(quick_fix, CodeActionKind::QUICK_FIX);
+    assert!(matches!(quick_fix.0, Cow::Borrowed(_)));
+
+    let method = {
+        let request = String::from(r#"{"jsonrpc":"2.0","method":"custom/α","id":1}"#);
+        unmarshal_str::<RequestMessage>(&request).unwrap().method
+    };
+    assert!(matches!(method.0, Cow::Owned(_)));
+    assert_eq!(method, Method("custom/α".into()));
+    assert_eq!(marshal(&method).unwrap(), r#""custom/α""#);
+
+    let extension = unmarshal_str::<CodeActionKind>(r#""quickfix.custom""#).unwrap();
+    assert!(matches!(extension.0, Cow::Owned(_)));
+    assert!(quick_fix.contains(&extension));
+    assert!(!extension.contains(&quick_fix));
+    assert_eq!(marshal(&extension).unwrap(), r#""quickfix.custom""#);
 }
 
 fn error_text<T: Json>(input: &str) -> String {

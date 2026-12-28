@@ -32,7 +32,7 @@ impl DisplayPartsWriter {
         }
         if self.vs_capability {
             self.runs.push(lsproto::VSClassifiedTextRun {
-                classification_type_name: classification.0.to_string(),
+                classification_type_name: classification.0.into_owned(),
                 text: text.to_string(),
                 ..Default::default()
             });

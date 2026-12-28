@@ -4,8 +4,7 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
-#[cfg(not(any(feature = "system-alloc", miri)))]
-tsrs_core::install_mimalloc_heap_policy!(upgrade);
+use std::sync::Arc;
 
 use tsrs_cli::{api, lsp, signals};
 use tsrs_execute::{execute, sys, tsc};
@@ -120,10 +119,10 @@ fn main() -> std::process::ExitCode {
     register_mimalloc_heap_policy();
     let status =
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
-            let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));
+            let sys = Arc::new(sys::new_system());
             tsrs_compiler::checkerpool::register_cli_driver();
-            let result = execute::command_line(ctx, sys, args);
-            tsc::System::flush(sys);
+            let result = execute::command_line_shared(ctx, Arc::<sys::OsSys>::clone(&sys), args);
+            tsc::System::flush(&*sys);
             tsrs_compiler::dump_site_counts();
             result.status as i32
         });

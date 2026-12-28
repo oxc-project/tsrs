@@ -68,8 +68,8 @@ fn signals_helper() {
 fn active_compilation(ctx: &Context, args: Vec<String>) -> i32 {
     let os: OsSys = new_system();
     let fs: Arc<dyn FS> = Arc::new(CancellableFs { inner: os.fs(), ctx: ctx.clone() });
-    let sys: &'static HelperSys = Box::leak(Box::new(HelperSys { os, fs }));
-    let result = execute::command_line(ctx, sys, args);
+    let sys = Arc::new(HelperSys { os, fs });
+    let result = execute::command_line_shared(ctx, Arc::<HelperSys>::clone(&sys), args);
     sys.flush();
     result.status as i32
 }

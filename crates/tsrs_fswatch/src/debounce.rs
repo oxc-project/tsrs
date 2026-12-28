@@ -12,9 +12,8 @@ const MAX_WAIT_TIME: Duration = DEFAULT_MAX_WAIT_TIME;
 type DebounceCallback = Arc<dyn Fn() + Send + Sync>;
 
 // debounce batches filesystem events for one backend. Each *watcher
-// owns one debounce instance, created lazily on first subscribe and
-// living for the process lifetime. The background goroutine costs
-// nothing when idle.
+// owns one debounce instance, created lazily on first subscribe.
+// Package-level watchers retain it for the process lifetime.
 //
 // Per-backend (rather than process-wide) isolation means a slow user
 // callback on one backend cannot starve event delivery on the others.
@@ -56,6 +55,7 @@ struct DebounceState {
 #[derive(Default)]
 struct LatchState {
     notified: bool,
+    stopped: bool,
     trigger_gen: u64,
 }
 
@@ -74,6 +74,14 @@ impl Debounce {
             .spawn(move || looper.loop_())
             .expect("failed to spawn fswatch debounce thread");
         d
+    }
+
+    // Local watchers release the worker and break the callback links back to their directory watches.
+    pub(crate) fn shutdown(&self) {
+        self.latch_mu.lock().unwrap().stopped = true;
+        self.latch_cv.notify_all();
+        let callbacks = std::mem::take(&mut self.mu.lock().unwrap().callbacks);
+        drop(callbacks);
     }
 
     // debounce.go:51
@@ -158,9 +166,8 @@ impl Debounce {
     }
 
     // debounce.go:76
-    fn loop_(&self) -> ! {
-        loop {
-            self.latch_wait();
+    fn loop_(&self) {
+        while self.latch_wait() {
             self.notify_if_ready();
         }
     }
@@ -174,7 +181,11 @@ impl Debounce {
             let l = self.latch_mu.lock().unwrap();
             let r#gen = l.trigger_gen;
             let wait = deadline.saturating_duration_since(Instant::now());
-            drop(self.latch_cv.wait_timeout_while(l, wait, |l| l.trigger_gen == r#gen).unwrap());
+            drop(
+                self.latch_cv
+                    .wait_timeout_while(l, wait, |l| !l.stopped && l.trigger_gen == r#gen)
+                    .unwrap(),
+            );
             return;
         }
         let mut st = self.mu.lock().unwrap();
@@ -195,8 +206,10 @@ impl Debounce {
     fn coalesce_wait(&self) {
         let l = self.latch_mu.lock().unwrap();
         let r#gen = l.trigger_gen;
-        let (l, timeout) =
-            self.latch_cv.wait_timeout_while(l, MIN_WAIT_TIME, |l| l.trigger_gen == r#gen).unwrap();
+        let (l, timeout) = self
+            .latch_cv
+            .wait_timeout_while(l, MIN_WAIT_TIME, |l| !l.stopped && l.trigger_gen == r#gen)
+            .unwrap();
         drop(l);
         if timeout.timed_out() {
             self.fire_callbacks();
@@ -220,9 +233,10 @@ impl Debounce {
     }
 
     // debounce.go:140
-    fn latch_wait(&self) {
+    fn latch_wait(&self) -> bool {
         let l = self.latch_mu.lock().unwrap();
-        let _l = self.latch_cv.wait_while(l, |l| !l.notified).unwrap();
+        let l = self.latch_cv.wait_while(l, |l| !l.notified && !l.stopped).unwrap();
+        !l.stopped
     }
 
     // debounce.go:147

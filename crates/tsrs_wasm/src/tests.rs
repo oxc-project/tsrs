@@ -59,16 +59,16 @@ const ERRORS: &str = "const s: string = 1;\n// é and 😀 move the UTF-16 offse
 fn json_reply_matches_the_api_encoder() {
     let _guard = setup(&[("/p/a.ts", ERRORS)]);
     let list = Arc::new(Mutex::new(Vec::<P<Diagnostic>>::new()));
-    let sys: &'static sys::WasmSys = Box::leak(Box::new(sys::WasmSys::new(
+    let sys = Arc::new(sys::WasmSys::new(
         "/p",
         true,
         false,
         Some(Arc::clone(&list)),
         Box::new(std::io::sink()),
-    )));
-    let result = tsrs_execute::execute::command_line(
+    ));
+    let result = tsrs_execute::execute::command_line_shared(
         &tsrs_compiler::Context::default(),
-        sys,
+        Arc::<sys::WasmSys>::clone(&sys),
         vec!["a.ts".into(), "--noEmit".into(), "--unknownOption".into()],
     );
     sys.flush();
@@ -97,6 +97,7 @@ fn emit_through_the_host_matches_native() {
     struct OsSys {
         fs: Arc<dyn tsrs_vfs::FS>,
         cwd: String,
+        lib_path: String,
         start: std::time::Instant,
     }
     impl System for OsSys {
@@ -104,7 +105,7 @@ fn emit_through_the_host_matches_native() {
             Arc::clone(&self.fs)
         }
         fn default_library_path(&self) -> &str {
-            Box::leak(tsrs_vfs::bundled::lib_path().into_boxed_str())
+            &self.lib_path
         }
         fn get_current_directory(&self) -> &str {
             &self.cwd
@@ -149,17 +150,20 @@ fn emit_through_the_host_matches_native() {
         (&format!("{root}/src/a.ts"), a),
         (&format!("{root}/src/b.ts"), b),
     ]);
-    let native: &'static OsSys = Box::leak(Box::new(OsSys {
+    let native = Arc::new(OsSys {
         fs: Arc::new(tsrs_vfs::bundled::wrap_fs(tsrs_vfs::osvfs::fs())),
         cwd: root.clone(),
+        lib_path: tsrs_vfs::bundled::lib_path(),
         start: std::time::Instant::now(),
-    }));
-    let native_status = tsrs_execute::execute::command_line(
+    });
+    let weak = Arc::downgrade(&native);
+    let native_status = tsrs_execute::execute::command_line_shared(
         &tsrs_compiler::Context::default(),
         native,
         vec!["-p".into(), ".".into()],
     )
     .status as i32;
+    assert!(weak.upgrade().is_none(), "completed compilation kept the system alive");
     let (status, _, stdout) = run_captured(&root, 0, &["-p", "."]);
     let listing: Vec<_> = std::fs::read_dir(dir.join("out"))
         .map_or_default(|r| r.map(|e| e.unwrap().file_name()).collect());

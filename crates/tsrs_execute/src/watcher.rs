@@ -24,7 +24,7 @@ use tsrs_vfs::{FS, cachedvfs, trackingvfs};
 
 use crate::tsc::{
     self, CommandLineTesting, DiagnosticReporter, DiagnosticsReporter, EmitInput,
-    ExtendedConfigCache, System,
+    ExtendedConfigCache, SystemRef,
 };
 use crate::watchmanager::{self, DirWatchSet, WatchManager, WatchState};
 use crate::watchmem::{FileRegions, Freer};
@@ -127,7 +127,7 @@ impl Drop for BuildCache {
 }
 
 pub struct Watcher {
-    sys: &'static dyn System,
+    sys: SystemRef<'static>,
     // Frees what the last `install_program` replaced, once the cycle has reported (`free_replaced_program`).
     free_replaced: Option<Box<dyn FnOnce() + Send>>,
     // The background computation of the program's placeholder signatures (`start_signature_job`).
@@ -188,7 +188,7 @@ impl tsc::Watcher for Watcher {
 /// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until ctx is cancelled.
 pub(crate) fn run_watcher(
     ctx: &Context,
-    sys: &'static dyn System,
+    sys: SystemRef<'static>,
     config: P<ParsedCommandLine>,
     compiler_options_from_command_line: P<CompilerOptions>,
     command_line_raw: Option<CompilerOptionsValue>,
@@ -197,9 +197,7 @@ pub(crate) fn run_watcher(
     testing: Option<&'static dyn CommandLineTesting>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
 ) -> Option<Box<Watcher>> {
-    // TSRS_MEM_SPLIT: the file watcher's threads start before the first build, so no report walks the allocator.
-    tsrs_core::memsplit::set_watch_session();
-    let writer: tsc::SyncWriter = Arc::new(move |t: &str| sys.write(t));
+    let writer = sys.writer();
     let fs = sys.fs();
     let wm =
         WatchManager::new(Arc::clone(&writer), Box::new(move |d: &str| fs.directory_exists(d)));
@@ -218,7 +216,7 @@ pub(crate) fn run_watcher(
     let options = config.compiler_options().unwrap();
     tsrs_compiler::bind_in_file_regions();
     let mut w = Box::new(Watcher {
-        sys,
+        sys: sys.clone(),
         free_replaced: None,
         signature_job: None,
         config_file_name: config
@@ -230,7 +228,7 @@ pub(crate) fn run_watcher(
         report_diagnostic,
         report_error_summary,
         report_watch_status: tsc::create_watch_status_reporter(
-            tsc::SystemRef::Borrowed(sys),
+            sys,
             &options,
             testing.map(|t| t as &dyn CommandLineTesting),
         ),
@@ -281,7 +279,7 @@ impl Watcher {
     fn start(&mut self, ctx: &Context) {
         self.content_mapper_host = tsc::new_content_mapper_host(
             ctx,
-            tsc::SystemRef::Borrowed(self.sys),
+            self.sys.clone(),
             &self.config.compiler_options().unwrap(),
         );
         self.replace_content_mapper_project(self.config);
@@ -353,7 +351,7 @@ impl Watcher {
             self.sys.default_library_path(),
             Some(Arc::clone(&self.extended_config_cache)
                 as Arc<dyn tsoptions::ExtendedConfigCache + Send>),
-            Some(crate::execute::get_trace_from_sys(self.sys, self.testing)),
+            Some(crate::execute::get_trace_from_sys(&self.sys, self.testing)),
             self.content_mapper_project.clone(),
         )
     }
@@ -1171,7 +1169,7 @@ impl Watcher {
         tsc::emit_files_and_report_errors(
             ctx,
             &EmitInput {
-                sys: self.sys,
+                sys: &*self.sys,
                 program: compiler_program,
                 config: self.config,
                 report_diagnostic: &self.report_diagnostic,
@@ -1261,9 +1259,9 @@ impl Watcher {
         false
     }
 
-    fn parse_config_file(&mut self) -> Option<ParsedCommandLine> {
-        let extended_config_cache = Arc::new(ExtendedConfigCache::for_watch());
-        let host = crate::execute::parse_config_host(self.sys);
+    fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
+        let extended_config_cache = Arc::new(ExtendedConfigCache::default());
+        let host = crate::execute::parse_config_host(&*self.sys);
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
                 &self.config_file_name,

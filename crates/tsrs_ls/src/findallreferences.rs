@@ -1238,7 +1238,7 @@ fn single_run(
     lsproto::VSClassifiedTextElement {
         runs: vec![lsproto::VSClassifiedTextRun {
             text: text.to_string(),
-            classification_type_name: classification.0.to_string(),
+            classification_type_name: classification.0.into_owned(),
             ..Default::default()
         }],
         ..Default::default()

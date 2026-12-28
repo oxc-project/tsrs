@@ -38,6 +38,51 @@ use tsrs_execute::tsc::{CommandLineTesting, ExitStatus};
 
 const TSC_LIB_PATH: &str = "/home/src/tslibs/TS/Lib";
 
+#[test]
+fn completed_commands_release_the_system() {
+    // Build mode changes the process-wide default checker count.
+    if !crate::isolated::in_child("tsctests::completed_commands_release_the_system") {
+        return;
+    }
+    for mode in ["--project", "--incremental", "--build"] {
+        let fs = Arc::new(vfstest::from_map(
+            [
+                (
+                    "/app/tsconfig.json",
+                    r#"{"compilerOptions":{"noLib":true,"traceResolution":true}}"#,
+                ),
+                ("/app/globals.d.ts", cancellation_test::TSC_DEFAULT_LIB_CONTENT),
+                ("/app/main.ts", "export { value } from './value';"),
+                ("/app/value.ts", "export const value = 1;"),
+            ],
+            true,
+        ));
+        let sys = Arc::new(TestSys::new(
+            Arc::clone(&fs),
+            None,
+            TestClock::new(),
+            "/app".into(),
+            TSC_LIB_PATH.into(),
+            FxHashMap::default(),
+            true,
+        ));
+        let weak = Arc::downgrade(&sys);
+        let mut args = vec![mode.to_string()];
+        if mode == "--project" {
+            args.push(".".into());
+        }
+        args.extend(["--singleThreaded".into(), "--runExternalCode".into()]);
+        let result = tsrs_execute::execute::command_line_shared(
+            &tsrs_compiler::Context::default(),
+            sys,
+            args,
+        );
+        assert_eq!(result.status, ExitStatus::Success, "{mode}");
+        assert!(fs.file_exists("/app/main.js"), "{mode}");
+        assert!(weak.upgrade().is_none(), "{mode} kept the system alive after emit");
+    }
+}
+
 struct ScenarioFile {
     path: String,
     content: String,

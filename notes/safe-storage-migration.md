@@ -2,7 +2,7 @@
 
 The working tree uses typed checker payloads, borrowed AST and API views,
 initialized reuse storage and compiler-managed region owners. The checker and
-parser forbid unsafe code. The inventory counts **161 unsafe sites and lifetime
+parser forbid unsafe code. The inventory counts **154 unsafe sites and lifetime
 escapes** and **15 manual thread-safety implementations**, down from 466
 and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
@@ -2659,6 +2659,45 @@ remained slower than the original.
 | drizzle-orm | +0.64% | 4/6 | +0.56% | 3/6 |
 | typeorm | +3.15% | 5/6 | +1.05% | 5/6 |
 | date-fns | -11.97% | 0/6 | +0.75% | 4/6 |
+
+### Version 79 host and protocol lifetimes
+
+Seven explicit lifetime escapes are gone. The inventory now records
+96 platform and library boundaries, 54 allocator entries and four logic
+entries. Three process-lifetime allocations remain in the allocator for
+thread arenas and overflow descriptors for packed strings and slices.
+The two `P::get` implementations still borrow a copyable handle without
+retaining its region. Arena-backed static strings and slices can escape
+as well. The ownership changes below do not fix either case.
+
+- Open protocol strings no longer enter a process-wide intern table.
+  `Method` and 17 string enums borrow known literals and own unknown
+  values. These newtypes lose `Copy` and grow from 16 to 24 bytes
+  on this 64-bit build. Cloning an unknown value copies its string.
+- The command-line driver accepts a shared system. The CLI, WASM and
+  benchmark runners retain it through callbacks and release it after use.
+  Both borrowed entry points remain. The benchmark invocation now returns
+  an `Arc`. Weak-reference checks cover project, incremental and build
+  emits with tracing enabled.
+- Watch handles retain the registry and backend, so a locally constructed
+  watcher can go out of scope. Final release requests backend shutdown,
+  wakes the debounce worker and removes its callback cycle. This costs one
+  shared allocation per watcher and saves 16 bytes per handle on arm64.
+  The test runner uses static harness option declarations and borrows the
+  filesystem and working directory during type dumps.
+
+The previous watcher registry retained pointers to local watchers forever.
+A registration now holds the same state as the watcher. Closing after
+the watcher has gone out of scope still removes the correct registration.
+A lifecycle check confirms that final release drops the callback captured
+by a local watcher. The Go harness options in the test runner keep their
+original order, with four extra options chained after the compiler list.
+
+The protocol change affects construction and borrowing in the Rust API.
+For a dynamic value `s: String`, use `CodeActionKind(s.into())`. Shared
+constants and decoded extensions have the same wire representation.
+The generated code and its handwritten callers now clone or borrow values
+as needed. `RequestInfo` and `NotificationInfo` also lose `Copy`.
 
 ## Checker and symbol storage
 

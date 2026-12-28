@@ -271,6 +271,10 @@ impl LSPClient {
 
     // lspclient.go:253
     // SendRequest sends a typed request and waits for the response.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The test client accepts generated protocol constants directly, as do the Go fixtures."
+    )]
     pub fn send_request<Params: Json, Resp: Json>(
         &self,
         info: lsproto::RequestInfo<Params, Resp>,
@@ -314,6 +318,10 @@ impl LSPClient {
 
     // lspclient.go:316
     // SendNotification sends a typed notification.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "The test client accepts generated protocol constants directly, as do the Go fixtures."
+    )]
     pub fn send_notification<Params: Json>(
         &self,
         info: lsproto::NotificationInfo<Params>,
@@ -335,16 +343,17 @@ impl LSPClient {
 pub fn acknowledge_registrations() -> ServerRequestHandler {
     Box::new(|req: &RequestMessage| {
         use lsproto::Method;
-        match req.method {
-            Method::CLIENT_REGISTER_CAPABILITY
-            | Method::CLIENT_UNREGISTER_CAPABILITY
-            | Method::WINDOW_WORK_DONE_PROGRESS_CREATE => Some(ResponseMessage {
-                id: req.id.clone(),
-                result: Some(lsproto::Null.to_json()),
-                ..Default::default()
-            }),
-            _ => None,
-        }
+        [
+            Method::CLIENT_REGISTER_CAPABILITY,
+            Method::CLIENT_UNREGISTER_CAPABILITY,
+            Method::WINDOW_WORK_DONE_PROGRESS_CREATE,
+        ]
+        .contains(&req.method)
+        .then(|| ResponseMessage {
+            id: req.id.clone(),
+            result: Some(lsproto::Null.to_json()),
+            ..Default::default()
+        })
     })
 }
 

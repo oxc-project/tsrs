@@ -22,7 +22,7 @@ use super::{Scenario, ScenarioFile, new_test_sys};
 type Hook = Box<dyn Fn(&str) + Send + Sync>;
 
 // sys.go tscDefaultLibContent, which Go's test system writes for every default library.
-const TSC_DEFAULT_LIB_CONTENT: &str = r#"/// <reference no-default-lib="true"/>
+pub(super) const TSC_DEFAULT_LIB_CONTENT: &str = r#"/// <reference no-default-lib="true"/>
 interface Boolean {}
 interface Function {}
 interface CallableFunction {}

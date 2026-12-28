@@ -177,17 +177,32 @@ thread_local! {
 }
 
 // kqueue_test.go:15
-fn new_test_kqueue_watcher(t: &mut TestT) -> (&'static dyn Watcher, Arc<KqueueBackend>) {
+fn new_test_kqueue_watcher() -> (PlatformWatcher, Arc<KqueueBackend>) {
     let impl_ = Arc::new(new_kqueue_backend());
-    let shutdown = Arc::clone(&impl_);
-    t.cleanup(move || shutdown.shutdown());
     TEST_BACKEND.set(Some(Arc::clone(&impl_)));
     let mut w = PlatformWatcher::new("kqueue");
     w.factory = Some(|| {
         TEST_BACKEND.take().expect("each test watcher creates its backend once")
             as Arc<dyn WatcherImpl>
     });
-    (w.leak(), impl_)
+    (w, impl_)
+}
+
+#[test]
+fn handles_keep_the_local_watcher_alive_until_the_last_drop() {
+    let mut t = TestT::new(1);
+    let root = new_tmp_dir(&mut t);
+    let (watcher, backend) = new_test_kqueue_watcher();
+    let first = watcher.watch_directory(&root, Arc::new(|_, _| {}), vec![]).unwrap();
+    let second = watcher.watch_directory(&root, Arc::new(|_, _| {}), vec![]).unwrap();
+    drop(watcher);
+    first.close().unwrap();
+    drop(first);
+    assert!(backend.kq.load(Ordering::SeqCst) >= 0);
+    second.close().unwrap();
+    second.close().unwrap();
+    drop(second);
+    assert_eq!(backend.kq.load(Ordering::SeqCst), -1);
 }
 
 // kqueue_test.go:22
@@ -263,11 +278,11 @@ fn kqueue_replaced_file_descriptor_lifetime() {
 }
 
 fn replaced_file_descriptor_lifetime(t: &mut TestT, shutdown: bool) -> TestResult {
-    let (w, impl_) = new_test_kqueue_watcher(t);
+    let (w, impl_) = new_test_kqueue_watcher();
     let root = new_tmp_dir(t);
     // Start the backend before reserving a lower descriptor slot.
     let anchor_dir = new_tmp_dir(t);
-    let (_, anchor) = subscribe_for(t, &anchor_dir, w)?;
+    let (_, anchor) = subscribe_for(t, &anchor_dir, &w)?;
     let dir = format!("{root}/watched");
     mkdir(&dir)?;
     let path = format!("{dir}/file");
@@ -277,7 +292,7 @@ fn replaced_file_descriptor_lifetime(t: &mut TestT, shutdown: bool) -> TestResul
     }
     let spare = open_kqueue_test_file(&format!("{root}/spare"))?;
     let spare_fd = spare.as_raw_fd();
-    let (rec, sub) = subscribe_for(t, &dir, w)?;
+    let (rec, sub) = subscribe_for(t, &dir, &w)?;
     let old_fd = kqueue_test_descriptor(&path, spare_fd)?;
 
     // Atomic replacement must rewatch the new inode. Freeing a lower
@@ -335,11 +350,11 @@ fn kqueue_root_replacement_descriptor_lifetime() {
 }
 
 fn root_replacement_descriptor_lifetime(t: &mut TestT, rename_root: bool) -> TestResult {
-    let (w, _) = new_test_kqueue_watcher(t);
+    let (w, _) = new_test_kqueue_watcher();
     let root = new_tmp_dir(t);
     let dir = format!("{root}/watched");
     mkdir(&dir)?;
-    let (parent_rec, parent) = subscribe_for(t, &root, w)?;
+    let (parent_rec, parent) = subscribe_for(t, &root, &w)?;
     let unrelated = new_tmp_dir(t);
     let lower = open_kqueue_test_file(&format!("{unrelated}/lower"))?;
     let (terminated_tx, terminated) = std::sync::mpsc::sync_channel::<Error>(1);
@@ -365,7 +380,7 @@ fn root_replacement_descriptor_lifetime(t: &mut TestT, rename_root: bool) -> Tes
     } else {
         std::fs::remove_dir(&dir).map_err(|e| e.to_string())?;
     }
-    match terminated.recv_timeout(watcher_event_timeout(t, w)) {
+    match terminated.recv_timeout(watcher_event_timeout(t, &w)) {
         Ok(err) => {
             if !err.is(ERR_WATCH_TERMINATED) {
                 fatalf!("unexpected root error: {err}");
@@ -382,7 +397,7 @@ fn root_replacement_descriptor_lifetime(t: &mut TestT, rename_root: bool) -> Tes
     let parent_fd = kqueue_test_descriptor(&dir, -1)?;
 
     let lower_new = open_kqueue_test_file(&format!("{unrelated}/lower-new"))?;
-    let (rec, replacement) = subscribe_for(t, &dir, w)?;
+    let (rec, replacement) = subscribe_for(t, &dir, &w)?;
     let current_fd = kqueue_test_descriptor(&dir, lower_new.as_raw_fd())?;
     close(&parent)?;
     errors.extend(require_kqueue_descriptor_closed(parent_fd));
@@ -398,13 +413,13 @@ fn root_replacement_descriptor_lifetime(t: &mut TestT, rename_root: bool) -> Tes
 #[test]
 fn kqueue_symlink_watch_survives_parent_change() {
     run_once("kqueue_symlink_watch_survives_parent_change", |t| {
-        let (w, _) = new_test_kqueue_watcher(t);
+        let (w, _) = new_test_kqueue_watcher();
         let root = new_tmp_dir(t);
         let target = new_tmp_dir(t);
         let link = format!("{root}/link");
         std::os::unix::fs::symlink(&target, &link).map_err(|e| e.to_string())?;
-        let (parent_rec, parent) = subscribe_for(t, &root, w)?;
-        let (link_rec, _) = subscribe_for(t, &link, w)?;
+        let (parent_rec, parent) = subscribe_for(t, &root, &w)?;
+        let (link_rec, _) = subscribe_for(t, &link, &w)?;
 
         let sibling = format!("{root}/sibling");
         write(&sibling, "")?;
@@ -427,9 +442,9 @@ fn kqueue_symlink_watch_survives_parent_change() {
 #[test]
 fn kqueue_unopened_recursive_entry_removal() {
     run_once("kqueue_unopened_recursive_entry_removal", |t| {
-        let (w, _) = new_test_kqueue_watcher(t);
+        let (w, _) = new_test_kqueue_watcher();
         let root = new_tmp_dir(t);
-        let (rec, _) = subscribe_for(t, &root, w)?;
+        let (rec, _) = subscribe_for(t, &root, &w)?;
         let staging = format!("{}/staging", new_tmp_dir(t));
         mkdir(&staging)?;
         std::os::unix::fs::symlink(format!("{staging}/missing"), format!("{staging}/dangling"))
@@ -483,15 +498,15 @@ fn kqueue_replacement_watch_before_parent_dispatch() {
         return;
     }
     run_once("kqueue_replacement_watch_before_parent_dispatch", |t| {
-        let (w, impl_) = new_test_kqueue_watcher(t);
+        let (w, impl_) = new_test_kqueue_watcher();
         let anchor_dir = new_tmp_dir(t);
-        let _ = subscribe_for(t, &anchor_dir, w)?;
+        let _ = subscribe_for(t, &anchor_dir, &w)?;
         let root = new_tmp_dir(t);
         let child = format!("{root}/child");
         mkdir(&child)?;
         let lower_dir = new_tmp_dir(t);
         let lower = open_kqueue_test_file(&format!("{lower_dir}/lower"))?;
-        let (parent_rec, _) = subscribe_for(t, &root, w)?;
+        let (parent_rec, _) = subscribe_for(t, &root, &w)?;
         let root_fd = kqueue_test_descriptor(&root, lower.as_raw_fd())?;
         let child_fd = kqueue_test_descriptor(&child, lower.as_raw_fd())?;
 
@@ -508,7 +523,7 @@ fn kqueue_replacement_watch_before_parent_dispatch() {
         let old_child_dir = new_tmp_dir(t);
         rename(&child, &format!("{old_child_dir}/old-child"))?;
         mkdir(&child)?;
-        let (child_rec, _) = subscribe_for(t, &child, w)?;
+        let (child_rec, _) = subscribe_for(t, &child, &w)?;
         changes[0] = set_kevent(root_fd, libc::EVFILT_VNODE, libc::EV_ENABLE);
         changes[0].fflags = KQUEUE_VNODE_FFLAGS;
         kevent(kq, &changes[..1])?;
@@ -537,7 +552,7 @@ fn kqueue_ancestor_rename_terminates_nested_watch() {
 }
 
 fn ancestor_rename_terminates_nested_watch(t: &mut TestT, recursive: bool) -> TestResult {
-    let (w, _) = new_test_kqueue_watcher(t);
+    let (w, _) = new_test_kqueue_watcher();
     let root = new_tmp_dir(t);
     let ancestor = format!("{root}/moved");
     let nested = format!("{ancestor}/nested");
@@ -547,9 +562,9 @@ fn ancestor_rename_terminates_nested_watch(t: &mut TestT, recursive: bool) -> Te
         write(&format!("{dir}/file"), "before")?;
     }
     let opts = if recursive { vec![WatchOption::Recursive] } else { Vec::new() };
-    let (parent_rec, parent) = subscribe_for_opts(t, &root, w, opts)?;
-    let (nested_rec, nested_sub) = subscribe_for(t, &nested, w)?;
-    let (sibling_rec, sibling_sub) = subscribe_for(t, &sibling, w)?;
+    let (parent_rec, parent) = subscribe_for_opts(t, &root, &w, opts)?;
+    let (nested_rec, nested_sub) = subscribe_for(t, &nested, &w)?;
+    let (sibling_rec, sibling_sub) = subscribe_for(t, &sibling, &w)?;
     let destination = format!("{}/renamed", new_tmp_dir(t));
     rename(&ancestor, &destination)?;
     expect_contains(&parent_rec, EventKind::DELETE, &ancestor)?;
@@ -560,7 +575,7 @@ fn ancestor_rename_terminates_nested_watch(t: &mut TestT, recursive: bool) -> Te
     }
 
     write(&format!("{destination}/nested/file"), "after")?;
-    let events = nested_rec.next(watcher_event_timeout(t, w));
+    let events = nested_rec.next(watcher_event_timeout(t, &w));
     if !events.is_empty() {
         fatalf!("terminated watch delivered stale events: {:?}", to_want_events(&events));
     }

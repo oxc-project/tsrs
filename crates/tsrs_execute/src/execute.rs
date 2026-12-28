@@ -13,8 +13,8 @@ use tsrs_vfs::{FS, listingvfs};
 
 use crate::tsc::{
     self, CommandLineResult, CompileTimes, EmitInput, ExitStatus, ExtendedConfigCache, System,
-    create_diagnostic_formatter, create_diagnostic_reporter, create_report_error_summary,
-    emit_and_report_statistics,
+    SystemRef, create_diagnostic_formatter, create_diagnostic_reporter,
+    create_report_error_summary, emit_and_report_statistics,
 };
 
 // The system doubles as the config-parsing host (Go's tsc.System satisfies tsoptions.ParseConfigHost).
@@ -52,10 +52,28 @@ pub fn command_line(
     command_line_with_testing(ctx, sys, command_line_args, None)
 }
 
-// tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
+/// Run with a system shared by the command and its callbacks.
+pub fn command_line_shared(
+    ctx: &Context,
+    sys: Arc<dyn System + Send>,
+    command_line_args: Vec<String>,
+) -> CommandLineResult {
+    command_line_impl(ctx, SystemRef::Shared(sys), command_line_args, None)
+}
+
 pub fn command_line_with_testing(
     ctx: &Context,
     sys: &'static dyn System,
+    command_line_args: Vec<String>,
+    testing: Option<&'static dyn tsc::CommandLineTesting>,
+) -> CommandLineResult {
+    command_line_impl(ctx, SystemRef::Borrowed(sys), command_line_args, testing)
+}
+
+// tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
+fn command_line_impl(
+    ctx: &Context,
+    sys: SystemRef<'static>,
     command_line_args: Vec<String>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
@@ -65,7 +83,7 @@ pub fn command_line_with_testing(
     if let Some(first) = command_line_args.first() {
         match tsrs_core::stringutil::go_strings_to_lower(first).as_str() {
             "-b" | "--b" | "-build" | "--build" => {
-                let host = parse_config_host(sys);
+                let host = parse_config_host(&*sys);
                 let mut command = tsoptions::parse_build_command_line(&command_line_args, &host);
                 configure_performance(&command.raw);
                 if tsrs_core::NO_THREADS {
@@ -133,13 +151,13 @@ pub fn command_line_with_testing(
         tsrs_compiler::set_max_memory_from_cli(bytes);
         args.drain(pos..pos + 2);
     }
-    let host = parse_config_host(sys);
+    let host = parse_config_host(&*sys);
     let mut command = tsoptions::parse_command_line(&args, &host);
     configure_performance(&command.raw);
     if tsrs_core::NO_THREADS {
         force_single_threaded(&mut command);
     }
-    tsc_compilation(ctx, sys, &host, P::new(command), testing)
+    tsc_compilation(ctx, &sys, &host, P::new(command), testing)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -162,14 +180,15 @@ fn force_single_threaded(command: &mut ParsedCommandLine) {
 
 fn tsc_compilation(
     ctx: &Context,
-    sys: &'static dyn System,
+    system: &SystemRef<'static>,
     host: &SysParseConfigHost<'_>,
     command_line: P<ParsedCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
+    let sys = &**system;
     let mut config_file_name = String::new();
     let command_line_options = command_line.compiler_options().unwrap();
-    let report_diagnostic = create_diagnostic_reporter(sys, Some(&command_line_options));
+    let report_diagnostic = create_diagnostic_reporter(system, Some(&command_line_options));
     let mut format_diagnostic = create_diagnostic_formatter(sys, Some(&command_line_options));
 
     if !command_line.errors.is_empty() {
@@ -332,13 +351,13 @@ fn tsc_compilation(
         config_for_compilation = P::new(config_parse_result.unwrap());
         // Updater to reflect pretty
         report_diagnostic =
-            create_diagnostic_reporter(sys, Some(&command_line.compiler_options().unwrap()));
+            create_diagnostic_reporter(system, Some(&command_line.compiler_options().unwrap()));
         format_diagnostic =
             create_diagnostic_formatter(sys, Some(&command_line.compiler_options().unwrap()));
     }
 
     let config_options = config_for_compilation.compiler_options().unwrap();
-    let report_error_summary = create_report_error_summary(sys, &config_options);
+    let report_error_summary = create_report_error_summary(system.clone(), &config_options);
     if compiler_options_from_command_line.show_config.is_true() {
         if !config_for_compilation.errors.is_empty() {
             for &e in &config_for_compilation.errors {
@@ -360,7 +379,7 @@ fn tsc_compilation(
         host.stop_sharing_listings();
         let watcher = crate::watcher::run_watcher(
             ctx,
-            sys,
+            system.clone(),
             config_for_compilation,
             compiler_options_from_command_line,
             command_line_raw,
@@ -379,8 +398,7 @@ fn tsc_compilation(
     if config_for_compilation.compiler_options().unwrap().is_incremental() {
         return perform_incremental_compilation(
             ctx,
-            sys,
-            fs,
+            system,
             config_for_compilation,
             &report_diagnostic,
             format_diagnostic.as_ref(),
@@ -392,8 +410,7 @@ fn tsc_compilation(
     }
     perform_compilation(
         ctx,
-        sys,
-        fs,
+        system,
         config_for_compilation,
         &report_diagnostic,
         format_diagnostic.as_ref(),
@@ -449,8 +466,7 @@ fn leaf_freeing_allowed(
 
 fn perform_compilation(
     ctx: &Context,
-    sys: &'static dyn System,
-    fs: Arc<dyn FS>,
+    system: &SystemRef<'static>,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -459,11 +475,9 @@ fn perform_compilation(
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
-    let content_mapper_host = tsc::new_content_mapper_host(
-        ctx,
-        tsc::SystemRef::Borrowed(sys),
-        &config.compiler_options().unwrap(),
-    );
+    let sys = &**system;
+    let content_mapper_host =
+        tsc::new_content_mapper_host(ctx, system.clone(), &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -474,7 +488,7 @@ fn perform_compilation(
         fs,
         sys.default_library_path(),
         Some(extended_config_cache),
-        Some(get_trace_from_sys(sys, testing)),
+        Some(get_trace_from_sys(system, testing)),
         content_mapper_project,
     );
 
@@ -557,8 +571,7 @@ fn perform_compilation(
 // tsc.go:308
 fn perform_incremental_compilation(
     ctx: &Context,
-    sys: &'static dyn System,
-    fs: Arc<dyn FS>,
+    system: &SystemRef<'static>,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -567,11 +580,9 @@ fn perform_incremental_compilation(
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
-    let content_mapper_host = tsc::new_content_mapper_host(
-        ctx,
-        tsc::SystemRef::Borrowed(sys),
-        &config.compiler_options().unwrap(),
-    );
+    let sys = &**system;
+    let content_mapper_host =
+        tsc::new_content_mapper_host(ctx, system.clone(), &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -582,7 +593,7 @@ fn perform_incremental_compilation(
         fs,
         sys.default_library_path(),
         Some(extended_config_cache),
-        Some(get_trace_from_sys(sys, testing)),
+        Some(get_trace_from_sys(system, testing)),
         content_mapper_project,
     );
     if testing.is_none() {
@@ -733,10 +744,11 @@ fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &
 // tsc.go:93
 fn tsc_build_compilation(
     ctx: &Context,
-    sys: &'static dyn System,
+    system: SystemRef<'static>,
     build_command: Arc<tsoptions::ParsedBuildCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
+    let sys = &*system;
     // tsrs-only: build mode has its own reporters (task output buffers, build status), which a sink does not cover.
     if sys.diagnostic_sink().is_some() {
         sys.write("error: diagnostics as JSON are not supported with --build\n");
@@ -745,7 +757,8 @@ fn tsc_build_compilation(
             status: ExitStatus::DiagnosticsPresentOutputsSkipped,
         };
     }
-    let report_diagnostic = create_diagnostic_reporter(sys, Some(&build_command.compiler_options));
+    let report_diagnostic =
+        create_diagnostic_reporter(&system, Some(&build_command.compiler_options));
 
     if !build_command.errors.is_empty() {
         for &err in &build_command.errors {
@@ -771,22 +784,14 @@ fn tsc_build_compilation(
     }
     crate::build::orchestrator::run_cli(
         ctx,
-        crate::build::Options {
-            sys: tsc::SystemRef::Borrowed(sys),
-            command: build_command,
-            testing,
-        },
+        crate::build::Options { sys: system, command: build_command, testing },
     )
 }
 
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys
 pub(crate) fn get_trace_from_sys(
-    sys: &'static dyn System,
+    sys: &SystemRef<'static>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> Box<tsrs_compiler::TraceFn> {
-    tsc::get_trace_with_writer_from_sys(
-        std::sync::Arc::new(move |t: &str| sys.write(t)),
-        true,
-        testing,
-    )
+    tsc::get_trace_with_writer_from_sys(sys.writer(), true, testing)
 }

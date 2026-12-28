@@ -1,8 +1,6 @@
 // Option handling from harnessutil.go that needs tsoptions: `compilerOptions`, the harness-only options,
 // getOptionValue, and compilerVaryBy (compiler_runner.go).
 
-use std::sync::LazyLock;
-
 use rustc_hash::FxHashSet;
 use tsrs_core::tspath;
 use tsrs_tsoptions::{
@@ -22,50 +20,48 @@ use tsrs_vfs::{FS, vfstest};
 use crate::harnessutil::{HarnessOptions, OptKind, OptionDecl, OptionTable, TestConfiguration};
 use crate::test_case_parser;
 
-fn new_option(name: &'static str, kind: CommandLineOptionKind) -> &'static CommandLineOption {
+const fn opt(name: &'static str, kind: CommandLineOptionKind) -> CommandLineOption {
     let mut option = CommandLineOption::DEFAULT;
     option.name = name;
     option.kind = kind;
-    Box::leak(Box::new(option))
+    option
 }
 
 // harnessutil `compilerOptions`: the declared options plus harness-only compiler options.
-static HARNESS_COMPILER_OPTIONS: LazyLock<Vec<&'static CommandLineOption>> = LazyLock::new(|| {
-    let extra: [&'static CommandLineOption; 4] = [
-        new_option("allowNonTsExtensions", CommandLineOptionKind::Boolean),
-        new_option("noErrorTruncation", CommandLineOptionKind::Boolean),
-        new_option("suppressOutputPathCheck", CommandLineOptionKind::Boolean),
-        new_option("noCheck", CommandLineOptionKind::Boolean),
+fn harness_compiler_options() -> impl Iterator<Item = &'static CommandLineOption> {
+    use CommandLineOptionKind::Boolean;
+    static EXTRA: &[CommandLineOption] = &[
+        opt("allowNonTsExtensions", Boolean),
+        opt("noErrorTruncation", Boolean),
+        opt("suppressOutputPathCheck", Boolean),
+        opt("noCheck", Boolean),
     ];
-    tsoptions::OPTIONS_DECLARATIONS.iter().copied().chain(extra).collect()
-});
+    tsoptions::OPTIONS_DECLARATIONS.iter().copied().chain(EXTRA)
+}
 
-static HARNESS_COMMAND_LINE_OPTIONS: LazyLock<Vec<&'static CommandLineOption>> =
-    LazyLock::new(|| {
-        use CommandLineOptionKind::{Boolean, List, String};
-
-        let opt = new_option;
-        vec![
-            opt("useCaseSensitiveFileNames", Boolean),
-            opt("baselineFile", String),
-            opt("includeBuiltFile", String),
-            opt("fileName", String),
-            opt("libFiles", List),
-            opt("noImplicitReferences", Boolean),
-            opt("currentDirectory", String),
-            opt("symlink", String),
-            opt("link", String),
-            opt("noTypesAndSymbols", Boolean),
-            // Emitted js baseline will print full paths for every output file
-            opt("fullEmitPaths", Boolean),
-            // used to enable error collection in `transpile` baselines
-            opt("reportDiagnostics", Boolean),
-            // Adds suggestion diagnostics to error baselines
-            opt("captureSuggestions", Boolean),
-            // Changes the order in which the checker is queried; see checkOrders
-            opt("checkOrder", String),
-        ]
-    });
+static HARNESS_COMMAND_LINE_OPTIONS: &[CommandLineOption] = {
+    use CommandLineOptionKind::{Boolean, List, String};
+    &[
+        opt("useCaseSensitiveFileNames", Boolean),
+        opt("baselineFile", String),
+        opt("includeBuiltFile", String),
+        opt("fileName", String),
+        opt("libFiles", List),
+        opt("noImplicitReferences", Boolean),
+        opt("currentDirectory", String),
+        opt("symlink", String),
+        opt("link", String),
+        opt("noTypesAndSymbols", Boolean),
+        // Emitted js baseline will print full paths for every output file
+        opt("fullEmitPaths", Boolean),
+        // used to enable error collection in `transpile` baselines
+        opt("reportDiagnostics", Boolean),
+        // Adds suggestion diagnostics to error baselines
+        opt("captureSuggestions", Boolean),
+        // Changes the order in which the checker is queried; see checkOrders
+        opt("checkOrder", String),
+    ]
+};
 
 // Checker results should not depend on the order in which files and
 // locations are queried. These orders let tests demonstrate that. Each
@@ -89,11 +85,11 @@ const CHECK_ORDERS: [&str; 5] = [
 ];
 
 pub(crate) fn get_command_line_option(option: &str) -> Option<&'static CommandLineOption> {
-    HARNESS_COMPILER_OPTIONS.iter().copied().find(|d| d.name.eq_ignore_ascii_case(option))
+    harness_compiler_options().find(|d| d.name.eq_ignore_ascii_case(option))
 }
 
 fn get_harness_option(name: &str) -> Option<&'static CommandLineOption> {
-    HARNESS_COMMAND_LINE_OPTIONS.iter().copied().find(|d| d.name.eq_ignore_ascii_case(name))
+    HARNESS_COMMAND_LINE_OPTIONS.iter().find(|d| d.name.eq_ignore_ascii_case(name))
 }
 
 // compilerVaryBy (compiler_runner.go getCompilerVaryByMap) and the option kinds used for variations.
@@ -202,7 +198,7 @@ pub fn tsoptions_option_table() -> OptionTable {
     vary_by.insert("checkorder".to_string());
     vary_by.insert("runexternalcode".to_string());
 
-    let decl = |o: &&'static CommandLineOption| OptionDecl {
+    let decl = |o: &'static CommandLineOption| OptionDecl {
         name: o.name.to_string(),
         kind: match o.kind {
             CommandLineOptionKind::Boolean => OptKind::Boolean,
@@ -212,7 +208,7 @@ pub fn tsoptions_option_table() -> OptionTable {
             _ => OptKind::Other,
         },
     };
-    let decls = HARNESS_COMPILER_OPTIONS.iter().map(decl).collect();
+    let decls = harness_compiler_options().map(decl).collect();
     let harness_decls = HARNESS_COMMAND_LINE_OPTIONS.iter().map(decl).collect();
     OptionTable { decls, harness_decls, vary_by }
 }

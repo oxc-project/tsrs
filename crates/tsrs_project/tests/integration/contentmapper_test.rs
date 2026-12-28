@@ -448,7 +448,7 @@ fn content_mapper_in_project_editing_an_open_content_mapped_file_reparses_it_thr
         app.clone(),
         1,
         IN_PROJECT_APP.to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     session.get_language_service(&ctx(), &main).unwrap();
 
@@ -1696,7 +1696,7 @@ fn content_mapper_open_file_excluded_by_config_change() {
         box_uri.clone(),
         1,
         file(&files, "/home/project/src/app.box").to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     let language_service = session.get_language_service(&ctx(), &box_uri).unwrap();
     assert!(language_service.get_program().get_source_file("/home/project/src/app.box").is_some());
@@ -1771,7 +1771,7 @@ fn content_mapper_removal_with_open_file() {
         box_uri.clone(),
         1,
         file(&files, "/home/project/app.box").to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     let language_service = session.get_language_service(&ctx(), &box_uri).unwrap();
     assert_ne!(
@@ -1890,7 +1890,7 @@ fn content_mapper_process_shared_across_projects() {
         a_uri.clone(),
         1,
         file(&files, "/home/a/app.box").to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     session.get_language_service(&ctx(), &a_uri).unwrap();
     session.did_open_file(
@@ -1898,7 +1898,7 @@ fn content_mapper_process_shared_across_projects() {
         b_uri.clone(),
         1,
         file(&files, "/home/b/app.panel").to_string(),
-        lsproto::LanguageKind("panel"),
+        lsproto::LanguageKind("panel".into()),
     );
     session.get_language_service(&ctx(), &b_uri).unwrap();
     assert_eq!(
@@ -1967,7 +1967,7 @@ fn content_mapper_inferred_project_uses_extension_contributions() {
         box_uri.clone(),
         1,
         file(&files, "/home/loose/app.box").to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     let err = session.get_language_service(&ctx(), &box_uri).err().unwrap();
     assert!(
@@ -2048,7 +2048,7 @@ fn content_mapper_created_file_adopted_by_configured_project() {
         box_uri.clone(),
         1,
         "export const version = #{target};\n".to_string(),
-        lsproto::LanguageKind("box"),
+        lsproto::LanguageKind("box".into()),
     );
     let language_service = session.get_language_service(&ctx(), &box_uri).unwrap();
     let default_project = session.snapshot().get_default_project(&box_uri);
@@ -2197,7 +2197,7 @@ fn content_mapper_project_reference_configuration() {
             helper.clone(),
             1,
             file(files, "/home/project/lib/helper.foo").to_string(),
-            lsproto::LanguageKind("foo"),
+            lsproto::LanguageKind("foo".into()),
         );
         session.did_change_file(
             &ctx(),

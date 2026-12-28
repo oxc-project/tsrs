@@ -1,7 +1,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use tsrs_core::tspath;
 
 use crate::canonicalize::canonicalize_path;
@@ -501,18 +501,33 @@ pub type WatcherFactory = fn() -> Arc<dyn WatcherImpl>;
 // platform's init() function.
 pub struct PlatformWatcher {
     pub(crate) name: &'static str,
-    mu: Mutex<WatcherState>,
+    state: Arc<WatcherState>,
     pub factory: Option<WatcherFactory>, // nil if not available on this platform
     pub(crate) sequence: Option<fn() -> u64>,
 }
 
-// Watchers built outside the package-level statics, such as the ones Go's tests build with their own backend
-// factory. Their watches keep a `&'static` reference, so `PlatformWatcher::leak` gives them the process lifetime.
-static LEAKED_WATCHERS: Mutex<Vec<&'static PlatformWatcher>> = Mutex::new(Vec::new());
-
+// Handles can outlive a locally constructed watcher. Share the directory registry and its one backend.
 #[derive(Default)]
 struct WatcherState {
-    impl_: Option<Arc<dyn WatcherImpl>>,
+    impl_: OnceLock<Arc<dyn WatcherImpl>>,
+    dirs: Mutex<DirectoryWatches>,
+}
+
+impl Drop for WatcherState {
+    fn drop(&mut self) {
+        if let Some(backend) = self.impl_.get() {
+            backend.shutdown();
+        }
+        if let Some(db) =
+            &self.dirs.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).debounce
+        {
+            db.shutdown();
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirectoryWatches {
     dir_watches: FxHashMap<String, Arc<DirWatch>>,
     debounce: Option<Arc<Debounce>>, // lazily created in getOrCreateDirWatch
 }
@@ -521,18 +536,7 @@ const RECURSIVE_CONSOLIDATE_THRESHOLD: usize = 10;
 
 impl PlatformWatcher {
     pub fn new(name: &'static str) -> PlatformWatcher {
-        PlatformWatcher {
-            name,
-            mu: Mutex::new(WatcherState::default()),
-            factory: None,
-            sequence: None,
-        }
-    }
-
-    pub fn leak(self) -> &'static PlatformWatcher {
-        let w: &'static PlatformWatcher = Box::leak(Box::new(self));
-        LEAKED_WATCHERS.lock().unwrap().push(w);
-        w
+        PlatformWatcher { name, state: Arc::default(), factory: None, sequence: None }
     }
 
     // watcher.go:340
@@ -543,30 +547,21 @@ impl PlatformWatcher {
     }
 
     // watcher.go:346
-    fn get_impl(&self) -> Result<Arc<dyn WatcherImpl>, Error> {
-        let st = self.mu.lock().unwrap();
-        if let Some(impl_) = &st.impl_ {
-            return Ok(Arc::clone(impl_));
+    fn get_impl(&self) -> Result<&Arc<dyn WatcherImpl>, Error> {
+        if let Some(impl_) = self.state.impl_.get() {
+            return Ok(impl_);
         }
-        let factory = self.factory;
-        drop(st);
-
-        let Some(factory) = factory else {
+        let Some(factory) = self.factory else {
             return Err(ERR_UNAVAILABLE.into());
         };
 
         let impl_ = factory();
         run(&impl_)?;
 
-        let mut st = self.mu.lock().unwrap();
-        if let Some(existing) = &st.impl_ {
-            let existing = Arc::clone(existing);
-            drop(st);
+        if let Err(impl_) = self.state.impl_.set(impl_) {
             impl_.shutdown();
-            return Ok(existing);
         }
-        st.impl_ = Some(Arc::clone(&impl_));
-        Ok(impl_)
+        Ok(self.state.impl_.get().unwrap())
     }
 
     // watcher.go:377
@@ -579,7 +574,7 @@ impl PlatformWatcher {
 
     // watcher.go:384
     fn find_covering_recursive_watch_locked(
-        st: &WatcherState,
+        st: &DirectoryWatches,
         dir: &str,
         physical_dir: &str,
         comparer: BytePathComparer,
@@ -607,7 +602,7 @@ impl PlatformWatcher {
     // watcher.go:397
     fn find_consolidation_dir_locked(
         &self,
-        st: &WatcherState,
+        st: &DirectoryWatches,
         dir: &str,
         physical_dir: &str,
     ) -> String {
@@ -666,7 +661,7 @@ impl PlatformWatcher {
         recursive: bool,
         comparer: BytePathComparer,
     ) -> Result<Arc<DirWatch>, Error> {
-        let mut st = self.mu.lock().unwrap();
+        let mut st = self.state.dirs.lock().unwrap();
         if st.debounce.is_none() {
             st.debounce = Some(Debounce::new());
         }
@@ -713,11 +708,13 @@ impl PlatformWatcher {
         st.dir_watches.insert(key, Arc::clone(&dw));
         Ok(dw)
     }
+}
 
+impl WatcherState {
     // watcher.go:471
     fn remove_dir_watch(&self, dw: &Arc<DirWatch>) {
-        let mut st = self.mu.lock().unwrap();
-        let key = Self::key_for_dir_watch(&dw.dir, dw.recursive);
+        let mut st = self.dirs.lock().unwrap();
+        let key = PlatformWatcher::key_for_dir_watch(&dw.dir, dw.recursive);
         if let Some(existing) = st.dir_watches.get(&key)
             && Arc::ptr_eq(existing, dw)
         {
@@ -781,7 +778,7 @@ impl Watcher for PlatformWatcher {
         let rollback = |prepared: &[PreparedWatch]| {
             for p in prepared.iter().rev() {
                 p.dw.unwatch(p.id);
-                p.dw.unref(self);
+                p.dw.unref(&self.state);
             }
         };
 
@@ -847,20 +844,18 @@ impl Watcher for PlatformWatcher {
                 return Err(err);
             }
         };
-        if let Err(err) = watch_add_many(&impl_, &unique_dir_watches) {
+        if let Err(err) = watch_add_many(impl_, &unique_dir_watches) {
             rollback(&prepared);
             return Err(err);
         }
 
-        let self_static: &'static PlatformWatcher = self.as_static();
         Ok(prepared
             .into_iter()
             .map(|p| {
                 Box::new(WatchHandle {
                     mu: Mutex::new(false),
-                    w: self_static,
+                    state: Arc::clone(&self.state),
                     dw: p.dw,
-                    impl_: Arc::clone(&impl_),
                     id: p.id,
                 }) as Box<dyn Watch>
             })
@@ -889,31 +884,6 @@ impl Watcher for PlatformWatcher {
     }
 }
 
-impl PlatformWatcher {
-    // Every `watcher` is one of the package-level statics or a leaked one.
-    fn as_static(&self) -> &'static PlatformWatcher {
-        if let Some(result) = ([
-            &*INOTIFY_WATCHER,
-            &*FSEVENTS_WATCHER,
-            &*KQUEUE_WATCHER,
-            &*WINDOWS_WATCHER,
-            &*FANOTIFY_WATCHER,
-            &*UNSUPPORTED_WATCHER,
-        ])
-        .into_iter()
-        .find(|w| std::ptr::eq(*w, self))
-        {
-            return result;
-        }
-        if let Some(result) =
-            LEAKED_WATCHERS.lock().unwrap().iter().copied().find(|w| std::ptr::eq(*w, self))
-        {
-            return result;
-        }
-        unreachable!("fswatch: watcher is neither a package-level instance nor leaked")
-    }
-}
-
 // watcher.go:578
 fn validate_watch_directory(dir: &str) -> Result<(), Error> {
     let md = std::fs::metadata(dir)
@@ -926,9 +896,8 @@ fn validate_watch_directory(dir: &str) -> Result<(), Error> {
 
 struct WatchHandle {
     mu: Mutex<bool>, // cancelled
-    w: &'static PlatformWatcher,
+    state: Arc<WatcherState>,
     dw: Arc<DirWatch>,
-    impl_: Arc<dyn WatcherImpl>,
     id: u64,
 }
 
@@ -942,8 +911,9 @@ impl Watch for WatchHandle {
         *cancelled = true;
         let last = self.dw.unwatch(self.id);
         if last {
-            watch_remove(&self.impl_, &self.dw);
-            self.dw.unref(self.w);
+            // The backend is published before any handles are returned.
+            watch_remove(self.state.impl_.get().unwrap(), &self.dw);
+            self.dw.unref(&self.state);
         }
         Ok(())
     }
@@ -1472,7 +1442,7 @@ impl DirWatch {
     }
 
     // watcher.go:1158
-    fn unref(self: &Arc<Self>, w: &PlatformWatcher) {
+    fn unref(self: &Arc<Self>, w: &WatcherState) {
         let empty = self.mu.lock().unwrap().callbacks.is_empty();
         if empty {
             w.remove_dir_watch(self);

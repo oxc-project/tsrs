@@ -56,6 +56,43 @@ mod print_node {
     }
 
     #[test]
+    fn insertion_trees_borrow_only_the_request_graph() {
+        let snapshot = &tsrs_ast::FileStorage::new(8192);
+        let text = "function greet(name: string) {\n    console.log(name);\n}\n";
+        let target = tsrs_parser::parse_source_file(
+            snapshot,
+            SourceFileParseOptions {
+                file_name: "/src/index.ts".to_string(),
+                path: Path::new("/src/index.ts".to_string()),
+                external_module_indicator_options:
+                    tsrs_ast::parseoptions::ExternalModuleIndicatorOptions::default(),
+            },
+            text,
+            ScriptKind::TS,
+        );
+        let position = text.find("    console").unwrap() as u32;
+        let encoded = encode_statement_for_test("const x=1;");
+        let format = || {
+            let request = &tsrs_ast::FileStorage::new(4096);
+            let decoded = decode_print_node(request, &encoded, &OrderedMap::default()).unwrap();
+            decoded.tree().format_for_insertion(
+                target,
+                position,
+                tsrs_ls::lsutil::get_default_format_code_settings(),
+            )
+        };
+        // Allow one-time initialization of the target's position and indentation caches.
+        let result = format();
+        assert!(result.starts_with("    "));
+        assert!(result.contains("const x = 1;"));
+        let before = snapshot.local().used_bytes();
+        for _ in 0..16 {
+            assert_eq!(format(), result);
+        }
+        assert_eq!(snapshot.local().used_bytes(), before);
+    }
+
+    #[test]
     fn decode_print_node_applies_emit_nodes() {
         tsrs_compiler::with_session(|db| {
             // The encoded root node is at index 1.

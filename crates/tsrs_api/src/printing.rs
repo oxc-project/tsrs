@@ -1,8 +1,7 @@
 // session.go handlePrintNode / decodePrintNode / newPrinter and handleFormatNodeForInsertion.
 //
-// Decoded nodes live in the region owned by `tsrs_api_codec::DecodedNode`; printing (and the synthetic file
-// and positioned clone of formatNodeForInsertion) allocate inside that region, which is freed with the
-// decoded tree once the text has been copied out.
+// Each request owns the temporary file graph for decoding and printing. Only
+// the resulting text or error leaves the request.
 
 use tsrs_api_codec::{DecodeError, DecodedNode, DecodedPrint, OriginalNode, decode_nodes};
 use tsrs_ast::Kind;
@@ -21,7 +20,7 @@ use crate::session::Session;
 use crate::wire::{Params, s};
 
 /// The base64 and decoding steps of Go `handleFormatNodeForInsertion`.
-fn decode<'db>(db: tsrs_compiler::ProgramDb<'db>, encoded: &str) -> ApiResult<DecodedNode<'db>> {
+fn decode<'db>(db: tsrs_ast::Db<'db>, encoded: &str) -> ApiResult<DecodedNode<'db>> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
     decode_nodes(db, &data).map_err(|e| decode_error(&e))
@@ -148,7 +147,7 @@ fn original_nodes(v: &Value) -> ApiResult<OrderedMap<i64, Option<PrintOriginalNo
 ///
 /// Validate wire metadata before attaching it to the decoded tree.
 pub fn decode_print_node<'db>(
-    db: tsrs_compiler::ProgramDb<'db>,
+    db: tsrs_ast::Db<'db>,
     encoded: &str,
     emit_nodes: &OrderedMap<i64, Option<PrintEmitNode>>,
 ) -> ApiResult<DecodedPrint<'db>> {
@@ -192,7 +191,7 @@ pub fn decode_print_node<'db>(
 
 /// The rest of Go `handlePrintNode`, once the originals are resolved.
 fn print_node<'db>(
-    db: tsrs_compiler::ProgramDb<'db>,
+    db: tsrs_ast::Db<'db>,
     p: Params,
     originals: &[(i64, OriginalNode<'db, '_>)],
 ) -> ApiResult<Value> {
@@ -214,10 +213,9 @@ fn print_node<'db>(
     }
 }
 
-impl<'db> Session<'db> {
+impl Session<'_> {
     pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
-        let config = tsrs_tsoptions::ConfigStorage::new();
-        let db = &tsrs_compiler::ProgramStorage::new(&config);
+        let db = &tsrs_ast::FileStorage::named(16 << 10, "api print");
         let nodes = original_nodes(p.get("originalNodes"))?;
         if nodes.is_empty() {
             return print_node(db, p, &[]);
@@ -266,14 +264,11 @@ impl<'db> Session<'db> {
         print_node(db, p, &originals)
     }
 
-    pub(crate) fn handle_format_node_for_insertion(
-        &self,
-        db: tsrs_compiler::ProgramDb<'db>,
-        p: Params,
-    ) -> ApiResult<Value> {
+    pub(crate) fn handle_format_node_for_insertion(&self, p: Params) -> ApiResult<Value> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         let target = resolve_source_file(&program, &p.document("file")?)?;
+        let db = &tsrs_ast::FileStorage::named(16 << 10, "api insertion");
         let decoded = decode(db, p.str("data")?)?;
         let position = u32::try_from(p.u64("position")?)
             .map_err(|_| ApiError::invalid_request("position exceeds uint32"))?;

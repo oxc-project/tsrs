@@ -6,7 +6,6 @@
 //! the Go decoder builds.
 
 use tsrs_ast::*;
-use tsrs_core::arena::Region;
 use tsrs_core::{
     LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_slice, alloc_str, tspath,
 };
@@ -89,7 +88,7 @@ use tsrs_printer::emitflags::EmitFlags;
 use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
 
 /// Print metadata is indexed by nodes in exactly one decoded tree. Keep the
-/// context private, and release it before reclaiming the backing storage.
+/// context private. Both the tree and the printer borrow their file graph.
 pub struct DecodedPrint<'db> {
     context: std::rc::Rc<EmitContext<'db>>,
     decoded: DecodedNode<'db>,
@@ -169,7 +168,6 @@ impl<'db> DecodedPrint<'db> {
         options: PrinterOptions,
         originals: impl Iterator<Item = (i64, P<'db, Node<'db>>)>,
     ) -> String {
-        let _scope = self.decoded.region.enter();
         for (index, original) in originals {
             if let Ok(index) = usize::try_from(index)
                 && let Some(view) = self.decoded.node(index)
@@ -185,73 +183,65 @@ impl<'db> DecodedPrint<'db> {
 }
 
 #[cfg(feature = "insertion")]
-impl<'db> DecodedNode<'db> {
-    /// Format inside the tree owner and return only the owned edit result.
-    pub fn format_for_insertion(
+impl DecodedNode<'_> {
+    /// The target supplies positions and options. All temporary nodes borrow
+    /// the decoded tree's graph, which can end before the target's graph.
+    pub fn format_for_insertion<'target>(
         &self,
-        target: P<'db, SourceFile<'db>>,
+        target: P<'target, SourceFile<'target>>,
         pos: u32,
         format_options: tsrs_ls::lsutil::FormatCodeSettings,
     ) -> String {
-        // Query the live target before activating the temporary decode region.
         let at_line_start =
             tsrs_ls::format::get_line_start_position_for_position(pos, target) == pos;
         let initial = tsrs_ls::format::get_indentation(pos, target, &format_options, at_line_start);
         let new_line = format_options.new_line_character.clone();
+        let node = self.root().node;
+        let factory = NodeFactory::fresh(self.db);
+        let (text, node_with_pos) = tsrs_printer::print_and_position_node(
+            &factory,
+            node,
+            None,
+            &new_line,
+            usize::try_from(format_options.indent_size).expect("indent size is negative"),
+            None,
+        );
+        let synthetic = tsrs_printer::create_synthetic_source_file(
+            &factory,
+            &text,
+            target.parse_options().clone(),
+        );
+        let delta = if format_options.indent_size != 0
+            && tsrs_ls::format::should_indent_child_node(&format_options, node, None, None, false)
         {
-            let _scope = self.region.enter();
-            let node = self.root().node;
-            let factory =
-                tsrs_ast::new_node_factory(target.db, tsrs_ast::NodeFactoryHooks::default());
-            let (text, node_with_pos) = tsrs_printer::print_and_position_node(
-                &factory,
-                node,
-                None,
-                &new_line,
-                usize::try_from(format_options.indent_size).expect("indent size is negative"),
-                None,
-            );
-            let synthetic = tsrs_printer::create_synthetic_source_file(
-                &factory,
-                &text,
-                target.parse_options().clone(),
-            );
-            let delta = if format_options.indent_size != 0
-                && tsrs_ls::format::should_indent_child_node(
-                    &format_options,
-                    node,
-                    None,
-                    None,
-                    false,
-                ) {
-                format_options.indent_size
-            } else {
-                0
-            };
-            let ctx = tsrs_ls::format::with_format_code_settings(
-                &tsrs_ls::format::FormatContext::default(),
-                format_options,
-                &new_line,
-            );
-            let changes = tsrs_ls::format::format_node_given_indentation(
-                &ctx,
-                node_with_pos,
-                synthetic,
-                target.language_variant(),
-                initial,
-                delta,
-            );
-            tsrs_core::apply_bulk_edits(&text, &changes)
-        }
+            format_options.indent_size
+        } else {
+            0
+        };
+        let ctx = tsrs_ls::format::with_format_code_settings(
+            &tsrs_ls::format::FormatContext::default(),
+            format_options,
+            &new_line,
+        );
+        let changes = tsrs_ls::format::format_node_given_indentation(
+            &ctx,
+            node_with_pos,
+            synthetic,
+            target.language_variant(),
+            initial,
+            delta,
+        );
+        tsrs_core::apply_bulk_edits(&text, &changes)
     }
 }
 
 /// Fully validated decoded records. The wire index is local to this owner.
-/// The arena, graph handles and printer context never cross the codec boundary.
+/// Views borrow the index and do not expose the underlying handles.
 pub struct DecodedNode<'db> {
     nodes: Vec<Option<P<'db, Node<'db>>>>,
     indices: std::cell::OnceCell<rustc_hash::FxHashMap<P<'db, Node<'db>>, usize>>,
-    region: Region,
+    #[cfg(feature = "insertion")]
+    db: tsrs_ast::Db<'db>,
 }
 
 /// A projection of a decoded record. Child access preserves the tree borrow,
@@ -277,14 +267,12 @@ impl<'db> DecodedNode<'db> {
     }
 
     pub fn reencode(&self, db: tsrs_ast::Db<'db>) -> Result<Vec<u8>, crate::EncodeError> {
-        let _scope = self.region.enter();
         let root = self.root().node;
         let file = is_source_file(root).then(|| root.as_source_file());
         crate::encoder::encode_bytes(db, root, file)
     }
 
     pub fn print(&self, db: tsrs_ast::Db<'db>, options: tsrs_printer::PrinterOptions) -> String {
-        let _scope = self.region.enter();
         let root = self.root().node;
         let file = is_source_file(root).then(|| root.as_source_file_p());
         tsrs_printer::new_printer(db, options, tsrs_printer::PrintHandlers::default(), None)
@@ -307,7 +295,6 @@ impl<'db, 'tree> DecodedView<'db, 'tree> {
     }
     pub fn text(self) -> &'tree str {
         // Some compound names need to assemble their text.
-        let _scope = self.tree.region.enter();
         self.node.text()
     }
 
@@ -423,7 +410,6 @@ impl<'db, 'tree> DecodedView<'db, 'tree> {
         self.file().script_kind()
     }
     pub fn utf8_to_utf16(self, position: u32) -> u32 {
-        let _scope = self.tree.region.enter();
         self.file().get_position_map().utf8_to_utf16(position)
     }
     pub fn statements_loc(self) -> TextRange {
@@ -436,19 +422,19 @@ impl<'db, 'tree> DecodedView<'db, 'tree> {
 }
 
 /// Construct the complete record table before exposing any node to the caller.
-/// Failed decodes release the partial tree without invoking client code.
+/// The caller's graph owns all decoded records, including a partial tree on error.
 pub fn decode_nodes<'db>(
     db: tsrs_ast::Db<'db>,
     data: &[u8],
 ) -> Result<DecodedNode<'db>, DecodeError> {
-    let region = Region::new(data.len().saturating_mul(4).clamp(4096, 64 << 20));
-    let nodes = {
-        let _scope = region.enter();
-        let mut decoder = Decoder::new(data, NodeFactory::fresh(db))?;
-        decoder.decode(db)?;
-        decoder.nodes
-    };
-    Ok(DecodedNode { nodes, indices: std::cell::OnceCell::new(), region })
+    let mut decoder = Decoder::new(data, NodeFactory::fresh(db))?;
+    decoder.decode(db)?;
+    Ok(DecodedNode {
+        nodes: decoder.nodes,
+        indices: std::cell::OnceCell::new(),
+        #[cfg(feature = "insertion")]
+        db,
+    })
 }
 
 /// Go `DecodeSourceFile`.

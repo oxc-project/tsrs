@@ -679,7 +679,7 @@ impl<'db> Session<'db> {
             }
             "getConfigFileNames" => self.handle_get_config_file_names(p)?,
             "getSourceFileMetadata" => self.handle_get_source_file_metadata(p)?,
-            "formatNodeForInsertion" => self.handle_format_node_for_insertion(db, p)?,
+            "formatNodeForInsertion" => self.handle_format_node_for_insertion(p)?,
             "getSyntacticDiagnostics" => {
                 self.handle_get_diagnostics(p, DiagnosticKind::Syntactic)?
             }

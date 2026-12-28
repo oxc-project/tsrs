@@ -3572,7 +3572,8 @@ pub(crate) fn move_to_next_directory_separator_if_available(
     let offset = prev_separator_index + 1;
     let mut next_separator_index = None;
     if offset <= path.len() {
-        next_separator_index = path[offset..].find('/');
+        // `prev_separator_index` can be the first byte of a multi-byte character (a package name's), so search bytes.
+        next_separator_index = path.as_bytes()[offset..].iter().position(|&byte| byte == b'/');
     }
     match next_separator_index {
         None => {

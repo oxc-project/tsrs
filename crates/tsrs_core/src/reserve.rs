@@ -159,9 +159,8 @@ fn reserve() {
 }
 
 #[cfg(unix)]
-fn commit(p: *mut u8, len: usize, huge: bool) {
-    // Before `mprotect`, so the range joins an advised read-write neighbour instead of splitting it again. A release
-    // (`decommit`) replaces the mapping and drops the advice; the next commit of the range gives it again.
+fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
+    // Advise the pages before changing protection so the kernel can join adjacent huge ranges.
     #[cfg(target_os = "linux")]
     if huge || HUGE_SLABS.load(Ordering::Relaxed) {
         // SAFETY: `p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does
@@ -174,24 +173,44 @@ fn commit(p: *mut u8, len: usize, huge: bool) {
     if unsafe { libc::mprotect(p.cast(), len, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
         fail("could not commit arena memory");
     }
+    #[cfg(target_os = "linux")]
+    let _ = reused;
+    #[cfg(not(target_os = "linux"))]
+    if reused != 0 {
+        // The range can include untouched alignment padding. Clear only the
+        // prefix below the old high-water mark. Apple can skip absent pages.
+        #[cfg(target_vendor = "apple")]
+        // SAFETY: the caller exclusively holds this committed prefix.
+        unsafe {
+            libc::madvise(p.cast(), reused, libc::MADV_FREE_REUSE);
+            if libc::madvise(p.cast(), reused, libc::MADV_ZERO) == 0 {
+                return;
+            }
+        }
+        // SAFETY: these pages are writable and no prior allocations survive.
+        unsafe { p.write_bytes(0, reused) };
+    }
 }
 
 #[cfg(unix)]
 fn decommit(p: *mut u8, len: usize) {
-    // A fixed no-access mapping over the range drops its pages (macOS and Linux) and keeps the range reserved.
-    // SAFETY: `p .. p + len` lies inside the reservation and nothing uses it any more.
-    let q = unsafe {
-        libc::mmap(
-            p.cast(),
-            len,
-            libc::PROT_NONE,
-            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE | libc::MAP_FIXED,
-            -1,
-            0,
-        )
-    };
-    if q == libc::MAP_FAILED {
+    // Do not replace any part of the original allocation. A later chunk
+    // can span multiple coalesced releases, and every compressed handle
+    // must still identify a byte of the same mapping as the base.
+    #[cfg(target_vendor = "apple")]
+    const ADVICE: libc::c_int = libc::MADV_FREE_REUSABLE;
+    #[cfg(not(target_vendor = "apple"))]
+    const ADVICE: libc::c_int = libc::MADV_DONTNEED;
+    // SAFETY: only unused whole pages in the reservation are discarded.
+    let result = unsafe { libc::madvise(p.cast(), len, ADVICE) };
+    // Linux guarantees zero-fill on next access after a successful discard.
+    // Other platforms explicitly clear recycled pages before use.
+    if cfg!(target_os = "linux") && result != 0 {
         fail("could not release arena memory");
+    }
+    // SAFETY: there are no live objects or users of this range.
+    if unsafe { libc::mprotect(p.cast(), len, libc::PROT_NONE) } != 0 {
+        fail("could not protect unused arena memory");
     }
 }
 
@@ -199,6 +218,9 @@ impl Chunks {
     /// Offset (a multiple of `align`) of a free range of `size` bytes (both multiples of `GRANULE`): first fit among
     /// the released ranges, else the end. What alignment skips stays free. `None` when the reservation is exhausted.
     pub fn take(&mut self, size: usize, align: usize) -> Option<usize> {
+        if size == 0 || size > RESERVE || align == 0 || align > RESERVE {
+            return None;
+        }
         let found = self.free.iter().find_map(|(&off, &len)| {
             let start = off.next_multiple_of(align);
             (start + size <= off + len).then_some((off, len, start))
@@ -258,35 +280,34 @@ impl Chunks {
 /// callers round `size` to `HUGE_CHUNK` themselves so that they use the whole chunk.
 pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
     let align = if huge { HUGE_CHUNK } else { GRANULE };
-    let size = size.next_multiple_of(align);
+    let size = size.checked_next_multiple_of(align).expect("arena chunk size overflow");
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !RESERVED.load(Ordering::Relaxed) {
         reserve();
         RESERVED.store(true, Ordering::Relaxed);
     }
     let base = base();
+    let peak = c.peak;
     let Some(off) = c.take(size, align) else {
         let live = c.live;
         drop(c);
         exhausted(live);
     };
     drop(c);
-    let p = if BASE_ADDR == 0 {
-        std::ptr::with_exposed_provenance_mut(off)
-    } else {
-        // SAFETY: inside the reservation.
-        unsafe { base.add(off) }
-    };
-    commit(p, size, huge);
+    // SAFETY: inside the reservation.
+    let p = unsafe { base.add(off) };
+    commit(p, size, huge, peak.saturating_sub(off).min(size));
     p
 }
 
-/// Gives back a chunk from `alloc_chunk` (same `size`); its memory is released and its range reused.
+/// Release a whole chunk so the reservation can reuse its range.
 ///
 /// # Safety
-/// Nothing may use the chunk afterwards.
+/// The pointer must start a live chunk returned by `alloc_chunk`. Pass the
+/// original size for an ordinary chunk or its full `HUGE_CHUNK`-rounded size
+/// for a huge chunk. No reference or other access to the chunk may remain.
 pub unsafe fn release_chunk(p: *mut u8, size: usize) {
-    let size = size.next_multiple_of(GRANULE);
+    let size = size.checked_next_multiple_of(GRANULE).expect("arena chunk size overflow");
     decommit(p, size);
     let off = p.addr() - base().addr();
     CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(off, size);
@@ -302,17 +323,10 @@ pub fn page_size() -> usize {
 /// system without returning the range: it is never handed out again, so no later object gets the address of
 /// one that was there (a stale key in a table keyed by address stays stale). For a freed file region whose
 /// neighbours in its slab are alive (`arena::Region::retire_on_free`). Linux: `MADV_DONTNEED` (no mapping
-/// split, so no growth in the number of mappings; a stray read sees zeros). Elsewhere: a no-access mapping
-/// over the pages, as `decommit` (a stray access faults), which also takes them out of the macOS footprint at
-/// once (`MADV_FREE` only marks them reclaimable).
+/// split, so no growth in the number of mappings; a stray read sees zeros). Other platforms also make the pages
+/// inaccessible after asking the kernel to reclaim them.
 ///
-/// Bound: a discarded range stays taken, so a run uses as much of the reservation as if the memory had never
-/// been freed, which is what the batch compiler did before. The retired file regions of a `--noEmit` check
-/// hold their chunks' capacity (vscode: 408 MB for 2,337 leaves; 2.0 GB of the reservation in use at the peak
-/// with 4 checkers, with or without freeing). File regions take about a third more reservation than the bytes
-/// they use (unused chunk tails: vscode 1,050 MB for 794 MB), so about 0.3 GiB more on the 38k-file codebase
-/// (27.5k TypeScript files, 954 MiB of parse and bind output), whose worst measured peak in that note was 11.4 GiB
-/// of the 32 GiB (28 GiB on Linux arm64; notes/mem-free-leaf-files.md).
+/// Discarded ranges still count toward the reservation limit.
 ///
 /// # Safety
 /// Nothing may use the memory afterwards.

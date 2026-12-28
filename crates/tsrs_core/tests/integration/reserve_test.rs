@@ -113,3 +113,66 @@ fn advised_for_huge_pages(p: *mut u8) -> bool {
     }
     panic!("no mapping holds {:#x}", p.addr());
 }
+
+#[test]
+fn invalid_chunk_requests_leave_the_range_unchanged() {
+    let mut chunks = Chunks { next: GRANULE, free: BTreeMap::new(), live: 0, peak: GRANULE };
+    for (size, align) in [(0, GRANULE), (usize::MAX, GRANULE), (GRANULE, 0), (GRANULE, usize::MAX)]
+    {
+        assert_eq!(chunks.take(size, align), None);
+    }
+    assert_eq!((chunks.next, chunks.peak, chunks.live), (GRANULE, GRANULE, 0));
+    assert!(chunks.free.is_empty());
+}
+
+#[test]
+fn a_recycled_prefix_and_fresh_tail_are_both_zero_filled() {
+    if !crate::isolated::in_child(
+        "reserve_test::a_recycled_prefix_and_fresh_tail_are_both_zero_filled",
+    ) {
+        return;
+    }
+    let old = alloc_chunk(2 * GRANULE, false);
+    let start = old.addr();
+    // SAFETY: the test exclusively owns each committed chunk until its release.
+    unsafe {
+        old.write_bytes(0x5a, 2 * GRANULE);
+        release_chunk(old, 2 * GRANULE);
+        let next = alloc_chunk(3 * GRANULE, false);
+        assert_eq!(next.addr(), start);
+        assert!(std::slice::from_raw_parts(next, 3 * GRANULE).iter().all(|&b| b == 0));
+        release_chunk(next, 3 * GRANULE);
+    }
+}
+
+#[test]
+fn graph_slice_spans_two_released_chunks() {
+    use tsrs_core::arena::RecordArena;
+    const CHUNK: usize = 2 << 20;
+
+    if !crate::isolated::in_child_with_env(
+        "reserve_test::graph_slice_spans_two_released_chunks",
+        &[("TSRS_ARENA_POISON", "0")],
+    ) {
+        return;
+    }
+    // These requests exceed the slab cache. Keep a third chunk live so
+    // the first two must coalesce inside the reservation.
+    let first = RecordArena::<u64>::new(CHUNK);
+    let second = RecordArena::<u64>::new(CHUNK);
+    let third = RecordArena::<u64>::new(CHUNK);
+    let start = first.alloc(1).addr();
+    assert_eq!(second.alloc(2).addr(), start + CHUNK);
+    let sentinel = third.alloc(3);
+    assert_eq!(sentinel.addr(), start + 2 * CHUNK);
+    drop(first);
+    drop(second);
+    let joined = RecordArena::<()>::new(2 * CHUNK);
+    let mut input = vec![0u8; 2 * CHUNK];
+    input[CHUNK - 1] = 42;
+    input[CHUNK] = 98;
+    let copy = joined.alloc_slice(&input);
+    assert_eq!(copy.as_ptr().addr(), start);
+    assert_eq!(copy, input);
+    assert_eq!(*sentinel, 3);
+}

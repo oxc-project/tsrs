@@ -1,5 +1,41 @@
 # Safe storage migration
 
+## Reusing the compressed pointer reservation
+
+The allocator keeps the original reservation mapped for its entire
+lifetime. Handles recover a pointer relative to its base. Replacing
+parts of that allocation with new mappings could leave a slice spanning
+two separately created mappings when the free list coalesces chunks.
+The new release path asks the kernel to discard pages and prevents
+access to them until the next commit.
+
+On Linux, [MADV_DONTNEED for private anonymous pages](https://www.man7.org/linux/man-pages/man2/madvise.2.html)
+provides zero-filled pages on access. On Apple platforms the allocator
+requests [reusable pages and zeroing on reuse](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/vm/vm_map.c).
+If zeroing is unavailable it clears the recycled prefix itself. Fresh
+pages beyond the old high-water mark need no work. Tests cover overflow,
+a dirty prefix followed by new pages, and a typed slice that crosses
+the boundary between two recycled chunks beside a live allocation.
+
+The version 140 prototype against version 131 used the nine-project
+method below. Median changes were +0.02% in retired instructions, −0.07%
+in peak RSS and +0.76% in elapsed time. This comparison includes the
+intervening file allocation and native-reference changes. A separate
+experiment that recovered provenance at every dereference increased
+instructions by 2.33% and was dropped.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.30 → 72.86 (−0.59%) | 2143.9 → 2142.3 (−0.07%) | 914.4 → 905.0 (−1.03%) |
+| xstate-main | 5.55 → 5.55 (−0.06%) | 224.5 → 224.0 (−0.24%) | 119.9 → 121.6 (+1.45%) |
+| webpack | 9.64 → 9.65 (+0.07%) | 425.3 → 429.5 (+0.98%) | 150.0 → 149.1 (−0.62%) |
+| Compiler | 1.53 → 1.53 (−0.04%) | 75.6 → 75.1 (−0.60%) | 62.3 → 63.3 (+1.55%) |
+| Compiler-Unions | 2.51 → 2.52 (+0.06%) | 80.0 → 80.0 (−0.04%) | 95.5 → 93.2 (−2.34%) |
+| supabase-studio | 41.12 → 41.15 (+0.07%) | 1427.1 → 1422.6 (−0.31%) | 848.0 → 827.0 (−2.47%) |
+| mikro-orm | 38.22 → 38.23 (+0.03%) | 1448.0 → 1452.4 (+0.30%) | 609.6 → 621.2 (+1.90%) |
+| drizzle-orm | 1.53 → 1.53 (+0.02%) | 92.5 → 92.1 (−0.37%) | 45.7 → 46.2 (+1.08%) |
+| date-fns | 2.91 → 2.90 (−0.30%) | 134.6 → 135.0 (+0.30%) | 116.6 → 117.5 (+0.76%) |
+
 ## Borrowed slices, parser initialization and worker lookup
 
 The compiler creates parsed identifiers with their source range and context

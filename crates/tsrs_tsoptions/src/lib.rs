@@ -71,8 +71,8 @@ impl<'db> ConfigStorage<'db> {
     pub fn new() -> Self {
         Self {
             mapper_options: std::sync::Mutex::default(),
-            files: tsrs_ast::FileStorage::new(65536),
-            data: tsrs_core::arena::GraphArena::new(4096),
+            files: tsrs_ast::FileStorage::named(65536, "file"),
+            data: tsrs_core::arena::GraphArena::named(4096, "config"),
         }
     }
 }

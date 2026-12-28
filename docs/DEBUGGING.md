@@ -283,8 +283,13 @@ The `alloc-profile` feature, heap sampler and reachability census have been remo
 
 ## What the resident memory is: the memory split
 
-`TSRS_MEM_SPLIT=1` (any build) prints on stderr, at `parse end`, at `check end` (every checker of the type-check pass
-is done and its thread still alive, the moment memory peaks with many checkers) and at `exit`: the thread arenas'
+`TSRS_MEM_SPLIT=1` (any build) prints a report on stderr at `parse end`, at `check end` while the checker
+threads are still alive, and at `exit`. The file, checker, config and program graphs each report their live worker
+and chunk counts, capacity and resident bytes. Residency covers whole pages inside the chunks, including unused
+space. A worker's records stay in the report after its thread exits until the graph drops. With plain pointers
+the heap already includes the graphs.
+
+The report also shows the thread arenas'
 capacity, used bytes and the resident bytes below each arena's finger that were never handed out (`mincore`); the
 mimalloc heap's live blocks and the resident bytes of its pages (`mi_heap_visit_blocks`); the checker threads' resident
 stacks; and on Linux `/proc/self/status` and `/proc/self/smaps` summed into the arena reservation, thread stacks, the

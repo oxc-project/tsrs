@@ -16,7 +16,7 @@ impl<'db> ProgramStorage<'db> {
         Self {
             workers: tsrs_core::scoped::Workers::default(),
             checker: tsrs_checker::CheckerStorage::new(config),
-            data: tsrs_core::arena::GraphArena::new(65536),
+            data: tsrs_core::arena::GraphArena::named(65536, "program"),
         }
     }
     #[inline]

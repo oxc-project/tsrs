@@ -1555,3 +1555,29 @@ fn lazy_cache_uses_its_scratch_owner_under_a_transient_target() {
     drop(transient);
     assert_eq!(*value, 21);
 }
+
+#[test]
+fn graph_memory_reports_follow_worker_ownership() {
+    use tsrs_core::arena::GraphArena;
+    use tsrs_core::memsplit::graph_stats;
+
+    if !super::isolated::in_child_with_env(
+        "arena_test::graph_memory_reports_follow_worker_ownership",
+        &[("TSRS_MEM_SPLIT", "1")],
+    ) {
+        return;
+    }
+    let graph = GraphArena::<()>::named(4096, "test");
+    let first = graph.local();
+    first.alloc_slice(&[1u8; 8192]);
+    let second_capacity =
+        std::thread::scope(|scope| scope.spawn(|| graph.local().allocated_bytes()).join().unwrap());
+    let live = graph_stats();
+    let report = &live["test"];
+    assert_eq!(report.workers, 2);
+    assert_eq!(report.chunks, 3);
+    assert_eq!(report.capacity, first.allocated_bytes() + second_capacity);
+    assert!(report.resident <= report.capacity);
+    drop(graph);
+    assert!(!graph_stats().contains_key("test"));
+}

@@ -37,7 +37,7 @@ impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
         Self {
             config,
             primitive_aliases: std::sync::OnceLock::new(),
-            data: tsrs_core::arena::GraphArena::new(65536),
+            data: tsrs_core::arena::GraphArena::named(65536, "checker"),
         }
     }
     #[inline]

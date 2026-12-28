@@ -19,13 +19,20 @@ pub struct GraphArena<T = ()> {
     private: OnceLock<Box<ThreadLocal<RecordArena>>>,
     buffer: Option<GraphBuffer>,
     first_chunk: usize,
+    label: &'static str,
     process: OnceLock<()>,
     records: PhantomData<Mutex<T>>,
 }
 
 impl<T> GraphArena<T> {
     pub const fn new(first_chunk: usize) -> Self {
+        Self::named(first_chunk, "")
+    }
+
+    /// Group the worker chunks under this label in `TSRS_MEM_SPLIT` reports.
+    pub const fn named(first_chunk: usize, label: &'static str) -> Self {
         Self {
+            label,
             private: OnceLock::new(),
             buffer: None,
             first_chunk,
@@ -57,7 +64,15 @@ impl<T> GraphArena<T> {
     fn private(&self) -> &RecordArena {
         self.private.get_or_init(Default::default).get_or(|| {
             let mut records = RecordArena::new(self.first_chunk);
-            records.storage.arena.track_drops = self.process.get().is_none();
+            let arena = &mut records.storage.arena;
+            if !self.label.is_empty() && crate::memsplit::enabled() {
+                arena.graph = Some(crate::memsplit::GraphWorker::new(
+                    self.label,
+                    arena.start.get().addr(),
+                    arena.capacity(),
+                ));
+            }
+            arena.track_drops = self.process.get().is_none();
             records
         })
     }

@@ -133,6 +133,7 @@ pub struct Arena {
     region: Option<Weak<RegionInner>>,
     /// Regions only: values that need drop, dropped when the region is freed.
     drops: RefCell<DropList>,
+    graph: Option<crate::memsplit::GraphWorker>,
     /// Regions only: the slab each chunk was carved from, in chunk order (retired chunks, then the current one).
     slabs: RefCell<Vec<Arc<Slab>>>,
     /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
@@ -350,6 +351,7 @@ impl Arena {
             region,
             drops: RefCell::new(DropList::default()),
             slabs: RefCell::new(Vec::new()),
+            graph: None,
             large_slabs,
         };
         a.new_chunk(first_chunk);
@@ -456,6 +458,9 @@ impl Arena {
                 self.end.get().addr(),
                 self.ptr.get().addr(),
             ));
+        }
+        if let Some(graph) = &self.graph {
+            graph.add_chunk(base.addr(), size);
         }
         self.start.set(base);
         // SAFETY: one past the end of the allocation.
@@ -2025,6 +2030,7 @@ pub(crate) fn scratch_arena() -> *const Arena {
 impl Drop for RegionInner {
     fn drop(&mut self) {
         // Forget the published ranges before another arena can use these addresses.
+        drop(self.arena.graph.take());
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
         drop(self.arena.audit.take());
         #[cfg(feature = "shared-graph")]

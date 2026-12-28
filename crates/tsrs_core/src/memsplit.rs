@@ -1,7 +1,8 @@
 //! Reports how resident memory is divided between arenas and the allocator.
 //!
-//! `TSRS_MEM_SPLIT=1` (debug stat, any build): splits the resident memory at three points of a run into the thread arenas' used bytes, the resident but never used parts of their chunks, the allocator heap's live blocks and the rest it keeps resident, thread stacks and file-backed pages, and prints one block per point on stderr (notes/mem-linux-residency-32.md).
-//!
+//! `TSRS_MEM_SPLIT=1` reports the named compiler graphs, thread arenas,
+//! allocator heap, thread stacks and file-backed pages at three points
+//! during a run (notes/mem-linux-residency-32.md).
 //!
 //! The points: `parse end` (the program is parsed and bound, before checker creation), `check end` (every
 //! checker of the type-check pass has finished its files and its thread is still alive: the moment memory
@@ -9,7 +10,9 @@
 //! end` and prints the split again. Linux reads `/proc/self/smaps` and `/proc/self/status`; elsewhere
 //! only the arena and heap lines print.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -97,6 +100,61 @@ pub(crate) fn register_arena(arena: &'static ThreadArena) {
     if enabled() {
         ARENAS.lock().unwrap().push(arena);
     }
+}
+
+// A graph worker is private to one thread. The reporter needs only the
+// numeric spans, never an allocator reference or an owner of the graph.
+// The first chunk remains live and unique until the worker is dropped.
+struct Chunks {
+    label: &'static str,
+    ranges: Vec<(usize, usize)>,
+}
+
+static GRAPHS: Mutex<BTreeMap<NonZeroUsize, Chunks>> = Mutex::new(BTreeMap::new());
+
+pub(crate) struct GraphWorker(NonZeroUsize);
+
+impl GraphWorker {
+    pub(crate) fn new(label: &'static str, start: usize, size: usize) -> Self {
+        let id = NonZeroUsize::new(start).unwrap();
+        let chunks = Chunks { label, ranges: vec![(start, size)] };
+        assert!(GRAPHS.lock().unwrap().insert(id, chunks).is_none());
+        Self(id)
+    }
+
+    pub(crate) fn add_chunk(&self, start: usize, size: usize) {
+        GRAPHS.lock().unwrap().get_mut(&self.0).unwrap().ranges.push((start, size));
+    }
+}
+
+impl Drop for GraphWorker {
+    fn drop(&mut self) {
+        GRAPHS.lock().unwrap().remove(&self.0);
+    }
+}
+
+/// Reserved chunks and their resident pages, including unused tails.
+#[derive(Default)]
+pub struct GraphStats {
+    pub workers: usize,
+    pub chunks: usize,
+    pub capacity: usize,
+    pub resident: usize,
+}
+
+/// Named graphs still live at this reporting point, grouped by label.
+pub fn graph_stats() -> BTreeMap<&'static str, GraphStats> {
+    let mut stats = BTreeMap::new();
+    for chunks in GRAPHS.lock().unwrap().values() {
+        let entry = stats.entry(chunks.label).or_insert_with(GraphStats::default);
+        entry.workers += 1;
+        entry.chunks += chunks.ranges.len();
+        for &(start, size) in &chunks.ranges {
+            entry.capacity += size;
+            entry.resident += resident(start, size);
+        }
+    }
+    stats
 }
 
 /// The allocator heap's own view (`mi_heap_visit_blocks` in the CLI): pages, bytes of their initialized blocks, bytes
@@ -234,6 +292,17 @@ pub fn report(what: &str) {
         mib(arenas.retired_resident),
         arenas.huge_current,
     );
+    let graphs = graph_stats();
+    for (label, graph) in &graphs {
+        let _ = writeln!(
+            out,
+            "  {label} graph: {} workers, {} chunks, {} MiB capacity, {} MiB resident",
+            graph.workers,
+            graph.chunks,
+            mib(graph.capacity),
+            mib(graph.resident),
+        );
+    }
     for (what, region) in REGIONS.lock().unwrap().iter() {
         let Some(region) = crate::arena::Region::upgrade(region) else {
             continue;
@@ -279,13 +348,14 @@ pub fn report(what: &str) {
         );
     }
     #[cfg(target_os = "linux")]
-    linux::append(&mut out, &arenas, heap);
+    linux::append(&mut out, &arenas, &graphs, heap);
     eprint!("{out}");
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{ArenaTotals, HeapStats, mib};
+    use super::{ArenaTotals, GraphStats, HeapStats, mib};
+    use std::collections::BTreeMap;
     use std::fmt::Write;
 
     #[derive(Default)]
@@ -299,7 +369,12 @@ mod linux {
         line.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) << 10
     }
 
-    pub(super) fn append(out: &mut String, arenas: &ArenaTotals, heap: Option<HeapStats>) {
+    pub(super) fn append(
+        out: &mut String,
+        arenas: &ArenaTotals,
+        graphs: &BTreeMap<&str, GraphStats>,
+        heap: Option<HeapStats>,
+    ) {
         let status = crate::utf8::read_to_string("/proc/self/status").unwrap_or_default();
         let field = |name: &str| status.lines().find(|l| l.starts_with(name)).map_or(0, kb);
         let threads = status
@@ -386,12 +461,19 @@ mod linux {
             let _ = writeln!(out, "    stacks of {size} MiB: {n}, {} MiB resident", mib(*rss));
         }
         let arena_slack = arenas.tail_resident + arenas.retired_resident;
-        let arena_other = buckets[0].rss as f64 - (arenas.used + arena_slack) as f64;
+        // Plain-pointer graphs are already included in the allocator heap.
+        let graph_bytes = if cfg!(compressed_ptrs) {
+            graphs.values().map(|graph| graph.resident).sum()
+        } else {
+            0
+        };
+        let arena_other = buckets[0].rss as f64 - (arenas.used + arena_slack + graph_bytes) as f64;
         let _ = writeln!(
             out,
-            "  split MiB: arena used {} + arena unused resident {} + arena other (regions, untouched used) {:.1} | heap live {} + heap retained {} (in pages {}, outside pages {}) | stacks {} | file {} | = {}",
+            "  split MiB: arena used {} + arena unused resident {} + graph resident in reservation {} + arena other (regions, untouched used) {:.1} | heap live {} + heap retained {} (in pages {}, outside pages {}) | stacks {} | file {} | = {}",
             mib(arenas.used),
             mib(arena_slack),
+            mib(graph_bytes),
             arena_other / super::MIB,
             heap.map_or("?".into(), |h| mib(h.used)),
             heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.used))),

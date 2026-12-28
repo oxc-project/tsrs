@@ -81,7 +81,8 @@ fn thin_slices_keep_identity() {
     for len in
         [0usize, 1, 3, u16::MAX as usize - 1, u16::MAX as usize, u16::MAX as usize + 1, 200_000]
     {
-        let s: &'static [u32] = Box::leak((0..len as u32).collect::<Vec<_>>().into_boxed_slice());
+        let elements = (0..len as u32).collect::<Vec<_>>();
+        let s = elements.as_slice();
         let c = ThinSliceCell::new(db, s);
         assert!(std::ptr::eq(c.get(), s), "len {len}");
         let o: OptionThinSliceCell<u32> = OptionThinSliceCell::default();
@@ -101,9 +102,11 @@ fn packed_str() {
     let short: &'static str = "identifier";
     assert!(std::ptr::eq(PackedStr::new(db, short).as_str(), short));
     assert_eq!(PackedStr::new(db, "").as_str(), "");
-    let long: &'static str = Box::leak("x".repeat(u16::MAX as usize + 3).into_boxed_str());
+    let input = "x".repeat(u16::MAX as usize + 3);
+    let long = input.as_str();
     assert!(std::ptr::eq(PackedStr::new(db, long).as_str(), long));
-    let exact: &'static str = Box::leak(("é".repeat(u16::MAX as usize / 2) + "x").into_boxed_str());
+    let unicode = "é".repeat(u16::MAX as usize / 2) + "x";
+    let exact = unicode.as_str();
     assert!(std::ptr::eq(PackedStr::new(db, exact).as_str(), exact));
 
     let cell = Cell::new(PackedStr::new(db, short));
@@ -143,11 +146,35 @@ fn borrowed_descriptors_preserve_input_and_share_the_owner() {
 }
 
 #[test]
+fn byte_slices_and_strings_preserve_an_odd_address() {
+    let input = "a".repeat((1 << 16) + 1);
+    let offset = usize::from(input.as_ptr().addr().is_multiple_of(2));
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+    let bytes = Cell::new(None);
+    for len in [0, 1, 65534, 65535, 65536] {
+        let source = &input[offset..][..len];
+        assert_eq!(source.as_ptr().addr() & 1, 1);
+        let text = PackedText::new(db, source);
+        bytes.set(Some(ThinSlice::new(db, source.as_bytes())));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let value = bytes.replace(None).unwrap();
+                assert!(std::ptr::eq(text.as_str(), source));
+                assert!(std::ptr::eq(value.get(), source.as_bytes()));
+                #[cfg(target_pointer_width = "64")]
+                assert_eq!(value.is_long(), len >= 65535 || source.as_ptr().addr() >> 48 != 0);
+            });
+        });
+    }
+}
+
+#[test]
 fn overflow_descriptors_outlive_the_allocating_region() {
     static ITEMS: [u16; 1 << 16] = [17; 1 << 16];
     let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
 
-    let long: &'static str = Box::leak("x".repeat(1 << 16).into_boxed_str());
+    let input = "x".repeat(1 << 16);
+    let long = input.as_str();
     let (text, slice) = {
         let region = tsrs_core::arena::Region::new_scratch(4096);
         let _entered = region.enter();

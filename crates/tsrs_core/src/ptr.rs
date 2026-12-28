@@ -489,7 +489,7 @@ pub type ThinSlice<'db, T> = PackedSlice<'db, T>;
 /// 16 bits store the length, or a marker for an out-of-line descriptor.
 #[derive(Clone, Copy)]
 #[cfg(target_pointer_width = "64")]
-pub struct PackedText<'a>(std::ptr::NonNull<u8>, std::marker::PhantomData<&'a str>);
+pub struct PackedText<'a>(PackedSlice<'a, u8>);
 
 /// A string borrow already fits in eight bytes on 32-bit targets.
 #[derive(Clone, Copy)]
@@ -500,7 +500,7 @@ impl<'db> PackedStr<'db> {
     pub const fn empty() -> Self {
         #[cfg(target_pointer_width = "64")]
         {
-            Self(std::ptr::NonNull::dangling(), std::marker::PhantomData)
+            Self(PackedSlice(std::ptr::NonNull::dangling(), std::marker::PhantomData))
         }
         #[cfg(target_pointer_width = "32")]
         {
@@ -510,7 +510,7 @@ impl<'db> PackedStr<'db> {
     #[inline]
     pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, text: &'db str) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(text, |s| &db.local().alloc_slice(std::slice::from_ref(&s))[0]);
+        return Self(PackedSlice::new(db, text.as_bytes()));
         #[cfg(target_pointer_width = "32")]
         return Self(text);
     }
@@ -521,7 +521,7 @@ impl<'a> PackedText<'a> {
     #[inline]
     pub fn new_in<T>(storage: &'a arena::RecordArena<T>, text: &'a str) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(text, |s| &storage.alloc_slice(std::slice::from_ref(&s))[0]);
+        return Self(PackedSlice::new_in(storage, text.as_bytes()));
         #[cfg(target_pointer_width = "32")]
         {
             let _ = storage;
@@ -537,59 +537,18 @@ impl<'a> PackedText<'a> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const PACKED_STR_LEN_SHIFT: u32 = 48;
-#[cfg(target_pointer_width = "64")]
-const PACKED_STR_LONG: usize = u16::MAX as usize;
-
-#[cfg(target_pointer_width = "64")]
 impl<'a> PackedText<'a> {
-    #[inline]
-    fn pack(s: &'a str, descriptor: impl FnOnce(&'a str) -> &'a &'a str) -> Self {
-        let p = std::ptr::NonNull::from(s).cast::<u8>();
-        if s.len() < PACKED_STR_LONG && p.addr().get() >> PACKED_STR_LEN_SHIFT == 0 {
-            return Self(
-                p.map_addr(|a| a | (s.len() << PACKED_STR_LEN_SHIFT)),
-                std::marker::PhantomData,
-            );
-        }
-        Self::new_long(descriptor(s))
-    }
-
-    #[cold]
-    fn new_long(descriptor: &'a &'a str) -> Self {
-        let p = std::ptr::NonNull::from(descriptor).cast::<u8>();
-        assert!(p.addr().get() >> PACKED_STR_LEN_SHIFT == 0, "descriptor address above 2^48");
-        Self(
-            p.map_addr(|a| a | (PACKED_STR_LONG << PACKED_STR_LEN_SHIFT)),
-            std::marker::PhantomData,
-        )
-    }
-
     #[inline]
     #[expect(
         clippy::disallowed_methods,
         reason = "from_utf8 here: +5% instructions, one checker (notes/lint-paydown-compiler.md)"
     )]
     pub fn as_str(self) -> &'a str {
-        let len = self.0.addr().get() >> PACKED_STR_LEN_SHIFT;
-        let p = self.0.as_ptr().map_addr(|a| a & ((1 << PACKED_STR_LEN_SHIFT) - 1));
-        // SAFETY: pack encodes a valid string slice. Only new_long writes the reserved length,
-        // in which case the pointer addresses the aligned descriptor of that slice.
-        unsafe {
-            if len == PACKED_STR_LONG {
-                return p.cast::<&'a str>().read_unaligned();
-            }
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, len))
-        }
+        // SAFETY: only slices borrowed from str enter this wrapper. Its
+        // atomic storage is private to PackedText and preserves the slice.
+        unsafe { std::str::from_utf8_unchecked(self.0.get()) }
     }
 }
-
-#[cfg(target_pointer_width = "64")]
-// SAFETY: a `PackedText` represents a shared string (immutable bytes), which is `Send`.
-unsafe impl Send for PackedText<'_> {}
-#[cfg(target_pointer_width = "64")]
-// SAFETY: a shared string is Sync.
-unsafe impl Sync for PackedText<'_> {}
 
 impl fmt::Debug for PackedText<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -597,8 +556,11 @@ impl fmt::Debug for PackedText<'_> {
     }
 }
 
-/// A slice borrow in eight bytes. The 64-bit representation stores the
-/// length above the address, using the low bit for overflow descriptors.
+/// A slice borrow in eight bytes.
+///
+/// The 64-bit representation stores the length above the address. Aligned
+/// elements leave the low bit free for overflow descriptors. Byte-aligned
+/// elements reserve length 65535 instead.
 /// Both forms preserve the original slice's pointer and length.
 #[cfg(target_pointer_width = "64")]
 pub struct PackedSlice<'a, T>(std::ptr::NonNull<()>, std::marker::PhantomData<&'a [T]>);
@@ -641,8 +603,6 @@ impl<'a, T> PackedSlice<'a, T> {
 const THIN_LEN_SHIFT: u32 = 48;
 #[cfg(target_pointer_width = "64")]
 const THIN_ADDR_MASK: usize = (1 << THIN_LEN_SHIFT) - 1;
-#[cfg(target_pointer_width = "64")]
-const THIN_LONG_TAG: usize = 1;
 
 impl<T> Clone for PackedSlice<'_, T> {
     #[inline]
@@ -673,14 +633,14 @@ impl<T> Default for PackedSlice<'_, T> {
 
 #[cfg(target_pointer_width = "64")]
 impl<'a, T> PackedSlice<'a, T> {
-    const ALIGNED: () =
-        assert!(std::mem::align_of::<T>() >= 2, "ThinSlice needs bit 0 of the data pointer");
+    const TAG: usize = if std::mem::align_of::<T>() == 1 { !THIN_ADDR_MASK } else { 1 };
 
     #[inline]
     fn pack(s: &'a [T], descriptor: impl FnOnce(&'a [T]) -> &'a &'a [T]) -> Self {
-        let () = Self::ALIGNED;
         let p = std::ptr::NonNull::from(s).cast::<()>();
-        if (p.addr().get() >> THIN_LEN_SHIFT) | (s.len() >> (usize::BITS - THIN_LEN_SHIFT)) == 0 {
+        if p.addr().get() <= THIN_ADDR_MASK
+            && s.len() <= (u16::MAX as usize - usize::from(std::mem::align_of::<T>() == 1))
+        {
             return Self(p.map_addr(|a| a | (s.len() << THIN_LEN_SHIFT)), std::marker::PhantomData);
         }
         Self::new_long(descriptor(s))
@@ -690,19 +650,19 @@ impl<'a, T> PackedSlice<'a, T> {
     fn new_long(descriptor: &'a &'a [T]) -> Self {
         let p = std::ptr::NonNull::from(descriptor).cast::<()>();
         assert!(p.addr().get() >> THIN_LEN_SHIFT == 0, "descriptor address above 2^48");
-        Self(p.map_addr(|a| a | THIN_LONG_TAG), std::marker::PhantomData)
+        Self(p.map_addr(|a| a | Self::TAG), std::marker::PhantomData)
     }
 
     /// Whether the length or address required an out-of-line descriptor.
     #[inline]
     pub fn is_long(self) -> bool {
-        self.0.addr().get() & THIN_LONG_TAG != 0
+        self.0.addr().get() & Self::TAG == Self::TAG
     }
 
     #[inline]
     pub fn get(self) -> &'a [T] {
         let w = self.0.addr().get();
-        if w & THIN_LONG_TAG != 0 {
+        if self.is_long() {
             return self.get_long();
         }
         let p = self.0.as_ptr().map_addr(|a| a & THIN_ADDR_MASK);
@@ -713,7 +673,7 @@ impl<'a, T> PackedSlice<'a, T> {
     #[cold]
     fn get_long(self) -> &'a [T] {
         // SAFETY: built by `new_long`: a tagged pointer to the `&'a [T]` itself.
-        unsafe { *(self.0.as_ptr().map_addr(|a| a & !THIN_LONG_TAG) as *const &'a [T]) }
+        unsafe { *(self.0.as_ptr().map_addr(|a| a & !Self::TAG) as *const &'a [T]) }
     }
 }
 
@@ -809,9 +769,9 @@ shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::At
 );
 
 #[cfg(target_pointer_width = "64")]
-shared_pointer!([<'a>] PackedText<'a>, std::sync::atomic::AtomicPtr<u8>,
-    |s| s.0.as_ptr(),
-    |ptr| PackedText(std::ptr::NonNull::new(ptr).expect("nonnull string"),std::marker::PhantomData)
+shared_pointer!([<'a>] PackedText<'a>, std::sync::atomic::AtomicPtr<()>,
+    |s| s.0.0.as_ptr(),
+    |ptr| PackedText(PackedSlice(std::ptr::NonNull::new(ptr).expect("nonnull string"),std::marker::PhantomData))
 );
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a,T>] PackedSlice<'a,T>, std::sync::atomic::AtomicPtr<()>,

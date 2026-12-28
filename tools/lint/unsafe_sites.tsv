@@ -137,8 +137,6 @@ crates/tsrs_checker/src/types.rs	restore	block	logic	this function's contract: `
 crates/tsrs_checker/src/types.rs	restore	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	restore_bits	block	logic	this function's contract: `bits` is 0 or the bits of a `P<T>`.	keep	tagged word decode; the tag is written only by this type's constructors
 crates/tsrs_checker/src/types.rs	restore_bits	fn	logic		keep	tagged word decode; the tag is written only by this type's constructors
-crates/tsrs_cli/src/lsp.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
-crates/tsrs_cli/src/lsp.rs	is_process_alive	block	boundary	kill(2) with signal 0 only checks for the existence of the process and sends nothing.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)
 crates/tsrs_cli/src/main.rs	memmove	block	boundary	the caller's.	keep	C contract; replaces musl's symbol in the aarch64 musl binary
 crates/tsrs_cli/src/main.rs	memmove	extern	boundary		keep	C contract; replaces musl's symbol in the aarch64 musl binary
@@ -170,8 +168,6 @@ crates/tsrs_compiler/src/checkerpool.rs	impl Sync for CheckerSlot	impl	logic	eve
 crates/tsrs_compiler/src/checkerpool.rs	impl Sync for PooledChecker	impl	logic	a `&PooledChecker` is only used by the thread that holds the checker (see above).	keep	checker crosses threads only under its mutex / after the seed is frozen
 crates/tsrs_compiler/src/checkerpool.rs	run_work_group	block	ownership	a job holds its `done` sender until its task has run or unwound and is dropped (`checker_thread`), and	safe-api-possible	lifetime erasure of the borrowed work-group task: sound because run_work_group waits until every dispatched job reported or dropped its sender, panics included; a scoped spawn over reused threads would make it checked
 crates/tsrs_compiler/src/checkerpool.rs	run_work_group	transmute	ownership		safe-api-possible	lifetime erasure of the borrowed work-group task: sound because run_work_group waits until every dispatched job reported or dropped its sender, panics included; a scoped spawn over reused threads would make it checked
-crates/tsrs_compiler/src/checkerpool.rs	thread_cpu_seconds	block	boundary	clock_gettime writes one timespec through the valid pointer.	keep	clock_gettime
-crates/tsrs_compiler/src/checkerpool.rs	thread_cpu_seconds	extern	boundary		keep	clock_gettime
 crates/tsrs_compiler/src/fileloader.rs	FreeMapperOnUnwind::drop	block	ownership	loading unwound or was cancelled, so no program was created from this mapper; the resolver	safe-api-possible	reclaimed through free_program / SharedProgramData; an owner type makes the reclaim a Drop
 crates/tsrs_compiler/src/fileloader.rs	add_project_reference_tasks	leak	ownership		safe-api-possible	reclaimed through free_program / SharedProgramData; an owner type makes the reclaim a Drop
 crates/tsrs_compiler/src/fileloader.rs	add_project_reference_tasks	leak	ownership	#2	safe-api-possible	reclaimed through free_program / SharedProgramData; an owner type makes the reclaim a Drop
@@ -257,10 +253,8 @@ crates/tsrs_core/src/frozen.rs	impl Sync for FrozenCell<T>	impl	core-allocator	s
 crates/tsrs_core/src/memsplit.rs	impl Send for ArenaRef	impl	core-allocator	`report` reads an arena only while the threads that allocate are parked (the barrier at `check end`, a	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/memsplit.rs	own_stack_resident	block	boundary	pthread_getattr_np fills the attribute object for the calling thread; it is destroyed after use.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/memsplit.rs	read_process_memory	block	boundary	`info` has room for `count` naturals; the kernel writes at most that many and updates `count`.	keep	libc call with plain-data arguments
-crates/tsrs_core/src/memsplit.rs	read_process_memory	block	boundary	sysconf has no preconditions.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/memsplit.rs	read_process_memory	extern	boundary		keep	libc call with plain-data arguments
 crates/tsrs_core/src/memsplit.rs	resident	block	boundary	mincore only reads the page tables of the range and writes one byte per page into `vec`.	keep	libc call with plain-data arguments
-crates/tsrs_core/src/memsplit.rs	resident	block	boundary	sysconf reads a system constant.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/ptr.rs	ArenaStringBuilder::grow	block	core-allocator	the old block contains `len` initialized bytes, and the new block has `capacity >= len` bytes.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/ptr.rs	ArenaStringBuilder::into_str	block	core-allocator	the first `len` bytes were written only by `push_str` and `push`, so they are valid UTF-8. The	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/ptr.rs	ArenaStringBuilder::push_str	block	core-allocator	reserve left at least `value.len()` bytes after `len`; the source is a valid separate `str`.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
@@ -331,7 +325,6 @@ crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies 
 crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	`p .. p + len` lies inside the reservation and nothing uses it any more.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	discard	block	core-allocator	whole pages inside the reservation that nothing uses any more (this function's contract). Advice	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	discard	fn	core-allocator	Nothing may use the memory afterwards.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/reserve.rs	page_size	block	boundary	sysconf reads a system constant.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/reserve.rs	release_chunk	fn	core-allocator	Nothing may use the chunk afterwards.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	a fresh anonymous mapping with no access at a hint; nothing else refers to it.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	the mapping just made, unused.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
@@ -349,7 +342,6 @@ crates/tsrs_core/src/sharedgraph.rs	freeze	leak	core-allocator		keep	the frozen 
 crates/tsrs_core/src/sharedgraph.rs	install_fault_handler	block	boundary	installs a handler with a valid sigaction; the handler only reads `si_addr`.	keep	SIGSEGV handler for the frozen seed; diagnostics only
 crates/tsrs_core/src/sharedgraph.rs	is_frozen_addr_slow	block	core-allocator	a leaked, never freed slice (`freeze`).	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sharedgraph.rs	mark_dirty	block	core-allocator	as in `dirty`; the caller checked that `addr` is frozen.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/sharedgraph.rs	page_size	block	core-allocator	sysconf has no preconditions.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sharedgraph.rs	try_current_overlay	block	core-allocator	set by `enter_overlay` from a checker that outlives its use on this thread.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sharedgraph.rs	with_ref	block	core-allocator	frozen memory is never written after the freeze, so no mutable borrow exists or can start.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sigmask.rs	restore_in_child	block	boundary	between fork and exec the closure calls only sigemptyset, sigaddset and sigprocmask, which are	keep	OS, FFI or allocator call

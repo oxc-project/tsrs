@@ -122,11 +122,6 @@ fn start_parent_process_watchdog(ctx: &Context, stop: &CancelFunc, parent_pid: i
 #[cfg(unix)]
 const PROCESS_ALIVE_SUPPORTED: bool = true;
 
-#[cfg(unix)]
-unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
-}
-
 // isprocessalive_unix.go:18
 // isProcessAlive checks if a process with the given PID is still running.
 // On Unix, FindProcess always succeeds, so we send signal 0 to probe the
@@ -135,13 +130,12 @@ unsafe extern "C" {
 // other error indicates the process is gone.
 #[cfg(unix)]
 fn is_process_alive(pid: i64) -> bool {
-    const EPERM: i32 = 1;
-    let Ok(pid) = i32::try_from(pid) else {
+    let Some(pid) =
+        i32::try_from(pid).ok().filter(|&pid| pid > 0).and_then(rustix::process::Pid::from_raw)
+    else {
         return false;
     };
-    // SAFETY: kill(2) with signal 0 only checks for the existence of the process and sends nothing.
-    let rc = unsafe { kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
+    matches!(rustix::process::test_kill_process(pid), Ok(()) | Err(rustix::io::Errno::PERM))
 }
 
 // isprocessalive_other.go (the Windows variant, isprocessalive_windows.go, is not ported).

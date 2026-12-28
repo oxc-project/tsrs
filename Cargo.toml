@@ -57,7 +57,7 @@ unicode-normalization = "=0.1.25"
 flate2 = "1"
 libc = "0.2"
 regex = "1"
-rustix = { version = "1.1.5", features = ["event", "fs"] }
+rustix = { version = "1.1.5", features = ["event", "fs", "param", "process", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"

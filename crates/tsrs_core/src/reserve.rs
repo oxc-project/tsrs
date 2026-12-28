@@ -282,14 +282,7 @@ pub unsafe fn release_chunk(p: *mut u8, size: usize) {
 /// The system page size (16 KiB on Apple silicon, 4 KiB on most Linux machines).
 #[cfg(unix)]
 pub fn page_size() -> usize {
-    static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *PAGE_SIZE.get_or_init(|| {
-        // SAFETY: sysconf reads a system constant.
-        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
-            .ok()
-            .filter(|p| p.is_power_of_two())
-            .unwrap_or(4096)
-    })
+    rustix::param::page_size()
 }
 
 /// Gives the memory of the whole pages inside `p .. p + len` (part of a chunk from `alloc_chunk`) back to the

@@ -148,8 +148,7 @@ fn own_stack_resident() -> Option<usize> {
 /// Resident bytes of the whole pages inside `start .. start + len` (`mincore`).
 #[cfg(unix)]
 pub fn resident(start: usize, len: usize) -> usize {
-    // SAFETY: sysconf reads a system constant.
-    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    let page = rustix::param::page_size();
     let s = start.next_multiple_of(page);
     let e = (start + len) & !(page - 1);
     if e <= s {
@@ -445,8 +444,7 @@ fn read_process_memory() -> usize {
 fn read_process_memory() -> usize {
     let statm = crate::utf8::read_to_string("/proc/self/statm").unwrap_or_default();
     let pages: usize = statm.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
-    // SAFETY: sysconf has no preconditions.
-    pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize
+    pages * rustix::param::page_size()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

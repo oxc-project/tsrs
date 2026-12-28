@@ -14,9 +14,9 @@ pub const COMPRESSED_PTRS: bool = cfg!(compressed_ptrs);
 /// branches it guards fold away.
 pub const NO_THREADS: bool = cfg!(all(target_family = "wasm", not(target_feature = "atomics")));
 pub use ptr::{
-    ArenaPtr, OptionSliceCell, OptionThinSliceCell, P, PKey, PSliceCell, PackedStr, SP, SliceCell,
-    ThinSlice, ThinSliceCell, alloc, alloc_slice, alloc_slice_scratch, alloc_str,
-    alloc_str_scratch, alloc_vec, alloc_vec_scratch,
+    ArenaPtr, OptionSliceCell, OptionThinSliceCell, P, PKey, PSliceCell, PackedSlice, PackedStr,
+    PackedText, SP, SliceCell, ThinSlice, ThinSliceCell, alloc, alloc_slice, alloc_slice_scratch,
+    alloc_str, alloc_str_scratch, alloc_vec, alloc_vec_scratch,
 };
 
 pub mod frozen;

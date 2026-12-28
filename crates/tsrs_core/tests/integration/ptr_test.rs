@@ -101,6 +101,35 @@ fn packed_str() {
 }
 
 #[test]
+fn borrowed_descriptors_preserve_input_and_share_the_owner() {
+    use tsrs_core::arena::RecordArena;
+
+    let records = RecordArena::<()>::new(4096);
+    let s = "a".repeat(1 << 16);
+    let items = vec![17u32; 1 << 16];
+    let text = Cell::new(PackedText::new_in(&records, &s[..1]));
+    let slice = Cell::new(Some(PackedSlice::new_in(&records, &items[..1])));
+    assert_eq!(size_of::<PackedText<'_>>(), 8);
+    assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 8);
+
+    for len in [0, 1, 65534, 65535, 65536] {
+        let prefix = &s[..len];
+        let elements = &items[..len];
+        text.set(PackedText::new_in(&records, prefix));
+        slice.set(Some(PackedSlice::new_in(&records, elements)));
+        let _growth = records.alloc_slice(&[0u8; 8192]);
+        let stored = slice.replace(None).unwrap();
+        assert!(std::ptr::eq(text.get().as_str(), prefix));
+        assert!(std::ptr::eq(stored.get(), elements));
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(stored.is_long(), len == 65536);
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(|| assert!(std::ptr::eq(text.get().as_str(), s.as_str())));
+    });
+}
+
+#[test]
 fn overflow_descriptors_outlive_the_allocating_region() {
     static ITEMS: [u16; 1 << 16] = [17; 1 << 16];
     let long: &'static str = Box::leak("x".repeat(1 << 16).into_boxed_str());

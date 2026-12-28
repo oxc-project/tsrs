@@ -1071,6 +1071,21 @@ impl<T> RecordArena<T> {
         Self { storage: RegionInner::new(first_chunk, None, false), records: PhantomData }
     }
 
+    /// Allocated bytes in the current and completed chunks, including padding.
+    pub fn used_bytes(&self) -> usize {
+        self.storage.arena.used_ranges().into_iter().map(|(_, len)| len).sum()
+    }
+
+    /// Whether this worker's occupied storage includes the given address.
+    /// This is an accounting query. It cannot turn an address into a handle.
+    pub fn contains(&self, address: usize) -> bool {
+        self.storage
+            .arena
+            .used_ranges()
+            .into_iter()
+            .any(|(start, len)| address.wrapping_sub(start) < len)
+    }
+
     /// Borrow the allocator while keeping destruction tied to this owner.
     #[inline]
     pub fn writer(&self) -> RecordWriter<'_, T> {

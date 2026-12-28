@@ -33,7 +33,14 @@ fn borrowed_records_own_buffers_and_form_cycles() {
         assert!(Region::containing(first.addr()).is_none());
         let edges = records.alloc_slice(&[first, second]);
         let root = records.alloc_copy(edges);
-        let _growth = records.alloc_slice(&[0u8; 8192]);
+        let before = records.used_bytes();
+        assert!(before >= 2 * std::mem::size_of::<Link>());
+        let growth = records.alloc_slice(&[0u8; 8192]);
+        assert!(records.used_bytes() >= before + growth.len());
+        assert!(records.contains(first.addr()));
+        assert!(records.contains(second.addr()));
+        assert!(records.contains(growth.as_ptr().addr() + growth.len() - 1));
+        assert!(!records.contains(std::ptr::from_ref(&witness).addr()));
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let edge = root[0].next.get().unwrap();

@@ -65,6 +65,43 @@ const ALL: [&str; 5] =
     ["out/a.d.ts", "out/a.d.ts.map", "out/a.js", "out/a.js.map", "tsconfig.tsbuildinfo"];
 
 #[test]
+fn no_check_js_keeps_value_imports_and_inlines_only_const_enum_members() {
+    let dir = scratch("no-check-js");
+    std::fs::write(
+        dir.join("tsconfig.json"),
+        r#"{"compilerOptions":{"target":"esnext","module":"esnext","types":[],"rootDir":"src","outDir":"out","noCheck":true},"include":["src"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.ts"),
+        r#"export const enum Kind { A = 42, "B-C" = 17, Other = 19 }
+export const obj = { x: 1, y: 2 };
+export namespace Alias { export import Renamed = Kind.A; }"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/ambient.d.ts"), "declare const enum Remote { Outside = 4 }")
+        .unwrap();
+    std::fs::write(
+        dir.join("src/a.ts"),
+        r#"import { Kind, obj, Alias } from "./lib";
+declare const k: "Other";
+const local = { y: 3 };
+export const values = [obj.x, obj.y, local.y, Kind.A, Kind["B-C"], Kind[k], Alias.Renamed, Remote.Outside];"#,
+    )
+    .unwrap();
+
+    ok(&tsrs(&["-p", "."], &dir, None));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out/a.js")).unwrap(),
+        r#"import { obj, Alias } from "./lib";
+const local = { y: 3 };
+export const values = [obj.x, obj.y, local.y, 42 /* Kind.A */, 17 /* Kind["B-C"] */, Kind[k], Alias.Renamed, 4 /* Remote.Outside */];
+"#
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn unchanged_command_emits_and_old_env_var_is_ignored() {
     let mut contents = Vec::new();
     for (i, value) in [None, Some("0"), Some("1"), Some("")].into_iter().enumerate() {

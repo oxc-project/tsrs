@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use tsrs_ast::{Diagnostic, SourceFile};
+use rustc_hash::FxHashSet;
+use tsrs_ast::{Diagnostic, Kind, Node, SourceFile};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
 
@@ -179,6 +180,28 @@ impl EmitTimes {
 }
 
 impl Program {
+    /// Index bound names once before the emit workers start. Even a file that emits no JavaScript
+    /// can declare a const enum used by another file.
+    pub fn index_const_enums_for_js_emit(&self) {
+        fn visit(node: P<Node>, names: &mut FxHashSet<&'static str>) -> bool {
+            if node.kind() == Kind::EnumDeclaration && tsrs_ast::is_enum_const(node) {
+                names.extend(node.members().iter().filter_map(|m| m.symbol()).map(|s| s.name()));
+            }
+            node.for_each_child(&mut |child| visit(child, names))
+        }
+        self.bind_source_files();
+        self.js_emit_const_enum_names.get_or_init(|| {
+            let mut names = FxHashSet::default();
+            for &file in self.source_files() {
+                // The parser also accepts escaped keywords in error recovery.
+                if file.text().contains("enum") || file.text().contains("\\u") {
+                    visit(file.as_node(), &mut names);
+                }
+            }
+            names
+        });
+    }
+
     // program.go:2059. None when ctx is cancelled.
     pub fn emit(&'static self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
         self.emit_with_map_data(ctx, options, true)

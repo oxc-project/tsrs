@@ -532,6 +532,19 @@ fn perform_compilation(
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
+    // Only this one-shot CLI path can discard the checker's incidental work after JS emit.
+    // Declaration inference and diagnostic counters can both observe that work.
+    if testing.is_none()
+        && options.no_check.is_true()
+        && !options.no_emit.is_true()
+        && !options.list_files_only.is_true()
+        && !options.get_emit_declarations()
+        && !options.get_isolated_modules()
+        && !options.diagnostics_enabled()
+        && options.generate_trace.is_empty()
+    {
+        program.index_const_enums_for_js_emit();
+    }
     let (result, _) = emit_and_report_statistics(
         ctx,
         &EmitInput {

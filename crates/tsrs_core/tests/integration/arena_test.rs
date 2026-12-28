@@ -77,6 +77,45 @@ fn graph_adopts_owned_values_and_source_buffers() {
 }
 
 #[test]
+fn graph_buffer_reuses_chunks_but_drops_borrowed_records_per_graph() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tsrs_core::arena::GraphBuffer;
+
+    struct CountDrop<'a>(&'a AtomicUsize);
+    impl Drop for CountDrop<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let witness = Arc::new(());
+    let buffer = GraphBuffer::new(4096);
+    let worker;
+    {
+        let drops = AtomicUsize::new(0);
+        {
+            let graph = buffer.graph::<CountDrop<'_>>();
+            worker = std::ptr::from_ref(graph.local());
+            let local = String::from("first");
+            assert_eq!(*graph.local().alloc_copy(local.as_str()), "first");
+            let _owned = graph.local().alloc_owned(Arc::clone(&witness));
+            let _record = graph.writer().alloc(CountDrop(&drops));
+            assert_eq!(drops.load(Ordering::Relaxed), 0);
+        }
+        assert_eq!(drops.load(Ordering::Relaxed), 1);
+    }
+    {
+        let next = buffer.graph::<u32>();
+        drop(buffer);
+        assert!(std::ptr::eq(worker, next.local()));
+        assert_eq!(*next.writer().alloc(42), 42);
+        assert_eq!(Arc::strong_count(&witness), 2);
+    }
+    assert_eq!(Arc::strong_count(&witness), 1);
+}
+
+#[test]
 fn parallel_graph_retains_records_after_workers_exit() {
     use std::sync::{Arc, Barrier};
     use tsrs_core::arena::GraphArena;

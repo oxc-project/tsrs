@@ -13,7 +13,7 @@
 //! released region storage with `POISON`, and leaves it allocated.
 
 mod graph;
-pub use graph::GraphArena;
+pub use graph::{GraphArena, GraphBuffer};
 
 use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -1217,6 +1217,10 @@ impl WeakRegion {
     }
 }
 
+fn scratch_batch_size(first_chunk: usize) -> usize {
+    if cfg!(compressed_ptrs) && !poison_mode() { first_chunk.max(SLAB_SIZE) } else { first_chunk }
+}
+
 impl Region {
     /// Borrow this region for allocation. Handles remain usable after the
     /// guard is dropped, for as long as the region stays borrowed.
@@ -1250,12 +1254,7 @@ impl Region {
     /// from a shared slab would retain their pages with longer lived regions.
     /// Plain pointers and poison mode use the requested size without pooling.
     pub fn new_scratch_batch(first_chunk: usize) -> Region {
-        let size = if cfg!(compressed_ptrs) && !poison_mode() {
-            first_chunk.max(SLAB_SIZE)
-        } else {
-            first_chunk
-        };
-        Self::new_scratch(size)
+        Self::new_scratch(scratch_batch_size(first_chunk))
     }
 
     /// `new_scratch` for one of many regions that are mostly retired (`retire_on_free`) in an order unrelated to

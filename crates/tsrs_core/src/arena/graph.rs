@@ -4,7 +4,7 @@
 
 use super::{RecordArena, RecordWriter};
 use std::marker::PhantomData;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use thread_local::ThreadLocal;
 
 /// A graph that keeps each worker's records alive after the worker exits.
@@ -16,25 +16,61 @@ use thread_local::ThreadLocal;
 /// destructors of T, keeps the type invariant and requires Send to move or
 /// share the owner. The marker adds no lock to the allocation path.
 pub struct GraphArena<T = ()> {
-    workers: ThreadLocal<RecordArena>,
+    private: OnceLock<Box<ThreadLocal<RecordArena>>>,
+    buffer: Option<GraphBuffer>,
     first_chunk: usize,
     records: PhantomData<Mutex<T>>,
 }
 
 impl<T> GraphArena<T> {
     pub const fn new(first_chunk: usize) -> Self {
-        Self { workers: ThreadLocal::new(), first_chunk, records: PhantomData }
+        Self { private: OnceLock::new(), buffer: None, first_chunk, records: PhantomData }
     }
 
     /// A worker can cache this borrow across allocations. The allocator
     /// itself cannot be sent to another thread.
     #[inline]
     pub fn local(&self) -> &RecordArena {
-        self.workers.get_or(|| RecordArena::new(self.first_chunk))
+        match &self.buffer {
+            Some(buffer) => buffer.workers.get_or(|| RecordArena::new(self.first_chunk)),
+            None => self.private(),
+        }
+    }
+
+    // A buffered graph with no typed allocations never constructs a second
+    // worker table. An ordinary graph uses one table for both kinds of record.
+    #[inline]
+    fn private(&self) -> &RecordArena {
+        self.private.get_or_init(Default::default).get_or(|| RecordArena::new(self.first_chunk))
     }
 
     #[inline]
     pub fn writer(&self) -> RecordWriter<'_, T> {
-        RecordWriter { arena: &self.local().storage.arena, records: PhantomData }
+        RecordWriter { arena: &self.private().storage.arena, records: PhantomData }
+    }
+}
+
+/// A batch of short-lived graphs can share chunks for dropless records and
+/// owned buffers.
+///
+/// Allocation is append-only until the last graph and buffer
+/// are gone. Start a new batch periodically to bound the working set.
+///
+/// Handles still borrow the individual graph. Records with borrowed
+/// destructors always go through its private writer, so the buffer can
+/// outlive every borrow used by the batch.
+#[derive(Clone)]
+pub struct GraphBuffer {
+    workers: Arc<ThreadLocal<RecordArena>>,
+    first_chunk: usize,
+}
+
+impl GraphBuffer {
+    pub fn new(first_chunk: usize) -> Self {
+        Self { workers: Arc::default(), first_chunk: super::scratch_batch_size(first_chunk) }
+    }
+
+    pub fn graph<T>(&self) -> GraphArena<T> {
+        GraphArena { buffer: Some(self.clone()), ..GraphArena::new(self.first_chunk) }
     }
 }

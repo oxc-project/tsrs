@@ -37,7 +37,7 @@ impl<K: Hash + Eq, N> BreadthFirstSearchLevel<'_, K, N> {
     }
 }
 
-pub struct BreadthFirstSearchOptions<'a, K: Hash + Eq, N: 'static> {
+pub struct BreadthFirstSearchOptions<'a, K: Hash + Eq, N> {
     // Visited is a set of nodes that have already been visited.
     // If nil, a new set will be created.
     pub visited: Option<&'a SyncSet<K>>,
@@ -55,7 +55,7 @@ impl<K: Hash + Eq, N> Default for BreadthFirstSearchOptions<'_, K, N> {
 // BreadthFirstSearchParallel performs a breadth-first search on a graph
 // starting from the given node. It returns the path
 // from the first node that satisfies the `visit` function back to the start node.
-pub fn breadth_first_search_parallel<N: Clone + Hash + Eq + 'static>(
+pub fn breadth_first_search_parallel<N: Clone + Hash + Eq>(
     start: N,
     neighbors: impl FnMut(&N) -> Vec<N>,
     visit: impl FnMut(&N) -> (bool, bool),
@@ -72,7 +72,7 @@ pub fn breadth_first_search_parallel<N: Clone + Hash + Eq + 'static>(
 // BreadthFirstSearchParallelEx is an extension of BreadthFirstSearchParallel that allows
 // the caller to pass a pre-seeded set of already-visited nodes and a preprocessing function
 // that can be used to remove nodes from each level before processing.
-pub fn breadth_first_search_parallel_ex<K: Hash + Eq + Clone, N: Clone + 'static>(
+pub fn breadth_first_search_parallel_ex<K: Hash + Eq + Clone, N: Clone>(
     start: N,
     mut neighbors: impl FnMut(&N) -> Vec<N>,
     mut visit: impl FnMut(&N) -> (bool, bool),

@@ -10,6 +10,22 @@ fn graph(edges: &[(&'static str, &[&'static str])]) -> FxHashMap<&'static str, V
 }
 
 #[test]
+fn search_borrows_nodes_from_the_project() {
+    let names = [String::from("root"), String::from("child"), String::from("leaf")];
+    let result = breadth_first_search_parallel(
+        names[0].as_str(),
+        |name| match *name {
+            "root" => vec![names[1].as_str()],
+            "child" => vec![names[2].as_str()],
+            _ => Vec::new(),
+        },
+        |name| (*name == "leaf", true),
+    );
+    assert!(result.stopped);
+    assert_eq!(result.path, ["leaf", "child", "root"]);
+}
+
+#[test]
 fn test_breadth_first_search_parallel() {
     let g = graph(&[("A", &["B", "C"]), ("B", &["D"]), ("C", &["D"]), ("D", &[])]);
     let children = |n: &&'static str| g[n].clone();

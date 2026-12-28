@@ -1,51 +1,43 @@
-use crate::P;
+//! Link tables borrow the arena that owns their values. A lookup keeps its
+//! original identity across growth and clearing the index leaves live handles valid.
+
+#![forbid(unsafe_code)]
+
+use crate::{ArenaPtr, arena::RecordArena};
 use rustc_hash::FxHashMap;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
-// Links store
-//
-// Values are arena-allocated and returned as `P<V>`; callers mutate them through `Cell` fields.
-pub struct LinkStore<K: 'static, V: 'static> {
-    entries: RefCell<FxHashMap<P<K>, P<V>>>,
-    /// Values go to the thread's scratch region (`P::new_scratch`): the store of an object that dies with it.
-    scratch: bool,
+pub struct LinkStore<'a, K, V> {
+    values: &'a RecordArena<V>,
+    entries: RefCell<FxHashMap<ArenaPtr<'a, K>, ArenaPtr<'a, V>>>,
 }
 
-impl<K, V> Default for LinkStore<K, V> {
-    fn default() -> Self {
-        LinkStore { entries: RefCell::new(FxHashMap::default()), scratch: false }
-    }
-}
-
-impl<K, V> LinkStore<K, V> {
-    /// A store whose values are allocated in the thread's scratch region when one is entered (see `scratch`).
-    pub fn new_scratch(scratch: bool) -> Self {
-        LinkStore { entries: RefCell::new(FxHashMap::default()), scratch }
+impl<'a, K, V> LinkStore<'a, K, V> {
+    pub fn new(values: &'a RecordArena<V>) -> Self {
+        Self { values, entries: RefCell::default() }
     }
 
-    /// Forgets every entry (and releases the table, so no stale entry stays in its memory).
     pub fn clear(&self) {
         *self.entries.borrow_mut() = FxHashMap::default();
     }
-}
 
-impl<K, V: Default + Send> LinkStore<K, V> {
-    pub fn get(&self, key: P<K>) -> P<V> {
-        if let Some(&value) = self.entries.borrow().get(&key) {
+    pub fn get(&self, key: ArenaPtr<'a, K>) -> ArenaPtr<'a, V>
+    where
+        V: Default + Send,
+    {
+        if let Some(value) = self.try_get(key) {
             return value;
         }
-        let value = P::new_in(self.scratch, V::default());
+        let value = self.values.alloc(V::default());
         self.entries.borrow_mut().insert(key, value);
         value
     }
-}
 
-impl<K, V> LinkStore<K, V> {
-    pub fn has(&self, key: P<K>) -> bool {
+    pub fn has(&self, key: ArenaPtr<'a, K>) -> bool {
         self.entries.borrow().contains_key(&key)
     }
 
-    pub fn try_get(&self, key: P<K>) -> Option<P<V>> {
+    pub fn try_get(&self, key: ArenaPtr<'a, K>) -> Option<ArenaPtr<'a, V>> {
         self.entries.borrow().get(&key).copied()
     }
 }
@@ -55,70 +47,60 @@ pub const LINK_PAGE_SIZE: usize = 1 << LINK_PAGE_SHIFT;
 const LINK_PAGE_MASK: u64 = LINK_PAGE_SIZE as u64 - 1;
 const MAX_PAGE_COUNT: u64 = 65536;
 
-// Implements a sparse-array-like structure for storing elements keyed by dense uint64 keys. Pages hold
-// optional handles to separately allocated values, so an untouched slot has no links and existing links keep
-// their address as pages and the index grow. The map preserves support for keys outside the dense range.
-pub struct PagedLinkStore<V: 'static> {
-    page_map: RefCell<FxHashMap<u64, &'static [Cell<Option<P<V>>>]>>,
-    page_list: RefCell<Vec<Option<&'static [Cell<Option<P<V>>>]>>>,
+type Page<'a, V> = Box<[Option<ArenaPtr<'a, V>>; LINK_PAGE_SIZE]>;
+
+/// A dense index for small IDs and a sparse index for the rest. Pages
+/// belong to the index. Only occupied slots allocate a value in the arena.
+pub struct PagedLinkStore<'a, V> {
+    values: &'a RecordArena<V>,
+    page_map: RefCell<FxHashMap<u64, Page<'a, V>>>,
+    page_list: RefCell<Vec<Option<Page<'a, V>>>>,
 }
 
-impl<V> Default for PagedLinkStore<V> {
-    fn default() -> Self {
-        PagedLinkStore {
-            page_map: RefCell::new(FxHashMap::default()),
-            page_list: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl<V: Default + Send + Sync> PagedLinkStore<V> {
-    fn new_page() -> &'static [Cell<Option<P<V>>>] {
-        crate::alloc_vec(std::iter::repeat_with(|| Cell::new(None)).take(LINK_PAGE_SIZE).collect())
+impl<'a, V> PagedLinkStore<'a, V> {
+    pub fn new(values: &'a RecordArena<V>) -> Self {
+        Self { values, page_map: RefCell::default(), page_list: RefCell::default() }
     }
 
-    pub fn get(&self, key: u64) -> P<V> {
-        let page_index = key >> LINK_PAGE_SHIFT;
-        let page = if page_index < MAX_PAGE_COUNT {
-            let mut list = self.page_list.borrow_mut();
-            if page_index as usize >= list.len() {
-                // Grow the length of the list to pageIndex+1
-                list.resize(page_index as usize + 1, None);
-            }
-            if let Some(page) = list[page_index as usize] {
-                page
-            } else {
-                let page = Self::new_page();
-                list[page_index as usize] = Some(page);
-                page
-            }
-        } else {
-            let mut map = self.page_map.borrow_mut();
-            *map.entry(page_index).or_insert_with(Self::new_page)
-        };
-        let slot = &page[(key & LINK_PAGE_MASK) as usize];
-        if let Some(value) = slot.get() {
+    fn new_page() -> Page<'a, V> {
+        Box::new([None; LINK_PAGE_SIZE])
+    }
+
+    pub fn get(&self, key: u64) -> ArenaPtr<'a, V>
+    where
+        V: Default + Send,
+    {
+        if let Some(value) = self.try_get(key) {
             return value;
         }
-        let value = P::new(V::default());
-        slot.set(Some(value));
+        let value = self.values.alloc(V::default());
+        let page_index = key >> LINK_PAGE_SHIFT;
+        let offset = (key & LINK_PAGE_MASK) as usize;
+        if page_index < MAX_PAGE_COUNT {
+            let mut list = self.page_list.borrow_mut();
+            let index = page_index as usize;
+            if index >= list.len() {
+                list.resize_with(index + 1, || None);
+            }
+            list[index].get_or_insert_with(Self::new_page)[offset] = Some(value);
+        } else {
+            let mut map = self.page_map.borrow_mut();
+            map.entry(page_index).or_insert_with(Self::new_page)[offset] = Some(value);
+        }
         value
     }
-}
 
-impl<V> PagedLinkStore<V> {
     pub fn has(&self, key: u64) -> bool {
         self.try_get(key).is_some()
     }
 
-    pub fn try_get(&self, key: u64) -> Option<P<V>> {
+    pub fn try_get(&self, key: u64) -> Option<ArenaPtr<'a, V>> {
         let page_index = key >> LINK_PAGE_SHIFT;
-        let page = if page_index < MAX_PAGE_COUNT {
-            self.page_list.borrow().get(page_index as usize).copied().flatten()
+        let offset = (key & LINK_PAGE_MASK) as usize;
+        if page_index < MAX_PAGE_COUNT {
+            self.page_list.borrow().get(page_index as usize)?.as_ref()?[offset]
         } else {
-            self.page_map.borrow().get(&page_index).copied()
-        };
-        let page = page?;
-        page[(key & LINK_PAGE_MASK) as usize].get()
+            self.page_map.borrow().get(&page_index)?[offset]
+        }
     }
 }

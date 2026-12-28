@@ -1,6 +1,5 @@
-use tsrs_core::P;
-
 use tsrs_core::SharedCell as Cell;
+use tsrs_core::arena::RecordArena;
 use tsrs_core::linkstore::*;
 
 #[derive(Default)]
@@ -10,14 +9,23 @@ struct Links {
 
 #[test]
 fn link_store() {
-    let store: LinkStore<i32, Links> = LinkStore::default();
-    let k = P::new(1);
+    let owner = RecordArena::<Links>::new(4096);
+    let store = LinkStore::new(&owner);
+    let k = owner.alloc_copy(1);
     assert!(!store.has(k));
     store.get(k).n.set(5);
     assert_eq!(store.try_get(k).unwrap().n.get(), 5);
     assert_eq!(store.get(k), store.get(k));
 
-    let paged: PagedLinkStore<Links> = PagedLinkStore::default();
+    let previous = store.get(k);
+    store.clear();
+    assert!(!store.has(k));
+    assert_ne!(store.get(k), previous);
+    assert_eq!(store.get(k).n.get(), 0);
+    drop(store);
+    assert_eq!(previous.n.get(), 5);
+
+    let paged = PagedLinkStore::new(&owner);
     assert!(!paged.has(3));
     let first = paged.get(3);
     first.n.set(7);
@@ -29,4 +37,27 @@ fn link_store() {
     assert_eq!(first, paged.get(3)); // Growing the page index does not move existing links.
     paged.get(1 << 40).n.set(9);
     assert_eq!(paged.try_get(1 << 40).unwrap().n.get(), 9);
+}
+
+#[test]
+fn page_handles_outlive_their_index_and_borrow_record_contents() {
+    #[derive(Default)]
+    struct Value<'a> {
+        words: Vec<&'a str>,
+    }
+    let text = String::from("borrowed");
+    let owner = RecordArena::<Value<'_>>::new(4096);
+    let dense = owner.alloc(Value { words: vec![&text] });
+    let handles = {
+        let pages = PagedLinkStore::new(&owner);
+        let keys = [(1 << 24) - 1, 1 << 24, u64::MAX];
+        assert!(keys.iter().all(|&key| pages.try_get(key).is_none()));
+        let values = keys.map(|key| pages.get(key));
+        assert_eq!(keys.map(|key| pages.try_get(key).unwrap()), values);
+        values
+    };
+    assert_ne!(handles[0], handles[1]);
+    assert_ne!(handles[1], handles[2]);
+    assert!(handles.iter().all(|v| v.words.is_empty()));
+    assert_eq!(dense.words, ["borrowed"]);
 }

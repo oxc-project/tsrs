@@ -251,13 +251,17 @@ fn get_input_option_name(input: &str) -> &str {
 
 impl CommandLineParser {
     fn parse_response_file(&mut self, file_name: &str, fs: Option<&dyn FS>) {
-        let file_name = tspath::get_normalized_absolute_path(file_name, &self.current_directory);
+        let typed_file_name =
+            tspath::get_normalized_absolute_path(file_name, &self.current_directory);
         let use_case_sensitive_file_names = match fs {
             Some(fs) => fs.use_case_sensitive_file_names(),
             None => false,
         };
-        let path =
-            tspath::to_path(&file_name, &self.current_directory, use_case_sensitive_file_names);
+        let path = tspath::to_path(
+            &typed_file_name,
+            &self.current_directory,
+            use_case_sensitive_file_names,
+        );
         if self.response_file_stack.contains(&path) {
             return;
         }
@@ -265,7 +269,7 @@ impl CommandLineParser {
 
         let errors = std::mem::take(&mut self.errors);
         let (file_contents, errors) = try_read_file(
-            &file_name,
+            &typed_file_name,
             |file_name| match fs {
                 None => None,
                 Some(fs) => fs.read_file(file_name),

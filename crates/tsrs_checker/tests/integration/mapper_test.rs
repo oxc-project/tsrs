@@ -86,10 +86,11 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     let this_array = new_array_type_mapper(alloc_slice(&[source]), alloc_slice(&[target]));
     let merged = new_merged_type_mapper(simple, array);
     let array_to_single = new_array_to_single_type_mapper(alloc_slice(&[source]), target);
-    let deferred = new_deferred_type_mapper(
-        alloc_slice(&[source]),
-        vec![Box::new(move |_: &mut Checker| target)],
-    );
+    let factory = tsrs_ast::NodeFactory::default();
+    let parent = factory.new_type_reference_node(factory.new_identifier("Foo"), None);
+    let deferred = new_deferred_type_mapper(alloc_slice(&[source]), parent);
+    assert_eq!(deferred.map_known(source), None);
+    assert_eq!(deferred.map_known(other), Some(other));
     let function = new_function_type_mapper(|_, t| t);
     let composite = new_composite_type_mapper(array, simple);
 
@@ -122,7 +123,9 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     assert!(
         matches!(array_to_single.data(), TypeMapperData::ArrayToSingle { sources, target: t } if sources == [source] && t == target)
     );
-    assert!(matches!(deferred.data(), TypeMapperData::Deferred { .. }));
+    assert!(
+        matches!(deferred.data(), TypeMapperData::Deferred { sources, parent: p } if sources == [source] && p == parent)
+    );
     assert!(matches!(function.data(), TypeMapperData::Function { .. }));
     assert!(
         matches!(composite.data(), TypeMapperData::Composite { m1, m2 } if m1 == array && m2 == simple)

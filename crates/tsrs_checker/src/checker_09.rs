@@ -67,23 +67,7 @@ impl Checker {
                                     // the instantiated constraint for U is X, so we discard that inference.
                                     let type_parameters: &'static [P<Type>] =
                                         alloc_vec(type_parameters);
-                                    let targets: Vec<
-                                        Box<dyn Fn(&mut Checker) -> P<Type> + Send + Sync>,
-                                    > = (0..type_parameters.len())
-                                        .map(|index| {
-                                            let f: Box<
-                                                dyn Fn(&mut Checker) -> P<Type> + Send + Sync,
-                                            > = Box::new(move |c: &mut Checker| {
-                                                c.get_effective_type_argument_at_index(
-                                                    parent,
-                                                    type_parameters,
-                                                    index,
-                                                )
-                                            });
-                                            f
-                                        })
-                                        .collect();
-                                    let mapper = new_deferred_type_mapper(type_parameters, targets);
+                                    let mapper = new_deferred_type_mapper(type_parameters, parent);
                                     let constraint =
                                         self.instantiate_type(declared_constraint, Some(mapper));
                                     if constraint != t {
@@ -188,7 +172,7 @@ impl Checker {
     }
 
     // checker.go:17536
-    fn get_effective_type_argument_at_index(
+    pub(crate) fn get_effective_type_argument_at_index(
         &mut self,
         node: P<Node>,
         type_parameters: &[P<Type>],

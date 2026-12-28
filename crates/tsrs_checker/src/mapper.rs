@@ -50,7 +50,8 @@ enum MapperValue {
     },
     Deferred {
         escaped: tsrs_core::SharedCell<bool>,
-        data: P<DeferredTypeMapper>,
+        parent: P<Node>,
+        sources: ThinSlice<P<Type>>,
     },
     Function {
         escaped: tsrs_core::SharedCell<bool>,
@@ -97,7 +98,7 @@ pub enum TypeMapperData<'a> {
     Array { sources: &'a [P<Type>], targets: &'a [P<Type>] },
     ConditionalArray(ConditionalSnapshot<'a>),
     ArrayToSingle { sources: &'a [P<Type>], target: P<Type> },
-    Deferred { data: &'a DeferredTypeMapper },
+    Deferred { sources: &'a [P<Type>], parent: P<Node> },
     Function { f: fn(&mut Checker, P<Type>) -> P<Type> },
     Merged { m1: P<TypeMapper>, m2: P<TypeMapper> },
     Composite { m1: P<TypeMapper>, m2: P<TypeMapper> },
@@ -133,11 +134,6 @@ impl ConditionalSlots {
             targets: self.targets.each_ref().map(SharedCell::get),
         }
     }
-}
-
-pub struct DeferredTypeMapper {
-    sources: &'static [P<Type>],
-    targets: Vec<Box<dyn Fn(&mut Checker) -> P<Type> + Send + Sync>>,
 }
 
 impl TypeMapperData<'_> {
@@ -182,7 +178,9 @@ impl TypeMapper {
             MapperValue::SingleBackreference { ref source, target, .. } => {
                 TypeMapperData::ArrayToSingle { sources: std::slice::from_ref(source), target }
             }
-            MapperValue::Deferred { ref data, .. } => TypeMapperData::Deferred { data: data.get() },
+            MapperValue::Deferred { sources, parent, .. } => {
+                TypeMapperData::Deferred { sources: sources.get(), parent }
+            }
             MapperValue::Function { f, .. } => TypeMapperData::Function { f },
             MapperValue::Merged { ref m1, ref m2, .. } => {
                 TypeMapperData::Merged { m1: m1.get(), m2: m2.get() }
@@ -328,16 +326,11 @@ impl TypeMapper {
                     t
                 }
             }
-            MapperValue::Deferred { data, .. } => {
-                if let Some(result) = data
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, s)| if t == *s { Some(data.targets[i](c)) } else { None })
-                {
-                    return result;
-                }
-                t
+            MapperValue::Deferred { parent, sources, .. } => {
+                let sources = sources.get();
+                sources.iter().position(|&source| source == t).map_or(t, |index| {
+                    c.get_effective_type_argument_at_index(parent, sources, index)
+                })
             }
             MapperValue::Function { f, .. } => f(c, t),
             MapperValue::Merged { ref m1, ref m2, .. } => {
@@ -392,7 +385,7 @@ impl TypeMapper {
             MapperValue::ArrayToSingle { sources, target, .. } => {
                 Some(if sources.get().contains(&t) { target } else { t })
             }
-            MapperValue::Deferred { data, .. } => (!data.sources.contains(&t)).then_some(t),
+            MapperValue::Deferred { sources, .. } => (!sources.get().contains(&t)).then_some(t),
             MapperValue::Function { .. } | MapperValue::Inference { .. } => None,
             MapperValue::Merged { ref m1, ref m2, .. } => {
                 m2.get().map_known(m1.get().map_known(t)?)
@@ -426,10 +419,9 @@ impl TypeMapper {
             MapperValue::SingleBackreference { source, .. } => {
                 return is_this_type_parameter(source);
             }
-            MapperValue::Array { sources, .. } | MapperValue::ArrayToSingle { sources, .. } => {
-                sources.get()
-            }
-            MapperValue::Deferred { data, .. } => data.sources,
+            MapperValue::Array { sources, .. }
+            | MapperValue::ArrayToSingle { sources, .. }
+            | MapperValue::Deferred { sources, .. } => sources.get(),
             _ => return false,
         };
         matches!(sources, [source] if is_this_type_parameter(*source))
@@ -834,15 +826,15 @@ pub fn new_array_to_single_type_mapper(
     })
 }
 
+/// Resolve the first matching parameter's argument on demand. Every target in the
+/// reference checker closes over the same parent and parameter list, differing only by index.
 #[cfg_attr(feature = "site-counts", track_caller)]
-pub fn new_deferred_type_mapper(
-    sources: &'static [P<Type>],
-    targets: Vec<Box<dyn Fn(&mut Checker) -> P<Type> + Send + Sync>>,
-) -> P<TypeMapper> {
+pub fn new_deferred_type_mapper(sources: &'static [P<Type>], parent: P<Node>) -> P<TypeMapper> {
     crate::sitecount::hit("mapper", "deferred");
     TypeMapper::alloc(MapperValue::Deferred {
         escaped: tsrs_core::SharedCell::new(false),
-        data: P::new(DeferredTypeMapper { sources, targets }),
+        parent,
+        sources: ThinSlice::new(sources),
     })
 }
 

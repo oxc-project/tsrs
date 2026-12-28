@@ -1580,7 +1580,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     std::borrow::Cow::Borrowed(args) => alloc_slice(&self.db.data, args),
                     std::borrow::Cow::Owned(args) => alloc_vec(&self.db.data, args),
                 };
-                let mapper = new_type_mapper(self.db, type_params, inferred_args);
+                let mapper = new_type_mapper(&self.pool, type_params, inferred_args);
                 self.instantiate_type(intrinsic_class_attribs, Some(mapper))
             };
             apparent_attributes_type = self

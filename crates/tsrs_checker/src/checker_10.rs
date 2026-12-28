@@ -161,7 +161,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, TypeMapper<'db, 'cx>> {
         let sources = self.get_type_parameters_for_mapper(sig);
         if let [source] = &*sources {
-            return new_simple_type_mapper(self.db, *source, type_arguments[0]);
+            return new_simple_type_mapper(&self.pool, *source, type_arguments[0]);
         }
         let sources = match sources {
             Cow::Borrowed(s) => s,
@@ -355,7 +355,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 .map(|&tp| self.get_constraint_of_type_parameter(tp).unwrap_or(self.unknown_type)),
         );
         let base_constraint_mapper =
-            new_type_mapper(self.db, type_parameters, alloc_vec(&self.db.data, constraints));
+            new_type_mapper(&self.pool, type_parameters, alloc_vec(&self.db.data, constraints));
         let mut base_constraints: Vec<P<'cx, Type<'db, 'cx>>> = type_parameters
             .iter()
             .map(|tp| self.instantiate_type(*tp, Some(base_constraint_mapper)))
@@ -376,7 +376,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         );
         let result = self.instantiate_signature_ex(
             signature,
-            new_type_mapper(self.db, type_parameters, alloc_vec(&self.db.data, base_constraints)),
+            new_type_mapper(
+                &self.pool,
+                type_parameters,
+                alloc_vec(&self.db.data, base_constraints),
+            ),
             true, /*eraseTypeParameters*/
         );
         self.cached_signatures.insert(key, result);
@@ -394,7 +398,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Signature<'db, 'cx>> {
         let type_parameters = self.get_type_parameters_for_mapper(signature);
         let context = Self::new_inference_context(
-            self.db,
+            &self.pool,
             &type_parameters,
             Some(signature),
             InferenceFlags::None,
@@ -2206,8 +2210,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 sig.type_parameters().iter().map(|tp| self.clone_type_parameter(*tp)).collect(),
             );
             m = Self::combine_type_mappers(
-                self.db,
-                Some(new_type_mapper(self.db, sig.type_parameters(), fresh_type_parameters)),
+                &self.pool,
+                Some(new_type_mapper(&self.pool, sig.type_parameters(), fresh_type_parameters)),
                 m,
             );
             for tp in fresh_type_parameters {
@@ -2440,7 +2444,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
             symbol = self.value_symbol_links[links].target().unwrap();
-            m = Self::combine_type_mappers(self.db, self.value_symbol_links[links].mapper(), m);
+            m = Self::combine_type_mappers(&self.pool, self.value_symbol_links[links].mapper(), m);
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.new_shared_data_symbol(symbol);
@@ -2730,7 +2734,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             index_key_type = self.number_type;
         }
         let mapper = InstantiationMapper::append(
-            self.db,
+            &self.pool,
             t.as_mapped_type().mapper.get(),
             type_parameter,
             key_type,
@@ -3111,7 +3115,7 @@ fn mapped_type_add_member_for_key_type<'db: 'cx, 'cx>(
     let mut prop_name_type = key_type;
     if let Some(name_type) = st.name_type {
         let mapper = InstantiationMapper::append(
-            c.db,
+            &c.pool,
             st.t.as_mapped_type().mapper.get(),
             st.type_parameter,
             key_type,
@@ -3189,7 +3193,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
             let key_type = self.mapped_symbol_links.get(symbol).key_type.get().unwrap();
             let mapper = InstantiationMapper::append(
-                self.db,
+                &self.pool,
                 mapped_type.as_mapped_type().mapper.get(),
                 type_parameter,
                 key_type,
@@ -3247,7 +3251,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let constraint = self.get_lower_bound_of_key_type(check_type);
                 if constraint != check_type {
                     let mapper = prepend_type_mapping(
-                        self.db,
+                        &self.pool,
                         root.check_type.unwrap(),
                         constraint,
                         t.as_conditional_type().mapper.get(),
@@ -3503,7 +3507,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if !left.type_parameters().is_empty() && !right.type_parameters().is_empty() {
             // We just use the type parameter defaults from the first signature
             param_mapper =
-                Some(new_type_mapper(self.db, right.type_parameters(), left.type_parameters()));
+                Some(new_type_mapper(&self.pool, right.type_parameters(), left.type_parameters()));
         }
         let mut flags = (left.flags.get() | right.flags.get())
             & (SignatureFlags::PropagatingFlags & !SignatureFlags::HasRestParameter);
@@ -3556,7 +3560,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 && left.mapper.get().is_some()
             {
                 result.mapper.set(Some(Self::combine_type_mappers(
-                    self.db,
+                    &self.pool,
                     left.mapper.get(),
                     param_mapper,
                 )));

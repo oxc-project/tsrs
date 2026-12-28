@@ -677,7 +677,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if let (Some(constraint_type), Some(default_type)) = (constraint_type, default_type) {
             let instantiated = self.instantiate_type(
                 constraint_type,
-                Some(new_simple_type_mapper(self.db, type_parameter, default_type)),
+                Some(new_simple_type_mapper(&self.pool, type_parameter, default_type)),
             );
             let target = self.get_type_with_this_argument(instantiated, Some(default_type), false);
             self.check_type_assignable_to(
@@ -1382,7 +1382,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     );
                     type_arguments = Some(args);
                     mapper = Some(new_type_mapper(
-                        self.db,
+                        &self.pool,
                         alloc_slice(&self.db.data, type_parameters),
                         args,
                     ));

@@ -211,4 +211,4 @@ pub use utilities::{
 };
 
 mod storage;
-pub use storage::{CheckerDb, CheckerStorage};
+pub use storage::{CheckerDb, CheckerStorage, MapperPool};

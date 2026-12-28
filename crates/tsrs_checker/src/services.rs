@@ -1022,7 +1022,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     return Some(self.instantiate_type(
                         constraint,
                         Some(new_type_mapper(
-                            self.db,
+                            &self.pool,
                             alloc_vec(&self.db.data, type_parameters),
                             alloc_vec(&self.db.data, type_arguments),
                         )),

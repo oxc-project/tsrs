@@ -1984,7 +1984,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             add_approximate_length(self, 37);
             // 15 each for two added conditionals, 7 for an added infer type
             let new_mapper =
-                prepend_type_mapping(c.db, root.check_type.unwrap(), new_param, t.mapper.get());
+                prepend_type_mapping(&c.pool, root.check_type.unwrap(), new_param, t.mapper.get());
             let save_infer_type_parameters = self.ctx().infer_type_parameters.get();
             self.ctx().infer_type_parameters.set(root.infer_type_parameters.get());
             let extends_type = c.instantiate_type(root.extends_type.unwrap(), Some(new_mapper));

@@ -13,6 +13,7 @@ fn mapper_type<'db: 'cx, 'cx>(
 fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let pool = MapperPool::new(db);
 
     let a = mapper_type(db, 1);
     let b = mapper_type(db, 2);
@@ -32,7 +33,7 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     assert_eq!(duplicate.map_known(a), Some(b));
 
     assert!(!mapper.escaped());
-    escape_mapper(new_merged_type_mapper(db, mapper, duplicate));
+    escape_mapper(new_merged_type_mapper(&pool, mapper, duplicate));
     assert!(mapper.escaped());
     assert!(duplicate.escaped());
     assert!(!another.escaped());
@@ -76,6 +77,7 @@ fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
 fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let pool = MapperPool::new(db);
 
     assert_eq!(
         std::mem::size_of::<TypeMapper>(),
@@ -94,7 +96,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
     source.as_type_parameter().is_this_type.set(true);
 
-    let simple = new_simple_type_mapper(db, source, target);
+    let simple = new_simple_type_mapper(&pool, source, target);
     let array = new_array_type_mapper(
         db,
         alloc_slice(db, &[source, other]),
@@ -102,7 +104,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     );
     let this_array =
         new_array_type_mapper(db, alloc_slice(db, &[source]), alloc_slice(db, &[target]));
-    let merged = new_merged_type_mapper(db, simple, array);
+    let merged = new_merged_type_mapper(&pool, simple, array);
     let array_to_single = new_array_to_single_type_mapper(db, alloc_slice(db, &[source]), target);
     let factory = tsrs_ast::NodeFactory::fresh(db);
     let parent = factory.new_type_reference_node(factory.new_identifier("Foo"), None);
@@ -110,7 +112,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     assert_eq!(deferred.map_known(source), None);
     assert_eq!(deferred.map_known(other), Some(other));
     let function = new_function_type_mapper(db, |_, t| t);
-    let composite = new_composite_type_mapper(db, array, simple);
+    let composite = new_composite_type_mapper(&pool, array, simple);
 
     assert_eq!(simple.kind(), TypeMapperKind::Simple);
     assert_eq!(array.kind(), TypeMapperKind::Array);
@@ -128,7 +130,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     for i in 4..1028 {
         let t =
             Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(i), IntrinsicType::default());
-        new_simple_type_mapper(db, t, other);
+        new_simple_type_mapper(&pool, t, other);
     }
     assert!(
         matches!(simple.data(), TypeMapperData::Simple { source: s, target: t } if s == source && t == target)
@@ -155,6 +157,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
 fn cloned_inference_context_keeps_the_external_callback_after_region_drop() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let pool = MapperPool::new(db);
 
     let parameter = Type::alloc(
         db,
@@ -176,7 +179,7 @@ fn cloned_inference_context_keeps_the_external_callback_after_region_drop() {
                 callback,
             )
         };
-        Checker::clone_inference_context(db, Some(context), InferenceFlags::None).unwrap()
+        Checker::clone_inference_context(&pool, Some(context), InferenceFlags::None).unwrap()
     };
     assert!(std::ptr::eq(clone.external_comparer().unwrap(), callback));
     assert_eq!(clone.inferences.get()[0].type_parameter(), parameter);
@@ -230,6 +233,7 @@ fn lazy_inference_mappers_follow_the_context_across_nested_regions() {
 fn inference_mappers_keep_identity_and_context_alive() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let pool = MapperPool::new(db);
 
     let parameter = Type::alloc(
         db,
@@ -259,19 +263,18 @@ fn inference_mappers_keep_identity_and_context_alive() {
         matches!(non_fixing.data(), TypeMapperData::Inference { n, fixing: false } if n == context)
     );
 
-    let clone = Checker::clone_inference_context(db, Some(context), InferenceFlags::None).unwrap();
+    let clone =
+        Checker::clone_inference_context(&pool, Some(context), InferenceFlags::None).unwrap();
     assert_ne!(clone.inferences.get()[0], info);
     assert_eq!(clone.inferences.get()[0].type_parameter(), parameter);
     assert_ne!(clone.mapper(db).unwrap(), fixing);
     escape_mapper(fixing);
     assert!(context.escaped());
     assert!(non_fixing.escaped());
-    let retained = Checker::with_inference_snapshot(
-        db,
-        Some(context),
-        InferenceFlags::NoDefault,
-        |snapshot| snapshot.unwrap().retain_mapper(db),
-    );
+    let snapshot =
+        InferenceSnapshot::capture(&pool, Some(context), InferenceFlags::NoDefault).unwrap();
+    let retained = snapshot.retain_mapper(db);
+    snapshot.recycle(&pool);
     let TypeMapperData::Inference { n: retained_context, fixing: true } = retained.data() else {
         panic!("expected a fixing inference mapper");
     };
@@ -280,9 +283,9 @@ fn inference_mappers_keep_identity_and_context_alive() {
     assert!(retained_context.escaped());
     assert!(retained.escaped());
     for _ in 0..1024 {
-        Checker::with_inference_snapshot(db, Some(context), InferenceFlags::None, |snapshot| {
-            assert!(snapshot.is_some());
-        });
+        let snapshot =
+            InferenceSnapshot::capture(&pool, Some(context), InferenceFlags::None).unwrap();
+        snapshot.recycle(&pool);
     }
     assert_eq!(retained_context.mapper(db), Some(retained));
     assert_eq!(retained_context.inferences.get()[0].type_parameter(), parameter);

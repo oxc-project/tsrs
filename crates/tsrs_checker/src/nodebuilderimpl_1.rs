@@ -2279,7 +2279,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                     template_type = c.instantiate_type(
                         target_template,
                         Some(new_type_mapper(
-                            c.db,
+                            &c.pool,
                             alloc_slice(self.f.db, &[target_type_parameter, target_modifiers]),
                             alloc_slice(self.f.db, &[type_parameter, new_constraint_param]),
                         )),

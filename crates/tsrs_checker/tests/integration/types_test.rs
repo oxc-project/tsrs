@@ -281,7 +281,7 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     let t2 =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
     let s = Symbol::new(db, SymbolFlags::Property, "p");
-    let m = new_simple_type_mapper(db, t1, t2);
+    let m = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), t1, t2);
 
     // A synthetic property: containing and name type in the words of target and mapper, then a target moves them.
     let l = ValueSymbolLinks::default();
@@ -320,7 +320,7 @@ fn forked_value_symbol_links_own_their_promoted_tail() {
     let t3 =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
     let target = Symbol::new(db, SymbolFlags::Property, "p");
-    let mapper = new_simple_type_mapper(db, t1, t2);
+    let mapper = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), t1, t2);
 
     let mut seed = IdLinkStore::<ValueSymbolLinks>::default();
     let links = seed.get(1);

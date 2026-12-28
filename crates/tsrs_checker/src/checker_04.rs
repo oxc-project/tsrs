@@ -2382,7 +2382,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         if !new_type_parameters.is_empty() {
             let mapper = new_type_mapper(
-                self.db,
+                &self.pool,
                 alloc_vec(&self.db.data, old_type_parameters),
                 alloc_slice(&self.db.data, &new_type_parameters),
             );

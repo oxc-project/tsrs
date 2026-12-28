@@ -3207,7 +3207,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         source: P<'cx, Type<'db, 'cx>>,
         target: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let mapper = new_simple_type_mapper(self.db, source, target);
+        let mapper = new_simple_type_mapper(&self.pool, source, target);
         let t = self.get_declared_type_of_symbol(symbol);
         if self.is_error_type(t) {
             return t;
@@ -4499,7 +4499,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // signature with the type parameters of the target signature and continue the comparison.
         if !target.type_parameters().is_empty() {
             let mapper =
-                new_type_mapper(self.db, source.type_parameters(), target.type_parameters());
+                new_type_mapper(&self.pool, source.type_parameters(), target.type_parameters());
             for i in 0..target.type_parameters().len() {
                 let s = source.type_parameters()[i];
                 let t = target.type_parameters()[i];
@@ -4601,7 +4601,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return false;
         }
         let mapper = new_type_mapper(
-            self.db,
+            &self.pool,
             alloc_slice(&self.db.data, target_params),
             alloc_slice(&self.db.data, source_params),
         );

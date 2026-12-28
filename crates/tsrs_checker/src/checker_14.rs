@@ -642,7 +642,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         } else {
             let type_arguments = self.get_type_arguments(t);
             let mapper = new_type_mapper(
-                self.db,
+                &self.pool,
                 type_parameters,
                 alloc_slice(&self.db.data, &type_arguments[..type_parameters.len()]),
             );
@@ -2472,7 +2472,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         let type_parameter = self.get_type_parameter_from_mapped_type(object_type);
         let mapper = InstantiationMapper::compose(
-            self.db,
+            &self.pool,
             object_type.as_mapped_type().mapper.get(),
             type_parameter,
             index,

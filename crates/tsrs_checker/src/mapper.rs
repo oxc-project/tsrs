@@ -469,12 +469,12 @@ struct IdleMapper<'db, 'cx>(P<'cx, TypeMapper<'db, 'cx>>);
 
 impl<'db: 'cx, 'cx> IdleMapper<'db, 'cx> {
     #[inline]
-    fn take(db: crate::CheckerDb<'db, 'cx>, class: u8) -> Option<Self> {
-        db.idle().mappers[usize::from(class)].pop().map(Self)
+    fn take(pool: &MapperPool<'db, 'cx>, class: u8) -> Option<Self> {
+        pool.mappers[usize::from(class)].borrow_mut().pop().map(Self)
     }
     #[inline]
-    fn keep(self, db: crate::CheckerDb<'db, 'cx>, class: u8) {
-        db.idle().mappers[usize::from(class)].push(self.0);
+    fn keep(self, pool: &MapperPool<'db, 'cx>, class: u8) {
+        pool.mappers[usize::from(class)].borrow_mut().push(self.0);
     }
 }
 const SIMPLE: u8 = 0;
@@ -484,7 +484,7 @@ const CONDITIONAL_ARRAY: u8 = 3;
 
 #[inline]
 pub(crate) fn recycle_mapper<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     m: P<'cx, TypeMapper<'db, 'cx>>,
 ) {
     if m.escaped() || tsrs_core::sharedgraph::frozen(&*m) {
@@ -498,7 +498,7 @@ pub(crate) fn recycle_mapper<'db: 'cx, 'cx>(
         // are part of their context and are reused only with that context.
         _ => return,
     };
-    IdleMapper(m).keep(db, class);
+    IdleMapper(m).keep(pool, class);
 }
 
 /// Owns a temporary mapping across the recursive conditional check.
@@ -508,14 +508,15 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn new(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         sources: &'cx [P<'cx, Type<'db, 'cx>>],
         targets: &[P<'cx, Type<'db, 'cx>>],
     ) -> Self {
+        let db = pool.db;
         Self(match sources {
-            [source] => new_simple_type_mapper(db, *source, targets[0]),
+            [source] => new_simple_type_mapper(pool, *source, targets[0]),
             [_, _, ..] if sources.len() <= 4 && sources.len() == targets.len() => {
-                Self::short_array(db, sources, targets)
+                Self::short_array(pool, sources, targets)
             }
             _ => new_array_type_mapper(db, sources, tsrs_core::alloc_slice(&db.data, targets)),
         })
@@ -523,14 +524,15 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
 
     #[cfg_attr(feature = "site-counts", track_caller)]
     fn short_array(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         sources: &'cx [P<'cx, Type<'db, 'cx>>],
         targets: &[P<'cx, Type<'db, 'cx>>],
     ) -> P<'cx, TypeMapper<'db, 'cx>> {
+        let db = pool.db;
         crate::sitecount::hit("mapper", "array");
         let mut values = [targets[0]; 4];
         values[..targets.len()].copy_from_slice(targets);
-        if let Some(IdleMapper(m)) = IdleMapper::take(db, CONDITIONAL_ARRAY) {
+        if let Some(IdleMapper(m)) = IdleMapper::take(pool, CONDITIONAL_ARRAY) {
             let MapperValue::ConditionalArray { slots, .. } = m.0 else { unreachable!() };
             slots.sources.set(db, sources);
             for (slot, value) in slots.targets.iter().zip(values) {
@@ -559,16 +561,16 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
     }
 
     #[inline]
-    pub(crate) fn recycle(self, db: crate::CheckerDb<'db, 'cx>) {
+    pub(crate) fn recycle(self, pool: &MapperPool<'db, 'cx>) {
         let m = self.0;
         if matches!(m.0, MapperValue::ConditionalArray { .. }) {
             // Only this consuming token can return the mapper and all of
             // its slots. They were allocated together in the same region.
             if !m.escaped() && !tsrs_core::sharedgraph::frozen(&*m) {
-                IdleMapper(m).keep(db, CONDITIONAL_ARRAY);
+                IdleMapper(m).keep(pool, CONDITIONAL_ARRAY);
             }
         } else {
-            recycle_mapper(db, m);
+            recycle_mapper(pool, m);
         }
     }
 }
@@ -613,12 +615,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn combine_type_mappers(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         m1: Option<P<'cx, TypeMapper<'db, 'cx>>>,
         m2: P<'cx, TypeMapper<'db, 'cx>>,
     ) -> P<'cx, TypeMapper<'db, 'cx>> {
         if let Some(m1) = m1 {
-            return new_composite_type_mapper(db, m1, m2);
+            return new_composite_type_mapper(pool, m1, m2);
         }
         m2
     }
@@ -652,42 +654,45 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn append(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         parent: Option<P<'cx, TypeMapper<'db, 'cx>>>,
         parameter: P<'cx, Type<'db, 'cx>>,
         target: P<'cx, Type<'db, 'cx>>,
     ) -> Self {
         let owned = new_simple_type_mapper(
-            db,
+            pool,
             get_non_distributed_type_parameter(parameter).unwrap(),
             target,
         );
-        Self { root: merge_type_mappers(db, parent, owned), owned }
+        Self { root: merge_type_mappers(pool, parent, owned), owned }
     }
 
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn compose(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         parent: Option<P<'cx, TypeMapper<'db, 'cx>>>,
         parameter: P<'cx, Type<'db, 'cx>>,
         target: P<'cx, Type<'db, 'cx>>,
     ) -> Self {
-        let owned = new_simple_type_mapper(db, parameter, target);
-        Self { root: Checker::combine_type_mappers(db, parent, owned), owned }
+        let owned = new_simple_type_mapper(pool, parameter, target);
+        Self { root: Checker::combine_type_mappers(pool, parent, owned), owned }
     }
 
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn prepend(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         source: P<'cx, Type<'db, 'cx>>,
         target: P<'cx, Type<'db, 'cx>>,
         parent: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     ) -> Self {
-        let owned =
-            new_simple_type_mapper(db, get_non_distributed_type_parameter(source).unwrap(), target);
-        let root = parent.map_or(owned, |parent| new_merged_type_mapper(db, owned, parent));
+        let owned = new_simple_type_mapper(
+            pool,
+            get_non_distributed_type_parameter(source).unwrap(),
+            target,
+        );
+        let root = parent.map_or(owned, |parent| new_merged_type_mapper(pool, owned, parent));
         Self { root, owned }
     }
 
@@ -695,11 +700,12 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
     /// to unknown before applying the context's non-fixing mapper.
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn for_default(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         context: P<'cx, InferenceContext<'db, 'cx>>,
         index: usize,
         unknown: P<'cx, Type<'db, 'cx>>,
     ) -> Self {
+        let db = pool.db;
         let forward_inferences = &context.inferences.get()[index..];
         let owned = if let [info] = forward_inferences {
             crate::sitecount::hit("mapper", "array_to_single");
@@ -721,7 +727,7 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
             )
         };
         Self {
-            root: new_merged_type_mapper(db, owned, context.non_fixing_mapper(db).unwrap()),
+            root: new_merged_type_mapper(pool, owned, context.non_fixing_mapper(db).unwrap()),
             owned,
         }
     }
@@ -733,7 +739,7 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let result = c.instantiate_type(t, Some(self.root));
-        self.recycle(c.db);
+        self.recycle(&c.pool);
         result
     }
 
@@ -744,7 +750,7 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let result = c.get_conditional_type_instantiation(t, self.root, true, None);
-        self.recycle(c.db);
+        self.recycle(&c.pool);
         result
     }
 
@@ -756,16 +762,16 @@ impl<'db: 'cx, 'cx> InstantiationMapper<'db, 'cx> {
         for_constraint: bool,
     ) -> P<'cx, Type<'db, 'cx>> {
         let result = c.get_conditional_type(root, Some(self.root), for_constraint, None);
-        self.recycle(c.db);
+        self.recycle(&c.pool);
         result
     }
 
     #[inline]
-    fn recycle(self, db: crate::CheckerDb<'db, 'cx>) {
+    fn recycle(self, pool: &MapperPool<'db, 'cx>) {
         if self.root != self.owned {
-            recycle_mapper(db, self.root);
+            recycle_mapper(pool, self.root);
         }
-        recycle_mapper(db, self.owned);
+        recycle_mapper(pool, self.owned);
     }
 }
 
@@ -784,78 +790,80 @@ pub(crate) fn new_inference_type_mapper<'db: 'cx, 'cx>(
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub(crate) fn new_type_mapper<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     sources: &'cx [P<'cx, Type<'db, 'cx>>],
     targets: &'cx [P<'cx, Type<'db, 'cx>>],
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
+    let db = pool.db;
     if sources.len() == 1 {
-        return new_simple_type_mapper(db, sources[0], targets[0]);
+        return new_simple_type_mapper(pool, sources[0], targets[0]);
     }
     new_array_type_mapper(db, sources, targets)
 }
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub(crate) fn merge_type_mappers<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     m1: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     m2: P<'cx, TypeMapper<'db, 'cx>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
     if let Some(m1) = m1 {
-        return new_merged_type_mapper(db, m1, m2);
+        return new_merged_type_mapper(pool, m1, m2);
     }
     m2
 }
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub(crate) fn prepend_type_mapping<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     source: P<'cx, Type<'db, 'cx>>,
     target: P<'cx, Type<'db, 'cx>>,
     mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
     let Some(mapper) = mapper else {
         return new_simple_type_mapper(
-            db,
+            pool,
             get_non_distributed_type_parameter(source).unwrap(),
             target,
         );
     };
     new_merged_type_mapper(
-        db,
-        new_simple_type_mapper(db, get_non_distributed_type_parameter(source).unwrap(), target),
+        pool,
+        new_simple_type_mapper(pool, get_non_distributed_type_parameter(source).unwrap(), target),
         mapper,
     )
 }
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub(crate) fn append_type_mapping<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     source: P<'cx, Type<'db, 'cx>>,
     target: P<'cx, Type<'db, 'cx>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
     let Some(mapper) = mapper else {
         return new_simple_type_mapper(
-            db,
+            pool,
             get_non_distributed_type_parameter(source).unwrap(),
             target,
         );
     };
     new_merged_type_mapper(
-        db,
+        pool,
         mapper,
-        new_simple_type_mapper(db, get_non_distributed_type_parameter(source).unwrap(), target),
+        new_simple_type_mapper(pool, get_non_distributed_type_parameter(source).unwrap(), target),
     )
 }
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub fn new_simple_type_mapper<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     source: P<'cx, Type<'db, 'cx>>,
     target: P<'cx, Type<'db, 'cx>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
+    let db = pool.db;
     crate::sitecount::hit("mapper", "simple");
-    if let Some(IdleMapper(m)) = IdleMapper::take(db, SIMPLE) {
+    if let Some(IdleMapper(m)) = IdleMapper::take(pool, SIMPLE) {
         let MapperValue::Simple { source: ref old_source, target: ref old_target, .. } = m.0 else {
             unreachable!()
         };
@@ -948,12 +956,13 @@ pub fn new_function_type_mapper<'db: 'cx, 'cx>(
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub fn new_merged_type_mapper<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     m1: P<'cx, TypeMapper<'db, 'cx>>,
     m2: P<'cx, TypeMapper<'db, 'cx>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
+    let db = pool.db;
     crate::sitecount::hit("mapper", "merged");
-    if let Some(IdleMapper(m)) = IdleMapper::take(db, MERGED) {
+    if let Some(IdleMapper(m)) = IdleMapper::take(pool, MERGED) {
         let MapperValue::Merged { m1: ref first, m2: ref second, .. } = m.0 else { unreachable!() };
         first.set(m1);
         second.set(m2);
@@ -971,12 +980,13 @@ pub fn new_merged_type_mapper<'db: 'cx, 'cx>(
 
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub fn new_composite_type_mapper<'db: 'cx, 'cx>(
-    db: crate::CheckerDb<'db, 'cx>,
+    pool: &MapperPool<'db, 'cx>,
     m1: P<'cx, TypeMapper<'db, 'cx>>,
     m2: P<'cx, TypeMapper<'db, 'cx>>,
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
+    let db = pool.db;
     crate::sitecount::hit("mapper", "composite");
-    if let Some(IdleMapper(m)) = IdleMapper::take(db, COMPOSITE) {
+    if let Some(IdleMapper(m)) = IdleMapper::take(pool, COMPOSITE) {
         let MapperValue::Composite { m1: ref first, m2: ref second, .. } = m.0 else {
             unreachable!()
         };

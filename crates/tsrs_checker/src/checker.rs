@@ -468,8 +468,6 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         if let Some(mapper) = slot.get() {
             return mapper;
         }
-        // The context can outlive the scratch scope of its first lookup.
-        let _owner = tsrs_core::ptr::enter_cache_owner(context.get());
         let mapper = new_inference_type_mapper(db, context, fixing);
         if context.escaped() {
             escape_mapper(mapper);
@@ -492,7 +490,6 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         if let Some(rare) = self.rare.get() {
             rare
         } else {
-            let _owner = tsrs_core::ptr::enter_cache_owner(self);
             let rare = db.record(InferenceContextRare::default());
             self.rare.set(Some(rare));
             rare
@@ -572,7 +569,8 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
     /// Reuse the whole context as one initialized object. In particular the
     /// info slice, candidate cells and lazy mapper identities remain valid.
     /// Only private, completed calls with the built-in comparer are eligible.
-    pub(crate) fn recycle(db: crate::CheckerDb<'db, 'cx>, n: P<'cx, InferenceContext<'db, 'cx>>) {
+    pub(crate) fn recycle(pool: &MapperPool<'db, 'cx>, n: P<'cx, InferenceContext<'db, 'cx>>) {
+        let db = pool.db;
         if n.escaped()
             || tsrs_core::sharedgraph::frozen(&*n)
             || !matches!(n.compare_types, Some(TypeComparison::Assignable))
@@ -590,16 +588,16 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
             {
                 match o.data() {
                     TypeMapperData::Merged { m1, m2 } => {
-                        InferenceContext::recycle_held_mapper(db, m2);
+                        InferenceContext::recycle_held_mapper(pool, m2);
                         if Some(m1) != return_mapper {
-                            InferenceContext::recycle_held_mapper(db, m1);
+                            InferenceContext::recycle_held_mapper(pool, m1);
                         }
                     }
-                    _ => InferenceContext::recycle_held_mapper(db, o),
+                    _ => InferenceContext::recycle_held_mapper(pool, o),
                 }
             }
             if let Some(r) = return_mapper {
-                InferenceContext::recycle_held_mapper(db, r);
+                InferenceContext::recycle_held_mapper(pool, r);
             }
             rare.inferred_type_parameters.set(db, &[]);
             rare.intra_expression_inference_sites.borrow_mut().clear();
@@ -613,15 +611,15 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
             }
         }
         let i = usize::from(class);
-        let mut bins = db.idle();
-        if bins.inference.len() <= i {
-            bins.inference.resize_with(i + 1, Vec::new);
+        let mut bins = pool.inference.borrow_mut();
+        if bins.len() <= i {
+            bins.resize_with(i + 1, Vec::new);
         }
-        bins.inference[i].push(n);
+        bins[i].push(n);
     }
 
     pub(crate) fn reuse(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         len: usize,
         signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
@@ -631,7 +629,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
             return None;
         }
         let class = u8::try_from(len).ok()?;
-        let n = db.idle().inference.get_mut(usize::from(class))?.pop()?;
+        let n = pool.inference.borrow_mut().get_mut(usize::from(class))?.pop()?;
         debug_assert_eq!(n.inferences.get().len(), len);
         debug_assert!(!n.escaped());
         n.signature.set(signature);
@@ -641,26 +639,39 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
 
     /// Recycles the clone behind `m`, the mapper (`InferenceContext::mapper`) of a context that only `m`'s holder,
     /// which is being recycled, refers to; with `m` itself (one of the clone's own mappers). Kept if `m` escaped.
-    fn recycle_held_mapper(db: crate::CheckerDb<'db, 'cx>, m: P<'cx, TypeMapper<'db, 'cx>>) {
+    fn recycle_held_mapper(pool: &MapperPool<'db, 'cx>, m: P<'cx, TypeMapper<'db, 'cx>>) {
         if m.escaped() {
             return;
         }
         if let TypeMapperData::Inference { n, .. } = m.data() {
             debug_assert_eq!(n.mapper.get(), Some(m));
-            InferenceContext::recycle(db, n);
+            InferenceContext::recycle(pool, n);
         }
     }
 }
 
 /// A private copy of the inferences made so far. A mapper retained by a caller
-/// keeps this copy alive. The checker reclaims unused copies after the callback.
+/// keeps this copy alive. Returning the token to its pool consumes it.
 pub struct InferenceSnapshot<'db, 'cx> {
     context: P<'cx, InferenceContext<'db, 'cx>>,
-    // The snapshot and its recycle list belong to the current thread's arena.
-    thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 impl<'db: 'cx, 'cx> InferenceSnapshot<'db, 'cx> {
+    #[inline]
+    pub fn capture(
+        pool: &MapperPool<'db, 'cx>,
+        context: Option<P<'cx, InferenceContext<'db, 'cx>>>,
+        extra_flags: InferenceFlags,
+    ) -> Option<Self> {
+        Checker::clone_inference_context(pool, context, extra_flags).map(|context| Self { context })
+    }
+
+    #[inline]
+    pub fn recycle(self, pool: &MapperPool<'db, 'cx>) {
+        // An escaped mapper prevents reuse of this context.
+        InferenceContext::recycle(pool, self.context);
+    }
+
     /// Keep the fixing mapper and its context beyond the snapshot's scope.
     pub fn retain_mapper(&self, db: crate::CheckerDb<'db, 'cx>) -> P<'cx, TypeMapper<'db, 'cx>> {
         let mapper = self.context.mapper(db).unwrap();
@@ -683,27 +694,6 @@ pub(crate) fn checker_factory<'db: 'cx, 'cx>(
     db: crate::CheckerDb<'db, 'cx>,
 ) -> ast::NodeFactory<'db> {
     ast::NodeFactory::fresh(db.config)
-}
-
-impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
-    /// Runs a query on a clone without changing the outer context. Absence of an
-    /// outer call is represented by `None`, as in `clone_inference_context`.
-    #[inline]
-    pub fn with_inference_snapshot<R>(
-        db: crate::CheckerDb<'db, 'cx>,
-        context: Option<P<'cx, InferenceContext<'db, 'cx>>>,
-        extra_flags: InferenceFlags,
-        query: impl FnOnce(Option<&InferenceSnapshot<'db, 'cx>>) -> R,
-    ) -> R {
-        let snapshot = Self::clone_inference_context(db, context, extra_flags)
-            .map(|context| InferenceSnapshot { context, thread: std::marker::PhantomData });
-        let result = query(snapshot.as_ref());
-        if let Some(snapshot) = snapshot {
-            // Only a retained mapper can reach the private clone after the query.
-            InferenceContext::recycle(db, snapshot.context);
-        }
-        result
-    }
 }
 
 /// Defers allocating vector storage until a slice field needs values.
@@ -1365,6 +1355,7 @@ impl<'db: 'cx, 'cx> SyntheticTypes<'db, 'cx> {
 
 pub struct Checker<'db, 'cx> {
     pub db: crate::CheckerDb<'db, 'cx>,
+    pub(crate) pool: MapperPool<'db, 'cx>,
     pub(crate) synthetic_types: SyntheticTypes<'db, 'cx>,
 
     pub(crate) compiler_options: P<'db, CompilerOptions>,
@@ -1989,7 +1980,8 @@ pub fn new_checker<'db: 'cx, 'cx>(
     let dummy_type =
         Type::alloc(db, TypeFlags::None, ObjectFlags::None, TypeId(0), IntrinsicType::default());
     let dummy_symbol = Symbol::new(db.config, SymbolFlags::None, "");
-    let dummy_mapper = new_simple_type_mapper(db, dummy_type, dummy_type);
+    let pool = MapperPool::new(db);
+    let dummy_mapper = new_simple_type_mapper(&pool, dummy_type, dummy_type);
     let dummy_signature = db.record(Signature::default());
     let dummy_index_info = P::new(&db.data, IndexInfo::default());
     let dummy_resolver =
@@ -2009,6 +2001,7 @@ pub fn new_checker<'db: 'cx, 'cx>(
     let synthetic_types = SyntheticTypes::default();
     let mut c = Box::new(Checker {
         db,
+        pool,
         regions: tsrs_core::arena::allocation_regions(),
         synthetic_types,
         program,
@@ -2617,6 +2610,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let mut c = Box::new(Checker {
             db: base.db,
+            pool: MapperPool::new(base.db),
             regions,
             synthetic_types,
             program: std::sync::Arc::clone(&base.program),

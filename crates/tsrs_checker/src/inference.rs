@@ -2123,7 +2123,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let zero = self.get_number_literal_type(jsnum::Number(0.0));
         let tuple = self.create_tuple_type(&[replacement]);
         let targets = alloc_vec(&self.db.data, vec![zero, tuple]);
-        self.instantiate_type(instantiable, Some(new_type_mapper(self.db, sources, targets)))
+        self.instantiate_type(instantiable, Some(new_type_mapper(&self.pool, sources, targets)))
     }
 
     // inference.go:1185
@@ -2245,18 +2245,19 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // inference.go:1251
     pub(crate) fn new_inference_context(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         type_parameters: &[P<'cx, Type<'db, 'cx>>],
         signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
         compare_types: Option<TypeComparison<'db, 'cx>>,
     ) -> P<'cx, InferenceContext<'db, 'cx>> {
+        let db = pool.db;
         let compare_types = match compare_types {
             Some(compare_types) => compare_types,
             None => Self::compare_types_assignable_comparer(),
         };
         if let Some(n) =
-            InferenceContext::reuse(db, type_parameters.len(), signature, flags, compare_types)
+            InferenceContext::reuse(pool, type_parameters.len(), signature, flags, compare_types)
         {
             for (info, &parameter) in n.inferences.get().iter().zip(type_parameters) {
                 info.reset(parameter);
@@ -2277,24 +2278,25 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // inference.go:1258
     // n and the result are Option (Go checks n for nil; callers pass getInferenceContext results).
     pub fn clone_inference_context(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         n: Option<P<'cx, InferenceContext<'db, 'cx>>>,
         extra_flags: InferenceFlags,
     ) -> Option<P<'cx, InferenceContext<'db, 'cx>>> {
         let n = n?;
-        Some(Self::clone_context_infos(db, n, n.inferences.get(), n.flags.get() | extra_flags))
+        Some(Self::clone_context_infos(pool, n, n.inferences.get(), n.flags.get() | extra_flags))
     }
 
     fn clone_context_infos(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         n: P<'cx, InferenceContext<'db, 'cx>>,
         infos: &[P<'cx, InferenceInfo<'db, 'cx>>],
         flags: InferenceFlags,
     ) -> P<'cx, InferenceContext<'db, 'cx>> {
+        let db = pool.db;
         let compare_types = n.comparison_for_clone(db);
         let signature = n.signature.get();
         if let Some(context) =
-            InferenceContext::reuse(db, infos.len(), signature, flags, compare_types)
+            InferenceContext::reuse(pool, infos.len(), signature, flags, compare_types)
         {
             for (to, from) in context.inferences.get().iter().zip(infos) {
                 to.copy_from(db, from);
@@ -2307,7 +2309,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // inference.go:1265
     pub(crate) fn clone_inferred_part_of_context(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         n: P<'cx, InferenceContext<'db, 'cx>>,
     ) -> Option<P<'cx, InferenceContext<'db, 'cx>>> {
         let inferences: Vec<P<'cx, InferenceInfo<'db, 'cx>>> = n
@@ -2320,7 +2322,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if inferences.is_empty() {
             return None;
         }
-        Some(Self::clone_context_infos(db, n, &inferences, n.flags.get()))
+        Some(Self::clone_context_infos(pool, n, &inferences, n.flags.get()))
     }
 
     // inference.go:1273
@@ -2490,8 +2492,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     // candidates with no common supertype.
                     let default_type = self.get_default_from_type_parameter(type_parameter);
                     if let Some(default_type) = default_type {
-                        let mapper =
-                            InstantiationMapper::for_default(self.db, n, index, self.unknown_type);
+                        let mapper = InstantiationMapper::for_default(
+                            &self.pool,
+                            n,
+                            index,
+                            self.unknown_type,
+                        );
                         inferred_type = Some(mapper.instantiate(self, default_type));
                     }
                 }
@@ -2606,16 +2612,18 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // to their inferences at the time of creation.
     // inference.go:1423
     pub(crate) fn create_outer_return_mapper(
-        db: crate::CheckerDb<'db, 'cx>,
+        pool: &MapperPool<'db, 'cx>,
         context: P<'cx, InferenceContext<'db, 'cx>>,
     ) -> P<'cx, TypeMapper<'db, 'cx>> {
+        let db = pool.db;
         if context.outer_return_mapper().is_none() {
-            let mut mapper = Self::clone_inference_context(db, Some(context), InferenceFlags::None)
-                .unwrap()
-                .mapper(db)
-                .unwrap();
+            let mut mapper =
+                Self::clone_inference_context(pool, Some(context), InferenceFlags::None)
+                    .unwrap()
+                    .mapper(db)
+                    .unwrap();
             if let Some(return_mapper) = context.return_mapper() {
-                mapper = new_merged_type_mapper(db, return_mapper, mapper);
+                mapper = new_merged_type_mapper(pool, return_mapper, mapper);
             }
             context.set_outer_return_mapper(db, Some(mapper));
         }

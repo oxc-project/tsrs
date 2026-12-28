@@ -1,5 +1,33 @@
 # Safe storage migration
 
+## Checker-local mapper reuse
+
+Version 123 gives each checker its own temporary mapper and inference
+pools. A fork starts with empty pools. The graph no longer reserves
+64 cache-line-padded bins or locks a bin selected by thread ID for
+each operation. An inference snapshot is consumed when recycled. A
+retained mapper marks its context as escaped before recycling can
+claim the records.
+
+The [command lifetime comparison](#command-lifetime-and-destructor-lists)
+also measured this change against version 122. All three medians fell,
+by 0.27% for instructions, 0.07% for RSS and 0.51% for elapsed time.
+The largest change was on mikro-orm, with 2.91% fewer instructions
+and 1.10% higher peak RSS. Five projects improved on each measure.
+The 38 checker and 97 compiler integration cases passed, including
+the test that keeps a retained mapper alive through 1,024 reuses.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.36 → 72.59 (+0.32%) | 2147.2 → 2146.3 (−0.04%) | 919.8 → 900.3 (−2.13%) |
+| xstate-main | 5.53 → 5.49 (−0.77%) | 223.9 → 223.7 (−0.10%) | 121.1 → 120.2 (−0.77%) |
+| webpack | 9.47 → 9.45 (−0.29%) | 424.6 → 422.6 (−0.48%) | 150.3 → 151.3 (+0.67%) |
+| Compiler | 1.52 → 1.52 (−0.31%) | 75.0 → 75.0 (+0.06%) | 63.9 → 62.5 (−2.31%) |
+| Compiler-Unions | 2.51 → 2.50 (−0.26%) | 80.1 → 79.8 (−0.49%) | 92.8 → 97.4 (+4.91%) |
+| mikro-orm | 39.00 → 37.86 (−2.91%) | 1430.6 → 1446.3 (+1.10%) | 639.6 → 616.9 (−3.55%) |
+| drizzle-orm | 1.51 → 1.51 (+0.07%) | 92.1 → 92.0 (−0.14%) | 45.9 → 45.8 (−0.25%) |
+| date-fns | 2.87 → 2.87 (+0.00%) | 133.3 → 133.9 (+0.42%) | 113.9 → 114.9 (+0.92%) |
+
 ## Command lifetime and destructor lists
 
 Version 122 uses a static owner for the command-line invocation. Rust

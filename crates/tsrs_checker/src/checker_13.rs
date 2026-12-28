@@ -2738,7 +2738,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let mut prop_name_type = key_type;
             if let Some(name_type) = name_type {
                 let mapper = InstantiationMapper::append(
-                    c.db,
+                    &c.pool,
                     t.as_mapped_type().mapper.get(),
                     type_parameter,
                     key_type,

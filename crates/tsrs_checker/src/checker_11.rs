@@ -647,7 +647,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 })
             {
                 let mapper = prepend_type_mapping(
-                    self.db,
+                    &self.pool,
                     type_variable,
                     base_constraint,
                     t.as_mapped_type().mapper.get(),
@@ -1398,7 +1398,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     // Go aliases `result` into the mapper (later writes to result are visible through it); the
                     // arena mapper holds a snapshot instead. See notes/checker-11.md.
                     let mapper = new_type_mapper(
-                        self.db,
+                        &self.pool,
                         alloc_slice(&self.db.data, type_parameters),
                         alloc_slice(&self.db.data, &result),
                     );
@@ -2485,7 +2485,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 );
             }
             let mapper =
-                Self::combine_type_mappers(self.db, t.as_conditional_type().mapper.get(), m);
+                Self::combine_type_mappers(&self.pool, t.as_conditional_type().mapper.get(), m);
             return self.get_conditional_type_instantiation(
                 t, mapper, false, /*forConstraint*/
                 alias,
@@ -2644,7 +2644,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let too_complex_before = self.too_complex_reports;
             let new_alias = new_alias.alias(self.db);
             let mut new_mapper = match type_parameters {
-                [source] => new_simple_type_mapper(self.db, *source, type_arguments[0]),
+                [source] => new_simple_type_mapper(&self.pool, *source, type_arguments[0]),
                 _ => new_array_type_mapper(
                     self.db,
                     type_parameters,
@@ -2654,7 +2654,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if target.object_flags().intersects(ObjectFlags::SingleSignatureType)
                 && let Some(m) = m
             {
-                new_mapper = Self::combine_type_mappers(self.db, Some(new_mapper), m);
+                new_mapper = Self::combine_type_mappers(&self.pool, Some(new_mapper), m);
             }
             let r = if target.object_flags().intersects(ObjectFlags::Reference) {
                 self.create_deferred_type_reference(
@@ -2833,8 +2833,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let fresh_type_parameter = self.clone_type_parameter(orig_type_parameter);
             result.as_mapped_type().type_parameter.set(Some(fresh_type_parameter));
             m = Self::combine_type_mappers(
-                self.db,
-                Some(new_simple_type_mapper(self.db, orig_type_parameter, fresh_type_parameter)),
+                &self.pool,
+                Some(new_simple_type_mapper(&self.pool, orig_type_parameter, fresh_type_parameter)),
                 m,
             );
             fresh_type_parameter.as_type_parameter().mapper.set(Some(m));
@@ -2926,7 +2926,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let mut census_fan_out: Option<usize> = None;
                 let mut census_nevers = 0u64;
                 let conditional =
-                    ConditionalMapper::new(self.db, outer_type_parameters, type_arguments);
+                    ConditionalMapper::new(&self.pool, outer_type_parameters, type_arguments);
                 let new_mapper = conditional.mapper();
                 let check_type = root.check_type.unwrap();
                 let mut distribution_type: Option<P<'cx, Type<'db, 'cx>>> = None;
@@ -2971,7 +2971,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                                 distribution_type,
                                 |c, t| {
                                     let m = InstantiationMapper::prepend(
-                                        self.db,
+                                        &c.pool,
                                         check_type,
                                         t,
                                         Some(new_mapper),
@@ -3020,7 +3020,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     root.instantiations.set(self.db, key, r);
                 }
                 result = Some(r);
-                conditional.recycle(self.db);
+                conditional.recycle(&self.pool);
             }
             if let Some(large) = large {
                 self.free_type_list(large);
@@ -3353,7 +3353,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // This path maps only
             // the members that can match, usually one.
             let m = prepend_type_mapping(
-                self.db,
+                &self.pool,
                 check_type,
                 dist_types[idx as usize],
                 Some(new_mapper),
@@ -3479,7 +3479,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return self.instantiate_mapped_array_type(
                     s,
                     t,
-                    prepend_type_mapping(self.db, type_variable, s, Some(m)),
+                    prepend_type_mapping(&self.pool, type_variable, s, Some(m)),
                 );
             }
             if is_tuple_type(s) {
@@ -3518,7 +3518,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         s: P<'cx, Type<'db, 'cx>>,
         m: P<'cx, TypeMapper<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let mapper = prepend_type_mapping(self.db, type_variable, s, Some(m));
+        let mapper = prepend_type_mapping(&self.pool, type_variable, s, Some(m));
         if mapper.map(self, type_variable) != s {
             // When s is itself a type parameter mapped by m, the merged mapper maps the type variable to the mapping
             // of s. The result then differs from the instantiation for its key, so it isn't cached.
@@ -3604,7 +3604,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let fixed_length = tuple_type.target_tuple_type().fixed_length();
         let mut fixed_mapper = m;
         if fixed_length != 0 {
-            fixed_mapper = prepend_type_mapping(self.db, type_variable, tuple_type, Some(m));
+            fixed_mapper = prepend_type_mapping(&self.pool, type_variable, tuple_type, Some(m));
         }
         let modifiers = get_mapped_type_modifiers(mapped_type);
         let element_types = self.get_element_types(tuple_type);
@@ -3624,13 +3624,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             } else if flags.intersects(ElementFlags::Variadic) {
                 self.instantiate_type(
                     mapped_type,
-                    Some(prepend_type_mapping(self.db, type_variable, e, Some(m))),
+                    Some(prepend_type_mapping(&self.pool, type_variable, e, Some(m))),
                 )
             } else {
                 let array_type = self.create_array_type(e);
                 let instantiated = self.instantiate_type(
                     mapped_type,
-                    Some(prepend_type_mapping(self.db, type_variable, array_type, Some(m))),
+                    Some(prepend_type_mapping(&self.pool, type_variable, array_type, Some(m))),
                 );
                 self.get_element_type_of_array_type(instantiated).unwrap_or(self.unknown_type)
             };
@@ -3664,7 +3664,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         m: P<'cx, TypeMapper<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
-        let template_mapper = append_type_mapping(self.db, Some(m), type_parameter, key);
+        let template_mapper = append_type_mapping(&self.pool, Some(m), type_parameter, key);
         let template_type =
             self.get_template_type_from_mapped_type(t.as_mapped_type().target.get().unwrap_or(t));
         let prop_type = self.instantiate_type(template_type, Some(template_mapper));
@@ -3809,7 +3809,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             |c, t| {
                 let target_mapper = target_type.mapper();
                 let type_parameter = c.get_type_parameter_from_mapped_type(target_type);
-                let mapper = append_type_mapping(self.db, target_mapper, type_parameter, t);
+                let mapper = append_type_mapping(&c.pool, target_mapper, type_parameter, t);
                 mapped_keys.push(c.instantiate_type(name_type, Some(mapper)));
             },
         );
@@ -4361,7 +4361,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let result = self.instantiate_type(
             t,
-            Some(new_simple_type_mapper(self.db, type_parameter, type_parameter)),
+            Some(new_simple_type_mapper(&self.pool, type_parameter, type_parameter)),
         );
         debug_assert!(
             result.flags().intersects(TypeFlags::Conditional),

@@ -283,7 +283,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 std::borrow::Cow::Borrowed(args) => alloc_slice(&self.db.data, args),
                 std::borrow::Cow::Owned(args) => alloc_vec(&self.db.data, args),
             };
-            let mapper = new_type_mapper(self.db, type_parameters, filled);
+            let mapper = new_type_mapper(&self.pool, type_parameters, filled);
             let result = self.instantiate_type_with_alias(t, Some(mapper), alias);
             // tsrs-only: not cached when the instantiation reported TS2590 (`too_complex_since`).
             if !self.too_complex_since(too_complex_before) {
@@ -1451,15 +1451,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // stored (74% / 61-88% are, notes/mem-census.md). Contexts first: recycling reads their mapper fields.
         while self.scratch_contexts.len() > contexts {
             let ctx = self.scratch_contexts.pop().unwrap();
-            InferenceContext::recycle(self.db, ctx);
+            InferenceContext::recycle(&self.pool, ctx);
         }
         while self.scratch_mappers.len() > mappers {
             let m = self.scratch_mappers.pop().unwrap();
-            recycle_mapper(self.db, m);
+            recycle_mapper(&self.pool, m);
         }
         while self.scratch_mapper_lists.len() > lists {
             let m = self.scratch_mapper_lists.pop().unwrap();
-            m.recycle(self.db);
+            m.recycle(&self.pool);
         }
         result
     }
@@ -1530,7 +1530,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 //    * The original `mapper` used to create this conditional
                 //    * The mapper that maps the infer type parameter to its inference result (`context.mapper`)
                 let context = Self::new_inference_context(
-                    self.db,
+                    &self.pool,
                     root.infer_type_parameters.get(),
                     None, /*signature*/
                     InferenceFlags::None,
@@ -1539,7 +1539,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 self.scratch_contexts.push(context);
                 if let Some(mapper) = mapper {
                     let own = context.non_fixing_mapper(self.db).unwrap();
-                    let non_fixing_mapper = Self::combine_type_mappers(self.db, Some(own), mapper);
+                    let non_fixing_mapper =
+                        Self::combine_type_mappers(&self.pool, Some(own), mapper);
                     context.set_non_fixing_mapper(non_fixing_mapper);
                     // The context no longer holds its own non-fixing mapper, so it is recycled from here.
                     self.scratch_mappers.push(own);
@@ -1562,7 +1563,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
                 if let Some(mapper) = mapper {
                     let combined =
-                        Self::combine_type_mappers(self.db, context.mapper(self.db), mapper);
+                        Self::combine_type_mappers(&self.pool, context.mapper(self.db), mapper);
                     self.scratch_mappers.push(combined);
                     combined_mapper = Some(combined);
                 } else {
@@ -1704,7 +1705,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if !new_root.outer_type_parameters.get().is_empty() {
                 let conditional_mapper = new_type.as_conditional_type().mapper.get();
                 let type_param_mapper =
-                    Self::combine_type_mappers(self.db, conditional_mapper, new_mapper);
+                    Self::combine_type_mappers(&self.pool, conditional_mapper, new_mapper);
                 let type_arguments: Vec<P<'cx, Type<'db, 'cx>>> = new_root
                     .outer_type_parameters
                     .get()
@@ -1712,10 +1713,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     .map(|&t| type_param_mapper.map(self, t))
                     .collect();
                 if conditional_mapper.is_some() {
-                    recycle_mapper(self.db, type_param_mapper);
+                    recycle_mapper(&self.pool, type_param_mapper);
                 }
                 let conditional = ConditionalMapper::new(
-                    self.db,
+                    &self.pool,
                     new_root.outer_type_parameters.get(),
                     &type_arguments,
                 );
@@ -1737,7 +1738,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     self.scratch_mapper_lists.push(conditional);
                     return (Some(new_root), Some(new_root_mapper));
                 }
-                conditional.recycle(self.db);
+                conditional.recycle(&self.pool);
             }
         }
         (None, None)
@@ -2522,9 +2523,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let start_gen = self.members_resolving_gen;
             let mark = if can_memo { Some(self.effect_mark()) } else { None };
             let type_parameter = self.get_type_parameter_from_mapped_type(t);
-            let mapper = new_simple_type_mapper(self.db, type_parameter, constraint);
+            let mapper = new_simple_type_mapper(&self.pool, type_parameter, constraint);
             let instantiated = self.instantiate_type(name_type, Some(mapper));
-            recycle_mapper(self.db, mapper);
+            recycle_mapper(&self.pool, mapper);
             let result = self.is_generic_index_type(instantiated);
             if let Some(mark) = mark
                 && self.steady_memo_clean(mark)

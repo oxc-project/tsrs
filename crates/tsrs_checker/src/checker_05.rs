@@ -785,7 +785,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // 94% of these contexts are garbage once the candidate is decided (notes/mem-census.md); the inference
             // context stack entries that referred to it were popped by `inferTypeArguments`.
             if let Some(ctx) = inference_context {
-                InferenceContext::recycle(self.db, ctx);
+                InferenceContext::recycle(&self.pool, ctx);
             }
             if chosen.is_some() {
                 return chosen;
@@ -825,7 +825,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         InferenceFlags::None
                     });
                     let ctx = Self::new_inference_context(
-                        self.db,
+                        &self.pool,
                         candidate.type_parameters(),
                         Some(candidate),
                         inference_flags, /*flags*/
@@ -1120,7 +1120,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     head_message.unwrap_or(&diagnostics::TYPE_0_DOES_NOT_SATISFY_THE_CONSTRAINT_1);
                 if mapper.is_none() {
                     mapper = Some(new_type_mapper(
-                        self.db,
+                        &self.pool,
                         type_parameters,
                         alloc_slice(&self.db.data, &type_argument_types),
                     ));
@@ -1512,46 +1512,47 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         // We clone the inference context to avoid disturbing a resolution in progress for an
                         // outer call expression. Effectively we just want a snapshot of whatever has been
                         // inferred for any outer call expression so far.
-                        out_of_steps = Self::with_inference_snapshot(
-                            self.db,
+                        let snapshot = InferenceSnapshot::capture(
+                            &self.pool,
                             outer_context,
                             InferenceFlags::NoDefault,
-                            |snapshot| {
-                                let outer_mapper = snapshot.map(|s| s.transient_mapper(self.db));
-                                let instantiated_type =
-                                    self.instantiate_type(contextual_type, outer_mapper);
-                                // If the contextual type is a generic function type with a single call signature, we
-                                // instantiate the type with its own type parameters and type arguments. This ensures that
-                                // the type parameters are not erased to type any during type inference such that they can
-                                // be inferred as actual types from the contextual type. For example:
-                                //   declare function arrayMap<T, U>(f: (x: T) => U): (a: T[]) => U[];
-                                //   const boxElements: <A>(a: A[]) => { value: A }[] = arrayMap(value => ({ value }));
-                                // Above, the type of the 'value' parameter is inferred to be 'A'.
-                                let contextual_signature =
-                                    self.get_single_call_signature(instantiated_type);
-                                let inference_source_type = match contextual_signature {
-                                    Some(contextual_signature)
-                                        if !contextual_signature.type_parameters().is_empty() =>
-                                    {
-                                        let instantiated = self
-                                            .get_signature_instantiation_without_filling_in_type_arguments(
-                                                contextual_signature,
-                                                contextual_signature.type_parameters(),
-                                            );
-                                        self.get_or_create_type_from_signature(instantiated)
-                                    }
-                                    _ => instantiated_type,
-                                };
-                                // Inferences made from return types have lower priority than all other inferences.
-                                self.infer_types_with_budget(
-                                    context.inferences.get(),
-                                    inference_source_type,
-                                    inference_target_type,
-                                    InferencePriority::RETURN_TYPE,
-                                    budget,
-                                )
-                            },
                         );
+                        let outer_mapper = snapshot.as_ref().map(|s| s.transient_mapper(self.db));
+                        let instantiated_type =
+                            self.instantiate_type(contextual_type, outer_mapper);
+                        // If the contextual type is a generic function type with a single call signature, we
+                        // instantiate the type with its own type parameters and type arguments. This ensures that
+                        // the type parameters are not erased to type any during type inference such that they can
+                        // be inferred as actual types from the contextual type. For example:
+                        //   declare function arrayMap<T, U>(f: (x: T) => U): (a: T[]) => U[];
+                        //   const boxElements: <A>(a: A[]) => { value: A }[] = arrayMap(value => ({ value }));
+                        // Above, the type of the 'value' parameter is inferred to be 'A'.
+                        let contextual_signature =
+                            self.get_single_call_signature(instantiated_type);
+                        let inference_source_type = match contextual_signature {
+                            Some(contextual_signature)
+                                if !contextual_signature.type_parameters().is_empty() =>
+                            {
+                                let instantiated = self
+                                    .get_signature_instantiation_without_filling_in_type_arguments(
+                                        contextual_signature,
+                                        contextual_signature.type_parameters(),
+                                    );
+                                self.get_or_create_type_from_signature(instantiated)
+                            }
+                            _ => instantiated_type,
+                        };
+                        // Inferences made from return types have lower priority than all other inferences.
+                        out_of_steps = self.infer_types_with_budget(
+                            context.inferences.get(),
+                            inference_source_type,
+                            inference_target_type,
+                            InferencePriority::RETURN_TYPE,
+                            budget,
+                        );
+                        if let Some(snapshot) = snapshot {
+                            snapshot.recycle(&self.pool);
+                        }
                     }
                     // Create a type mapper for instantiating generic contextual types using the inferences made
                     // from the return type. We need a separate inference pass here because (a) instantiation of
@@ -1562,7 +1563,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     // This protects against circular inferences, i.e. avoiding situations where inferences reference
                     // type parameters for which the inferences are being made.
                     let return_context = Self::new_inference_context(
-                        self.db,
+                        &self.pool,
                         signature.type_parameters(),
                         Some(signature),
                         context.flags.get(),
@@ -1571,7 +1572,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     let mut outer_return_mapper: Option<P<'cx, TypeMapper<'db, 'cx>>> = None;
                     if let Some(outer_context) = outer_context {
                         outer_return_mapper =
-                            Some(Self::create_outer_return_mapper(self.db, outer_context));
+                            Some(Self::create_outer_return_mapper(&self.pool, outer_context));
                     }
                     if !out_of_steps {
                         let return_source_type =
@@ -1597,14 +1598,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         .iter()
                         .any(|&info| has_inference_candidates(info))
                     {
-                        let cloned = Self::clone_inferred_part_of_context(self.db, return_context);
+                        let cloned =
+                            Self::clone_inferred_part_of_context(&self.pool, return_context);
                         let return_mapper = Self::get_mapper_from_context(self.db, cloned);
                         context.set_return_mapper(self.db, return_mapper);
                     } else {
                         context.set_return_mapper(self.db, None);
                     }
                     // Its inferred part was copied (`cloneInferredPartOfContext` clones the infos).
-                    InferenceContext::recycle(self.db, return_context);
+                    InferenceContext::recycle(&self.pool, return_context);
                 }
             }
         }
@@ -1813,7 +1815,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         check_mode: CheckMode,
     ) -> P<'cx, Signature<'db, 'cx>> {
         let inference_context = Self::new_inference_context(
-            self.db,
+            &self.pool,
             type_parameters,
             Some(candidate),
             if is_in_js_file(node) { InferenceFlags::AnyDefault } else { InferenceFlags::None },

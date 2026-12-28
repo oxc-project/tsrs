@@ -127,7 +127,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             Some(constraint) => self.get_type_from_type_node(constraint),
                             None => self.string_number_symbol_type,
                         };
-                        let mapper = new_simple_type_mapper(self.db, source, target);
+                        let mapper = new_simple_type_mapper(&self.pool, source, target);
                         let t = self.instantiate_type(node_type, Some(mapper));
                         inferences.push(t);
                     }
@@ -351,7 +351,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     && constraint != check_type
                 {
                     let mapper = InstantiationMapper::prepend(
-                        self.db,
+                        &self.pool,
                         root.check_type.unwrap(),
                         constraint,
                         d.mapper.get(),
@@ -3836,7 +3836,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             construct_signatures = resolved.declared_construct_signatures.get().to_vec();
             index_infos = resolved.declared_index_infos.get().to_vec();
         } else {
-            let m = new_type_mapper(self.db, type_parameters, type_arguments);
+            let m = new_type_mapper(&self.pool, type_parameters, type_arguments);
             mapper = Some(m);
             call_signatures =
                 self.instantiate_signatures(resolved.declared_call_signatures.get(), m);

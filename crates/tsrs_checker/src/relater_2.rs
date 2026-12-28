@@ -2630,7 +2630,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
                     let ctx = checker::Checker::new_inference_context(
-                        c.db,
+                        &c.pool,
                         source_params,
                         None, /*signature*/
                         InferenceFlags::None,
@@ -3130,7 +3130,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 let source_type_parameter = c.get_type_parameter_from_mapped_type(source);
                 let target_type_parameter = c.get_type_parameter_from_mapped_type(target);
                 let mapper =
-                    new_simple_type_mapper(c.db, source_type_parameter, target_type_parameter);
+                    new_simple_type_mapper(&c.pool, source_type_parameter, target_type_parameter);
                 let source_name_type = c.get_name_type_from_mapped_type(source);
                 let source_name_type = instantiate_type_or_nil(c, source_name_type, Some(mapper));
                 let target_name_type = c.get_name_type_from_mapped_type(target);
@@ -4733,7 +4733,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
             let synthetic_param = c.clone_type_parameter(source);
             let constraint = c.instantiate_type(
                 target,
-                Some(new_simple_type_mapper(c.db, source, synthetic_param)),
+                Some(new_simple_type_mapper(&c.pool, source, synthetic_param)),
             );
             synthetic_param.as_type_parameter().constraint.set(Some(constraint));
             if c.has_non_circular_base_constraint(synthetic_param) {

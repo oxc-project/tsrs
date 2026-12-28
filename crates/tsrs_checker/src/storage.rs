@@ -12,7 +12,6 @@ pub type CheckerDb<'db, 'cx> = &'cx CheckerStorage<'db, 'cx>;
 
 /// Typed storage for one group of checkers that can share semantic records.
 pub struct CheckerStorage<'db, 'cx> {
-    idle: Box<[Bin<'db, 'cx>]>,
     pub(crate) primitive_aliases:
         std::sync::OnceLock<[(&'static str, P<'db, tsrs_ast::Symbol<'db>>); 6]>,
     pub config: tsrs_tsoptions::ConfigDb<'db>,
@@ -37,7 +36,6 @@ impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
     pub fn new(config: tsrs_tsoptions::ConfigDb<'db>) -> Self {
         Self {
             config,
-            idle: std::iter::repeat_with(Bin::default).take(64).collect(),
             primitive_aliases: std::sync::OnceLock::new(),
             data: tsrs_core::arena::GraphArena::new(65536),
         }
@@ -133,30 +131,14 @@ checker_records! {
     ],
 }
 
-#[derive(Default)]
-pub struct Idle<'db, 'cx> {
-    id: usize,
-    pub(crate) mappers: [Vec<P<'cx, TypeMapper<'db, 'cx>>>; 4],
-    pub(crate) inference: Vec<Vec<P<'cx, InferenceContext<'db, 'cx>>>>,
+/// Reusable temporary records of a single checker. A fork starts empty.
+pub struct MapperPool<'db, 'cx> {
+    pub(crate) db: CheckerDb<'db, 'cx>,
+    pub(crate) mappers: [RefCell<Vec<P<'cx, TypeMapper<'db, 'cx>>>>; 4],
+    pub(crate) inference: RefCell<Vec<Vec<P<'cx, InferenceContext<'db, 'cx>>>>>,
 }
-#[derive(Default)]
-#[repr(align(128))]
-struct Bin<'db, 'cx>(std::sync::Mutex<Idle<'db, 'cx>>);
-thread_local! {
- static LOCAL_ID: usize = {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        // Relaxed: the id only selects a reuse bin. Its mutex protects the cached data.
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
- };
-}
-impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
-    #[inline]
-    pub(crate) fn idle(&self) -> std::sync::MutexGuard<'_, Idle<'db, 'cx>> {
-        let id = LOCAL_ID.with(|&id| id);
-        let mut g = self.idle[id % self.idle.len()].0.lock().unwrap();
-        if g.id != id {
-            *g = Idle { id, ..Default::default() };
-        }
-        g
+impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
+    pub fn new(db: CheckerDb<'db, 'cx>) -> Self {
+        Self { db, mappers: Default::default(), inference: RefCell::default() }
     }
 }

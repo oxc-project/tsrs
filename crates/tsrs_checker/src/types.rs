@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use crate::direct_bitflags as bitflags;
 use tsrs_core::sharedgraph::{OvCell, OvExact, OvOptionThinSliceCell, RawWord};
-use tsrs_core::{OptionThinSliceCell, TextPos, ThinSlice, ThinSliceCell};
+use tsrs_core::{OptionThinSliceCell, PKey, TextPos, ThinSlice, ThinSliceCell};
 
 use crate::*;
 
@@ -2088,27 +2088,35 @@ pub struct ConstrainedType {
 // `IntersectionRare`), and
 // `try_as_constrained_type()` is None for structured types.
 //
-// Go now keeps members and properties inline, with optional signatures, index infos, and abstract-construct cache
-// in a cold extra record. Rust keeps all resolved members in one `StructuredMembers` record allocated on first write.
-// Many remain unresolved as unqueried union/intersection members, carrying one pointer instead of 48 bytes.
-// Reads of an absent record return the zero values (nil members, empty slices, count 0), exactly like reading the
-// unset fields; once allocated, every getter returns exactly what was last set (except that an empty index info
-// list reads as `&[]` until a non-empty one is set, see `CountOrIndexInfos`).
+// The MembersResolved flag distinguishes an empty result from an unresolved type. Most records
+// hold either properties or signatures, so those slices share a slot.
 #[derive(Default)]
 pub struct StructuredType {
-    resolved: OvCell<Option<P<StructuredMembers>>>,
-    // Go's objectTypeWithoutAbstractConstructSignatures is `Checker::object_types_without_abstract_construct_signatures`.
+    resolved: OvExact<Option<P<StructuredMembers>>>,
 }
 
-#[derive(Default)]
+#[derive(Clone)]
 struct StructuredMembers {
-    // Overlay cells: a lazily laid out type writes these after it is resolved (`get_members`, `get_properties`).
-    members: OvCell<Option<P<SymbolTable>>>,
-    // `ThinSliceCell`s are one word each (`tsrs_core::ThinSlice`).
-    properties: OvCell<ThinSlice<P<Symbol>>>,
-    signatures: ThinSliceCell<P<Signature>>, // Signatures (call + construct)
-    // Count of call signatures, and index infos (2% of the resolved types on the private monorepo have any).
-    count_or_index_infos: CountOrIndexInfos,
+    members: Cell<Option<P<SymbolTable>>>,
+    // Zero selects properties. 1 through INLINE_CALL_LIMIT select signatures and encode count + 1.
+    // Larger values are arena keys for the extra record, with properties in the shared slot.
+    list_kind: Cell<PKey>,
+    list: Cell<MemberList>,
+}
+
+#[derive(Clone, Copy)]
+union MemberList {
+    properties: ThinSlice<P<Symbol>>,
+    signatures: ThinSlice<P<Signature>>,
+}
+
+const INLINE_CALL_LIMIT: PKey = 4096;
+
+#[derive(Clone)]
+struct MembersExtra {
+    signatures: Cell<ThinSlice<P<Signature>>>,
+    index_infos: Cell<ThinSlice<P<IndexInfo>>>,
+    call_count: Cell<usize>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -2117,64 +2125,81 @@ const _: () = assert!(
 );
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<StructuredType>() == 4);
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<StructuredMembers>() == 32);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<StructuredMembers>() == 24);
+const _: () = assert!(
+    std::mem::size_of::<StructuredMembers>()
+        == if tsrs_core::COMPRESSED_PTRS || usize::BITS == 32 { 16 } else { 24 }
+);
 
-/// Go's `CallSignatureCount` and `IndexInfos` in one word: `count << 1 | 1` while no non-empty index info list was
-/// set (the list reads empty, `&[]`), else a pointer to an `IndexInfosTail` holding both.
-struct CountOrIndexInfos(Cell<RawWord>);
-
-struct IndexInfosTail {
-    index_infos: ThinSliceCell<P<IndexInfo>>,
-    call_signature_count: CountCell,
-}
-
-impl Default for CountOrIndexInfos {
+impl StructuredMembers {
     #[inline]
-    fn default() -> Self {
-        CountOrIndexInfos(Cell::new(RawWord(1)))
-    }
-}
-
-impl CountOrIndexInfos {
-    #[inline]
-    fn tail(&self) -> Option<&'static IndexInfosTail> {
-        let p: *const IndexInfosTail = self.0.get().ptr();
-        // SAFETY: an even word is the tail allocated by `set_index_infos` (never freed).
-        (p.addr() & 1 == 0).then(|| unsafe { &*p })
-    }
-    #[inline]
-    fn call_signature_count(&self) -> usize {
-        match self.tail() {
-            Some(t) => t.call_signature_count.get(),
-            None => self.0.get().0 >> 1,
+    fn new() -> Self {
+        Self {
+            members: Cell::new(None),
+            list_kind: Cell::new(0),
+            list: Cell::new(MemberList { properties: ThinSlice::default() }),
         }
     }
+
     #[inline]
-    fn set_call_signature_count(&self, count: usize) {
-        match self.tail() {
-            Some(t) => t.call_signature_count.set(count),
-            None => self.0.set(RawWord((count << 1) | 1)),
-        }
+    fn has_inline_signatures(kind: PKey) -> bool {
+        kind.wrapping_sub(1) < INLINE_CALL_LIMIT
     }
+
     #[inline]
-    fn index_infos(&self) -> &'static [P<IndexInfo>] {
-        self.tail().map_or(&[], |t| t.index_infos.get())
+    fn extra(kind: PKey) -> P<MembersExtra> {
+        debug_assert!(kind > INLINE_CALL_LIMIT);
+        // SAFETY: set_extra stores only keys of live MembersExtra records in this range.
+        unsafe { P::from_key(kind) }
     }
+
+    fn set_extra(&self, extra: P<MembersExtra>) {
+        let key = extra.key();
+        assert!(key > INLINE_CALL_LIMIT);
+        self.list_kind.set(key);
+    }
+
     #[inline]
-    fn set_index_infos(&self, index_infos: &'static [P<IndexInfo>]) {
-        if let Some(t) = self.tail() {
-            t.index_infos.set(index_infos);
-        } else if !index_infos.is_empty() {
-            let count = self.call_signature_count();
-            let t = P::new(IndexInfosTail {
-                index_infos: ThinSliceCell::new(index_infos),
-                call_signature_count: CountCell(Cell::new(count as u32)),
-            });
-            self.0.set(RawWord::from_ptr(std::ptr::from_ref::<IndexInfosTail>(t.get())));
+    fn properties(&self) -> ThinSlice<P<Symbol>> {
+        debug_assert!(!Self::has_inline_signatures(self.list_kind.get()));
+        // SAFETY: zero and extra keys select the properties field of the union.
+        unsafe { self.list.get().properties }
+    }
+
+    #[inline]
+    fn inline_signatures(&self) -> ThinSlice<P<Signature>> {
+        debug_assert!(Self::has_inline_signatures(self.list_kind.get()));
+        // SAFETY: inline signature counts select the signatures field of the union.
+        unsafe { self.list.get().signatures }
+    }
+
+    #[inline]
+    fn set_inline_signatures(&self, signatures: ThinSlice<P<Signature>>, call_count: usize) {
+        debug_assert!(call_count < INLINE_CALL_LIMIT as usize);
+        self.list.set(MemberList { signatures });
+        self.list_kind.set(call_count as PKey + 1);
+    }
+
+    #[cold]
+    fn extra_for_write(&self) -> P<MembersExtra> {
+        let kind = self.list_kind.get();
+        if kind > INLINE_CALL_LIMIT {
+            return Self::extra(kind);
         }
+        let (signatures, call_count) = if Self::has_inline_signatures(kind) {
+            (self.inline_signatures(), kind as usize - 1)
+        } else {
+            (ThinSlice::default(), 0)
+        };
+        let extra = P::new(MembersExtra {
+            signatures: Cell::new(signatures),
+            index_infos: Cell::new(ThinSlice::default()),
+            call_count: Cell::new(call_count),
+        });
+        if kind != 0 {
+            self.list.set(MemberList { properties: ThinSlice::default() });
+        }
+        self.set_extra(extra);
+        extra
     }
 }
 
@@ -2182,64 +2207,162 @@ impl StructuredType {
     #[inline]
     fn resolved_for_write(&self) -> P<StructuredMembers> {
         if let Some(resolved) = self.resolved.get() {
-            resolved
-        } else {
-            let resolved = P::new(StructuredMembers::default());
-            self.resolved.set(Some(resolved));
-            resolved
+            if tsrs_core::sharedgraph::frozen(resolved.get()) {
+                return self.copy_frozen(resolved);
+            }
+            return resolved;
         }
+        let resolved = P::new(StructuredMembers::new());
+        self.resolved.set(Some(resolved));
+        resolved
+    }
+
+    #[cold]
+    fn copy_frozen(&self, resolved: P<StructuredMembers>) -> P<StructuredMembers> {
+        // Keep the storage tag and its union field together in a fork-local copy.
+        let copy = P::new(resolved.get().clone());
+        let kind = copy.list_kind.get();
+        if kind > INLINE_CALL_LIMIT {
+            copy.set_extra(P::new(StructuredMembers::extra(kind).get().clone()));
+        }
+        self.resolved.set(Some(copy));
+        copy
     }
 
     #[inline]
     pub(crate) fn members(&self) -> Option<P<SymbolTable>> {
         self.resolved.get()?.members.get()
     }
+
     #[inline]
     pub(crate) fn set_members(&self, members: Option<P<SymbolTable>>) {
-        self.resolved_for_write().members.set(members);
+        if members.is_some() || self.resolved.get().is_some() {
+            self.resolved_for_write().members.set(members);
+        }
     }
-    /// Go's `properties` field. For a class, interface or reference with a member layout it holds the properties
-    /// only once `Checker::get_properties` has instantiated them all; read them through that.
+
+    /// Go's properties field. For types with a member layout, use `Checker::get_properties`
+    /// to instantiate the list first.
     #[inline]
     pub(crate) fn properties(&self) -> &'static [P<Symbol>] {
-        self.resolved.get().map_or(&[], |r| r.properties.get().get())
+        match self.resolved.get() {
+            Some(r) if !StructuredMembers::has_inline_signatures(r.list_kind.get()) => {
+                r.properties().get()
+            }
+            _ => &[],
+        }
     }
+
     #[inline]
     pub(crate) fn set_properties(&self, properties: &'static [P<Symbol>]) {
-        self.resolved_for_write().properties.set(ThinSlice::new(properties));
+        let r = self.resolved_for_write();
+        if StructuredMembers::has_inline_signatures(r.list_kind.get()) {
+            if properties.is_empty() {
+                return;
+            }
+            r.extra_for_write();
+        }
+        r.list.set(MemberList { properties: ThinSlice::new(properties) });
     }
-    /// Call signatures followed by construct signatures.
+
+    /// Call signatures followed by construct signatures, with the offset of the first construct signature.
     #[inline]
-    pub(crate) fn signatures(&self) -> &'static [P<Signature>] {
-        self.resolved.get().map_or(&[], |r| r.signatures.get())
+    pub(crate) fn signature_list(&self) -> (&'static [P<Signature>], usize) {
+        let Some(r) = self.resolved.get() else {
+            return (&[], 0);
+        };
+        let kind = r.list_kind.get();
+        if kind == 0 {
+            (&[], 0)
+        } else if kind <= INLINE_CALL_LIMIT {
+            (r.inline_signatures().get(), kind as usize - 1)
+        } else {
+            let extra = StructuredMembers::extra(kind);
+            (extra.signatures.get().get(), extra.call_count.get())
+        }
     }
+
     #[inline]
-    pub(crate) fn set_signatures(&self, signatures: &'static [P<Signature>]) {
-        self.resolved_for_write().signatures.set(signatures);
+    pub fn signatures(&self) -> &'static [P<Signature>] {
+        self.signature_list().0
     }
+
     #[inline]
-    fn call_signature_count(&self) -> usize {
-        self.resolved.get().map_or(0, |r| r.count_or_index_infos.call_signature_count())
+    pub fn call_signatures(&self) -> &'static [P<Signature>] {
+        let (signatures, count) = self.signature_list();
+        &signatures[..count]
     }
+
     #[inline]
-    pub(crate) fn set_call_signature_count(&self, count: usize) {
-        self.resolved_for_write().count_or_index_infos.set_call_signature_count(count);
+    pub fn construct_signatures(&self) -> &'static [P<Signature>] {
+        let (signatures, count) = self.signature_list();
+        &signatures[count..]
     }
+
     #[inline]
-    pub(crate) fn index_infos(&self) -> &'static [P<IndexInfo>] {
-        self.resolved.get().map_or(&[], |r| r.count_or_index_infos.index_infos())
+    pub fn index_infos(&self) -> &'static [P<IndexInfo>] {
+        if let Some(r) = self.resolved.get() {
+            let kind = r.list_kind.get();
+            if kind > INLINE_CALL_LIMIT {
+                return StructuredMembers::extra(kind).index_infos.get().get();
+            }
+        }
+        &[]
     }
-    #[inline]
-    pub(crate) fn set_index_infos(&self, index_infos: &'static [P<IndexInfo>]) {
-        self.resolved_for_write().count_or_index_infos.set_index_infos(index_infos);
+
+    pub fn set_lists(
+        &self,
+        properties: &'static [P<Symbol>],
+        signatures: &'static [P<Signature>],
+        call_count: usize,
+        index_infos: &'static [P<IndexInfo>],
+    ) {
+        debug_assert!(call_count <= signatures.len());
+        if signatures.is_empty()
+            && properties.is_empty()
+            && index_infos.is_empty()
+            && self.resolved.get().is_none()
+        {
+            return;
+        }
+        let r = self.resolved_for_write();
+        let kind = r.list_kind.get();
+        if kind > INLINE_CALL_LIMIT
+            || !index_infos.is_empty()
+            || !properties.is_empty() && !signatures.is_empty()
+            || call_count >= INLINE_CALL_LIMIT as usize
+        {
+            let extra = r.extra_for_write();
+            extra.signatures.set(ThinSlice::new(signatures));
+            extra.index_infos.set(ThinSlice::new(index_infos));
+            extra.call_count.set(call_count);
+            r.list.set(MemberList { properties: ThinSlice::new(properties) });
+        } else if signatures.is_empty() {
+            r.list.set(MemberList { properties: ThinSlice::new(properties) });
+            r.list_kind.set(0);
+        } else {
+            r.set_inline_signatures(ThinSlice::new(signatures), call_count);
+        }
     }
-    #[inline]
-    pub(crate) fn call_signatures(&self) -> &'static [P<Signature>] {
-        &self.signatures()[..self.call_signature_count()]
+
+    pub fn set_signatures(&self, signatures: &'static [P<Signature>], call_count: usize) {
+        debug_assert!(call_count <= signatures.len());
+        let r = self.resolved_for_write();
+        let kind = r.list_kind.get();
+        if call_count < INLINE_CALL_LIMIT as usize
+            && (StructuredMembers::has_inline_signatures(kind)
+                || kind == 0 && r.properties().get().is_empty())
+        {
+            r.set_inline_signatures(ThinSlice::new(signatures), call_count);
+        } else {
+            let extra = r.extra_for_write();
+            extra.signatures.set(ThinSlice::new(signatures));
+            extra.call_count.set(call_count);
+        }
     }
-    #[inline]
-    pub(crate) fn construct_signatures(&self) -> &'static [P<Signature>] {
-        &self.signatures()[self.call_signature_count()..]
+
+    pub fn set_index_infos(&self, index_infos: &'static [P<IndexInfo>]) {
+        self.resolved_for_write().extra_for_write().index_infos.set(ThinSlice::new(index_infos));
     }
 }
 

@@ -2782,25 +2782,17 @@ impl Checker {
         }
         t.object_flags.set(object_flags);
         let data = t.as_structured_type();
+        // Resolving named members can reenter the checker and observe this table.
         data.set_members(members);
-        let properties = self.get_named_members(members);
-        data.set_properties(alloc_vec(properties));
-        if call_signatures.is_empty() {
-            if construct_signatures.is_empty() {
-                data.set_signatures(&[]);
-            } else {
-                data.set_signatures(alloc_slice(construct_signatures));
-            }
-            data.set_call_signature_count(0);
+        let properties = alloc_vec(self.get_named_members(members));
+        let signatures = if call_signatures.is_empty() {
+            alloc_slice(construct_signatures)
+        } else if construct_signatures.is_empty() {
+            alloc_slice(call_signatures)
         } else {
-            if construct_signatures.is_empty() {
-                data.set_signatures(alloc_slice(call_signatures));
-            } else {
-                data.set_signatures(alloc_vec([call_signatures, construct_signatures].concat()));
-            }
-            data.set_call_signature_count(call_signatures.len());
-        }
-        data.set_index_infos(alloc_slice(index_infos));
+            alloc_vec([call_signatures, construct_signatures].concat())
+        };
+        data.set_lists(properties, signatures, call_signatures.len(), alloc_slice(index_infos));
     }
 
     // checker.go:25638

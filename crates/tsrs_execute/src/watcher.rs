@@ -26,7 +26,7 @@ use crate::tsc::{
     ExtendedConfigCache, SystemRef,
 };
 use crate::watchmanager::{self, DirWatchSet, WatchManager, WatchState};
-use crate::watchmem::{FileRegions, Freer};
+use crate::watchmem::Freer;
 
 #[derive(Clone, Copy)]
 struct CachedSourceFile<'db> {
@@ -40,8 +40,6 @@ type SourceFileCache<'db> = Arc<SyncMap<Path, CachedSourceFile<'db>>>;
 struct WatchCompilerHost<'db> {
     inner: Arc<dyn CompilerHost<'db> + 'db>,
     cache: SourceFileCache<'db>,
-    // tsrs-only: each parsed file gets a region of its own (watchmem.rs).
-    regions: Arc<FileRegions>,
 }
 
 impl<'db> CompilerHost<'db> for WatchCompilerHost<'db> {
@@ -66,8 +64,7 @@ impl<'db> CompilerHost<'db> for WatchCompilerHost<'db> {
             return Some(cached.file);
         }
         let path = opts.path.clone();
-        let size = info.as_ref().map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-        let file = self.regions.parse(size, || self.inner.get_source_file(opts));
+        let file = self.inner.get_source_file(opts);
         match file {
             Some(file) => {
                 if let Some(info) = info {
@@ -83,16 +80,7 @@ impl<'db> CompilerHost<'db> for WatchCompilerHost<'db> {
         parse_options: SourceFileParseOptions,
         mapper: &Mapper,
     ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
-        // Not cached: each full build transforms the file again. Its region lives while a snapshot's kept diagnostics
-        // refer to a version of it, as for the other files (`live_files`).
-        let size = self
-            .inner
-            .fs()
-            .stat(&parse_options.file_name)
-            .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-        self.regions.parse_content_mapped(size, || {
-            self.inner.get_content_mapped_source_files(parse_options, mapper)
-        })
+        self.inner.get_content_mapped_source_files(parse_options, mapper)
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn contentmapper::Project>> {
         self.inner.content_mapper_project()
@@ -136,14 +124,6 @@ pub struct Watcher<'db> {
     config_file_paths: Vec<String>,
 
     source_file_cache: SourceFileCache<'db>,
-    // tsrs-only (watchmem.rs): the regions of the parsed files, the files of the last full build (the programs
-    // updated from it share its processed-file data, which refers to them), and the thread that frees what the
-    // session no longer uses.
-    file_regions: Arc<FileRegions>,
-    full_build_files: Vec<P<'db, SourceFile<'db>>>,
-    // What the file loader allocated for the last full build (resolutions, include reasons, processed-file data),
-    // freed after the data the programs updated from it share (`install_program`).
-    full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     freer: Freer<'db>,
 
     wm: Arc<WatchManager>,
@@ -202,7 +182,6 @@ pub(crate) fn run_watcher<'db>(
         WatchManager::set_backend(&mut wm.lock(), backend);
     }
     let options = config.compiler_options().unwrap();
-    tsrs_compiler::bind_in_file_regions();
     Freer::with_workers(testing.is_some(), true, |freer| {
         let mut w = Box::new(Watcher {
             db,
@@ -231,9 +210,6 @@ pub(crate) fn run_watcher<'db>(
             config_has_errors: false,
             config_file_paths: Vec::new(),
             source_file_cache: Arc::default(),
-            file_regions: Arc::default(),
-            full_build_files: Vec::new(),
-            full_build_regions: None,
             freer,
             wm,
             seen_files: FxHashSet::default(),
@@ -729,7 +705,6 @@ impl<'db> Watcher<'db> {
             let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
                 inner: inner_host,
                 cache: Arc::clone(&self.source_file_cache),
-                regions: Arc::clone(&self.file_regions),
             });
             if self.try_update_program(host) {
                 self.fast_path_builds += 1;
@@ -755,7 +730,6 @@ impl<'db> Watcher<'db> {
         let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
             inner: inner_host,
             cache: Arc::clone(&self.source_file_cache),
-            regions: Arc::clone(&self.file_regions),
         });
 
         if self.config.config_file.is_some() {
@@ -782,13 +756,12 @@ impl<'db> Watcher<'db> {
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
         program_options.checker_regions = true;
-        let regions = Arc::new(tsrs_compiler::ProgramRegions::default());
-        program_options.regions = Some(Arc::clone(&regions));
+        program_options.regions = Some(Arc::default());
         let program = match new_program(db, ctx, program_options) {
             Ok(program) => program,
             Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
         };
-        self.install_program(program, host, Some(regions));
+        self.install_program(program, host);
         if !self.program_ready {
             let fs = self.sys.fs();
             self.program.as_deref().unwrap().for_each_emitted_declaration_file(
@@ -899,7 +872,7 @@ impl<'db> Watcher<'db> {
         let (new_program, _, reused) =
             old_program.reuse_program(changed_path, Arc::clone(&host), None, None);
         if reused {
-            self.install_program(new_program.unwrap(), host, None);
+            self.install_program(new_program.unwrap(), host);
         }
         reused
     }
@@ -918,26 +891,13 @@ impl<'db> Watcher<'db> {
         self.full_builds
     }
 
-    // tsrs-only: the current config, for tests of what a reload keeps.
-    pub fn config(&self) -> P<ParsedCommandLine> {
-        self.config
-    }
-
-    // tsrs-only (Go's GC): makes `program` the current one and frees the compiler program it replaces, with its
-    // checkers, once the new incremental program has taken what it keeps of the old snapshot (plain data, and
-    // diagnostics, which it copies to a region of its own: the old program's checkers made some in theirs). A full
-    // build also frees the data the programs since the previous full build shared (`update_program` hands it on).
-    // Then the regions of the files nothing refers to any more (watchmem.rs).
-    // `full_build_regions`: the file loader's regions of a full build (`None` for a program updated from the current one).
+    // Publish the new snapshot before scheduling the previous program for disposal.
     fn install_program(
         &mut self,
         program: Arc<Program<'db>>,
         host: Arc<dyn CompilerHost<'db> + 'db>,
-        full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
-        let full_build = full_build_regions.is_some();
-        // Bind before any checker exists: single-threaded, the first checker would bind the files in its region, and
-        // later programs reuse the cached files.
+        // Later programs can reuse the bound files through the host's cache.
         program.bind_source_files();
         let new = tsrs_incremental::new_program(
             program,
@@ -946,23 +906,8 @@ impl<'db> Watcher<'db> {
             Some(std::time::Instant::now),
             self.testing.is_some(),
         );
-        let old_incremental = self.program.replace(Arc::clone(&new));
-        let old_regions = if full_build {
-            self.full_build_files = new.get_program().get_source_files().to_vec();
-            std::mem::replace(&mut self.full_build_regions, full_build_regions)
-        } else {
-            None
-        };
-        let dead_files = self.file_regions.take_unreachable(&self.live_files(&new));
-        let free = move || {
-            drop(old_incremental);
-            // The programs that referred to these files are freed (above, or by earlier jobs), and nothing that is
-            // read again does (`live_files`).
-            drop(dead_files);
-            // Last: the programs and the shared data above point into them (the programs hold the set too).
-            drop(old_regions);
-            drop(old_config_region);
-        };
+        let old_incremental = self.program.replace(new);
+        let free = move || drop(old_incremental);
         // The test harness frees in place, for deterministic runs.
         if self.testing.is_some() {
             free();
@@ -1012,33 +957,12 @@ impl<'db> Watcher<'db> {
         }
     }
 
-    // Freeing a large program's checker regions takes a while (~150 ms on a 9k-file project) and nothing waits for it,
-    // so it runs on the free thread (watchmem.rs `Freer`), queued once the cycle has reported instead of beside the
-    // rest of the cycle.
+    // Queue the old program and its checker caches once the cycle has reported.
+    // Parsed files borrow the watch session graph across updates.
     fn free_replaced_program(&mut self) {
         if let Some(free) = self.free_replaced.take() {
             self.freer.run(free);
         }
-    }
-
-    // The files whose regions must live on: those the cache can hand out again, the current program's, the last full
-    // build's (its processed-file data, which the current program shares, refers to them), and those the
-    // diagnostics the new snapshot copied from the old one refer to. The old incremental program also refers to
-    // older files, but nothing reads it again.
-    fn live_files(&self, program: &tsrs_incremental::Program<'db>) -> FxHashSet<usize> {
-        let mut live = FxHashSet::default();
-        self.source_file_cache.range(|_, cached| {
-            live.insert(cached.file.addr());
-            true
-        });
-        live.extend(self.full_build_files.iter().map(|f| f.addr()));
-        if let Some(compiler_program) = program.compiler_program() {
-            live.extend(compiler_program.get_source_files().iter().map(|f| f.addr()));
-        }
-        program.for_each_diagnostic_file(&mut |f| {
-            live.insert(f.addr());
-        });
-        live
     }
 
     fn evict_changed_source_files(&self, changed_paths: &FxHashMap<String, EventKind>) {

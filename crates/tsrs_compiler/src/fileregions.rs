@@ -14,7 +14,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, SourceFile, SymbolFlags};
-use tsrs_core::arena::Region;
 use tsrs_core::{P, PKey, ScriptKind};
 
 use crate::program::Program;
@@ -35,8 +34,6 @@ pub enum LeafMode {
 /// `LeafSettings::mode` of `enable`: 0 off, 1 free, 2 keep.
 static MODE: AtomicU8 = AtomicU8::new(0);
 static STATS: AtomicBool = AtomicBool::new(false);
-/// `bind_in_file_regions`.
-static OWN_FILE_REGIONS: AtomicBool = AtomicBool::new(false);
 /// `LeafSettings::every_file`.
 static EVERY_FILE: AtomicBool = AtomicBool::new(false);
 /// The directory predicted paths are matched relative to (`enable`).
@@ -63,10 +60,10 @@ pub(crate) type Registry = Mutex<FxHashSet<PKey>>;
 /// The CLI's single process-lifetime program.
 static REGIONS: LazyLock<Registry> = LazyLock::new(Default::default);
 
-/// File keys are valid only within the lifetime of their loader regions.
+/// File keys are valid only within the lifetime of their loader.
 /// Only the process-lifetime loader uses the global registry.
 fn registry(own: Option<&ProgramRegions>) -> &Registry {
-    own.map_or(&REGIONS, |regions| &regions.1)
+    own.map_or(&REGIONS, |regions| &regions.candidates)
 }
 
 // `TSRS_FREE_LEAVES=stats` / `keep` counters: written before and during the pass, read after its threads joined.
@@ -274,16 +271,6 @@ pub fn leaf_settings_from_env(checkers: usize) -> LeafSettings {
     settings
 }
 
-/// Bind files associated with registered regions under their owner scopes.
-/// Only watch sessions and builds sharing declaration files opt in.
-pub fn bind_in_file_regions() {
-    // Relaxed: set before the session parses anything; the binding threads get their work through locks taken after.
-    OWN_FILE_REGIONS.store(true, Ordering::Relaxed);
-    // The same sessions free their programs' regions, so lazily filled data of the objects outside every region (the
-    // command lines) must not go to one of those, which it would until the first file region is created.
-    tsrs_core::arena::route_by_owner();
-}
-
 /// Track root candidates relative to the working directory for subsequent CLI programs.
 pub fn enable(settings: LeafSettings, current_directory: &str) {
     let _ = CURRENT_DIRECTORY.set(current_directory.trim_end_matches('/').to_string());
@@ -368,23 +355,6 @@ pub(crate) fn register(file: P<'_, SourceFile<'_>>) {
         let own = task.as_ref().and_then(|task| task.0.as_deref());
         registry(own).lock().unwrap().insert(file.key());
     });
-}
-
-/// Bind into the same file graph as the parser.
-pub(crate) fn bind<'db>(file: P<'db, SourceFile<'db>>) {
-    // Relaxed: see `bind_in_file_regions`.
-    if !file.is_bound()
-        && OWN_FILE_REGIONS.load(Ordering::Relaxed)
-        && let Some(region) = Region::containing(file.addr())
-    {
-        {
-            let _scope = region.enter();
-            tsrs_binder::bind_source_file(file);
-        }
-        region.trim();
-        return;
-    }
-    tsrs_binder::bind_source_file(file);
 }
 
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its

@@ -325,7 +325,8 @@ unreachable part.
 - stringutil: predicates take `impl AsRune`; `Rune = i32`; Go stdlib equivalents `equal_fold`, `decode_rune`, `push_rune`, …
 - `collections::{OrderedMap, OrderedSet}` = IndexMap/IndexSet (Fx), using their native methods. Use `shift_remove`
   for deletion to preserve insertion order like Go.
-- `LinkStore<K, V>` keyed by `P<K>`; `get`/`try_get`/`has` take `&self`, return `P<V>`.
+- `LinkStore<'a, K, V>` borrows a `RecordArena<V>`. Look up an `ArenaPtr<'a, K>` with `get` for an
+  `ArenaPtr<'a, V>` or with `try_get` for an optional handle. The checker has its own index-based link stores.
 - Go `String()` methods are `string()` + `Display`. `get_spelling_suggestion_for_strings` is at the crate root.
 - json: `tsrs_core::json::Value` with `marshal*`/`unmarshal` (key order preserved).
 
@@ -339,9 +340,9 @@ region. Only source positions, flags and counts may leave that parser. Scan the
 closing token in the original scanner and parse rejected lists normally.
 
 Keep ordinary source trees, text and diagnostics on the same allocation target.
-A split parse marks the tree as potentially reclaimable before publication.
-Keep the same lookup restrictions across program reuse. Currently the graph
-retains the syntax and binder records, even after the CLI retires the scratch region.
+The loader marks candidate leaves before publishing them. Keep the same lookup
+restrictions across program reuse. Retiring a registration leaves the syntax and
+binder records in the file graph.
 
 Resolve file IDs through `Program::source_file_by_node_id`. The returned
 `ProgramSource` borrows that program and rejects independently reclaimable

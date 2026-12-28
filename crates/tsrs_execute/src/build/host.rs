@@ -24,7 +24,6 @@ pub struct HostImpl<'db> {
     pub db: tsrs_compiler::ProgramDb<'db>,
     pub(crate) orchestrator: Weak<Orchestrator<'db>>,
     pub(crate) compare_paths_options: tspath::ComparePathsOptions,
-    pub(crate) frees_built_programs: bool,
     pub(crate) host: Arc<dyn CompilerHost<'db> + 'db>,
     // The caching filesystem under `host` (Go `o.host.host.FS().(*cachedvfs.FS)`), cleared by `resetCaches`.
     pub(crate) cached_fs: Arc<tsrs_vfs::cachedvfs::FS<Arc<dyn tsrs_vfs::FS>>>,
@@ -52,11 +51,6 @@ pub struct HostImpl<'db> {
     >,
     // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
     pub(crate) watch_writes: Mutex<FxHashMap<Path, u64>>,
-    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_data`).
-    // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
-    pub(crate) watch_file_regions: crate::watchmem::FileRegions,
-    // tsrs-only, watch mode: the regions of the configs (`Orchestrator::free_unreachable_watch_data`).
-    pub(crate) watch_config_regions: crate::watchmem::ConfigRegions,
 }
 
 impl<'db> HostImpl<'db> {
@@ -108,9 +102,7 @@ impl<'db> HostImpl<'db> {
                 }
             }
         }
-        let size = info.as_ref().map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-        let file =
-            self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))?;
+        let file = self.host.get_source_file(opts.clone())?;
         cache.lock().unwrap().insert(opts, (file, mod_time, writes));
         Some(file)
     }
@@ -237,19 +229,7 @@ impl<'db> CompilerHost<'db> for HostImpl<'db> {
             // Cache dts and json files as they will be reused
             return self.source_files.load_or_store(
                 &opts,
-                |opts| {
-                    if !self.frees_built_programs {
-                        return self.host.get_source_file(opts.clone());
-                    }
-                    // tsrs-only: every project that reads the file shares it, so it must outlive the program that
-                    // parsed it. Bind it and keep its lazy data in a separate region owned by the build cache.
-                    let size = self
-                        .host
-                        .fs()
-                        .stat(&opts.file_name)
-                        .map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
-                    self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))
-                },
+                |opts| self.host.get_source_file(opts.clone()),
                 false, /* allowZero */
             );
         }

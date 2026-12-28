@@ -705,7 +705,6 @@ impl<'db> Speculation<'db, '_> {
             return;
         }
         let ctx = self.ctx;
-        let _regions = crate::programregions::enter(ctx.opts.regions.as_deref());
         let job_start = festats::enabled().then(std::time::Instant::now);
         let metadata = festats::timed(Cat::Meta, || {
             source_file_meta_data(ctx.opts, ctx.resolver, ctx.project_references, &file_name)
@@ -716,7 +715,7 @@ impl<'db> Speculation<'db, '_> {
         );
         festats::timed(Cat::Bind, || {
             if let Some(file) = file {
-                crate::fileregions::bind(file);
+                tsrs_binder::bind_source_file(file);
             }
             let WalkedFile { file_name, path, is_lib } = walked;
             let parsed = parse_ahead(self.cancel, self.ctx, &file_name, &path, is_lib, false);
@@ -1024,7 +1023,6 @@ impl<'db> FilesParser<'db> {
                         if cancel.is_canceled() {
                             return None;
                         }
-                        let _regions = crate::programregions::enter(opts.regions.as_deref());
                         let job_start = festats::enabled().then(std::time::Instant::now);
                         let task = &tasks[t];
                         let file_name = &*task.normalized_file_path;
@@ -1057,7 +1055,7 @@ impl<'db> FilesParser<'db> {
                         // file on the same pool later (binding depends only on the file).
                         festats::timed(Cat::Bind, || {
                             if let Some(file) = file {
-                                crate::fileregions::bind(file);
+                                tsrs_binder::bind_source_file(file);
                             }
                         });
                         if let Some(file) = file {
@@ -1518,7 +1516,6 @@ impl<'db> FilesParser<'db> {
             files_by_path,
             project_reference_file_mapper: std::sync::Arc::clone(&loader.project_references.mapper),
             loader_host: std::sync::Arc::clone(&loader.project_references.host),
-            base_region: None,
             resolved_modules,
             type_resolutions_in_file,
             source_file_meta_datas,

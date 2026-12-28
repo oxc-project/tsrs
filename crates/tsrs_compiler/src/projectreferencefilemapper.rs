@@ -36,8 +36,8 @@ pub(crate) struct ProjectReferenceFileMapperBuilder<'db> {
 
 struct CompilerResolutionHost<'db> {
     host: Arc<dyn CompilerHost<'db> + 'db>,
-    // A callback request may keep its resolver after a build ends. Its resolution records
-    // live in these regions, which own neither the resolver nor its host.
+    // A callback can outlive the build. Keep its loader and any host-owned
+    // resources alive while the request borrows their configuration.
     _regions: Option<Arc<crate::ProgramRegions>>,
     _build_region: Option<tsrs_core::arena::Region>,
     _config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
@@ -63,8 +63,7 @@ pub(crate) fn loader_resolution_host<'db>(
     host: Arc<dyn CompilerHost<'db> + 'db>,
     opts: Option<&crate::program::ProgramConfig<'db>>,
 ) -> Arc<dyn ResolutionHost<'db> + 'db> {
-    // A resolver may share compiler options allocated before the build.
-    // Without explicit loader regions its own records use the caller's target.
+    // A resolver can borrow configuration from a surrounding host scope.
     let regions = opts.and_then(|opts| opts.regions.clone());
     let build_region =
         if opts.is_some() && regions.is_none() { tsrs_core::arena::current_region() } else { None };

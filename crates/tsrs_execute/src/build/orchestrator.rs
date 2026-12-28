@@ -142,8 +142,7 @@ pub struct Orchestrator<'db> {
     // Watch mode: the status lines ("Found N errors. Watching for file changes.") and the directory watches.
     watch_status_reporter: Option<tsc::WatchStatusReporter<'db>>,
     wm: Arc<WatchManager>,
-    // tsrs-only, watch mode: frees the programs the tasks replace and the files nothing refers to (watchmem.rs). Other
-    // CLI builds: the programs of the built tasks (`frees_built_programs`).
+    // The worker drops replaced watch programs and finished CLI programs after reporting.
     pub(crate) freer: crate::watchmem::Freer<'db>,
     // tsrs-only, watch mode: the background computation of the tasks' placeholder signatures (`start_signature_job`).
     signature_job: Mutex<Option<(tsrs_core::context::CancelFunc, std::sync::mpsc::Receiver<()>)>>,
@@ -577,11 +576,6 @@ impl<'db> Orchestrator<'db> {
     // orchestrator.go:340
     pub(crate) fn start(self: Arc<Self>, ctx: &Context) -> CommandLineResult<'db> {
         let db = self.host.db;
-        if self.frees_built_programs() {
-            // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
-            // bound there, so that freeing a project's program does not take their binder data with it.
-            tsrs_compiler::bind_in_file_regions();
-        }
         let status = self.start_worker(db, ctx, "", false /*onlyReferences*/).status();
         // Under the test harness a watch session returns after the first build; the harness drives the cycles.
         let watcher = (self.opts.command.compiler_options.watch.is_true()
@@ -827,7 +821,7 @@ impl<'db> Orchestrator<'db> {
         }
         // tsrs-only (notes/mem-lazy-dts-members.md): cached declaration files are shared by all projects, so keep
         // their lists eager if any project checks them. Solution configs build no program. Forced members go to
-        // the forcing thread's arena (`LazyNodeList::force`), which outlives the freed program regions.
+        // the file graph (`LazyNodeList::force`), which outlives individual programs.
         if self.frees_built_programs()
             && tsrs_compiler::lazy_dts_allowed()
             && order.iter().all(|config| {
@@ -1180,14 +1174,10 @@ impl<'db> Orchestrator<'db> {
         if self.opts.testing.is_none() {
             // The program is only needed by Testing.OnProgram at report time; drop it now so a task
             // that has finished but is not yet reported does not keep its program alive.
-            let (program, regions) = {
-                let mut result = task.result.lock().unwrap();
-                let result = result.as_mut().unwrap();
-                (result.program.take(), result.program_regions.take())
-            };
+            let program = task.result.lock().unwrap().as_mut().unwrap().program.take();
             if self.frees_built_programs() && program.is_some() {
                 // Bound the backlog when builders outpace the free thread.
-                self.freer.run_bounded(4, move || drop((program, regions)));
+                self.freer.run_bounded(4, move || drop(program));
             }
             // Watch tasks keep a version for reuse. Other builds can release
             // the program as soon as the last reference is dropped.
@@ -1231,7 +1221,6 @@ impl<'db> Orchestrator<'db> {
             self.update_watch();
             self.reconcile(&mut state);
             self.reset_caches();
-            self.free_unreachable_watch_data();
         }
         if self.opts.testing.is_none() {
             self.queue_files_changed_since(build_started);
@@ -1403,7 +1392,6 @@ impl<'db> Orchestrator<'db> {
         self.update_watch();
         self.reconcile(state);
         self.reset_caches();
-        self.free_unreachable_watch_data();
     }
 
     // tsrs-only: `--watch`'s signature job (watcher.rs `start_signature_job`) over each task's incremental program,
@@ -1456,30 +1444,6 @@ impl<'db> Orchestrator<'db> {
             cancel.call();
             job.recv().expect("the signature computation panicked");
         }
-    }
-
-    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files and the configs
-    // that neither the host's caches nor a task or its program refers to, once the programs the cycle replaced are
-    // freed (queued before this).
-    fn free_unreachable_watch_data(&self) {
-        let host = self.host();
-        let Some(cache) = &host.watch_source_files else {
-            return;
-        };
-        let mut live: rustc_hash::FxHashSet<usize> =
-            cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
-        let tasks: Vec<Arc<BuildTask<'db>>> =
-            self.tasks.lock().unwrap().values().map(Arc::clone).collect();
-        for task in tasks {
-            task.add_live_watch_files(&mut live);
-            current_configs.extend(task.resolved_opt().map(P::addr));
-        }
-        let dead = host.watch_file_regions.take_unreachable(&live);
-        let dead_configs =
-            host.watch_config_regions.take_unreachable(&current_configs, |path, config| {
-                tasks.iter().any(|task| task.programs_use_config(path, config))
-            });
-        self.freer.run(move || drop((dead, dead_configs)));
     }
 
     // orchestrator.go:515
@@ -2126,9 +2090,6 @@ fn create_orchestrator<'db>(
             opts.testing,
         )
     });
-    if watch {
-        tsrs_compiler::bind_in_file_regions();
-    }
 
     let fs = sys.fs();
     let writer = opts.sys.clone();
@@ -2154,7 +2115,6 @@ fn create_orchestrator<'db>(
             db,
             orchestrator: Weak::clone(orchestrator),
             compare_paths_options: compare_paths_options.clone(),
-            frees_built_programs: one_shot_cli,
             host: compiler_host,
             cached_fs,
             extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::new(db))),
@@ -2164,7 +2124,6 @@ fn create_orchestrator<'db>(
             m_times: std::sync::RwLock::new(Arc::default()),
             watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
             watch_writes: Mutex::new(FxHashMap::default()),
-            watch_file_regions: crate::watchmem::FileRegions::default(),
         }),
         opts,
         compare_paths_options,

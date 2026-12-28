@@ -74,9 +74,6 @@ pub struct TaskResult<'db> {
     exit_status: ExitStatus,
     statistics: Option<Statistics>,
     pub(crate) program: Option<Arc<tsrs_incremental::Program<'db>>>,
-    // tsrs-only: what the program's file loader allocated, freed with the program
-    // (`Orchestrator::frees_built_programs`).
-    pub(crate) program_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     summary: ErrorSummary,
     build_kind: BuildKind,
     files_to_delete: Vec<String>,
@@ -91,7 +88,6 @@ impl<'db> TaskResult<'db> {
             exit_status: ExitStatus::Success,
             statistics: None,
             program: None,
-            program_regions: None,
             summary: ErrorSummary::default(),
             build_kind: BuildKind::None,
             files_to_delete: Vec::new(),
@@ -169,11 +165,8 @@ pub struct BuildTask<'db> {
     content_mapper_project: OnceLock<Option<Arc<dyn tsrs_contentmapper::Project>>>,
     content_mapper_project_err: Mutex<Option<tsrs_contentmapper::Error>>,
 
-    // tsrs-only, watch mode: what the task's last full build allocated beside its program, which the programs
-    // `reuse_program` made since share (`replace_watch_program`).
-    watch_full_build: Mutex<Option<WatchFullBuild<'db>>>,
     // tsrs-only, watch mode: the incremental program of the task's last build, the old state of its next build
-    // (`old_watch_state`). Its snapshot owns the diagnostic region.
+    // (`old_watch_state`).
     watch_incremental: Mutex<Option<Arc<tsrs_incremental::Program<'db>>>>,
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
@@ -184,15 +177,6 @@ pub struct BuildTask<'db> {
     unbuilt_watch_changes: Mutex<Option<FxHashMap<Path, tsrs_fswatch::EventKind>>>,
     // tsrs-only, watch mode: the task built a program this cycle (reset by the orchestrator each cycle).
     pub(crate) built_program: AtomicBool,
-}
-
-// tsrs-only (watch mode): what a task's full build allocated beside its program, which the programs `reuse_program`
-// made from it share (`BuildTask::replace_watch_program`): the regions of what its file loader
-// allocated (resolutions, include reasons, the processed-file data), and its files, which the processed-file data refers
-// to (`BuildTask::add_live_watch_files`).
-struct WatchFullBuild<'db> {
-    regions: Arc<tsrs_compiler::ProgramRegions>,
-    files: Vec<P<'db, tsrs_ast::SourceFile<'db>>>,
 }
 
 fn diag<'db>(
@@ -223,7 +207,6 @@ impl<'db> BuildTask<'db> {
             down_stream_update_mu: Mutex::new(()),
             content_mapper_project: OnceLock::new(),
             content_mapper_project_err: Mutex::new(None),
-            watch_full_build: Mutex::new(None),
             watch_incremental: Mutex::new(None),
             watch_changes: Mutex::new(None),
             unbuilt_watch_changes: Mutex::new(Some(FxHashMap::default())),
@@ -571,19 +554,9 @@ impl<'db> BuildTask<'db> {
         &self,
         orchestrator: &Orchestrator<'db>,
         incremental: Arc<tsrs_incremental::Program<'db>>,
-        full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
-        let old_full_build = full_build_regions.and_then(|regions| {
-            let files = incremental.get_program().get_source_files().to_vec();
-            self.watch_full_build.lock().unwrap().replace(WatchFullBuild { regions, files })
-        });
         let previous = self.watch_incremental.lock().unwrap().replace(incremental);
-        orchestrator.freer.run(move || {
-            drop(previous);
-            if let Some(full_build) = old_full_build {
-                drop(full_build.regions);
-            }
-        });
+        orchestrator.freer.run(move || drop(previous));
     }
 
     // A one-shot CLI task already formatted each error into its output buffer. Only the pretty summary can still
@@ -594,39 +567,6 @@ impl<'db> BuildTask<'db> {
             self.result.lock().unwrap().as_mut().unwrap().summary =
                 ErrorSummary::from_diagnostics(&errors);
         }
-    }
-
-    // tsrs-only (watch mode): adds the files the task's program, its last full build's processed-file data and the
-    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_data`).
-    pub(crate) fn add_live_watch_files(&self, live: &mut rustc_hash::FxHashSet<usize>) {
-        if let Some(program) = self.watch_program() {
-            live.extend(program.get_source_files().iter().map(|f| f.addr()));
-        }
-        if let Some(full_build) = &*self.watch_full_build.lock().unwrap() {
-            live.extend(full_build.files.iter().map(|f| f.addr()));
-        }
-        let kept = self.watch_incremental_program();
-        let program =
-            kept.or_else(|| self.result.lock().unwrap().as_ref().and_then(|r| r.program.clone()));
-        if let Some(program) = program {
-            program.for_each_diagnostic_file(&mut |f| {
-                live.insert(f.addr());
-            });
-        }
-    }
-
-    // tsrs-only (watch mode): whether a program of the task refers to `config`, which it knows by `path`: a program keeps
-    // the configs it was built with, its own and its references', until the task is built again.
-    pub(crate) fn programs_use_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
-        let result = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
-        [
-            self.watch_program(),
-            self.watch_incremental_program().and_then(|p| p.compiler_program()),
-            result.and_then(|p| p.compiler_program()),
-        ]
-        .into_iter()
-        .flatten()
-        .any(|program| program.uses_config(path, config))
     }
 
     // tsrs-only (watch mode): the program `kept` was made from, when `kept`, the incremental program of the task's last
@@ -883,10 +823,6 @@ impl<'db> BuildTask<'db> {
                 unbuilt.as_ref(),
             )
         });
-        let mut regions = None;
-        if !watch && orchestrator.frees_built_programs() && orchestrator.opts.testing.is_none() {
-            tsrs_core::allocator::enable_huge_heap_pages();
-        }
         let program = reused.map_or_else(
             || {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
@@ -894,8 +830,7 @@ impl<'db> BuildTask<'db> {
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
                 let frees = watch || orchestrator.frees_built_programs();
                 program_options.checker_regions = frees;
-                regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));
-                program_options.regions.clone_from(&regions);
+                program_options.regions = frees.then(Arc::default);
                 if orchestrator.builder_count() > 1 {
                     program_options.min_parallel_round_files = SHARED_POOL_MIN_PARALLEL_ROUND;
                 }
@@ -936,14 +871,11 @@ impl<'db> BuildTask<'db> {
             let mut result = self.result.lock().unwrap();
             let result = result.as_mut().unwrap();
             result.program = Some(Arc::clone(&incremental_program));
-            if !watch {
-                result.program_regions.clone_from(&regions);
-            }
         }
         compile_times.changes_compute_time = changes_compute_start.elapsed();
         if watch {
             // After the incremental program is made: its snapshot reads the program it replaces.
-            self.replace_watch_program(orchestrator, Arc::clone(&incremental_program), regions);
+            self.replace_watch_program(orchestrator, Arc::clone(&incremental_program));
         }
 
         let this = self;

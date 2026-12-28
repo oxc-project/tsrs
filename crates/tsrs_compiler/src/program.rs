@@ -91,7 +91,7 @@ pub struct ProgramOptions<'db> {
     /// back (watch mode, which replaces its program every cycle, and `tsc -b`, which frees each project's program once
     /// it is built). One-shot checks drop their checkers and leave arena allocations in thread storage.
     pub checker_regions: bool,
-    /// Loader regions shared by the program, its edited versions and resolution requests.
+    /// Loader state shared by the program and outstanding resolution requests.
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     /// tsrs-only: the smallest loader round (files to parse at one dependency level) that goes to the worker pool;
     /// a smaller round is parsed on the calling thread (filesparser.rs `prefetch`). `tsc -b` raises it when several
@@ -755,7 +755,6 @@ pub fn new_program<'db>(
         std::mem::take(&mut processed.file_include_data.processing_diagnostics);
     let files = std::mem::take(&mut processed.files);
     let files_by_path = std::mem::take(&mut processed.files_by_path);
-    processed.base_region = tsrs_core::arena::current_region();
     let host = Arc::clone(&opts.host);
     let mut p = Program::unpublished(ProgramData {
         db,
@@ -1343,14 +1342,13 @@ impl<'db> Program<'db> {
             return;
         }
         if self.single_threaded() {
-            let _regions = crate::programregions::enter(self.opts.regions.as_deref());
             // Go's single-threaded work group runs queued functions last-queued first, so files bind in reverse
             // program order. The order is observable: the binder assigns symbol ids (private names).
             for file in unbound.into_iter().rev() {
                 if ctx.is_canceled() {
                     return;
                 }
-                crate::fileregions::bind(file);
+                tsrs_binder::bind_source_file(file);
             }
         } else {
             worker_pool().install(|| {
@@ -1358,8 +1356,7 @@ impl<'db> Program<'db> {
                     if ctx.is_canceled() {
                         return;
                     }
-                    let _regions = crate::programregions::enter(self.opts.regions.as_deref());
-                    crate::fileregions::bind(file);
+                    tsrs_binder::bind_source_file(file);
                 });
             });
         }
@@ -1770,7 +1767,7 @@ impl<'db> Program<'db> {
             return Vec::new();
         }
         match source_file {
-            Some(file) => crate::fileregions::bind(file),
+            Some(file) => tsrs_binder::bind_source_file(file),
             None => self.bind_source_files_ctx(ctx),
         }
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {

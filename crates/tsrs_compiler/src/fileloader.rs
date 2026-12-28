@@ -140,7 +140,6 @@ pub struct ProcessedFiles<'db> {
     pub(crate) files_by_path: FxHashMap<Path, P<'db, SourceFile<'db>>>,
     pub(crate) project_reference_file_mapper: Arc<ProjectReferenceFileMapper<'db>>,
     pub(crate) loader_host: Arc<dyn module::ResolutionHost<'db> + 'db>,
-    pub(crate) base_region: Option<tsrs_core::arena::Region>,
     pub(crate) missing_files: Vec<String>,
     pub(crate) resolved_modules: FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>>,
     pub(crate) type_resolutions_in_file:
@@ -197,7 +196,6 @@ pub(crate) fn process_all_program_files<'db>(
     opts: &ProgramOptions<'db>,
     single_threaded: bool,
 ) -> Result<(ProcessedFiles<'db>, Arc<module::ResolutionData<'db>>, Option<String>), ContextError> {
-    let _regions = crate::programregions::enter(opts.regions.as_deref());
     let compiler_options = opts.config.compiler_options().unwrap();
     let root_files = opts.config.file_names();
     let content_mapper_extensions = opts.config.content_mapper_extensions();
@@ -271,7 +269,6 @@ pub(crate) fn process_all_program_files<'db>(
         if ctx.is_canceled() {
             return None;
         }
-        let _regions = crate::programregions::enter(opts.regions.as_deref());
         let abs_path = tspath::get_normalized_absolute_path(root_file, &curr_dir);
         let looked_up = source_file_from_reference(
             &compiler_options,

@@ -37,14 +37,6 @@ impl<'db> IncludeProcessor<'db> {
         self.computed_diagnostics.get_or_init(|| {
             let mut computed = DiagnosticsCollection::default();
             let processing_diagnostics = p.processing_diagnostics();
-            if !processing_diagnostics.is_empty() {
-                // What this makes (diagnostics, the include processor's caches) goes to the current allocation target,
-                // a checker's region when semantic diagnostics ask first: the language server's pool keeps it while
-                // the program lives.
-                if let Some(region) = tsrs_core::arena::current_region() {
-                    region.mark_escaped();
-                }
-            }
             for d in processing_diagnostics.iter() {
                 computed.add(d.to_diagnostic(p));
             }

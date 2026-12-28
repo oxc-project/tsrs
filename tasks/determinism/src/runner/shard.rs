@@ -2,41 +2,41 @@ use std::path::Path;
 
 use super::{Result, regressions, selection};
 
-// Approximate seconds per item on the 8-vCPU CI runner (measured 2026-11-03), used only to balance shards. Every
-// project and fixture runs in exactly one shard whatever its weight; unlisted items get the default.
+// Approximate seconds per item on the 8-vCPU CI runner (medians of five runs with restored projects, 2026-12-28),
+// used only to balance shards. Every project and fixture runs in exactly one shard whatever its weight; unlisted
+// items get the default.
 const PROJECT_SECONDS: &[(&str, u32)] = &[
-    ("vscode", 74),
-    ("xstate-main", 7),
+    ("lobehub", 210),
+    ("vscode", 78),
+    ("sentry", 66),
+    ("mikro-orm", 49),
+    ("mui-docs", 49),
+    ("t3code-server", 47),
+    ("supabase-studio", 44),
+    ("opencode-core", 43),
+    ("formbricks-web", 39),
+    ("cal-diy", 33),
+    ("next-packages-next", 21),
+    ("next-root", 12),
     ("webpack", 10),
-    ("mui-docs", 48),
-    ("Compiler", 3),
+    ("storybook", 10),
+    ("xstate-main", 9),
+    ("nuxt", 8),
+    ("playwright", 8),
+    ("typeorm", 8),
+    ("drizzle-orm", 7),
     ("Compiler-Unions", 4),
-    ("cal-diy", 40),
-    ("formbricks-web", 44),
-    ("supabase-studio", 55),
-    ("t3code-server", 80),
-    ("mikro-orm", 90),
-    ("next-packages-next", 41),
-    ("next-root", 28),
-    ("storybook", 23),
-    ("nuxt", 23),
-    ("playwright", 19),
-    ("drizzle-orm", 18),
-    ("typeorm", 16),
-    ("date-fns", 8),
-    // Estimated from local runs (2026-11-28), not yet measured on the CI runner.
-    ("opencode-core", 50),
-    ("lobehub", 600),
-    ("sentry", 90),
+    ("date-fns", 3),
+    ("Compiler", 3),
 ];
 const DEFAULT_PROJECT_SECONDS: u32 = 40;
 const FIXTURE_SECONDS: &[(&str, u32)] = &[
-    ("conditional-instantiation-limit-at", 35),
-    ("conditional-instantiation-limit-under", 34),
-    ("instantiation-count-call-argument", 30),
-    ("instantiation-count-nested-declaration", 16),
+    ("conditional-instantiation-limit-at", 18),
+    ("conditional-instantiation-limit-under", 17),
+    ("instantiation-count-call-argument", 20),
+    ("instantiation-count-nested-declaration", 13),
 ];
-const DEFAULT_FIXTURE_SECONDS: u32 = 2;
+const DEFAULT_FIXTURE_SECONDS: u32 = 1;
 
 #[derive(Clone, Copy)]
 pub(super) struct Shard {

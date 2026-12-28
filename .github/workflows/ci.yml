@@ -122,16 +122,35 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
+
+      # The scenarios depend only on the pinned commit and the dump tool.
+      - name: Restore Go scenarios
+        id: scenarios-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tsctests-dump
+          key: tsctests-dump-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/oracle/tsctests/**') }}-${{ steps.ts.outputs.commit }}
 
       # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines.
       - name: Dump Go scenarios
-        run: tools/oracle/tsctests/dump.sh
+        if: steps.scenarios-cache.outputs.cache-hit != 'true'
+        run: tools/oracle/tsctests/dump.sh "$RUNNER_TEMP/tsctests-dump"
+
+      - name: Save Go scenarios on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scenarios-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tsctests-dump
+          key: ${{ steps.scenarios-cache.outputs.cache-primary-key }}
 
       # Warnings fail the build; Lint's clippy covers the targets no test builds (tool binaries without tests).
       - name: Workspace tests
         env:
           TSCTESTS_REQUIRE_DUMP: "1"
+          TSCTESTS_DUMP: ${{ runner.temp }}/tsctests-dump
         run: cargo test --profile ci --locked --config 'build.warnings="deny"'
 
   conformance:
@@ -230,6 +249,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # The Go oracle's build takes about two minutes and depends only on the pinned commit.
       - id: harness-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -238,12 +258,15 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
-          key: node-api-harness-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml') }}-${{ steps.ts.outputs.commit }}
+            tools/node-api/.work/oracle
+          key: node-api-harness-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'tools/node-api/setup.sh') }}-${{ steps.ts.outputs.commit }}
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
@@ -292,6 +315,7 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
+            tools/node-api/.work/oracle
           key: ${{ steps.harness-cache.outputs.cache-primary-key }}
 
   fourslash:
@@ -333,7 +357,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # Each merge-queue branch would save its own 215 MB, evicting the benchmark projects from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - name: Go Fourslash gate checks
         run: node --test tools/go-fourslash/test_*.mjs
@@ -445,8 +471,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Shards share the organization's Namespace concurrency with oxc; more shards queue when it is busy.
-        shard: [1, 2, 3, 4, 5, 6]
+        # Shards share the organization's Namespace concurrency with oxc; more shards queue when it is busy. The
+        # longest project (lobehub) fills one shard, so a sixth would not finish the check sooner.
+        shard: [1, 2, 3, 4, 5]
     env:
       SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:

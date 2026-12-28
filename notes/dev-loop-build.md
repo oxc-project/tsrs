@@ -103,3 +103,11 @@ at a time: cargo-nextest 0.9.148 runs the same tests in 21 s, but the custom-har
 separate `cargo test --test mapper_test`, 3.2 s), and `tsrs_ipc`'s
 `conn_async_test::call_with_timeout_gives_up_with_deadline_exceeded` failed once under its load ("failed to write
 response: Broken pipe" from the mapper end in `shut_down`; 0 failures in 20 runs alone). Not adopted here.
+
+## 2026-12-28: CI caches and determinism shards
+
+- The repository was over GitHub's 10 GB cache limit. Every merge-queue branch saved a 215 MB `setup-go` cache, evicting
+  the determinism projects, and a shard without them spends 60-90 s preparing them. `setup-go` no longer caches in CI;
+  the Go oracle (114 s) and the tsctests scenarios (57 s), which depend only on the pinned commit, are cached instead.
+- With restored projects, lobehub alone takes about 210 s and everything else about 780 s, so five determinism shards
+  finish as soon as six did. Checking sooner than that means splitting lobehub's runs.

@@ -141,6 +141,8 @@ response: Broken pipe" from the mapper end in `shut_down`; 0 failures in 20 runs
   took about 114 s and 57 s, otherwise 1-4 s. Restoring `setup-go`'s cache was no guarantee: in three runs it was
   restored and the scenarios still took 65-68 s, probably because another job had saved it without the packages they
   need.
+- The scenarios' cache (0.24 MB) was gone an hour after `main` saved it, probably evicted by the determinism projects,
+  so every run spent 63-68 s on the dump. They are now kept in `target` on the Namespace cache volume instead.
 - Five shards instead of six were tried and rejected. With no projects restored in shards 2 and up, those shards took
   315-480 s with five and 216-345 s with six. Revisit once the projects are restored reliably; lobehub alone takes
   about 210 s.

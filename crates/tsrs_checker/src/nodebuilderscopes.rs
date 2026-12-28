@@ -209,22 +209,12 @@ fn push_fake_scope(
     let enclosing_declaration = b.ctx().enclosing_declaration.get();
     assert!(enclosing_declaration.is_some());
     let enclosing_declaration = enclosing_declaration.unwrap();
-    let mut existing_fake_scope: Option<P<Node>> = None;
-    if b.links.has(enclosing_declaration) {
-        let links = b.links.get(enclosing_declaration);
-        if links.fake_scope_for_signature_declaration.get() == Some(kind) {
-            existing_fake_scope = Some(enclosing_declaration);
-        }
-    }
-    if existing_fake_scope.is_none()
-        && let Some(parent) = enclosing_declaration.parent()
-        && b.links.has(parent)
-    {
-        let links = b.links.get(parent);
-        if links.fake_scope_for_signature_declaration.get() == Some(kind) {
-            existing_fake_scope = Some(parent);
-        }
-    }
+    let existing_fake_scope = {
+        let scopes = b.fake_scopes.borrow();
+        std::iter::once(enclosing_declaration)
+            .chain(enclosing_declaration.parent())
+            .find(|node| scopes.get(node) == Some(&kind))
+    };
     assert!(existing_fake_scope.is_none() || ast::is_block(existing_fake_scope.unwrap()));
 
     let mut locals: Option<P<SymbolTable>> = None;
@@ -254,7 +244,7 @@ fn push_fake_scope(
         // Use a Block for this; the type of the node doesn't matter so long as it
         // has locals, and this is cheaper/easier than using a function-ish Node.
         let fake_scope = b.f.new_block(b.f.new_node_list(vec![]), false);
-        b.links.get(fake_scope).fake_scope_for_signature_declaration.set(Some(kind));
+        b.fake_scopes.borrow_mut().insert(fake_scope, kind);
         let data = fake_scope.locals_container_data().unwrap();
         data.locals.set(Some(locals));
         fake_scope.set_parent(Some(enclosing_declaration));

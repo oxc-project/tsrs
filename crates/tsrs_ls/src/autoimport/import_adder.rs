@@ -1,12 +1,8 @@
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
-use tsrs_ast::{ChildVisitor as _, NodeHandle as _};
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{
-    self as ast, Node, NodeFactory, NodeFactoryHooks, NodeVisitor, NodeVisitorHooks, Symbol,
-};
+use tsrs_ast::{self as ast, ChildVisitor, Node, NodeFactory, NodeFactoryHooks, Symbol};
 use tsrs_checker::{Checker, Flags, Type};
 use tsrs_core::P;
 use tsrs_core::collections::OrderedMap;
@@ -24,7 +20,7 @@ use crate::change;
 use crate::lsconv::Converters;
 use crate::lsutil::{self, FormatCodeSettings, UserPreferences};
 
-pub(crate) type IdToSymbol = P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>;
+pub(crate) use tsrs_checker::IdentifierSymbols as IdToSymbol;
 
 // import_adder.go:24
 pub trait ImportAdder {
@@ -469,9 +465,9 @@ pub(crate) fn type_to_auto_importable_type_node(
     t: P<Type>,
     context_node: P<Node>, // !!! flags
 ) -> Option<P<Node>> {
-    let id_to_symbol: IdToSymbol = P::new(RefCell::new(FxHashMap::default()));
-    let type_node = c.type_to_type_node(t, Some(context_node), Flags::None, Some(id_to_symbol))?;
-    Some(type_node_to_auto_importable_type_node(c, type_node, import_adder, id_to_symbol))
+    let id_to_symbol = IdToSymbol::default();
+    let type_node = c.type_to_type_node(t, Some(context_node), Flags::None, Some(&id_to_symbol))?;
+    Some(type_node_to_auto_importable_type_node(c, type_node, import_adder, &id_to_symbol))
 }
 
 // import_adder.go:398
@@ -481,7 +477,7 @@ fn type_node_to_auto_importable_type_node(
     checker: &mut Checker,
     mut type_node: P<Node>,
     import_adder: Option<&mut (dyn ImportAdder + 'static)>,
-    id_to_symbol: IdToSymbol,
+    id_to_symbol: &IdToSymbol,
 ) -> P<Node> {
     let (reference_type_node, importable_symbols) =
         try_get_auto_importable_reference_from_type_node(Some(type_node), id_to_symbol);
@@ -517,49 +513,65 @@ fn import_symbols(
 // to be imported.
 pub(crate) fn try_get_auto_importable_reference_from_type_node(
     import_type_node: Option<P<Node>>,
-    id_to_symbol: IdToSymbol,
+    id_to_symbol: &IdToSymbol,
 ) -> (Option<P<Node>>, Vec<P<Symbol>>) {
-    let symbols: Rc<RefCell<Vec<P<Symbol>>>> = Rc::new(RefCell::new(Vec::new()));
-    let factory = NodeFactory::new(NodeFactoryHooks::default());
-    let visit_symbols = Rc::clone(&symbols);
-    let visit_factory = factory.clone();
-    let visit = move |visitor: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
+    let mut visitor = ImportTypeVisitor {
+        factory: NodeFactory::new(NodeFactoryHooks::default()),
+        id_to_symbol: &id_to_symbol.borrow(),
+        symbols: Vec::new(),
+    };
+    let type_node = visitor.visit_node(import_type_node);
+    assert!(type_node.is_none() || ast::is_type_node(type_node.unwrap()), "expected a type node");
+    (type_node, visitor.symbols)
+}
+
+struct ImportTypeVisitor<'a> {
+    factory: NodeFactory,
+    id_to_symbol: &'a FxHashMap<P<Node>, P<Symbol>>,
+    symbols: Vec<P<Symbol>>,
+}
+
+impl<'a> ChildVisitor for ImportTypeVisitor<'a> {
+    fn factory(&self) -> &NodeFactory {
+        &self.factory
+    }
+
+    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<'a>> {
+        Some(Self::visit)
+    }
+}
+
+impl ImportTypeVisitor<'_> {
+    fn visit(&mut self, node: P<Node>) -> Option<P<Node>> {
         if ast::is_literal_import_type_node(node) && node.as_import_type_node().qualifier.is_some()
         {
             let import_type_node = node.as_import_type_node();
             let qualifier_node = import_type_node.qualifier.unwrap();
             // Symbol for the left-most thing after the dot
             let first_identifier = ast::get_first_identifier(qualifier_node);
-            let symbol = id_to_symbol.borrow().get(&first_identifier).copied();
+            let symbol = self.id_to_symbol.get(&first_identifier).copied();
             let Some(symbol) = symbol else {
                 // if symbol is missing then this doesn't come from a synthesized import type node
                 // it has to be an import type node authored by the user and thus it has to be valid
                 // it can't refer to reserved internal symbol names and such
-                return Some(node.visit_each_child(visitor));
+                return Some(node.visit_each_child(self));
             };
             let name = get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
             let qualifier = if name == first_identifier.text() {
                 qualifier_node
             } else {
                 replace_first_identifier_of_entity_name(
-                    &visit_factory,
+                    &self.factory,
                     qualifier_node,
-                    visit_factory.new_identifier(tsrs_core::alloc_str(&name)),
+                    self.factory.new_identifier(tsrs_core::alloc_str(&name)),
                 )
             };
-            visit_symbols.borrow_mut().push(symbol);
-            let type_arguments = visitor.visit_nodes(import_type_node.type_arguments());
-            return Some(visit_factory.new_type_reference_node(qualifier, type_arguments));
+            self.symbols.push(symbol);
+            let type_arguments = self.visit_nodes(import_type_node.type_arguments());
+            return Some(self.factory.new_type_reference_node(qualifier, type_arguments));
         }
-        visitor.visit_each_child(Some(node))
-    };
-    let mut visitor =
-        ast::new_node_visitor(Some(Rc::new(visit)), Some(factory), NodeVisitorHooks::default());
-
-    let type_node = visitor.visit_node(import_type_node);
-    assert!(type_node.is_none() || ast::is_type_node(type_node.unwrap()), "expected a type node");
-    let symbols = symbols.borrow().clone();
-    (type_node, symbols)
+        self.visit_each_child(Some(node))
+    }
 }
 
 // import_adder.go:465

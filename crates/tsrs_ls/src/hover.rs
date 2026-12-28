@@ -1,6 +1,6 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use tsrs_ast::{
     self as ast, CheckFlags, Kind, Node, NodeFlags, SemanticMeaning, SourceFile, Symbol,
     SymbolFlags,
@@ -714,10 +714,9 @@ impl QuickInfoWriter {
             return;
         }
         let emit_context = self.emit_context();
-        let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
-            P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = checker::IdentifierSymbols::default();
         let nb =
-            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(id_to_symbol));
+            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(&id_to_symbol));
         let combined_flags = node_builder_flags(flags);
         let Some(type_node) =
             nb.type_to_type_node(c, t, enclosing, combined_flags, InternalFlags::None, None)
@@ -762,10 +761,9 @@ impl QuickInfoWriter {
             Kind::CallSignature
         };
         let emit_context = self.emit_context();
-        let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
-            P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = checker::IdentifierSymbols::default();
         let nb =
-            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(id_to_symbol));
+            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(&id_to_symbol));
         let combined_flags = node_builder_flags(flags);
         let Some(sig_node) = nb.signature_to_signature_declaration(
             c,

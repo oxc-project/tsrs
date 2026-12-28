@@ -120,36 +120,27 @@ Error messages render types, symbols and signatures through Go's pipeline: `c.ty
 nodebuilderscopes.rs; symbol chains via symbolaccessibility.go in printer.rs) -> `tsrs_printer::Printer` prints them.
 Baselines compare the text byte for byte, so all of it is ported faithfully.
 
-**Handles and receivers.** Everything is re-entrant (a diagnostic reported during lazy resolution formats a type with
-the *same* cached builder, which pushes a new context), so the node builder objects are arena handles like `Relater`:
+**Handles and receivers.** Lazy resolution can report a diagnostic that formats a second type on the same
+builder. Each call pushes a context. `BuilderScope` restores the previous context on return or unwind.
 
 | Go | Rust | methods |
 | --- | --- | --- |
 | `*NodeBuilder` | `Rc<NodeBuilder>` owns the implementation and hover verbosity | Pass `&mut Checker` to entries that need it. |
-| `*NodeBuilderImpl` | `Rc<NodeBuilderImpl>` owns the factory, emit context, links, scoped checker slot and visitor. The visitor holds a weak reference back. | Use `b.as_rc()` for an owned handle. |
-| `*NodeBuilderContext` | `Rc<NodeBuilderContext>`, every field `Cell`/`RefCell` | — |
-| `*SymbolTrackerImpl` | `P<SymbolTrackerImpl>`, used as `&'static dyn SymbolTracker` (`p.get()`) | `&self` |
-| `*VerbosityContext` | `Option<P<VerbosityContext>>`, `Cell` fields (`vc.truncated.set(true)`) | — |
+| `*NodeBuilderImpl` | `Rc<NodeBuilderImpl>` owns the factory, emit context, pseudo-types and caches. | Use `b.as_rc()` for an owned handle. |
+| `*NodeBuilderContext` | `Rc<NodeBuilderContext>` with `Cell` and `RefCell` fields | Use `b.ctx()` while an entry point runs. |
+| `*SymbolTrackerImpl` | `Rc<SymbolTrackerImpl>` with a weak link to its context | `b.tracker()` returns `Rc<dyn SymbolTracker>`. |
+| `*VerbosityContext` | `Option<P<VerbosityContext>>` with `Cell` fields | `vc.truncated.set(true)` |
 
-- `b.ctx` is `b.ctx()` (unwraps; Go never reads it while nil); save/restore/swap with `b.ctx.get()`/`b.ctx.set(..)`.
-  Fields: `b.ctx().flags.get()`, `ctx.approximate_length.set(ctx.approximate_length.get() + 3)`,
-  `ctx.type_stack.borrow_mut().push(Some(t))`. Never hold a `borrow()` of a context collection across a call back
-  into the builder or the checker (copy out or clone the small Vec first).
-- `NodeBuilderContext::new(host)` is the Go zero value; `enterContext` builds
-  `P::new(NodeBuilderContext { flags: Cell::new(flags), …, ..NodeBuilderContext::new(b.host) })`.
-- Field types (nodebuilder_types.rs): `tracker: Cell<Option<&'static dyn SymbolTracker>>` (Some after `enter_context`),
-  `type_stack: RefCell<Vec<Option<P<Type>>>>` (hover pushes a nil sentinel), `infer_type_parameters: Cell<&'static [P<Type>]>`
-  (Go assigns `t.root.inferTypeParameters`), `visited_types: RefCell<Set<TypeId>>`, `symbol_depth`,
-  `enclosing_symbol_types`, `remapped_symbol_references` (`RefCell<FxHashMap<…>>`), `tracked_symbols:
-  RefCell<Vec<P<TrackedSymbolArgs>>>` (Go's `= nil` + restore is `mem::take` + put back), the four per-scope
-  `CopyOnWriteMap`/`CopyOnWriteSet` (`tsrs_core::collections`, `enter_scope()` returns a scope token for
-  `exit_scope(token)`; `cloneNodeBuilderContext` returns a `Box<dyn FnMut()>` that restores all four).
-- Caches: `b.links: tsrs_core::LinkStore<Node, NodeBuilderLinks>` (`serialized_types: GoMap<CompositeTypeCacheIdentity,
-  P<SerializedTypeEntry>>`, `fake_scope_for_signature_declaration: Cell<Option<&'static str>>`), `b.symbol_links:
-  tsrs_core::LinkStore<Symbol, NodeBuilderSymbolLinks>` (`specifier_cache: GoMap<ModeAwareCacheKey, moduleSpecifierResult>`,
-  `moduleSpecifierResult { specifier: &'static str, import_attributes_type }` is `Copy`). These (and `EmitResolver`'s
-  link stores) are `tsrs_core::LinkStore` (`get(&self)`), not the checker's `LinkStore` (links.rs, `get(&mut self)`),
-  because multiple calls share a builder.
+- Release context collection borrows before calling the checker or builder. The tracker can call back into
+  the builder. `tracked_symbols` stores `TrackedSymbolArgs` by value. A nested operation saves its vector
+  with `mem::take` and restores it afterwards. The four scope maps and sets use copy-on-write storage.
+- The builder owns three maps. Serialized types use the enclosing declaration and
+  `CompositeTypeCacheIdentity` as a key. A lookup clones an `Rc<SerializedTypeEntry>` before replaying
+  tracked symbols. Fake scopes map a declaration to its kind. Module specifiers use the symbol, enclosing
+  path and resolution mode. Both specifier and fake scope results are copied.
+- A caller that needs reverse lookup passes a borrowed `IdentifierSymbols` to `new_node_builder_ex`.
+  The builder shares the map with the caller until the request ends. Declaration transforms skip the map.
+  Hover and inlay hints read the synthesized identifier bindings. Auto-import borrows them during its walk.
 - Returned cleanup funcs (`saveRestoreFlags`, `enterNewScope`, `addSymbolTypeToContext`) are
   `Box<dyn FnMut(&mut Checker)>`; call them as `cleanup(c)`. An owned `Rc` from `b.ctx()` inside them is fine.
 - Constructors are ported: `new_node_builder[_ex](c, e[, id_to_symbol])`, `new_node_builder_impl`,

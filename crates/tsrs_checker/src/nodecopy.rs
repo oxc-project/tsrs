@@ -411,7 +411,7 @@ impl NodeBuilderImpl {
         let _ = c;
         let mut enc = self.ctx().enclosing_declaration.get();
         while let Some(e) = enc {
-            if self.links.get(e).fake_scope_for_signature_declaration.get().is_none() {
+            if !self.fake_scopes.borrow().contains_key(&e) {
                 break;
             }
             enc = e.parent();

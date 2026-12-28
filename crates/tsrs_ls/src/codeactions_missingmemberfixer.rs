@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -62,11 +61,11 @@ impl<'a> MissingMemberFixer<'a> {
 
     // codeactions_missingmemberfixer.go:46
     fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder>, IdToSymbol) {
-        let id_to_symbol: IdToSymbol = P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = IdToSymbol::default();
         let node_builder = checker::new_node_builder_ex(
             self.type_checker,
             std::rc::Rc::clone(&self.change_tracker.emit_context),
-            Some(id_to_symbol),
+            Some(&id_to_symbol),
         );
         (node_builder, id_to_symbol)
     }
@@ -121,7 +120,7 @@ impl<'a> MissingMemberFixer<'a> {
                     enclosing_declaration,
                     flags,
                     &node_builder,
-                    id_to_symbol,
+                    &id_to_symbol,
                 );
                 let mut question_token: Option<P<Node>> = None;
                 if optional && preserve_optional.intersects(preserveOptionalFlags::Property) {
@@ -158,7 +157,7 @@ impl<'a> MissingMemberFixer<'a> {
                             enclosing_declaration,
                             flags,
                             &node_builder,
-                            id_to_symbol,
+                            &id_to_symbol,
                         );
                         let body = self.create_body(body, quote_preference, signature_only);
                         nodes.push(self.factory().new_get_accessor_declaration(
@@ -187,7 +186,7 @@ impl<'a> MissingMemberFixer<'a> {
                             enclosing_declaration,
                             flags,
                             &node_builder,
-                            id_to_symbol,
+                            &id_to_symbol,
                         );
                         let parameters = create_dummy_parameters(
                             self.factory(),
@@ -328,7 +327,7 @@ impl<'a> MissingMemberFixer<'a> {
         enclosing_declaration: P<Node>,
         flags: Flags,
         node_builder: &NodeBuilder,
-        id_to_symbol: IdToSymbol,
+        id_to_symbol: &IdToSymbol,
     ) -> Option<P<Node>> {
         let type_node = node_builder.type_to_type_node(
             self.type_checker,
@@ -425,12 +424,12 @@ impl<'a> MissingMemberFixer<'a> {
 
                     let mut constraint = type_parameter.constraint;
                     if constraint.is_some() {
-                        constraint = self.import_type_node(constraint, id_to_symbol);
+                        constraint = self.import_type_node(constraint, &id_to_symbol);
                     }
 
                     let mut default_type = type_parameter.default_type;
                     if default_type.is_some() {
-                        default_type = self.import_type_node(default_type, id_to_symbol);
+                        default_type = self.import_type_node(default_type, &id_to_symbol);
                     }
 
                     self.factory().update_type_parameter_declaration(
@@ -454,7 +453,7 @@ impl<'a> MissingMemberFixer<'a> {
                 let parameter = p.as_parameter_declaration();
                 let mut parameter_type_node = parameter.type_();
                 if parameter_type_node.is_some() {
-                    parameter_type_node = self.import_type_node(parameter_type_node, id_to_symbol);
+                    parameter_type_node = self.import_type_node(parameter_type_node, &id_to_symbol);
                 }
 
                 self.factory().update_parameter_declaration(
@@ -471,7 +470,7 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         if type_node.is_some() {
-            type_node = self.import_type_node(type_node, id_to_symbol);
+            type_node = self.import_type_node(type_node, &id_to_symbol);
         }
 
         let mut question_token: Option<P<Node>> = None;
@@ -645,7 +644,7 @@ impl<'a> MissingMemberFixer<'a> {
             signatures,
             enclosing_declaration,
             &node_builder,
-            id_to_symbol,
+            &id_to_symbol,
         );
         let body = self.create_body(body, quote_preference, false /*signatureOnly*/);
         let factory = self.factory();
@@ -668,7 +667,7 @@ impl<'a> MissingMemberFixer<'a> {
         signatures: &[P<Signature>],
         enclosing_declaration: P<Node>,
         node_builder: &NodeBuilder,
-        id_to_symbol: IdToSymbol,
+        id_to_symbol: &IdToSymbol,
     ) -> Option<P<Node>> {
         if signatures.is_empty() {
             return None;
@@ -697,7 +696,7 @@ impl<'a> MissingMemberFixer<'a> {
     fn import_type_node(
         &mut self,
         type_node: Option<P<Node>>,
-        id_to_symbol: IdToSymbol,
+        id_to_symbol: &IdToSymbol,
     ) -> Option<P<Node>> {
         if type_node.is_none() || self.import_adder.is_none() {
             return type_node;

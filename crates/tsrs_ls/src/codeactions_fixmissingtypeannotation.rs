@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -1403,7 +1402,7 @@ impl IsolatedDeclarationsFixer<'_> {
         enclosing_decl: P<Node>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let id_to_symbol: IdToSymbol = P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = IdToSymbol::default();
         // !!! When truncation tracking is supported, check if the type was truncated
         // and return factory.NewKeywordTypeNode(ast.KindAnyKeyword) instead of the truncated node.
         let mut type_node = self.checker.type_to_type_node_ex(
@@ -1411,7 +1410,7 @@ impl IsolatedDeclarationsFixer<'_> {
             Some(enclosing_decl),
             flags,
             InternalFlags::WriteComputedProps,
-            Some(id_to_symbol),
+            Some(&id_to_symbol),
         )?;
         if ast::is_type_reference_node(type_node)
             && t.object_flags().intersects(ObjectFlags::Reference)
@@ -1439,7 +1438,7 @@ impl IsolatedDeclarationsFixer<'_> {
         let (reference_type_node, importable_symbols) =
             autoimport::try_get_auto_importable_reference_from_type_node(
                 Some(type_node),
-                id_to_symbol,
+                &id_to_symbol,
             );
         if let Some(reference_type_node) = reference_type_node {
             type_node = reference_type_node;

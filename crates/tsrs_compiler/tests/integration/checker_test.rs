@@ -251,6 +251,39 @@ fn builder_does_not_retain_the_program() {
 }
 
 #[test]
+fn identifier_symbols_are_shared_for_one_builder_request() {
+    use std::rc::Rc;
+    use tsrs_checker::{Flags, IdentifierSymbols, InternalFlags, new_node_builder_ex};
+
+    let program = checker_program("interface Entry { value: number }");
+    let mut checker = program.get_type_checker(&Context::default());
+    let file = program.get_source_file("/src/a.ts").unwrap();
+    let entry = file.locals().unwrap().lookup("Entry").unwrap();
+    let ty = checker.get_declared_type_of_symbol_exported(entry);
+    let symbols = IdentifierSymbols::default();
+    let weak = Rc::downgrade(&symbols);
+    let builder = new_node_builder_ex(&checker, tsrs_printer::new_emit_context(), Some(&symbols));
+    drop(symbols);
+    for _ in 0..2 {
+        let reference = builder
+            .type_to_type_node(
+                &mut checker,
+                ty,
+                Some(file.as_node()),
+                Flags::None,
+                InternalFlags::None,
+                None,
+            )
+            .unwrap();
+        let identifier = reference.as_type_reference_node().type_name;
+        let symbols = weak.upgrade().expect("builder lost the request map");
+        assert_eq!(symbols.borrow().get(&identifier), Some(&entry));
+    }
+    drop(builder);
+    assert!(weak.upgrade().is_none(), "builder kept the request map alive");
+}
+
+#[test]
 fn print_cache_follows_the_checkout_thread_and_checker() {
     let first = checker_program("export declare const item: string");
     let second = checker_program("export declare const item: string");

@@ -1,7 +1,5 @@
 // Port of ls/inlay_hints.go.
 
-use std::cell::RefCell;
-
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{
@@ -386,14 +384,13 @@ impl InlayHintState<'_> {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
             | Flags::UseAliasDefinedOutsideCurrentScope;
-        let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
-            P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = checker::IdentifierSymbols::default();
         // !!! Avoid type node reuse so we collect identifier symbols.
         let type_node = self.checker.type_to_type_node(
             t,
             None, /*enclosingDeclaration*/
             flags,
-            Some(id_to_symbol),
+            Some(&id_to_symbol),
         );
         let type_node = type_node.expect("should always get typenode");
         let id_to_symbol = id_to_symbol.borrow();
@@ -411,14 +408,13 @@ impl InlayHintState<'_> {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
             | Flags::UseAliasDefinedOutsideCurrentScope;
-        let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
-            P::new(RefCell::new(FxHashMap::default()));
+        let id_to_symbol = checker::IdentifierSymbols::default();
         // !!! Avoid type node reuse so we collect identifier symbols.
         let type_node = self.checker.type_predicate_to_type_predicate_node(
             type_predicate,
             None, /*enclosingDeclaration*/
             flags,
-            Some(id_to_symbol),
+            Some(&id_to_symbol),
         );
         let type_node = type_node.expect("should always get typePredicateNode");
         let id_to_symbol = id_to_symbol.borrow();

@@ -1,4 +1,5 @@
 use crate::*;
+use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
@@ -2365,12 +2366,8 @@ impl NodeBuilderImpl {
         // so skip the cache when display flags are set.
         let can_use_cache = self.ctx().max_expansion_depth.get().is_none()
             && !self.ctx().flags.get().intersects(DISPLAY_FLAGS);
-        if can_use_cache
-            && self.ctx().enclosing_declaration.get().is_some()
-            && self.links.has(self.ctx().enclosing_declaration.get().unwrap())
-        {
-            let links = self.links.get(self.ctx().enclosing_declaration.get().unwrap());
-            let cached_result = links.serialized_types.get(&key);
+        if can_use_cache && let Some(enclosing) = self.ctx().enclosing_declaration.get() {
+            let cached_result = self.serialized_types.borrow().get(&(enclosing, key)).cloned();
             if let Some(cached_result) = cached_result {
                 // TODO:: check if we instead store late painted statements associated with this?
                 for arg in &cached_result.tracked_symbols {
@@ -2442,20 +2439,15 @@ impl NodeBuilderImpl {
             // Go also caches under a nil enclosing declaration; such entries are never read back (the lookup above
             // requires a non-nil enclosing declaration), so the Rust port skips them.
             if let Some(enclosing_declaration) = self.ctx().enclosing_declaration.get() {
-                self.mark_first_type(result);
-                let links = self.links.get(enclosing_declaration);
                 let tracked_symbols = self.ctx().tracked_symbols.borrow().clone();
-                links.serialized_types.set(
-                    key,
-                    P::new_in(
-                        self.f.is_scratch(),
-                        SerializedTypeEntry {
-                            node: result,
-                            truncating: self.ctx().truncating.get(),
-                            added_length,
-                            tracked_symbols,
-                        },
-                    ),
+                self.serialized_types.borrow_mut().insert(
+                    (enclosing_declaration, key),
+                    Rc::new(SerializedTypeEntry {
+                        node: result,
+                        truncating: self.ctx().truncating.get(),
+                        added_length,
+                        tracked_symbols,
+                    }),
                 );
             }
         }
@@ -3040,7 +3032,7 @@ impl NodeBuilderImpl {
         symbol: Option<P<Symbol>>,
     ) -> P<Node> {
         let id = self.f.new_identifier(self.f.alloc_text(text));
-        if let (Some(id_to_symbol), Some(symbol)) = (self.id_to_symbol, symbol) {
+        if let (Some(id_to_symbol), Some(symbol)) = (&self.id_to_symbol, symbol) {
             id_to_symbol.borrow_mut().insert(id, symbol);
         }
         id

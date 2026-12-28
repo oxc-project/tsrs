@@ -9,8 +9,7 @@ use tsrs_core::*;
 //   type TrackedSymbolArgs (nodebuilderimpl.go:30)
 //   type SerializedTypeEntry (nodebuilderimpl.go:36)
 //   type CompositeTypeCacheIdentity (nodebuilderimpl.go:43)
-//   type NodeBuilderLinks (nodebuilderimpl.go:49)
-//   type NodeBuilderSymbolLinks (nodebuilderimpl.go:54)
+//   NodeBuilderLinks and NodeBuilderSymbolLinks (nodebuilderimpl.go:49-56) are builder-owned maps.
 //   type moduleSpecifierResult (nodebuilderimpl.go:58)
 //   type NodeBuilderContext (nodebuilderimpl.go:63)
 //   type NodeBuilderImpl (nodebuilderimpl.go:97)
@@ -21,14 +20,15 @@ use tsrs_core::*;
 pub(crate) fn new_node_builder_impl(
     ch: &Checker,
     e: Rc<EmitContext>,
-    id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+    id_to_symbol: Option<IdentifierSymbols>,
 ) -> Rc<NodeBuilderImpl> {
     Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl>| NodeBuilderImpl {
         f: e.factory.as_node_factory().clone(),
         e,
         pc: new_pseudo_checker(ch.strict_null_checks),
-        links: tsrs_core::LinkStore::default(),
-        symbol_links: tsrs_core::LinkStore::default(),
+        serialized_types: RefCell::default(),
+        fake_scopes: RefCell::default(),
+        specifiers: RefCell::default(),
         ctx: RefCell::new(None),
         id_to_symbol,
         this: std::rc::Weak::clone(this),
@@ -1761,12 +1761,9 @@ impl NodeBuilderImpl {
         } else if resolution_mode == RESOLUTION_MODE_NONE {
             resolution_mode = c.program.get_default_resolution_mode_for_file(context_file);
         }
-        let cache_key = (context_file.path().clone(), resolution_mode);
-        let links = self.symbol_links.get(symbol);
-        if links.specifier_cache.is_nil() {
-            links.specifier_cache.make();
-        }
-        if let Some(result) = links.specifier_cache.get(&cache_key) {
+        let cache_key = (symbol, context_file.path().clone(), resolution_mode);
+        let cached = self.specifiers.borrow().get(&cache_key).copied();
+        if let Some(result) = cached {
             return self.module_specifier_result_for_symbol(
                 c,
                 result,
@@ -1811,7 +1808,7 @@ impl NodeBuilderImpl {
             result.import_attributes_type =
                 Some(c.get_type_of_module_import_attributes(ambient_module_symbol));
         }
-        links.specifier_cache.set(cache_key, result);
+        self.specifiers.borrow_mut().insert(cache_key, result);
         self.module_specifier_result_for_symbol(c, result, original_import_attributes_type, symbol)
     }
 
@@ -2026,7 +2023,7 @@ impl NodeBuilderImpl {
             let original = range_;
             range_ = range_.clone_node(&self.f); // if `range` is synthesized or originates in another file, copy it so it definitely has synthetic positions
             range_.set_loc(TextRange::synthetic());
-            if let Some(id_to_symbol) = self.id_to_symbol {
+            if let Some(id_to_symbol) = &self.id_to_symbol {
                 let mut map = id_to_symbol.borrow_mut();
                 if let Some(&symbol) = map.get(&original) {
                     map.insert(range_, symbol);
@@ -2567,7 +2564,7 @@ impl NodeBuilderImpl {
             Kind::Identifier => {
                 let cloned = self.f.deep_clone_node(Some(name)).unwrap();
                 self.e.set_emit_flags(cloned, EmitFlags::NoAsciiEscaping);
-                if let Some(id_to_symbol) = self.id_to_symbol {
+                if let Some(id_to_symbol) = &self.id_to_symbol {
                     id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
                 }
                 cloned
@@ -2575,7 +2572,7 @@ impl NodeBuilderImpl {
             Kind::QualifiedName => {
                 let cloned = self.f.deep_clone_node(Some(name.as_qualified_name().right)).unwrap();
                 self.e.set_emit_flags(cloned, EmitFlags::NoAsciiEscaping);
-                if let Some(id_to_symbol) = self.id_to_symbol {
+                if let Some(id_to_symbol) = &self.id_to_symbol {
                     id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
                 }
                 cloned

@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::cell::OnceCell;
 use std::rc::Rc;
 use tsrs_ast as ast;
@@ -483,25 +482,20 @@ pub fn new_node_builder(ch: &Checker, e: Rc<EmitContext>) -> Rc<NodeBuilder> {
 }
 
 // nodebuilder.go:283
-#[expect(
-    clippy::implicit_hasher,
-    reason = "The API deliberately accepts only FxHashMap, as required by the workspace hashing policy."
-)]
 pub fn new_node_builder_ex(
     ch: &Checker,
     e: Rc<EmitContext>,
-    id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+    id_to_symbol: Option<&IdentifierSymbols>,
 ) -> Rc<NodeBuilder> {
     // Hover reads identifier bindings even when the caller did not supply a map.
-    let id_to_symbol = id_to_symbol
-        .unwrap_or_else(|| P::new_in(e.factory.is_scratch(), RefCell::new(FxHashMap::default())));
+    let id_to_symbol = id_to_symbol.cloned().unwrap_or_default();
     new_node_builder_with_symbol_map(ch, e, Some(id_to_symbol))
 }
 
 pub fn new_node_builder_with_symbol_map(
     ch: &Checker,
     e: Rc<EmitContext>,
-    id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+    id_to_symbol: Option<IdentifierSymbols>,
 ) -> Rc<NodeBuilder> {
     let impl_ = new_node_builder_impl(ch, e, id_to_symbol);
     Rc::new(NodeBuilder { impl_, verbosity: Cell::new(None) })
@@ -556,7 +550,7 @@ impl Checker {
     // nodebuilder.go:299
     pub(crate) fn get_node_builder_ex(
         &self,
-        id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+        id_to_symbol: Option<&IdentifierSymbols>,
     ) -> Rc<NodeBuilder> {
         // Explicit symbol maps are local to a single request.
         new_node_builder_ex(self, new_emit_context(), id_to_symbol)

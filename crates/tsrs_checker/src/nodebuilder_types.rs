@@ -10,6 +10,9 @@ use std::rc::Rc;
 
 // nodebuilder.go
 
+/// Reverse lookup shared by a builder and its caller for one print request.
+pub type IdentifierSymbols = Rc<RefCell<FxHashMap<P<Node>, P<Symbol>>>>;
+
 /// Go `NodeBuilder`: the public entry points (`TypeToTypeNode`, `SymbolToEntityName`, …) that push/pop a
 /// `NodeBuilderContext` around a `NodeBuilderImpl` call.
 ///
@@ -39,7 +42,7 @@ pub struct TrackedSymbolArgs {
     pub(crate) meaning: SymbolFlags,
 }
 
-/// Go `SerializedTypeEntry`, handled as `P<SerializedTypeEntry>` (built once by a composite literal).
+/// Cached serialization shared with a caller while symbol tracking can re-enter the builder.
 pub struct SerializedTypeEntry {
     pub(crate) node: Option<P<Node>>, // Go stores the (possibly nil) result of the transform
     pub(crate) truncating: bool,
@@ -53,18 +56,6 @@ pub struct CompositeTypeCacheIdentity {
     pub(crate) flags: Flags,
     pub(crate) internal_flags: InternalFlags,
     pub(crate) infer_type_parameters: CacheHashKey,
-}
-
-#[derive(Default)]
-pub struct NodeBuilderLinks {
-    pub(crate) serialized_types: GoMap<CompositeTypeCacheIdentity, P<SerializedTypeEntry>>, // Collection of types serialized at this location
-    pub(crate) fake_scope_for_signature_declaration: Cell<Option<&'static str>>, // If present, this is a fake scope injected into an enclosing declaration chain.
-}
-
-/// Keep the shared path and resolution mode as the key across requests.
-#[derive(Default)]
-pub struct NodeBuilderSymbolLinks {
-    pub(crate) specifier_cache: GoMap<(Path, ResolutionMode), ModuleSpecifierResult>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -188,15 +179,18 @@ pub struct NodeBuilderImpl {
     pub(crate) e: Rc<EmitContext>,
     pub(crate) pc: PseudoChecker,
 
-    // cache
-    pub(crate) links: tsrs_core::LinkStore<Node, NodeBuilderLinks>,
-    pub(crate) symbol_links: tsrs_core::LinkStore<Symbol, NodeBuilderSymbolLinks>,
+    // Each cache belongs to this builder. Release its borrow before a nested print.
+    pub(crate) serialized_types:
+        RefCell<FxHashMap<(P<Node>, CompositeTypeCacheIdentity), Rc<SerializedTypeEntry>>>,
+    pub(crate) fake_scopes: RefCell<FxHashMap<P<Node>, &'static str>>,
+    pub(crate) specifiers:
+        RefCell<FxHashMap<(P<Symbol>, Path, ResolutionMode), ModuleSpecifierResult>>,
 
     // state
     pub(crate) ctx: RefCell<Option<Rc<NodeBuilderContext>>>,
 
     // symbols for synthesized identifiers, needed for e.g. inlay hints
-    pub(crate) id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+    pub(crate) id_to_symbol: Option<IdentifierSymbols>,
 
     /// Rust only: this builder's own handle, for closures that capture `b` (`b.as_rc()`). Set by `new_node_builder_impl`.
     pub(crate) this: std::rc::Weak<NodeBuilderImpl>,

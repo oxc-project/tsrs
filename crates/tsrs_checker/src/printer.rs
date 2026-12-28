@@ -484,7 +484,7 @@ impl Checker {
         t: P<Type>,
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
-        id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+        id_to_symbol: Option<&IdentifierSymbols>,
     ) -> Option<P<Node>> {
         let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
@@ -721,7 +721,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+        id_to_symbol: Option<&IdentifierSymbols>,
     ) -> Option<P<Node>> {
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_to_type_node(self, t, enclosing_declaration, flags, internal_flags, None)
@@ -733,7 +733,7 @@ impl Checker {
         t: P<TypePredicate>,
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
-        id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+        id_to_symbol: Option<&IdentifierSymbols>,
     ) -> Option<P<Node>> {
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_predicate_to_type_predicate_node(

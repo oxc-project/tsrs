@@ -1,6 +1,5 @@
 // Memory ownership tests. RSS is process-wide, so each test runs alone in its own process.
-// `rss_kib` needs glibc `malloc_trim` and `/proc`, so the module is empty elsewhere.
-#![cfg(all(target_os = "linux", target_env = "gnu"))]
+#![cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 use crate::common::rss::rss_kib;
 use crate::common::*;
 use std::fmt::Write;

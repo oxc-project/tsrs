@@ -82,9 +82,9 @@ fn memory_used_bytes() -> u64 {
     pages * page_size.max(0) as u64
 }
 
-// macOS `ps` reports the task's resident size from proc_pidinfo(PROC_PIDTASKINFO), in KiB.
+/// Current resident memory in bytes, or zero if `proc_pidinfo` fails.
 #[cfg(target_os = "macos")]
-fn memory_used_bytes() -> u64 {
+pub fn memory_used_bytes() -> u64 {
     // SAFETY: proc_taskinfo is plain integers, for which all zeroes is a valid value.
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;

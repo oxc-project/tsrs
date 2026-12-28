@@ -1,6 +1,6 @@
 // The config RSS test runs alone in its own process. Its result changed with the order of the other memory tests,
 // even when their bodies were serialized, because RSS includes the whole process.
-#![cfg(all(target_os = "linux", target_env = "gnu"))]
+#![cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 use crate::common::rss::rss_kib;
 use crate::common::*;
 

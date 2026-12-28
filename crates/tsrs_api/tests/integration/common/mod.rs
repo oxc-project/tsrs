@@ -1,7 +1,7 @@
 // Shared helpers for tsrs_api integration tests: a real session over the OS filesystem (with bundled libs)
 // and a temp project directory.
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 pub mod rss;
 
 use std::path::PathBuf;

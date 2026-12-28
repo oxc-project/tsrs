@@ -7,7 +7,7 @@ const CHILD: &str = "TSRS_ISOLATED_TEST";
 
 /// Returns whether the caller should run its body. In the child process it returns true; otherwise it runs `test`
 /// (its full name, as `--exact` takes it) alone in a child process, asserts that it passed and returns false.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 pub fn in_child(test: &str) -> bool {
     in_child_with_env(test, &[])
 }

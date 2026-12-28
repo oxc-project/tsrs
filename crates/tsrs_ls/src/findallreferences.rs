@@ -2762,6 +2762,11 @@ pub struct SearchCache {
     source_files_set: RefCell<Option<(*const [P<SourceFile>], Rc<Set<String>>)>>,
     /// Keyed by the checker's id too: symbol keys differ between checkers.
     direct_imports: RefCell<Option<(*const [P<SourceFile>], u32, Rc<DirectImportsMap>)>>,
+    /// The node touching each text match of a name in a container. Find Implementations on a member runs a global
+    /// search per implementation, and each scanned every file's text for the member's name and looked up the node
+    /// at every match again. Both depend only on the syntax tree, and tokens come from the file's token cache, so a
+    /// hit returns the same nodes.
+    reference_locations: RefCell<FxHashMap<(P<Node>, String), Rc<[P<Node>]>>>,
 }
 
 impl SearchCache {
@@ -2799,6 +2804,30 @@ impl SearchCache {
             *self.direct_imports.borrow_mut() = Some((source_files, checker.id, Rc::clone(&map)));
         }
         map
+    }
+
+    // The positions getReferencesInContainer finds (findallreferences.go:2195) and the node getReferencesAtLocation
+    // looks up at each (findallreferences.go:2219).
+    fn reference_locations(
+        &self,
+        source_file: P<SourceFile>,
+        container: P<Node>,
+        text: &str,
+    ) -> Rc<[P<Node>]> {
+        if let Some(locations) =
+            self.reference_locations.borrow().get(&(container, text.to_string()))
+        {
+            return Rc::clone(locations);
+        }
+        let locations: Rc<[P<Node>]> =
+            astnav::get_possible_symbol_reference_positions(source_file, text, Some(container))
+                .into_iter()
+                .map(|position| astnav::get_touching_property_name(source_file, position))
+                .collect();
+        self.reference_locations
+            .borrow_mut()
+            .insert((container, text.to_string()), Rc::clone(&locations));
+        locations
     }
 }
 
@@ -3243,12 +3272,10 @@ impl RefState<'_> {
             return;
         }
 
-        for position in astnav::get_possible_symbol_reference_positions(
-            source_file,
-            &search.text,
-            Some(container),
-        ) {
-            self.get_references_at_location(source_file, position, search, add_references_here);
+        let reference_locations =
+            self.search_cache.reference_locations(source_file, container, &search.text);
+        for &reference_location in reference_locations.iter() {
+            self.get_references_at_location(reference_location, search, add_references_here);
         }
     }
 
@@ -3267,15 +3294,14 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2218
+    // Go takes the source file and match position and looks up `referenceLocation` here; the port takes the node,
+    // which the caller gets from the request's SearchCache.
     fn get_references_at_location(
         &mut self,
-        source_file: P<SourceFile>,
-        position: u32,
+        reference_location: P<Node>,
         search: &RefSearch,
         add_references_here: bool,
     ) {
-        let reference_location = astnav::get_touching_property_name(source_file, position);
-
         if !is_valid_reference_position(reference_location, &search.text) {
             // This wasn't the start of a token.  Check to see if it might be a
             // match in a comment or string if that's what the caller is asking
